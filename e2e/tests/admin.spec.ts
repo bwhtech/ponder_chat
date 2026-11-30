@@ -34,6 +34,12 @@ test("an admin sets how much Auto may spend, and the next reply asks for it", as
 	}
 });
 
+test("the settings tell an admin where the OpenRouter key comes from, and no part of it", async ({ page, admin }) => {
+	void admin;
+	const { openRouterKey } = await jsonOf<{ openRouterKey: object }>(await page.request.get("/api/admin/settings"));
+	expect(openRouterKey).toEqual({ source: "environment", unreadable: false, updatedAt: null, updatedBy: null });
+});
+
 test("a person without the admin role can't open the admin pages", async ({ page, person }) => {
 	await page.goto("/admin");
 	await expect(page.getByRole("heading", { name: "This page is for admins" })).toBeVisible();
