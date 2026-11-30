@@ -2,6 +2,7 @@ import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
 import { loadLogos } from "../brand";
+import "../option-highlight";
 import { pages, routes } from "./router";
 import { askViewer, viewer, viewerError } from "./store";
 import "./style.css";

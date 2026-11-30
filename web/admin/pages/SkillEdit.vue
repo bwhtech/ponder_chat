@@ -226,7 +226,7 @@ function onKeydown(event: KeyboardEvent) {
 						label="Name"
 						required
 						autocomplete="off"
-						:description="`People type $${form.name || 'name'} anywhere in a message to use it.`"
+						:description="`People type $${form.name || 'name'} to use it.`"
 					/>
 					<FormControl
 						v-model="form.description"
@@ -234,13 +234,13 @@ function onKeydown(event: KeyboardEvent) {
 						label="Description"
 						required
 						:rows="4"
-						:description="`Ponder reads it to decide when to use the skill. ${form.description.length} of ${MAX_DESCRIPTION} characters.`"
+						:description="`Tells Ponder when to use it. ${form.description.length} of ${MAX_DESCRIPTION} characters.`"
 					/>
 				</div>
 
 				<div class="space-y-4 border-t border-outline-gray-1 pt-5">
-					<Switch v-model="form.enabled" label="On for everyone" description="Off: no one can use it, and Ponder does not see it." />
-					<Switch v-model="form.automatic" label="Ponder can use it on its own" description="Off: it runs only when someone types its name." />
+					<Switch v-model="form.enabled" label="On for everyone" />
+					<Switch v-model="form.automatic" label="Ponder can use it on its own" description="Off: only when someone types its name." />
 				</div>
 
 				<div class="space-y-3 border-t border-outline-gray-1 pt-5">

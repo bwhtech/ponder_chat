@@ -71,17 +71,17 @@ async function invite() {
 				v-model="emails"
 				type="textarea"
 				label="Emails"
-				description="One per line, or separated by commas."
+				description="One per line, or with commas."
 				:rows="4"
 				:error="emailError"
 				required
 			/>
-			<FormControl v-model="note" label="Note" description="Shown in the people list, such as their organisation or group." />
+			<FormControl v-model="note" label="Note" description="Shown in the users list." />
 			<FormControl
 				v-model="dailyCredits"
 				type="number"
 				label="Daily credits"
-				:description="`Leave empty to use the default, ${credits(settings.defaultDailyCredits)} a day.`"
+				:description="`Empty: the default, ${credits(settings.defaultDailyCredits)}.`"
 				:error="creditsError"
 			/>
 			<Checkbox v-model="sendEmail" label="Email them that they can sign in" />

@@ -77,7 +77,7 @@ async function save() {
 				</div>
 				<PersonSearch v-else :exclude="[]" placeholder="Search people by name or email" @pick="(person) => (firstAdmin = person)" />
 				<p v-if="adminError" class="text-xs text-ink-red-6">{{ adminError }}</p>
-				<p v-else class="text-xs text-ink-gray-5">They add the rest of the team. You can add more team admins later.</p>
+				<p v-else class="text-xs text-ink-gray-5">They add the rest of the team.</p>
 			</div>
 			<div class="flex justify-end gap-2 pt-2">
 				<Button label="Cancel" @click="open = false" />

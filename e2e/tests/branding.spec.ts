@@ -17,12 +17,12 @@ test("an admin sets the logo, and the chat, dark mode and the sign-in page show 
 		await page.goto("/admin/settings");
 		const dialog = page.getByRole("dialog");
 		await dialog.getByRole("tab", { name: "Branding" }).click();
-		await expect(dialog.getByText("Ponder's logo.").first()).toBeVisible();
+		await expect(page.getByTestId("logo-preview-light").locator("img")).toHaveAttribute("src", "/logo-light.svg");
 		await dialog.getByLabel("Logo for light mode").setInputFiles({ name: "logo.svg", mimeType: "image/svg+xml", buffer: LOGO });
 		await expect(page.getByText("Logo saved")).toBeVisible();
-		await expect(dialog.getByText(/^Your logo, set/)).toBeVisible();
+		await expect(dialog.getByText(/^Set /)).toBeVisible();
 		// Dark mode has no logo of its own, so it shows the light one.
-		await expect(dialog.getByText(/^Your light-mode logo/)).toBeVisible();
+		await expect(dialog.getByText("Uses the light-mode logo")).toBeVisible();
 		await expect(page.getByTestId("logo-preview-dark").locator("img")).toHaveAttribute("src", /^\/api\/brand\/logo\/light\?v=\d+$/);
 
 		// The image is the upload, and opened on its own it can run nothing.

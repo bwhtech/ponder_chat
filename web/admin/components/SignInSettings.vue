@@ -115,9 +115,9 @@ function saved(next: Pick<SignInData, "microsoft" | "email">) {
 		<EmptyState v-if="loadError" icon="lucide-circle-alert" title="The sign-in settings could not load" :body="loadError" alert>
 			<Button label="Try again" @click="load" />
 		</EmptyState>
-		<section v-else class="space-y-1">
+		<section v-else :class="heading ? 'space-y-3' : 'space-y-1'">
 			<h2 v-if="heading" class="text-base-semibold text-ink-gray-9">Sign-in</h2>
-			<div class="divide-y divide-outline-gray-1">
+			<div class="divide-y divide-outline-gray-1" :class="{ 'rounded-6 border border-outline-gray-2 px-4': heading }">
 				<div class="flex items-start gap-4">
 					<span class="mt-3.5 flex size-9 shrink-0 items-center justify-center rounded-4 border border-outline-gray-2" aria-hidden="true">
 						<span class="lucide-mail size-[18px] text-ink-gray-6" />

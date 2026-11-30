@@ -13,15 +13,18 @@ import EmptyState from "../../EmptyState.vue";
  */
 const props = defineProps<{ form: SettingsForm }>();
 
+/** Keeps a description's line while there is no text for it, so nothing moves when it comes. */
+const NO_TEXT = "\u00a0";
+
 const keyOpen = ref(false);
 const key = computed(() => props.form.openRouterKey);
 const keyMissing = computed(() => key.value?.source === "none" || key.value?.unreadable);
 const keyText = computed(() => {
-	if (!key.value) return "";
-	if (key.value.source === "none") return "There is no key, so replies don't work. Add one.";
-	if (key.value.unreadable) return "The saved key can't be read, because BETTER_AUTH_SECRET changed on the server. Enter the key again.";
-	if (key.value.source === "environment") return "From OPENROUTER_API_KEY on the server. A key saved here replaces it.";
-	return `Saved here, encrypted. Changed by ${key.value.updatedBy ?? "an admin"} on ${date(key.value.updatedAt)}.`;
+	if (!key.value) return NO_TEXT;
+	if (key.value.source === "none") return "Replies don't work without one.";
+	if (key.value.unreadable) return "BETTER_AUTH_SECRET changed. Enter the key again.";
+	if (key.value.source === "environment") return "Set on the server";
+	return `Changed by ${key.value.updatedBy ?? "an admin"} on ${date(key.value.updatedAt)}`;
 });
 </script>
 
@@ -31,34 +34,35 @@ const keyText = computed(() => {
 			<Button label="Try again" @click="form.load" />
 		</EmptyState>
 		<template v-else>
-			<section class="space-y-1">
+			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">Credits</h2>
-				<div class="divide-y divide-outline-gray-1">
-					<SettingsRow title="Default daily credits" description="For each person without their own limit.">
+				<div class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2 px-4">
+					<SettingsRow title="Default daily credits" description="Per person">
 						<Skeleton v-if="form.loading" class="h-7 w-28 rounded-4" />
 						<div v-else class="flex flex-col items-end gap-1">
 							<TextInput v-model="form.defaultCredits" type="number" class="w-28" aria-label="Default daily credits" />
 							<span v-if="form.defaultError && form.saved" class="text-xs text-ink-red-6">{{ form.defaultError }}</span>
 						</div>
 					</SettingsRow>
-					<SettingsRow title="Credits per US dollar" :description="form.loading || form.perUsdError || !(Number(form.perUsd) > 0) ? '' : `1 credit = ${creditValue(Number(form.perUsd))}`">
+					<SettingsRow title="Credits per US dollar" :description="form.loading || form.perUsdError || !(Number(form.perUsd) > 0) ? NO_TEXT : `1 credit = ${creditValue(Number(form.perUsd))}`">
 						<Skeleton v-if="form.loading" class="h-7 w-28 rounded-4" />
 						<div v-else class="flex flex-col items-end gap-1">
 							<TextInput v-model="form.perUsd" type="number" class="w-28" aria-label="Credits per US dollar" />
 							<span v-if="form.perUsdError && form.saved" class="text-xs text-ink-red-6">{{ form.perUsdError }}</span>
 						</div>
 					</SettingsRow>
-					<SettingsRow title="Credits start again" :description="`Every day at midnight UTC. That's ${resetTime()} where you are.`">
+					<SettingsRow title="Credits start again" :description="`${resetTime()} your time`">
 						<span class="whitespace-nowrap text-base text-ink-gray-7">Midnight UTC</span>
 					</SettingsRow>
 				</div>
 			</section>
 
-			<section class="space-y-1">
+			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">PDFs</h2>
 				<SettingsRow
+					class="rounded-6 border border-outline-gray-2 px-4"
 					title="Read PDF text on this server"
-					description="Models that can't read PDFs get the text this server took from them, once. Off: OpenRouter parses each PDF on every reply, which costs more but keeps tables and layout better. Models that read PDFs always get the PDF."
+					description="Costs less. Off keeps tables and layout better."
 				>
 					<Skeleton v-if="form.loading" class="h-5 w-8 rounded-full" />
 					<Switch
@@ -71,12 +75,9 @@ const keyText = computed(() => {
 				</SettingsRow>
 			</section>
 
-			<section class="space-y-1">
+			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">Auto</h2>
-				<SettingsRow
-					title="Cost level"
-					description="New chats start on Auto, which picks a model for each message. Low favours cheaper models, High stronger ones."
-				>
+				<SettingsRow class="rounded-6 border border-outline-gray-2 px-4" title="Cost level">
 					<Skeleton v-if="form.loading" class="h-7 w-48 rounded-4" />
 					<Select
 						v-else
@@ -90,11 +91,12 @@ const keyText = computed(() => {
 				</SettingsRow>
 			</section>
 
-			<section class="space-y-1">
+			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">Long chats</h2>
 				<SettingsRow
+					class="rounded-6 border border-outline-gray-2 px-4"
 					title="Summary model"
-					description="Summarizes the older messages when a chat gets too long for its model. Each summary is charged to the person's credits, so a cheap model with a long context works best."
+					description="Uses the person's credits"
 				>
 					<Skeleton v-if="form.loading" class="h-7 w-48 rounded-4" />
 					<Select
@@ -109,13 +111,12 @@ const keyText = computed(() => {
 				</SettingsRow>
 			</section>
 
-			<section class="space-y-1">
+			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">OpenRouter</h2>
-				<SettingsRow title="API key" :description="keyText">
+				<SettingsRow class="rounded-6 border border-outline-gray-2 px-4" title="API key" :description="keyText">
 					<Skeleton v-if="form.loading" class="h-7 w-32 rounded-4" />
 					<div v-else-if="key" class="flex items-center gap-3">
 						<Badge v-if="keyMissing" theme="red" :label="key.unreadable ? 'Can\'t be read' : 'Missing'" />
-						<code v-else-if="key.hint" class="text-sm text-ink-gray-6">{{ key.hint }}</code>
 						<Button :label="key.source === 'none' ? 'Add key' : 'Change'" @click="keyOpen = true" />
 					</div>
 				</SettingsRow>
@@ -126,27 +127,31 @@ const keyText = computed(() => {
 				/>
 			</section>
 
-			<section class="space-y-2">
+			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">Admins</h2>
-				<p class="text-p-sm text-ink-gray-6">
-					Admins can open /admin and change these settings. Make someone an admin from their page in People, or on the server with:
-				</p>
-				<code class="block overflow-x-auto whitespace-nowrap rounded-4 bg-surface-gray-2 px-2 py-1.5 text-sm text-ink-gray-7"
-					>npx tsx scripts/admin.ts grant &lt;email&gt;</code
-				>
-				<ListSkeleton v-if="form.loading" :rows="2" two-lines label="Loading admins" />
-				<ul v-else class="divide-y divide-outline-gray-1">
-					<li v-for="admin in form.admins" :key="admin.id">
-						<RouterLink :to="`/people/${encodeURIComponent(admin.id)}`" class="flex items-center gap-3 rounded-4 py-2.5 hover:bg-surface-gray-1">
-							<Avatar :label="admin.name" size="md" />
-							<span class="min-w-0 flex-1">
-								<span class="block truncate text-base text-ink-gray-8">{{ admin.name }}</span>
-								<span class="block truncate text-sm text-ink-gray-6">{{ admin.email }}</span>
-							</span>
-							<span class="lucide-chevron-right size-4 text-ink-gray-4" aria-hidden="true" />
-						</RouterLink>
-					</li>
-				</ul>
+				<div class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2">
+					<div class="space-y-2 p-4">
+						<p class="text-p-sm text-ink-gray-6">
+							Add one from their page in Users, or on the server:
+						</p>
+						<code class="block overflow-x-auto whitespace-nowrap rounded-4 bg-surface-gray-2 px-2 py-1.5 text-sm text-ink-gray-7"
+							>npx tsx scripts/admin.ts grant &lt;email&gt;</code
+						>
+					</div>
+					<ListSkeleton v-if="form.loading" class="px-4" :rows="2" two-lines label="Loading admins" />
+					<ul v-else class="divide-y divide-outline-gray-1">
+						<li v-for="admin in form.admins" :key="admin.id">
+							<RouterLink :to="`/people/${encodeURIComponent(admin.id)}`" class="flex items-center gap-3 px-4 py-2.5 hover:bg-surface-gray-1 [li:last-child>&]:rounded-b-6">
+								<Avatar :label="admin.name" size="md" />
+								<span class="min-w-0 flex-1">
+									<span class="block truncate text-base text-ink-gray-8">{{ admin.name }}</span>
+									<span class="block truncate text-sm text-ink-gray-6">{{ admin.email }}</span>
+								</span>
+								<span class="lucide-chevron-right size-4 text-ink-gray-4" aria-hidden="true" />
+							</RouterLink>
+						</li>
+					</ul>
+				</div>
 			</section>
 		</template>
 	</div>

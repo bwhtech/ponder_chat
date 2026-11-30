@@ -23,9 +23,9 @@ const inputs = ref<Partial<Record<Theme, HTMLInputElement>>>({});
 
 function description(theme: Theme) {
 	const version = logos[theme];
-	if (version !== null) return `Your logo, set ${when(new Date(version).toISOString())}.`;
-	if (theme === "dark" && logos.light !== null) return "Your light-mode logo. Upload one for dark mode if it does not show well on a dark background.";
-	return "Ponder's logo.";
+	if (version !== null) return `Set ${when(new Date(version).toISOString())}`;
+	if (theme === "dark" && logos.light !== null) return "Uses the light-mode logo";
+	return undefined;
 }
 
 async function upload(theme: Theme, event: Event) {
@@ -67,9 +67,9 @@ async function change(theme: Theme, kind: "upload" | "remove", send: () => Promi
 		<section class="space-y-3">
 			<h2 class="text-base-semibold text-ink-gray-9">Logo</h2>
 			<p class="text-p-sm text-ink-gray-6">
-				Shows for everyone: in the sidebar, on the sign-in page and on the browser tab. A square image works best: an SVG, or a PNG of 128px or more, up to 1 MB.
+				Square, up to 1 MB. SVG works best.
 			</p>
-			<div class="divide-y divide-outline-gray-1">
+			<div class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2 px-4">
 				<SettingsRow v-for="row in ROWS" :key="row.theme" :title="row.title" :description="description(row.theme)">
 					<div class="flex items-center gap-2 [@media(pointer:coarse)]:gap-x-3">
 						<!-- Each mode's sidebar colour, whatever the page's theme, so the logo shows as people will see it. -->

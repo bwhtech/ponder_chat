@@ -92,6 +92,18 @@ test("asks the model the person picked", async ({ page, fake }) => {
 	expect(call.provider).toMatchObject({ zdr: true, data_collection: "deny" });
 });
 
+test("the model list drops the hover when the pointer leaves it", async ({ page }) => {
+	const model = page.getByRole("button", { name: /^Model:/ });
+	await model.click();
+	const haiku = page.getByRole("option", { name: /Claude Haiku 5\.5/ });
+	await haiku.hover();
+	await expect(haiku).toHaveAttribute("data-highlighted");
+
+	await page.mouse.move(5, 5);
+	await expect(haiku).not.toHaveAttribute("data-highlighted");
+	await expect(page.locator("[role=option][data-state=checked]")).toHaveAttribute("data-highlighted");
+});
+
 test("sends the earlier turns with a follow-up", async ({ page, fake }) => {
 	await chat.send(page, "First question, follow-up test");
 	await chat.idle(page);
