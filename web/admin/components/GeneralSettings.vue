@@ -115,7 +115,6 @@ const keyText = computed(() => {
 					<Skeleton v-if="form.loading" class="h-7 w-32 rounded-4" />
 					<div v-else-if="key" class="flex items-center gap-3">
 						<Badge v-if="keyMissing" theme="red" :label="key.unreadable ? 'Can\'t be read' : 'Missing'" />
-						<code v-else-if="key.hint" class="text-sm text-ink-gray-6">{{ key.hint }}</code>
 						<Button :label="key.source === 'none' ? 'Add key' : 'Change'" @click="keyOpen = true" />
 					</div>
 				</SettingsRow>

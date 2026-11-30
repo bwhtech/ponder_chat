@@ -34,8 +34,6 @@ export class NoOpenRouterKey extends Schema.TaggedError<NoOpenRouterKey>()("NoOp
 export type KeyStatus = {
 	/** Where the key in use comes from: Settings, the environment, or nowhere. */
 	source: "settings" | "environment" | "none";
-	/** The key's last characters, such as "…3f9a", so admins can tell keys apart. */
-	hint: string | null;
 	/** The saved key can't be decrypted, because BETTER_AUTH_SECRET changed. */
 	unreadable: boolean;
 	updatedAt: Date | null;
@@ -49,7 +47,7 @@ export class OpenRouterKey extends Context.Service<
 		readonly key: Effect.Effect<string, NoOpenRouterKey | Secrets.UnreadableSecret | SqlError>;
 		/** An OpenRouter provider with the current key. Get one for each call, because the key can change. */
 		readonly provider: Effect.Effect<OpenRouterProvider, NoOpenRouterKey | Secrets.UnreadableSecret | SqlError>;
-		/** For /admin. Never the key itself. */
+		/** For /admin. Never the key, nor any part of it. */
 		readonly status: Effect.Effect<KeyStatus, SqlError>;
 		/** Asks OpenRouter whether the key works, before it is saved. Why not, or none. */
 		readonly check: (key: string) => Effect.Effect<Option.Option<string>>;
@@ -93,15 +91,14 @@ const make = Effect.gen(function* () {
 			const saved = yield* secrets.read(NAME).pipe(Effect.catchTags({ UnreadableSecret: () => Effect.succeedNone }));
 			const fromSettings: KeyStatus = {
 				source: "settings",
-				hint: Option.match(saved, { onNone: () => null, onSome: hint }),
 				unreadable: Option.isNone(saved),
 				...info.value,
 			};
 			return fromSettings;
 		}
 		return Option.match(envKey, {
-			onNone: (): KeyStatus => ({ source: "none", hint: null, unreadable: false, updatedAt: null, updatedBy: null }),
-			onSome: (env): KeyStatus => ({ source: "environment", hint: hint(env), unreadable: false, updatedAt: null, updatedBy: null }),
+			onNone: (): KeyStatus => ({ source: "none", unreadable: false, updatedAt: null, updatedBy: null }),
+			onSome: (): KeyStatus => ({ source: "environment", unreadable: false, updatedAt: null, updatedBy: null }),
 		});
 	}).pipe(Effect.withSpan("OpenRouterKey.status"));
 
@@ -123,7 +120,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(OpenRouterKey, make);
-
-function hint(key: string) {
-	return key.length > 12 ? `…${key.slice(-4)}` : "…";
-}
