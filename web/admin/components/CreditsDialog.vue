@@ -57,7 +57,7 @@ async function save() {
 				v-model="amount"
 				type="number"
 				label="Credits a day"
-				:description="`One credit is ${creditValue(settings.creditsPerUsd)}. The count starts again at midnight UTC.`"
+				:description="`1 credit = ${creditValue(settings.creditsPerUsd)}`"
 				:error="error"
 			/>
 			<div class="flex justify-end gap-2 pt-2">

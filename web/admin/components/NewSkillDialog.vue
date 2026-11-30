@@ -67,7 +67,7 @@ async function create() {
 				placeholder="meeting-notes"
 				required
 				autocomplete="off"
-				:description="`People type $${name || 'name'} to use it. Lowercase letters, numbers and hyphens.`"
+				:description="`People type $${name || 'name'} to use it.`"
 				:error="nameError"
 			/>
 			<FormControl
@@ -77,7 +77,7 @@ async function create() {
 				placeholder="Turn a meeting transcript into decisions, owners and dates."
 				required
 				:rows="3"
-				:description="`What the skill is for. Ponder reads it to decide when to use the skill. ${description.length} of ${MAX_DESCRIPTION} characters.`"
+				:description="`Tells Ponder when to use it. ${description.length} of ${MAX_DESCRIPTION} characters.`"
 				:error="descriptionError"
 			/>
 			<div class="flex justify-end gap-2 pt-2">

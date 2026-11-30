@@ -46,7 +46,6 @@ async function save() {
 				placeholder="sk-or-v1-…"
 				autocomplete="off"
 				:error="error"
-				description="Replies, chat names, memory and web search all use this key. Ponder checks it with OpenRouter, then saves it encrypted."
 			/>
 			<p class="text-p-sm text-ink-gray-5">
 				Make a key at

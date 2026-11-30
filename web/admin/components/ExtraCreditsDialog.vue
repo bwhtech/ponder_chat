@@ -42,7 +42,6 @@ async function save() {
 				v-model="amount"
 				type="number"
 				label="Extra credits for today"
-				description="Added to today's limit only. Credits refill at midnight UTC as usual."
 				:error="error"
 			/>
 			<div class="flex justify-end gap-2 pt-2">
