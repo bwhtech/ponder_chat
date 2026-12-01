@@ -11,7 +11,7 @@ import type { Answer, AnswerResult, Source, SourceStatus, Usage } from "rag-max-
  *
  * It keeps sources in memory and does no reading: a new source is "queued" until the test
  * moves it (`progress`, `settle`). A search gives one passage of each ready source. An ask
- * streams a step, two drafts and a final answer, which `answer` decides; by default it is
+ * streams a step, two drafts, the checked answer and a final answer, which `answer` decides; by default it is
  * found, with one citation of the first ready source. The same key gives the same run.
  * Each source, search and ask reports a cost, so the tests can check what Ponder records.
  */
@@ -171,7 +171,7 @@ export async function startFakeRagMax(): Promise<FakeRagMax> {
 		const text = run.result.answer.text;
 		const events = [
 			{ type: "step", step: { id: "step-1", name: "Answer", status: "running", ms: null, promptTokens: 0, completionTokens: 0, usd: 0, summary: "" } },
-			...(run.result.answer.found ? [{ type: "draft", text: text.slice(0, Math.ceil(text.length / 2)) }, { type: "draft", text }] : []),
+			...(run.result.answer.found ? [{ type: "draft", text: text.slice(0, Math.ceil(text.length / 2)) }, { type: "draft", text }, { type: "checked", answer: { ...run.result.answer, verification: null } }] : []),
 			{ type: "final", result: run.result },
 		].map((event, index) => ({ ...event, seq: index + 1, at: new Date().toISOString() }));
 		return streamSSE(c, async (stream) => {
@@ -190,7 +190,7 @@ export async function startFakeRagMax(): Promise<FakeRagMax> {
 		runs.set(run.id, run);
 		return run;
 	}
-	const snapshot = (run: FakeRun) => ({ id: run.id, knowledgeBase: run.knowledgeBase, key: run.key, question: run.question, status: "done", lastSeq: run.result.answer.found ? 4 : 2, usage: run.result.usage, result: run.result, error: null, createdAt: new Date().toISOString(), finishedAt: new Date().toISOString() });
+	const snapshot = (run: FakeRun) => ({ id: run.id, knowledgeBase: run.knowledgeBase, key: run.key, question: run.question, status: "done", lastSeq: run.result.answer.found ? 5 : 2, usage: run.result.usage, result: run.result, error: null, createdAt: new Date().toISOString(), finishedAt: new Date().toISOString() });
 
 	const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
 	await new Promise<void>((resolve) => server.once("listening", () => resolve()));

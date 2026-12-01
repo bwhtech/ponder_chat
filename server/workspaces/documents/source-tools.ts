@@ -47,8 +47,12 @@ export type SourceAnswer = Pick<AskSourcesOutput["answer"], "found" | "text" | "
  */
 export type SourceToolOutcome = { output: unknown; failed: boolean; completesReply: boolean };
 
-/** What the page shows while an answer is written: its text so far, or the step RAG Max is at. */
-export type SourceAnswerDraft = { text: string } | { stage: string };
+/**
+ * What the page shows while an answer is made: the step RAG Max is at, the text so far, and then the answer with
+ * its quotes checked, which RAG Max gives before it reads the cited pages a second time. That second read takes
+ * several seconds and seldom changes the answer, so the person reads the answer while it runs.
+ */
+export type SourceAnswerDraft = { text: string } | { stage: string } | { answer: SourceAnswer };
 
 export const runSourceTool = Effect.fn("workspace.source-tool")(function* (scope: SourceToolScope, call: SourceToolCall, onDraft: (draft: SourceAnswerDraft) => void) {
 	const access = yield* Workspaces.Workspaces.use((workspaces) => workspaces.accessOf(scope.owner, scope.workspaceId));
@@ -56,8 +60,23 @@ export const runSourceTool = Effect.fn("workspace.source-tool")(function* (scope
 	const rag = yield* Rag.Rag;
 	const tools = sourceTools(rag.knowledgeBase(scope.workspaceId), { turnKey: call.turnKey, answerModel: Option.getOrUndefined(rag.answerModel), searchDeadlineMs: 5_000 });
 	const tool: SourceTool = tools[call.name];
+	const shown = (answer: AskSourcesOutput["answer"]): SourceAnswer => ({
+		found: answer.found,
+		text: answer.text,
+		claims: answer.claims,
+		missing: answer.missing,
+		keyPages: answer.keyPages,
+		correctedFrom: answer.verification?.revisedFrom ?? null,
+		workspaceId: scope.workspaceId,
+	});
+	// Once the checked answer is on the page, the steps that follow do not take its place.
+	let checked = false;
 	const onRunEvent = (event: RunEvent) => {
-		if (event.type === "draft") onDraft({ text: event.text });
+		if (event.type === "checked") {
+			checked = true;
+			onDraft({ answer: shown(event.answer) });
+		} else if (checked) return;
+		else if (event.type === "draft") onDraft({ text: event.text });
 		else if (event.type === "step" && event.step.status === "running") onDraft({ stage: event.step.name });
 	};
 	const result = yield* Rag.attempt(() => tool.execute(call.input, { toolCallId: call.toolCallId, onRunEvent })).pipe(
@@ -73,8 +92,7 @@ export const runSourceTool = Effect.fn("workspace.source-tool")(function* (scope
 	if (call.name === "ask_sources") {
 		const { answer, profile } = output as AskSourcesOutput;
 		if (usage && runId) yield* recordAnswer({ id: `${Runs.ANSWER_FUNCTION_ID}:${runId}`, user: scope.owner, threadId: scope.threadId }, usage, profile.id, completesReply);
-		const shown: SourceAnswer = { found: answer.found, text: answer.text, claims: answer.claims, missing: answer.missing, keyPages: answer.keyPages, correctedFrom: answer.verification?.revisedFrom ?? null, workspaceId: scope.workspaceId };
-		return { output: shown, failed: false, completesReply } satisfies SourceToolOutcome;
+		return { output: shown(answer), failed: false, completesReply } satisfies SourceToolOutcome;
 	}
 	if (usage) yield* recordSearch({ id: `workspace-search:${call.turnKey}:${call.toolCallId}`, user: scope.owner, threadId: scope.threadId }, usage);
 	return { output, failed: false, completesReply: false } satisfies SourceToolOutcome;

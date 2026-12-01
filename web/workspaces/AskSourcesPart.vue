@@ -9,12 +9,15 @@ import { viewCitedPage } from "../side-panel/panel";
  * it is: the text, then the places it cites. A citation opens its page in the side panel, with
  * the quote marked (SourcePage.vue).
  *
- * While it is written, the part holds the text so far (`draft`), not yet checked. An answer
+ * While it is made, the part holds what there is so far (`draft`): the text as it is written,
+ * not yet checked, and then the answer with its quotes checked, while RAG Max reads the cited
+ * pages a second time. That read takes several seconds and seldom changes the answer, so the
+ * answer and its citations show at once, with a line that says the read still runs. An answer
  * that Sources do not hold is one line, and the reply's own text follows it.
  */
 type Citation = { sourceId: string; sourceName: string; page: number; quote: string; valid: boolean; evidence: "text" | "image" | null };
 type Answer = { found: boolean; text: string; claims: { text: string; citations: Citation[] }[]; missing: string[]; correctedFrom: string | null; workspaceId: string };
-type Draft = { draft?: { text?: string; stage?: string } };
+type Draft = { draft?: { text?: string; stage?: string; answer?: Answer } };
 
 const props = defineProps<{ part: ToolMessagePart; streaming?: boolean }>();
 
@@ -22,7 +25,8 @@ const output = computed(() => (props.part.state === "output-available" ? (props.
 /** The output so far, while RAG Max still writes: the reply's stream marks it as not final (server/workflow/reply-chunks.ts). */
 const writing = computed(() => props.part.state === "output-available" && Boolean((props.part as { preliminary?: boolean }).preliminary));
 const draft = computed(() => (writing.value ? ((output.value as Draft | undefined)?.draft ?? {}) : null));
-const answer = computed(() => (!writing.value && output.value && "found" in output.value ? output.value : null));
+/** The final answer, or the checked one while the second read runs. */
+const answer = computed(() => (writing.value ? (draft.value?.answer ?? null) : output.value && "found" in output.value ? output.value : null));
 const question = computed(() => String((props.part.input as { question?: string } | undefined)?.question ?? "").trim());
 /** Each cited place once, in the order the answer cites them. */
 const citations = computed(() => {
@@ -41,9 +45,12 @@ function open(citation: Citation) {
 
 <template>
 	<!-- The checked answer: the reply itself. -->
-	<section v-if="answer?.found" class="space-y-3" data-slot="source-answer" aria-label="Answer from Sources">
+	<section v-if="answer?.found" class="space-y-3" data-slot="source-answer" :data-checking="writing || undefined" aria-label="Answer from Sources">
 		<Response :content="answer.text" />
-		<p v-if="answer.correctedFrom" class="text-p-sm text-ink-gray-6" data-slot="source-answer-corrected">Corrected after a second read of the page.</p>
+		<p v-if="writing" class="flex items-center gap-1.5 text-p-sm text-ink-gray-6" data-slot="source-answer-checking">
+			<span class="lucide-loader-circle size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />Reading the cited pages once more…
+		</p>
+		<p v-else-if="answer.correctedFrom" class="text-p-sm text-ink-gray-6" data-slot="source-answer-corrected">Corrected after a second read of the page.</p>
 		<ol v-if="citations.length" class="space-y-1.5 border-t border-outline-gray-1 pt-3" aria-label="Sources of this answer" data-slot="source-citations">
 			<li v-for="(citation, index) in citations" :key="index">
 				<button

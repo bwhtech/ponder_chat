@@ -210,7 +210,8 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		const answer = outcome.output as SourceAnswer;
 		assert.deepStrictEqual([answer.found, answer.text, answer.correctedFrom], [true, 'The answer to "How often is the exit site cleaned?" is on page 2.', null]);
 		assert.deepStrictEqual(answer.claims[0].citations[0], { sourceId: await sourceOf(ids.manual), sourceName: "ward manual.pdf", page: 2, quote: "the exact words of the page", valid: true, evidence: "text" });
-		assert.deepStrictEqual(drafts.at(-1), { text: answer.text });
+		// The page gets the step, the text as it is written, and then the checked answer, before the second read ends.
+		assert.deepStrictEqual(drafts, [{ stage: "Answer" }, { text: answer.text.slice(0, Math.ceil(answer.text.length / 2)) }, { text: answer.text }, { answer }]);
 		assert.deepStrictEqual(rag.asks.at(-1), { knowledgeBase: ids.workspace, question: "How often is the exit site cleaned?", key: "wrun-1/call-1", answerModel: null });
 
 		// The step runs again (a restart): the same run in RAG Max, and the same one row of spend.
