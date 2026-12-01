@@ -63,3 +63,8 @@ export const STEP_BOUNDARY = [{ type: "finish-step" }, { type: "start-step" }] a
  * `uiStartIndex` chunks lines up. No Node imports: the workflow's steps import the marker.
  */
 export const COMPACTION_MARKER = "ponderCompaction";
+/**
+ * An answer from the workspace's documents while RAG Max writes it (sourceToolStep): a `raw` part too, which
+ * becomes the tool call's output so far, marked as not final. The final output replaces it.
+ */
+export const SOURCE_ANSWER_MARKER = "ponderSourceAnswer";

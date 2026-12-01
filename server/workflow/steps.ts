@@ -9,11 +9,12 @@ import type { ChatTurn } from "./chat.ts";
 import { gatherContext } from "./context-step.ts";
 import type { ModelToolCall } from "./model-call.ts";
 import type { ToolSetup, ToolsTurn } from "./reply-tools.ts";
-import type { PlannedCall } from "./tool-outcomes.ts";
-import { COMPACTION_MARKER } from "./stream-parts.ts";
+import type { PlannedCall, StepCall } from "./tool-outcomes.ts";
+import { COMPACTION_MARKER, SOURCE_ANSWER_MARKER } from "./stream-parts.ts";
 import type { Continued } from "./runs.ts";
 import type { ThreadContext } from "./thread-messages.ts";
-import type { WorkspaceSearchInput, WorkspaceTurn } from "../workspaces/prompt.ts";
+import type { WorkspaceTurn } from "../workspaces/prompt.ts";
+import type { SourceToolOutcome } from "../workspaces/documents/source-tools.ts";
 
 /**
  * The chat workflow's steps. Each is recorded in Postgres when it finishes; after a
@@ -110,7 +111,7 @@ export async function turnContextStep(
 			? gatherContext("workspace", `workspace ${workspaceId}`, null, async () => {
 					const Option = await import("effect/Option");
 					const { workspaceTurn } = await import("../workspaces/documents/turn.ts");
-					return Option.getOrNull(await runStep(workspaceTurn({ owner, workspaceId, threadId, modelId: turn.model.id })));
+					return Option.getOrNull(await runStep(workspaceTurn({ owner, workspaceId, threadId, research: turn.web === "research" })));
 				})
 			: null,
 	]);
@@ -138,7 +139,7 @@ export async function turnContextStep(
 		catalog,
 		skills,
 		trustedPages,
-		searchDocumentIds: workspace?.searchDocumentIds ?? [],
+		sources: Boolean(workspace?.sources.length),
 		sourcesOnly,
 	};
 	const system = ReplyTools.systemPrompt(turn, { guidance: memory.guidance, workspace, sourcesOnly, skills, catalog });
@@ -176,13 +177,32 @@ async function writeCompactionState(writable: WritableStream<ModelCallStreamPart
 	}
 }
 
-/** workspace_search, bound by the workflow to the chat's workspace and the documents in search: the model gives only the query. */
-export async function workspaceSearchStep(input: WorkspaceSearchInput, scope: { owner: string; workspaceId: string; threadId: string; documentIds: string[] }): Promise<string> {
+/**
+ * A source tool (ask_sources, search_sources, read_pages, list_sources), bound by the workflow to the chat's
+ * workspace: the model gives only the tool's input. RAG Max runs it (workspaces/documents/source-tools.ts).
+ *
+ * An answer shows while RAG Max writes it: each draft goes to the reply's stream as the call's output so far.
+ * The key of an ask is this run and the call's id, so when Workflow runs this step again it follows the same
+ * run in RAG Max, writes its drafts again, and pays for no second answer.
+ */
+export async function sourceToolStep(call: Extract<StepCall, { tool: "sources" }>, toolCallId: string, writable: WritableStream<ModelCallStreamPart>): Promise<SourceToolOutcome> {
 	"use step";
+	const { getWorkflowMetadata } = await import("workflow");
 	const { runStep } = await import("../runtime/step.ts");
-	const { searchWorkspace } = await import("../workspaces/documents/turn.ts");
-	const { searchResult } = await import("../workspaces/prompt.ts");
-	return searchResult(await runStep(searchWorkspace({ ...scope, query: input.query })));
+	const { runSourceTool } = await import("../workspaces/documents/source-tools.ts");
+	const { workflowRunId } = getWorkflowMetadata();
+	const writer = writable.getWriter();
+	// Drafts come faster than the stream takes them: each waits for the one before, and a failed write stops none.
+	let written = Promise.resolve();
+	const onDraft = (draft: unknown) => {
+		written = written.then(() => writer.write({ type: "raw", rawValue: { [SOURCE_ANSWER_MARKER]: { toolCallId, draft } } })).catch(() => undefined);
+	};
+	try {
+		return await runStep(runSourceTool(call.scope, { name: call.name, input: call.input, toolCallId, turnKey: workflowRunId }, onDraft));
+	} finally {
+		await written;
+		writer.releaseLock();
+	}
 }
 
 export async function runPythonStep(input: RunPythonInput, threadId: string, owner: string) {

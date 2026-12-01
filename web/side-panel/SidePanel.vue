@@ -25,6 +25,7 @@ import "./slide.css";
  */
 const PdfPages = defineAsyncComponent({ loader: () => import("./PdfPages.vue"), loadingComponent: PdfPagesPlaceholder, delay: 0 });
 const DocumentDetails = defineAsyncComponent({ loader: () => import("../workspaces/DocumentDetails.vue"), loadingComponent: DocumentDetailsPlaceholder, delay: 0 });
+const SourcePage = defineAsyncComponent(() => import("../workspaces/SourcePage.vue"));
 
 const item = panelItem;
 const details = computed(() => (item.value?.type === "details" ? item.value.details : null));
@@ -32,6 +33,7 @@ const details = computed(() => (item.value?.type === "details" ? item.value.deta
 const logOpen = ref(false);
 const artifact = computed(() => (item.value?.type === "artifact" ? item.value.artifact.value : null));
 const file = computed(() => (item.value?.type === "file" ? item.value.file : null));
+const citedPage = computed(() => (item.value?.type === "page" ? item.value.page : null));
 const kind = computed(() => (file.value ? fileKind(file.value.mediaType, file.value.name) : null));
 const rows = ref<number | null>(null);
 const presenting = ref(false);
@@ -125,6 +127,7 @@ onBeforeUnmount(() => {
 
 			<div :key="item.key" class="min-h-0 flex-1 overflow-auto overscroll-contain" :class="header.inset ? 'bg-surface-gray-1' : ''">
 				<DocumentDetails v-if="details" :request="details" :log-open="logOpen" />
+				<SourcePage v-else-if="citedPage" :page="citedPage" />
 				<DocumentView v-else-if="artifact?.kind === 'document'" :artifact="artifact" />
 				<SlidesView v-else-if="artifact?.kind === 'slides'" :artifact="artifact" class="p-4 sm:p-6" />
 				<HtmlView v-else-if="artifact" :artifact="artifact" :view="pageView" />

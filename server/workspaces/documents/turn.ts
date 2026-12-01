@@ -4,74 +4,56 @@ import type { UIMessage } from "ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ObjectStore from "../../files/ObjectStore.ts";
-import { problem } from "../../memory/errors.ts";
-import * as AutoRouter from "../../models/AutoRouter.ts";
-import { makeEmbedder } from "../../openrouter/embeddings.ts";
+import * as Rag from "../../rag/Rag.ts";
 import * as Threads from "../../threads/Threads.ts";
-import * as Tracing from "../../tracing/Tracing.ts";
-import { atLeast } from "../access.ts";
 import { excerptsBlock, type WorkspaceTurn } from "../prompt.ts";
 import * as Workspaces from "../Workspaces.ts";
-import { chooseInline, inlineBudget } from "./budget.ts";
-import { passageStore, type Excerpt } from "./passages.ts";
+import { recordSearch } from "./source-tools.ts";
 import { documentStore } from "./store.ts";
 
 /**
- * The workspace's part of one chat turn (docs/workspaces-plan.md, "Chat turn"), read by
- * the workspace step (workflow/steps.ts) with the asker's access, as every read is:
- * the instructions, the documents that fit whole, and for the others the best passages
- * for the person's latest message. And workspace_search, for more.
+ * The workspace's part of one chat turn, read by the workspace step (workflow/steps.ts)
+ * with the asker's access, as every read is: the instructions, and the names of the
+ * documents that are ready. The reply reaches their text through the source tools
+ * (source-tools.ts).
  *
- * Search embeds the question as the app's spend (`workspace-search` in `runs`, for the
- * asker and the chat), and reads only this workspace's ready documents.
+ * Deep research has no tools, so its turn also gets the best passages for the person's
+ * latest message, from RAG Max's search.
  */
-export const EXCERPTS = 8;
-/** A question longer than this is cut before it is embedded. */
+
+/** A question longer than this is cut before it is searched. */
 const MAX_QUERY = 4_000;
 /**
- * The excerpts of a turn may take this long, the embedding of the question and the search
- * together; then the reply goes on without them. The reply's model call waits for them, and
- * its own watchdog starts only after.
+ * The excerpts of a research turn may take this long; then the reply goes on without
+ * them. RAG Max returns what it has at this deadline, and the timeout is a little longer,
+ * for a server that does not answer at all.
  */
-export const RETRIEVAL_BUDGET = "5 seconds";
+export const RETRIEVAL_BUDGET_MS = 5_000;
 
-export type TurnInput = { owner: string; workspaceId: string; threadId: string; modelId: string };
-export type SearchInput = { owner: string; workspaceId: string; threadId: string; query: string; documentIds: ReadonlyArray<string> };
+export type TurnInput = { owner: string; workspaceId: string; threadId: string; research: boolean };
 
 /** None when the person can no longer ask in the workspace. Untraced: it runs in the reply's step, under its spans. */
-export const workspaceTurn = Effect.fnUntraced(function* ({ owner, workspaceId, threadId, modelId }: TurnInput) {
+export const workspaceTurn = Effect.fnUntraced(function* ({ owner, workspaceId, threadId, research }: TurnInput) {
 	const workspace = yield* Workspaces.Workspaces.use((workspaces) => workspaces.instructionsFor(owner, workspaceId));
 	if (Option.isNone(workspace)) return Option.none<WorkspaceTurn>();
 	const store = documentStore(yield* PgClient.PgClient, yield* ObjectStore.ObjectStore);
-	const window = yield* AutoRouter.AutoRouter.use((router) => router.modelWindow(modelId));
-	const { inline, search } = chooseInline(yield* store.readySizes(workspaceId), inlineBudget(Option.getOrNull(window)));
-	const documents = (yield* store.texts(inline.map((document) => document.id))).map(({ name, text }) => ({ name, text }));
-	const searchDocumentIds = search.map((document) => document.id);
-	const excerpts = searchDocumentIds.length ? yield* excerptsFor({ owner, workspaceId, threadId, documentIds: searchDocumentIds }) : "";
-	return Option.some<WorkspaceTurn>({ ...workspace.value, documents, excerpts, searchDocumentIds });
-});
-
-/** The best passages for a question, in a workspace the person can ask in. Empty when they can't. */
-export const searchWorkspace = Effect.fn("workspace.search")(function* ({ owner, workspaceId, threadId, query, documentIds }: SearchInput) {
-	const access = yield* Workspaces.Workspaces.use((workspaces) => workspaces.accessOf(owner, workspaceId));
-	if (!atLeast(access, "ask") || !query.trim()) return [] as Excerpt[];
-	const embedder = yield* makeEmbedder;
-	const run = { id: `workspace-search:${randomUUID()}`, functionId: "workspace-search" as const, user: owner, threadId };
-	const [vector] = yield* embedder.embedMany([query.slice(0, MAX_QUERY)], run);
-	const found = yield* passageStore(yield* PgClient.PgClient).search({ workspaceId, documentIds, model: embedder.model, query, vector, limit: EXCERPTS });
-	yield* Tracing.annotate({ "ponder.documents": documentIds.length, "ponder.passages": found.length });
-	return found;
+	const sources = (yield* store.rows(workspaceId)).filter((row) => row.status === "ready" && row.source_id).map((row) => ({ name: row.name, pages: row.page_count }));
+	const excerpts = research && sources.length ? yield* excerptsFor({ owner, workspaceId, threadId }) : "";
+	return Option.some<WorkspaceTurn>({ ...workspace.value, sources, excerpts });
 });
 
 /** The <workspace_excerpts> block for the latest message. A search that fails or takes too long leaves it out, and the reply goes on. */
-const excerptsFor = Effect.fnUntraced(function* (input: Omit<SearchInput, "query">) {
-	const query = latestText(yield* Threads.Threads.use((threads) => threads.load(input.threadId)));
-	// The timeout interrupts the search, which aborts the embedding request.
-	const found = yield* searchWorkspace({ ...input, query }).pipe(
-		Effect.timeout(RETRIEVAL_BUDGET),
-		Effect.catch((error) => Effect.as(Effect.logWarning(`workspace documents: search failed in workspace ${input.workspaceId}:`, problem(error)), [] as Excerpt[])),
+const excerptsFor = Effect.fnUntraced(function* ({ owner, workspaceId, threadId }: Omit<TurnInput, "research">) {
+	const query = latestText(yield* Threads.Threads.use((threads) => threads.load(threadId))).slice(0, MAX_QUERY);
+	if (!query.trim()) return "";
+	const rag = yield* Rag.Rag;
+	const found = yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).search(query, { deadlineMs: RETRIEVAL_BUDGET_MS })).pipe(
+		Effect.timeout(RETRIEVAL_BUDGET_MS + 2_000),
+		Effect.catch((error) => Effect.as(Effect.logWarning(`workspace documents: search failed in workspace ${workspaceId}:`, error.message), null)),
 	);
-	return excerptsBlock(found);
+	if (!found) return "";
+	yield* recordSearch({ id: `workspace-search:${randomUUID()}`, user: owner, threadId }, found.usage);
+	return excerptsBlock(found.context.passages.map((passage) => ({ location: `${passage.sourceName}, page ${passage.page}`, content: passage.text })));
 });
 
 function latestText(messages: ReadonlyArray<UIMessage>) {

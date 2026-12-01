@@ -1,0 +1,112 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { sourceTools, type AskSourcesOutput, type RunEvent, type SourceTool, type SourceToolName, type Usage } from "rag-max-client";
+import type { SqlError } from "effect/sql/SqlError";
+import * as Rag from "../../rag/Rag.ts";
+import * as Runs from "../../telemetry/Runs.ts";
+import { atLeast } from "../access.ts";
+import * as Workspaces from "../Workspaces.ts";
+
+/**
+ * The source tools of a workspace chat: one call of ask_sources, search_sources,
+ * read_pages or list_sources, run for the reply's step (workflow/steps.ts). The tools
+ * themselves are RAG Max's (rag-max-client, sourceTools); this binds them to the chat's
+ * workspace, checks the asker's access again, and records what the call cost.
+ *
+ * ask_sources starts a durable run in RAG Max. Its key is the reply's Workflow run and the
+ * model's id for the call, so a step that Workflow runs again gets the same run back and
+ * never pays for a second answer.
+ */
+
+/** The tools a workspace chat has. Not view_page: a page picture as a tool result needs a model that reads images there. */
+export const SOURCE_TOOL_NAMES = ["ask_sources", "search_sources", "read_pages", "list_sources"] as const satisfies ReadonlyArray<SourceToolName>;
+export type ChatSourceTool = (typeof SOURCE_TOOL_NAMES)[number];
+
+export type SourceToolScope = { owner: string; workspaceId: string; threadId: string };
+export type SourceToolCall = {
+	name: ChatSourceTool;
+	input: unknown;
+	/** The model's id for the call. */
+	toolCallId: string;
+	/** The reply's Workflow run: the same when the step runs again. */
+	turnKey: string;
+};
+
+/** An answer from the documents, as the model reads it in later turns and as the page shows it (web/workspaces/AskSourcesPart.vue). */
+export type SourceAnswer = Pick<AskSourcesOutput["answer"], "found" | "text" | "claims" | "missing" | "keyPages"> & {
+	/** Set when a second read of the page images gave another answer than the first: the first answer. */
+	correctedFrom: string | null;
+	/** The chat's workspace, for the page: a citation opens its page there (routes.ts). */
+	workspaceId: string;
+};
+
+/**
+ * What the reply's loop gets (workflow/loop.ts). `failed`: the model reads `output` as the
+ * error's text. `completesReply`: ask_sources found an answer, which the page shows as it
+ * is, so the reply ends without another model call.
+ */
+export type SourceToolOutcome = { output: unknown; failed: boolean; completesReply: boolean };
+
+/** What the page shows while an answer is written: its text so far, or the step RAG Max is at. */
+export type SourceAnswerDraft = { text: string } | { stage: string };
+
+export const runSourceTool = Effect.fn("workspace.source-tool")(function* (scope: SourceToolScope, call: SourceToolCall, onDraft: (draft: SourceAnswerDraft) => void) {
+	const access = yield* Workspaces.Workspaces.use((workspaces) => workspaces.accessOf(scope.owner, scope.workspaceId));
+	if (!atLeast(access, "ask")) return failed("This chat's workspace can no longer be used.");
+	const rag = yield* Rag.Rag;
+	const tools = sourceTools(rag.knowledgeBase(scope.workspaceId), { turnKey: call.turnKey, answerModel: Option.getOrUndefined(rag.answerModel), searchDeadlineMs: 5_000 });
+	const tool: SourceTool = tools[call.name];
+	const onRunEvent = (event: RunEvent) => {
+		if (event.type === "draft") onDraft({ text: event.text });
+		else if (event.type === "step" && event.step.status === "running") onDraft({ stage: event.step.name });
+	};
+	const result = yield* Rag.attempt(() => tool.execute(call.input, { toolCallId: call.toolCallId, onRunEvent })).pipe(
+		Effect.map((value) => ({ ok: true as const, value })),
+		// What will not go better on another try is the model's to read: a bad input, a source that is gone, a run that failed.
+		Effect.catchIf(
+			(error) => !error.retryable,
+			(error) => Effect.succeed({ ok: false as const, text: error.message }),
+		),
+	);
+	if (!result.ok) return failed(result.text);
+	const { output, usage, runId, completesReply } = result.value;
+	if (call.name === "ask_sources") {
+		const { answer, profile } = output as AskSourcesOutput;
+		if (usage && runId) yield* recordAnswer({ id: `${Runs.ANSWER_FUNCTION_ID}:${runId}`, user: scope.owner, threadId: scope.threadId }, usage, profile.id, completesReply);
+		const shown: SourceAnswer = { found: answer.found, text: answer.text, claims: answer.claims, missing: answer.missing, keyPages: answer.keyPages, correctedFrom: answer.verification?.revisedFrom ?? null, workspaceId: scope.workspaceId };
+		return { output: shown, failed: false, completesReply } satisfies SourceToolOutcome;
+	}
+	if (usage) yield* recordSearch({ id: `workspace-search:${call.turnKey}:${call.toolCallId}`, user: scope.owner, threadId: scope.threadId }, usage);
+	return { output, failed: false, completesReply: false } satisfies SourceToolOutcome;
+});
+
+function failed(text: string): SourceToolOutcome {
+	return { output: text, failed: true, completesReply: false };
+}
+
+type Spender = { id: string; user: string; threadId: string };
+
+const run = (spender: Spender, usage: Usage, functionId: string, model: string, finishReason: string): Runs.RunRow => ({
+	id: spender.id,
+	parentId: null,
+	threadId: spender.threadId,
+	user: spender.user,
+	functionId,
+	model,
+	steps: usage.calls,
+	inputTokens: usage.promptTokens,
+	outputTokens: usage.completionTokens,
+	cachedTokens: 0,
+	costUsd: usage.usd,
+	durationMs: 0,
+	toolCalls: [],
+	finishReason,
+});
+
+/** A search of the documents, as the app's spend for the asker. */
+export const recordSearch = (spender: Spender, usage: Usage): Effect.Effect<void, SqlError, Runs.Runs> =>
+	usage.calls === 0 ? Effect.void : Runs.Runs.use((runs) => runs.put(run(spender, usage, "workspace-search", usage.byModel.map((model) => model.model).join(", ") || "rag-max", "stop")));
+
+/** An answer from the documents: it is the person's reply, so it costs credits. One row for the run, replaced when the step runs again. */
+const recordAnswer = (spender: Spender, usage: Usage, profile: string, endedReply: boolean): Effect.Effect<void, SqlError, Runs.Runs> =>
+	usage.calls === 0 ? Effect.void : Runs.Runs.use((runs) => runs.put(run(spender, usage, Runs.ANSWER_FUNCTION_ID, profile, endedReply ? "stop" : "tool-calls")));

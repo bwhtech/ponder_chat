@@ -1,6 +1,6 @@
 import { toUIMessageChunk, type ModelCallStreamPart } from "@ai-sdk/workflow";
 import type { UIMessageChunk } from "ai";
-import { COMPACTION_MARKER } from "./stream-parts.ts";
+import { COMPACTION_MARKER, SOURCE_ANSWER_MARKER } from "./stream-parts.ts";
 
 export { COMPACTION_MARKER } from "./stream-parts.ts";
 export const COMPACTION_PART = "data-compaction";
@@ -20,10 +20,18 @@ export function toUIChunks({ uiStartIndex = 0 } = {}) {
 			enqueue(controller, { type: "finish" });
 		},
 		transform: (part, controller) => {
-			const chunk = compactionChunk(part) ?? toUIMessageChunk(part);
+			const chunk = compactionChunk(part) ?? sourceAnswerChunk(part) ?? toUIMessageChunk(part);
 			if (chunk) enqueue(controller, chunk);
 		},
 	});
+}
+
+/** An answer from the documents while it is written: the output so far of its ask_sources call, not final. */
+function sourceAnswerChunk(part: ModelCallStreamPart): UIMessageChunk | undefined {
+	if (part.type !== "raw") return undefined;
+	const draft = (part.rawValue as Record<string, unknown> | null)?.[SOURCE_ANSWER_MARKER] as { toolCallId?: unknown; draft?: unknown } | undefined;
+	if (!draft || typeof draft.toolCallId !== "string") return undefined;
+	return { type: "tool-output-available", toolCallId: draft.toolCallId, output: { draft: draft.draft }, preliminary: true };
 }
 
 function compactionChunk(part: ModelCallStreamPart): UIMessageChunk | undefined {

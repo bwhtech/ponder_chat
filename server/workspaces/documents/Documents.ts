@@ -1,37 +1,41 @@
 import { randomUUID } from "node:crypto";
 import * as PgClient from "@effect/sql-pg/PgClient";
-import * as Arr from "effect/Array";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
+import type { Rect, Source, Usage } from "rag-max-client";
 import * as ObjectStore from "../../files/ObjectStore.ts";
-import { MAX_FILE_BYTES, TEXT_EXTENSIONS, TEXT_TYPES } from "../../files.ts";
+import { MAX_FILE_BYTES } from "../../files.ts";
+import * as Rag from "../../rag/Rag.ts";
+import { sqlMessage } from "../../runtime/Database.ts";
+import * as Runs from "../../telemetry/Runs.ts";
 import * as Workspaces from "../Workspaces.ts";
-import * as Indexer from "./Indexer.ts";
-import * as IndexRuns from "./IndexRuns.ts";
 import { indexLog, type LogEntry } from "./log.ts";
-import { passageStore } from "./passages.ts";
-import { PDF_TYPE } from "./read-document.ts";
 import { documentStore, summaryOf, type DocumentRow, type DocumentSummary } from "./store.ts";
 
 /**
- * A workspace's documents, as its routes use them (docs/workspaces-plan.md, "API"): upload,
- * delete, the indexing log and "Try again", for people who can edit the workspace. The
- * list is in the workspace's detail (Workspaces.get), and each uploaded file opens (file),
- * for everyone who can ask.
+ * A workspace's documents, as its routes use them: upload, delete, the log and "Try
+ * again", for people who can edit the workspace. The list is in the workspace's detail
+ * (Workspaces.get), and each uploaded file opens (file), for everyone who can ask.
+ *
+ * RAG Max reads, indexes and searches the documents (rag/Rag.ts): a document is a source
+ * in the workspace's knowledge base there. Ponder keeps the row, the uploaded file and who
+ * added it, and copies what RAG Max reports of the reading into the row (refresh), so the
+ * workspace page reads only Ponder's database.
  *
  * A document is always read with its workspace's id, after the workspace's access check:
  * one that is not in this workspace is not found.
  */
 export type { DocumentSummary } from "./store.ts";
 
+export const PDF_TYPE = "application/pdf";
+
 /** The file can't be a document. The reason only: the answer names the file (refusalText). */
 export class DocumentRefused extends Schema.TaggedError<DocumentRefused>()("DocumentRefused", {
-	reason: Schema.Literals(["too-large", "unknown-type", "not-pdf"]),
+	reason: Schema.Literals(["too-large", "not-pdf", "duplicate"]),
 }) {
 	override get message() {
 		return `The document was refused: ${this.reason}.`;
@@ -46,7 +50,7 @@ export class DocumentNotFound extends Schema.TaggedError<DocumentNotFound>()("Do
 	}
 }
 
-/** "Try again" is for a document that failed, or whose indexing stopped (stalled). */
+/** "Try again" is for a document that failed. */
 export class DocumentNotFailed extends Schema.TaggedError<DocumentNotFailed>()("DocumentNotFailed", {
 	documentId: Schema.String,
 }) {
@@ -55,51 +59,53 @@ export class DocumentNotFailed extends Schema.TaggedError<DocumentNotFailed>()("
 	}
 }
 
-/**
- * A document Reading for this long with no live run is stalled: its run never started (a
- * crash right after the upload) or ended without settling it. Long enough for a run that
- * is starting to have saved its id.
- */
-export const STALLED_AFTER_SECONDS = 5 * 60;
-
 /** Why the file can't be used, in plain words, for the person who uploaded it. */
 export function refusalText(name: string, { reason }: DocumentRefused) {
 	if (reason === "too-large") return `“${name}” is larger than 10 MB.`;
-	if (reason === "not-pdf") return `“${name}” can't be read. It does not look like a PDF.`;
-	return `“${name}” can't be read. Upload a PDF, or a text, Markdown, CSV, TSV or JSON file.`;
+	if (reason === "duplicate") return `“${name}” is already in this workspace.`;
+	return `“${name}” can't be read. Upload a PDF.`;
 }
 
 export type DocumentLog = { document: DocumentSummary; steps: LogEntry[] };
 export type DocumentFile = { name: string; mediaType: string; data: Buffer };
+/** A page of a document as a picture, and where a quote stands on it (shares of the page's width and height). */
+export type DocumentPage = { image: Uint8Array; mediaType: string; highlight: Rect[] };
 
 type AccessErrors = Workspaces.WorkspaceNotFound | Workspaces.WorkspaceRefused | SqlError;
 
 export class Documents extends Context.Service<
 	Documents,
 	{
-		readonly upload: (actor: Workspaces.Actor, workspaceId: string, file: File) => Effect.Effect<DocumentSummary, AccessErrors | DocumentRefused | ObjectStore.ObjectStoreError>;
-		readonly remove: (actor: Workspaces.Actor, workspaceId: string, documentId: string) => Effect.Effect<void, AccessErrors | DocumentNotFound>;
+		readonly upload: (actor: Workspaces.Actor, workspaceId: string, file: File) => Effect.Effect<DocumentSummary, AccessErrors | DocumentRefused | ObjectStore.ObjectStoreError | Rag.RagFailed>;
+		readonly remove: (actor: Workspaces.Actor, workspaceId: string, documentId: string) => Effect.Effect<void, AccessErrors | DocumentNotFound | Rag.RagFailed>;
 		readonly log: (actor: Workspaces.Actor, workspaceId: string, documentId: string) => Effect.Effect<DocumentLog, AccessErrors | DocumentNotFound>;
 		readonly retry: (actor: Workspaces.Actor, workspaceId: string, documentId: string) => Effect.Effect<DocumentSummary, AccessErrors | DocumentNotFound | DocumentNotFailed>;
 		/** The uploaded file, for the side viewer: anyone who can ask, whatever its status. */
 		readonly file: (actor: Workspaces.Actor, workspaceId: string, documentId: string) => Effect.Effect<DocumentFile, AccessErrors | DocumentNotFound | ObjectStore.ObjectStoreError>;
-		/** At start-up: index again the ready or reading documents whose passages another embedding model made. Gives how many. */
-		readonly reindexOutdated: Effect.Effect<number, SqlError>;
-		/** For the sweep: start again the indexing of stalled documents. Gives how many. */
-		readonly restartStalled: Effect.Effect<number, SqlError>;
+		/** A page as a picture, for a citation: anyone who can ask. The document is named by its source in RAG Max, as a citation names it. */
+		readonly page: (actor: Workspaces.Actor, workspaceId: string, sourceId: string, page: number, quote: string) => Effect.Effect<DocumentPage, AccessErrors | DocumentNotFound | Rag.RagFailed>;
+		/**
+		 * Copies what RAG Max reports of the workspace's Reading documents into their rows: progress, then ready or
+		 * failed. The workspace page calls it while it shows one, and the sweep for the others. RAG Max out of reach
+		 * leaves the rows as they are.
+		 */
+		readonly refresh: (workspaceId: string) => Effect.Effect<void, SqlError>;
+		/** For the sweep: refresh every workspace that has a Reading document. Gives how many workspaces. */
+		readonly refreshReading: Effect.Effect<number, SqlError>;
 		/** For the sweep: delete the bucket objects of deleted documents that are still there (a crash, a bucket that failed). Gives how many were tried. */
 		readonly removeLeftObjects: Effect.Effect<number, SqlError>;
+		/** For the sweep: remove from RAG Max the knowledge bases of deleted workspaces. Gives how many were tried. */
+		readonly removeLeftKnowledgeBases: Effect.Effect<number, SqlError>;
 	}
 >()("ponder/workspaces/Documents") {}
 
 const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
 	const workspaces = yield* Workspaces.Workspaces;
-	const indexer = yield* Indexer.Indexer;
-	const runs = yield* IndexRuns.IndexRuns;
+	const rag = yield* Rag.Rag;
+	const runs = yield* Runs.Runs;
 	const store = documentStore(sql, yield* ObjectStore.ObjectStore);
 	const log = indexLog(sql);
-	const passages = passageStore(sql);
 
 	/** The document, in a workspace the person can edit. */
 	const editable = Effect.fnUntraced(function* (actor: Workspaces.Actor, workspaceId: string, documentId: string) {
@@ -109,50 +115,131 @@ const make = Effect.gen(function* () {
 		return found.value;
 	});
 
-	/** Starts the run; one that can't start leaves the document Failed, so "Try again" can start it. */
-	const startIndexing = Effect.fnUntraced(function* (row: Pick<DocumentRow, "id" | "workspace_id">, generation: number) {
-		yield* runs.start({ documentId: row.id, generation }).pipe(
-			Effect.flatMap((runId) => store.setRun(row.id, generation, runId)),
-			Effect.catchTags({
-				IndexNotStarted: (error) =>
-					Effect.andThen(Effect.logError(`workspace documents: could not start indexing document ${row.id}:`, error.cause), indexer.fail({ documentId: row.id, generation }, "parse", "Indexing could not start. Try again.")),
-			}),
-		);
+	/**
+	 * What RAG Max's model calls for a document have cost so far, as the app's spend for the person who added it:
+	 * one row, replaced at each report, so a reading that runs again is never counted twice.
+	 */
+	const recordUsage = (row: Pick<DocumentRow, "id" | "added_by">, usage: Usage) =>
+		usage.calls === 0
+			? Effect.void
+			: runs.put({
+					id: `workspace-index:${row.id}`,
+					parentId: null,
+					threadId: null,
+					user: row.added_by,
+					functionId: "workspace-index",
+					model: usage.byModel.map((model) => model.model).join(", ") || "rag-max",
+					steps: usage.calls,
+					inputTokens: usage.promptTokens,
+					outputTokens: usage.completionTokens,
+					cachedTokens: 0,
+					costUsd: usage.usd,
+					durationMs: 0,
+					toolCalls: [],
+					finishReason: "stop",
+				});
+
+	/** One Reading document, from its source as RAG Max reports it now. */
+	const settleFrom = Effect.fnUntraced(function* (row: DocumentRow, source: Source | undefined) {
+		// The source is gone from RAG Max: nothing reads it any more. "Try again" sends the file again.
+		if (!source) {
+			if (yield* store.settle(row.id, row.generation, "failed", "This document could not be read. Try again.")) {
+				yield* log.write({ documentId: row.id, workspaceId: row.workspace_id, generation: row.generation, step: "failed", detail: { reason: "source-missing" } });
+			}
+			return;
+		}
+		yield* recordUsage(row, source.usage);
+		if (source.status === "ready" || source.status === "failed") {
+			const failed = source.status === "failed";
+			const error = failed ? (source.error ?? "This document could not be read.") : null;
+			if (yield* store.settle(row.id, row.generation, source.status, error)) {
+				yield* log.write({
+					documentId: row.id,
+					workspaceId: row.workspace_id,
+					generation: row.generation,
+					step: source.status,
+					detail: { pages: source.pages, modelCalls: source.usage.calls, ...(failed && { error: error!.slice(0, 300) }) },
+				});
+			}
+			return;
+		}
+		yield* store.report(row.id, row.generation, { progress: source.progress, stage: source.stage, pages: source.pages });
 	});
+
+	const refresh = Effect.fn("Documents.refresh")(function* (workspaceId: string) {
+		const reading = yield* store.reading(workspaceId);
+		if (reading.length === 0) return;
+		const sources = yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).sources.list()).pipe(
+			Effect.catchTags({ RagFailed: (error) => Effect.as(Effect.logWarning(`workspace documents: RAG Max did not list the sources of workspace ${workspaceId}:`, error.message), null) }),
+		);
+		if (!sources) return;
+		// A document without a source yet is one whose upload is still sending it (upload, sendAgain).
+		for (const row of reading) if (row.source_id) yield* settleFrom(row, sources.find((source) => source.id === row.source_id));
+	});
+
+	const refreshReading = Effect.gen(function* () {
+		const ids = yield* store.readingWorkspaces;
+		yield* Effect.forEach(ids, refresh, { concurrency: 4, discard: true });
+		return ids.length;
+	}).pipe(Effect.withSpan("Documents.refreshReading"));
 
 	const upload = Effect.fn("Documents.upload")(function* (actor: Workspaces.Actor, workspaceId: string, file: File) {
 		yield* workspaces.check(actor.id, workspaceId, "edit");
 		if (file.size > MAX_FILE_BYTES) return yield* new DocumentRefused({ reason: "too-large" });
-		const mediaType = documentType(file);
-		if (!mediaType) return yield* new DocumentRefused({ reason: "unknown-type" });
 		const data = new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()));
-		if (mediaType === PDF_TYPE && !Buffer.from(data.subarray(0, 1024)).includes("%PDF-")) return yield* new DocumentRefused({ reason: "not-pdf" });
+		if (!isPdf(file) || !Buffer.from(data.subarray(0, 1024)).includes("%PDF-")) return yield* new DocumentRefused({ reason: "not-pdf" });
 		const id = randomUUID();
 		const name = file.name.trim().slice(0, 200) || "Document";
-		const document = { id, workspaceId, name, mediaType, data, addedBy: actor.id };
-		const key = yield* store.putBytes(document);
+		// RAG Max takes the file first: it refuses what it cannot open, and the same file twice is one source there.
+		const source = yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).sources.add({ name, bytes: data })).pipe(
+			Effect.catchIf(
+				(error) => error.code === "invalid",
+				() => Effect.fail(new DocumentRefused({ reason: "not-pdf" })),
+			),
+		);
+		if (Option.isSome(yield* store.bySource(workspaceId, source.id))) return yield* new DocumentRefused({ reason: "duplicate" });
+		const document = { id, workspaceId, name, mediaType: PDF_TYPE, data, addedBy: actor.id, sourceId: source.id, pages: source.pages };
+		// When the row can't be kept, the source goes too, unless another upload of the same file made a row for it meanwhile.
+		const dropSource = store.bySource(workspaceId, source.id).pipe(
+			Effect.flatMap((other) => (Option.isSome(other) ? Effect.void : Rag.attempt(() => rag.knowledgeBase(workspaceId).sources.remove(source.id)))),
+			Effect.catch((error) => Effect.logWarning(`workspace documents: could not remove the source of a refused upload in workspace ${workspaceId}:`, error.message)),
+		);
+		const key = yield* store.putBytes(document).pipe(Effect.onError(() => dropSource));
 		// Checked again with the workspace locked, so a delete that came meanwhile wins and nothing is added to it.
 		yield* sql
 			.withTransaction(
 				Effect.gen(function* () {
 					yield* workspaces.admit(actor.id, workspaceId, "edit");
 					yield* store.insert(document, key);
-					yield* log.write({ documentId: id, workspaceId, generation: 1, step: "uploaded", detail: { size: data.length, mediaType, by: actor.id } });
+					yield* log.write({ documentId: id, workspaceId, generation: 1, step: "uploaded", detail: { size: data.length, mediaType: PDF_TYPE, pages: source.pages, by: actor.id } });
 				}),
 			)
-			.pipe(Effect.onError(() => (key ? store.removeObjects([key]) : Effect.void)));
-		yield* startIndexing({ id, workspace_id: workspaceId }, 1);
+			.pipe(Effect.onError(() => Effect.andThen(key ? store.removeObjects([key]) : Effect.void, dropSource)));
 		return summaryOf(Option.getOrThrow(yield* store.find(workspaceId, id)));
 	});
 
-	/** With the workspace locked (Workspaces.admit), so a person removed meanwhile, or a delete, comes first. */
+	/**
+	 * RAG Max first: a document that could still be searched there after Ponder forgot it would answer in chats.
+	 * Then the rows, with the workspace locked (Workspaces.admit), so a person removed meanwhile, or a delete,
+	 * comes first.
+	 */
 	const remove = Effect.fn("Documents.remove")(function* (actor: Workspaces.Actor, workspaceId: string, documentId: string) {
+		const row = yield* editable(actor, workspaceId, documentId);
+		if (row.source_id) {
+			const sourceId = row.source_id;
+			const { usage } = yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).sources.remove(sourceId)).pipe(
+				// Already gone there: the rows go too.
+				Effect.catchIf(
+					(error) => error.code === "not_found",
+					() => Effect.succeed({ usage: null }),
+				),
+			);
+			if (usage) yield* recordUsage(row, usage);
+		}
 		const keys = yield* sql.withTransaction(
 			Effect.gen(function* () {
 				yield* workspaces.admit(actor.id, workspaceId, "edit");
-				const found = yield* store.find(workspaceId, documentId);
-				if (Option.isNone(found)) return yield* new DocumentNotFound({ documentId });
-				return yield* store.removeRows(found.value);
+				return yield* store.removeRows(row);
 			}),
 		);
 		// The bytes only once the rows are gone for good.
@@ -173,78 +260,82 @@ const make = Effect.gen(function* () {
 		return { name: row.value.name, mediaType: row.value.media_type, data: data.value } satisfies DocumentFile;
 	});
 
-	/** Reading for a while, with no run going. */
-	const stalled = Effect.fnUntraced(function* (row: DocumentRow) {
-		const now = yield* Clock.currentTimeMillis;
-		if (row.status !== "reading" || now - row.reading_since.getTime() < STALLED_AFTER_SECONDS * 1000) return false;
-		return row.index_run_id === null || (yield* runs.status(row.index_run_id)) === "ended";
+	const page = Effect.fn("Documents.page")(function* (actor: Workspaces.Actor, workspaceId: string, sourceId: string, pageNumber: number, quote: string) {
+		yield* workspaces.check(actor.id, workspaceId, "ask");
+		// Only a source that is a document of this workspace: the id comes from the browser.
+		if (Option.isNone(yield* store.bySource(workspaceId, sourceId))) return yield* new DocumentNotFound({ documentId: sourceId });
+		const found = yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).pageImage(sourceId, pageNumber, { highlight: quote })).pipe(
+			Effect.catchIf(
+				(error) => error.code === "not_found",
+				() => Effect.fail(new DocumentNotFound({ documentId: sourceId })),
+			),
+		);
+		return { image: found.bytes, mediaType: found.mediaType, highlight: found.highlight } satisfies DocumentPage;
 	});
 
+	/** Asks RAG Max to read the document again: its source when it has one that failed there, else the stored file once more. */
+	const sendAgain = Effect.fnUntraced(function* (row: DocumentRow) {
+		const kb = rag.knowledgeBase(row.workspace_id);
+		const sourceId = row.source_id;
+		const retried = sourceId ? yield* Rag.attempt(() => kb.sources.retry(sourceId)).pipe(Effect.option) : Option.none<Source>();
+		if (Option.isSome(retried)) return;
+		const data = yield* store.bytes(row);
+		if (Option.isNone(data)) return yield* new DocumentNotFound({ documentId: row.id });
+		const bytes = new Uint8Array(data.value);
+		const source = yield* Rag.attempt(() => kb.sources.add({ name: row.name, bytes }));
+		yield* store.setSource(row.id, source.id, source.pages);
+	});
+
+	/** What cannot be sent leaves the document Failed, so "Try again" stays. */
+	const readAgain = (row: DocumentRow, generation: number) =>
+		sendAgain(row).pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					yield* Effect.logWarning(`workspace documents: could not send document ${row.id} to RAG Max again:`, error.message);
+					if (yield* store.settle(row.id, generation, "failed", "This document could not be sent for reading. Try again.")) {
+						yield* log.write({ documentId: row.id, workspaceId: row.workspace_id, generation, step: "failed", detail: { reason: "not-sent" } });
+					}
+				}),
+			),
+		);
+
 	const retry = Effect.fn("Documents.retry")(function* (actor: Workspaces.Actor, workspaceId: string, documentId: string) {
-		// With the workspace locked, as an upload is: the run starts once the new generation is in.
+		// With the workspace locked, as an upload is.
 		const { row, generation } = yield* sql.withTransaction(
 			Effect.gen(function* () {
 				yield* workspaces.admit(actor.id, workspaceId, "edit");
 				const found = yield* store.find(workspaceId, documentId);
 				if (Option.isNone(found)) return yield* new DocumentNotFound({ documentId });
-				const row = found.value;
-				// A stalled one only from the generation read here: a run that took over meanwhile is left alone.
-				const generation = (yield* stalled(row)) ? yield* store.restart(row.id, ["reading"], row.generation) : yield* store.restart(row.id, ["failed"]);
+				const generation = yield* store.restart(found.value.id);
 				if (Option.isNone(generation)) return yield* new DocumentNotFailed({ documentId });
-				yield* log.write({ documentId: row.id, workspaceId, generation: generation.value, step: "reindexed", detail: { reason: "asked", by: actor.id } });
-				return { row, generation };
+				yield* log.write({ documentId, workspaceId, generation: generation.value, step: "reindexed", detail: { reason: "asked", by: actor.id } });
+				return { row: found.value, generation: generation.value };
 			}),
 		);
-		yield* startIndexing(row, generation.value);
+		yield* readAgain(row, generation);
 		return summaryOf(Option.getOrThrow(yield* store.find(workspaceId, row.id)));
 	});
-
-	/** A new generation for the document, so a run of the one before does nothing more. */
-	const claimOutdated = Effect.fnUntraced(function* (document: { id: string; status: "ready" | "reading"; models: ReadonlyArray<string> }) {
-		const generation = yield* store.restart(document.id, [document.status]);
-		const row = yield* store.byId(document.id);
-		if (Option.isNone(generation) || Option.isNone(row)) return Option.none();
-		const detail = { reason: "model-changed", from: document.models.join(", "), to: indexer.model };
-		yield* log.write({ documentId: document.id, workspaceId: row.value.workspace_id, generation: generation.value, step: "reindexed", detail });
-		return Option.some({ row: row.value, generation: generation.value });
-	});
-
-	const reindexOutdated = Effect.gen(function* () {
-		const outdated = yield* passages.outdated(indexer.model);
-		// A document Reading when the model changed holds batches of both models, and its old run would fail it. All
-		// are claimed before any run starts: a start also starts Workflow's worker, which resumes the old runs.
-		const claimed = Arr.getSomes(yield* Effect.forEach(outdated, claimOutdated));
-		for (const { row, generation } of claimed) yield* startIndexing(row, generation);
-		if (claimed.length) yield* Effect.log(`workspace documents: indexing ${claimed.length} documents again for the embedding model ${indexer.model}`);
-		return claimed.length;
-	}).pipe(Effect.withSpan("Documents.reindexOutdated"));
-
-	const restartStalled = Effect.gen(function* () {
-		let restarted = 0;
-		for (const row of yield* store.readingFor(STALLED_AFTER_SECONDS)) {
-			if (!(yield* stalled(row))) continue;
-			const generation = yield* store.restart(row.id, ["reading"], row.generation);
-			if (Option.isNone(generation)) continue;
-			yield* log.write({ documentId: row.id, workspaceId: row.workspace_id, generation: generation.value, step: "reindexed", detail: { reason: "stalled" } });
-			yield* startIndexing(row, generation.value);
-			restarted++;
-		}
-		if (restarted) yield* Effect.log(`workspace documents: indexing ${restarted} stalled documents again`);
-		return restarted;
-	}).pipe(Effect.withSpan("Documents.restartStalled"));
 
 	// A minute: the delete that wrote the key deletes its object right after it commits.
 	const removeLeftObjects = store.removeLeftObjects(60).pipe(Effect.withSpan("Documents.removeLeftObjects"));
 
-	return Documents.of({ upload, remove, log: readLog, retry, file, reindexOutdated, restartStalled, removeLeftObjects });
+	const removeLeftKnowledgeBases = Effect.gen(function* () {
+		const ids = yield* store.leftKnowledgeBases;
+		for (const workspaceId of ids) {
+			yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).remove()).pipe(
+				Effect.andThen(store.forgetKnowledgeBase(workspaceId)),
+				Effect.catchTags({ RagFailed: (error) => Effect.logWarning(`workspace documents: RAG Max did not remove the knowledge base of deleted workspace ${workspaceId}:`, error.message) }),
+			);
+		}
+		return ids.length;
+	}).pipe(Effect.withSpan("Documents.removeLeftKnowledgeBases"));
+
+	return Documents.of({ upload, remove, log: readLog, retry, file, page, refresh, refreshReading, removeLeftObjects, removeLeftKnowledgeBases });
 });
 
 export const layer = Layer.effect(Documents, make);
 
-/** The same types as a chat attachment, without images and spreadsheets. */
-function documentType(file: File) {
+function isPdf(file: File) {
 	const type = file.type.split(";")[0].trim().toLowerCase();
-	if (type === PDF_TYPE || TEXT_TYPES.has(type)) return type;
-	const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-	return extension === "pdf" ? PDF_TYPE : TEXT_EXTENSIONS[extension];
+	return type === PDF_TYPE || file.name.toLowerCase().endsWith(".pdf");
 }

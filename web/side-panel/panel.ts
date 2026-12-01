@@ -4,8 +4,9 @@ import type { WorkspaceDocument } from "../workspaces/documents";
 
 /**
  * The side panel at the right of the chat: one for the whole app. It shows a file (a PDF,
- * an image, a CSV), an artifact that a reply wrote (web/artifacts/), or a workspace
- * document's Details (web/workspaces/DocumentDetails.vue).
+ * an image, a CSV), an artifact that a reply wrote (web/artifacts/), a workspace
+ * document's Details (web/workspaces/DocumentDetails.vue), or the page that an answer from
+ * the workspace's documents cites (web/workspaces/SourcePage.vue).
  */
 export type { ViewedFile };
 
@@ -27,8 +28,12 @@ export type DocumentDetailsRequest = {
 	onChanged: (document: WorkspaceDocument) => void;
 };
 
+/** A page of a workspace document that an answer cites, with the quote to mark on it. */
+export type CitedPage = { workspaceId: string; sourceId: string; sourceName: string; page: number; quote: string };
+
 export type PanelItem =
 	| { type: "file"; key: string; file: ViewedFile }
+	| { type: "page"; key: string; page: CitedPage }
 	| { type: "artifact"; key: string; artifact: Readonly<Ref<Artifact>> }
 	| { type: "details"; key: string; details: DocumentDetailsRequest };
 
@@ -49,6 +54,11 @@ export const panelItem = computed(() => current.value);
 
 export function viewFile(file: ViewedFile) {
 	show({ type: "file", key: `file:${file.url}`, file });
+}
+
+/** The page a citation names, from the citation in the reply. */
+export function viewCitedPage(page: CitedPage) {
+	show({ type: "page", key: `page:${page.sourceId}:${page.page}:${page.quote}`, page });
 }
 
 /** `key` names this version of the artifact, so its card in the chat can show that it is open. */

@@ -10,12 +10,13 @@ import * as Replies from "./replies.ts";
 
 /**
  * Work that waits for no reply, done by the one server that runs the workflow worker
- * (startup.ts), at start-up and then every PONDER_SWEEP_SECONDS. Four jobs, each in a fiber
+ * (startup.ts), at start-up and then every PONDER_SWEEP_SECONDS. Five jobs, each in a fiber
  * of its own, so a slow OpenRouter never keeps a thread looking busy:
  * - finish the runs that ended without saving their reply (replies.ts);
  * - get the cost of model calls that were cut short (telemetry/ModelCalls.ts);
- * - start again the indexing of workspace documents left Reading with no run (Documents.ts);
- * - delete the bucket objects of deleted documents that a crash or a failure left (Documents.ts).
+ * - bring the workspace documents that RAG Max reads up to date, when nobody has their workspace open (Documents.ts);
+ * - delete the bucket objects of deleted documents that a crash or a failure left (Documents.ts);
+ * - remove from RAG Max the knowledge bases of deleted workspaces (Documents.ts).
  * A job still running when its time comes again is not started twice: the next run waits
  * for it. A failure is logged, and the job runs again at its next time.
  *
@@ -27,8 +28,9 @@ export const sweeps = Effect.gen(function* () {
 	const jobs: ReadonlyArray<{ name: string; run: Effect.Effect<unknown, SqlError, Replies.Replies | ModelCalls.ModelCalls | Documents.Documents> }> = [
 		{ name: "finish ended runs", run: Replies.Replies.use((replies) => replies.finishEndedRuns) },
 		{ name: "get the cost of model calls", run: ModelCalls.ModelCalls.use((calls) => calls.fillCosts) },
-		{ name: "restart stalled document indexing", run: Documents.Documents.use((documents) => documents.restartStalled) },
+		{ name: "read the state of documents from RAG Max", run: Documents.Documents.use((documents) => documents.refreshReading) },
 		{ name: "delete the files of deleted documents", run: Documents.Documents.use((documents) => documents.removeLeftObjects) },
+		{ name: "remove the knowledge bases of deleted workspaces", run: Documents.Documents.use((documents) => documents.removeLeftKnowledgeBases) },
 	];
 	yield* Effect.forEach(
 		jobs,

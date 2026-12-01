@@ -20,6 +20,7 @@ export function panelHeader(item: PanelItem | null, rows: number | null): PanelH
 	if (item?.type === "artifact") return artifactHeader(item.artifact.value);
 	if (item?.type === "file") return fileHeader(item.file, rows);
 	if (item?.type === "details") return detailsHeader(item.details.document.name, item.details.document.mediaType);
+	if (item?.type === "page") return { title: item.page.sourceName, label: `Page ${item.page.page} of “${item.page.sourceName}”`, ...FILE_LOOK.pdf, meta: `Page ${item.page.page}`, copyLabel: "", download: null, inset: true };
 	return { title: "", label: "", icon: "", ink: "", meta: "", copyLabel: "", download: null, inset: false };
 }
 

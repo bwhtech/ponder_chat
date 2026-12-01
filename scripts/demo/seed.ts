@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRagClient } from "rag-max-client";
 
 const database = new URL(process.env.DATABASE_URL ?? "postgres://localhost/none").pathname.slice(1);
 if (!database.includes("demo")) {
@@ -24,6 +25,8 @@ if (!database.includes("demo")) {
 // postgres.js, which the e2e tests use too: the server itself is on Effect's client.
 const { default: postgres } = await import("postgres");
 const sql = postgres(process.env.DATABASE_URL!, { onnotice: () => {} });
+// RAG Max reads the demo documents, when it is set up (server/rag/Rag.ts).
+const rag = process.env.RAG_URL && process.env.RAG_API_KEY ? createRagClient({ url: process.env.RAG_URL, apiKey: process.env.RAG_API_KEY }) : null;
 const Auth = await import("../../server/auth/Auth.ts");
 const { runPromise } = await import("../../server/runtime/runtime.ts");
 /** One of Better Auth's endpoints, on the app's runtime (server/auth/Auth.ts). */
@@ -770,8 +773,6 @@ type DemoWorkspace = {
 	chats: { id: string; title: string; ago: number; model: string; ask: string; answer: string }[];
 };
 
-const PICTURE_MODEL = GEMINI;
-const EMBEDDING_MODEL = "openai/text-embedding-3-small";
 
 /**
  * Alex's workspaces, and one that Jordan opened to everyone. Each shows a state of the workspace
@@ -877,27 +878,12 @@ function workspaces(demo: string, others: string[]): DemoWorkspace[] {
 	];
 }
 
-/** The indexing log of a document, as the indexer writes it (server/workspaces/documents/log.ts): numbers only. */
+/** The log of a document (server/workspaces/documents/log.ts): numbers only. */
 function logRows(document: DemoDocument, workspaceId: string) {
-	const rows: { id: string; step: string; detail: Record<string, string | number | boolean>; at: Date }[] = [];
-	let at = now - document.added;
-	const add = (step: string, detail: Record<string, string | number | boolean>, part?: number, seconds = 1) => {
-		at += seconds * 1000;
-		rows.push({ id: [document.id, 1, step, ...(part === undefined ? [] : [part])].join(":"), step, detail, at: new Date(at) });
-	};
-	add("uploaded", { size: document.data.length, mediaType: document.mediaType }, undefined, 0);
-	const chars = document.pages ? document.pages.flat().join("\n").length : document.text.length;
-	if (document.pages) add("parsed", { engine: "liteparse", pages: document.pages.length, chars, ms: 640 });
-	const pictures = document.reading ? [3, 4] : (document.pictures ?? []);
-	for (const page of pictures) {
-		add("page-read", { page, reason: "picture", model: PICTURE_MODEL, ms: 2_400, ok: true, attempts: 1, inputTokens: 1_850, outputTokens: 420 }, page, 3);
-	}
-	if (!document.reading) {
-		const passages = Math.max(2, Math.ceil(chars / 400));
-		add("chunked", { passages, batches: 1 });
-		add("embedded", { batch: 0, passages, model: EMBEDDING_MODEL, ms: 380 }, 0);
-		add("ready", { passages, ms: Math.round(at - (now - document.added)) + 400 });
-	}
+	const added = now - document.added;
+	const pages = document.pages?.length ?? 1;
+	const rows = [{ id: `${document.id}:1:uploaded`, step: "uploaded", detail: { size: document.data.length, mediaType: document.mediaType, pages }, at: new Date(added) }];
+	if (!document.reading) rows.push({ id: `${document.id}:1:ready`, step: "ready", detail: { pages, modelCalls: 1 + (document.pictures?.length ?? 0) } as never, at: new Date(added + 9_000) });
 	return rows.map((row) => ({ ...row, workspaceId }));
 }
 
@@ -922,140 +908,24 @@ async function addWorkspaces(demo: string, others: string[]) {
 }
 
 /**
- * One document, Ready with its log; or Indexing, a model partway through its picture pages
- * (store.ts, progressOf). The bytes are in the row, as when no bucket is set up. An Indexing
- * document that waits more than 5 minutes is started again by the server's sweep, and fails
- * on the demo key: run the seed again before its image.
+ * One document, Ready with its log; or Reading, partway (store.ts, progressOf). The bytes are in the row, as when
+ * no bucket is set up. With RAG_URL and RAG_API_KEY set, RAG Max gets the file too, so chats can ask it; without
+ * them the document only shows in the list. A Reading document is for the picture: it has no source, so it
+ * stays Reading.
  */
 async function addDocument(workspace: DemoWorkspace, document: DemoDocument) {
 	const added = ago(document.added);
 	const reading = document.reading;
+	const pages = document.pages?.length ?? null;
+	const sourceId = reading || !rag || document.mediaType !== "application/pdf" ? null : (await rag.knowledgeBase(workspace.id).sources.add({ name: document.name, bytes: new Uint8Array(document.data) })).id;
 	await sql`
-		insert into workspace_documents (id, workspace_id, name, media_type, size, data, text, status, added_by, created_at, reading_since, page_count, model_pages)
-		values (${document.id}, ${workspace.id}, ${document.name}, ${document.mediaType}, ${document.data.length}, ${document.data}, ${reading ? null : document.text},
-			${reading ? "reading" : "ready"}, ${workspace.owner}, ${added}, ${added}, ${document.pages?.length ?? null}, ${reading?.modelPages ?? document.pictures?.length ?? null})`;
+		insert into workspace_documents (id, workspace_id, name, media_type, size, data, status, added_by, created_at, reading_since, page_count, source_id, progress, stage)
+		values (${document.id}, ${workspace.id}, ${document.name}, ${document.mediaType}, ${document.data.length}, ${document.data},
+			${reading ? "reading" : "ready"}, ${workspace.owner}, ${added}, ${added}, ${pages}, ${sourceId},
+			${reading ? (0.8 * reading.read) / Math.max(1, reading.modelPages) : null}, ${reading ? `Read ${reading.read}/${reading.modelPages} pages` : null})`;
 	for (const row of logRows(document, workspace.id)) {
 		await sql`
 			insert into workspace_document_log (id, document_id, workspace_id, generation, step, detail, created_at)
 			values (${row.id}, ${document.id}, ${row.workspaceId}, 1, ${row.step}, ${sql.json(row.detail)}, ${row.at})`;
 	}
-	for (let page = 1; page <= (reading?.read ?? 0); page += 1) {
-		await sql`insert into workspace_page_reads (document_id, generation, page, record) values (${document.id}, 1, ${page + 2}, ${sql.json({ page: page + 2, ok: true })})`;
-	}
 }
-
-// --- Memory -------------------------------------------------------------------
-
-async function addMemories(owner: string) {
-	const memories = [
-		{ kind: "fact", text: "Lives in Minneapolis and is weighing a heat pump for their home.", thread: "demo-heat-pumps", message: "demo-heat-2", quote: "We're in Minneapolis", at: minutes(3) },
-		{ kind: "fact", text: "Co-owns a small café and tracks its sales in CSV exports.", thread: "demo-cafe", message: "demo-cafe-2", at: minutes(47) },
-		{ kind: "fact", text: "Coordinates volunteers at Riverside Food Bank and reports to its board each quarter.", thread: "demo-deck", message: "demo-deck-2", at: hours(2) },
-		{ kind: "fact", text: "Travelling to Lisbon in March with two kids, aged 6 and 9.", thread: "demo-lisbon", message: "demo-lisbon-2", at: hours(22) },
-		{ kind: "preference", text: "Prefers short answers that lead with the recommendation.", thread: "demo-email", message: "demo-email-2", at: hours(26) },
-		{ kind: "preference", text: "Cooks vegetarian dinners that take about 30 minutes.", thread: "demo-meals", message: "demo-meals-2", at: DAY * 4 },
-		{ kind: "fact", text: "Is new to investing and wants plain-language explanations.", thread: "demo-index-funds", message: "demo-index-funds-2", at: DAY * 6 },
-	];
-	for (const memory of memories) {
-		const id = randomUUID();
-		const at = ago(memory.at);
-		await sql`
-			insert into memories (id, owner, kind, text, reason, source_thread, source_message, created_at, updated_at)
-			values (${id}, ${owner}, ${memory.kind}, ${memory.text}, 'Said in the chat', ${memory.thread}, ${memory.message}, ${at}, ${at})`;
-		const operation = { op: "add", kind: memory.kind, text: memory.text, quote: memory.quote ?? memory.text, reason: "Said in the chat", status: "applied", memoryId: id };
-		await sql`
-			insert into memory_saves (owner, thread_id, message_id, summary, operations, model, ok, ms, created_at)
-			values (${owner}, ${memory.thread}, ${memory.message}, 'Added 1 memory', ${sql.json([operation] as never)}, ${FLASH}, true, 900, ${at})`;
-	}
-}
-
-// --- Connectors ---------------------------------------------------------------
-
-async function addConnector(owner: string) {
-	const schema = { type: "object", properties: {} };
-	const tools = [
-		{ name: "list_issues", title: "List issues", description: "List issues in a team, with filters for state, assignee and label.", inputSchema: schema, readOnly: true, destructive: false },
-		{ name: "get_issue", title: "Get issue", description: "Read one issue with its comments.", inputSchema: schema, readOnly: true, destructive: false },
-		{ name: "list_teams", title: "List teams", description: "List the teams in the workspace.", inputSchema: schema, readOnly: true, destructive: false },
-		{ name: "create_issue", title: "Create issue", description: "Create an issue in a team.", inputSchema: schema, readOnly: false, destructive: false },
-		{ name: "update_issue", title: "Update issue", description: "Change an issue's title, state, priority or assignee.", inputSchema: schema, readOnly: false, destructive: false },
-		{ name: "create_comment", title: "Create comment", description: "Add a comment to an issue.", inputSchema: schema, readOnly: false, destructive: false },
-	];
-	const rules = { list_issues: "allow", get_issue: "allow", list_teams: "allow", create_issue: "ask", update_issue: "ask", create_comment: "off" };
-	await sql`
-		insert into mcp_connections (id, user_id, name, slug, url, transport, auth, status, enabled, header_names, server_info, tools, tools_checked_at, tool_rules, last_used_at, created_at, updated_at)
-		values (${randomUUID()}, ${owner}, 'Linear', 'linear', 'https://mcp.linear.app/mcp', 'http', 'oauth', 'connected', true, ${sql.array([])},
-			${sql.json({ name: "linear", title: "Linear", version: "1.4.0" })}, ${sql.json(tools as never)}, now(), ${sql.json(rules)}, ${ago(hours(3))}, ${ago(DAY * 9)}, now())`;
-	await sql`
-		insert into mcp_connections (id, user_id, name, slug, url, transport, auth, status, enabled, header_names, server_info, tools, tools_checked_at, tool_rules, created_at, updated_at)
-		values (${randomUUID()}, ${owner}, 'Food bank docs', 'food-bank-docs', 'https://docs.riverside-foodbank.example/mcp', 'http', 'headers', 'connected', true, ${sql.array(["Authorization"])},
-			${sql.json({ name: "docs", title: "Food bank docs" })},
-			${sql.json([{ name: "search_docs", title: "Search docs", description: "Search the handbook and shift guides.", inputSchema: schema, readOnly: true, destructive: false }] as never)},
-			now(), ${sql.json({ search_docs: "allow" })}, ${ago(DAY * 14)}, now())`;
-}
-
-// --- Usage, for credits and /admin ---------------------------------------------
-
-/** A small seeded random, so every run of the seed draws the same charts. */
-function random(seed: number) {
-	return () => {
-		seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
-		return seed / 2 ** 31;
-	};
-}
-
-async function addUsage(demo: string, others: string[]) {
-	const next = random(42);
-	const models = [FLASH, FLASH, FLASH, SONNET, SONNET, TERRA, GEMINI, OPUS, "anthropic/claude-haiku-5.5"];
-	const rows: Record<string, unknown>[] = [];
-	const people = [demo, ...others];
-	for (let day = 29; day >= 0; day -= 1) {
-		for (const [index, person] of people.entries()) {
-			// People join over the month, and fewer come at the weekend.
-			if (index > 0 && day > 32 - index * 4) continue;
-			const weekday = new Date(now - day * DAY).getUTCDay();
-			if (next() < (weekday === 0 || weekday === 6 ? 0.55 : 0.2)) continue;
-			const replies = 2 + Math.floor(next() * (index === 0 ? 9 : 6) + (29 - day) / 8);
-			for (let n = 0; n < replies; n += 1) {
-				const model = models[Math.floor(next() * models.length)]!;
-				const cost = model === OPUS ? 0.03 + next() * 0.05 : model === FLASH ? 0.0008 + next() * 0.002 : 0.004 + next() * 0.012;
-				const at = new Date(now - day * DAY - Math.floor(next() * (day === 0 ? hours(5) : hours(12))));
-				rows.push({
-					id: randomUUID(),
-					parent_id: null,
-					thread_id: `usage-${person.slice(0, 6)}-${day}`,
-					user: person,
-					function_id: "chat",
-					model,
-					steps: 1,
-					input_tokens: 2_000 + Math.floor(next() * 9_000),
-					output_tokens: 200 + Math.floor(next() * 1_500),
-					cached_tokens: 0,
-					cost_usd: cost.toFixed(6),
-					duration_ms: 1_500 + Math.floor(next() * 9_000),
-					tool_calls: sql.json([]),
-					finish_reason: "stop",
-					created_at: at,
-				});
-			}
-		}
-	}
-	for (let start = 0; start < rows.length; start += 500) await sql`insert into runs ${sql(rows.slice(start, start + 500) as never)}`;
-	await sql`insert into credit_requests (user_id, created_at, status) values (${others[3]!}, ${ago(minutes(35))}, 'pending')`;
-	await sql`insert into credit_limits (user_id, daily_credits) values (${others[1]!}, 2500) on conflict (user_id) do update set daily_credits = 2500`;
-}
-
-// --- Run ------------------------------------------------------------------------
-
-await reset();
-const { userId, cookies } = await signIn();
-const others = await addOthers();
-await addThreads(userId);
-await addWorkspaces(userId, others);
-await addMemories(userId);
-await addConnector(userId);
-await addSkills([userId, others[0]!, userId]);
-await addUsage(userId, others);
-if (cookieFile) writeFileSync(cookieFile, JSON.stringify(cookies, null, 2));
-console.log(`Seeded ${DEMO_EMAIL} (${userId}) and ${others.length} other people.${cookieFile ? ` Cookies: ${cookieFile}` : ""}`);
-process.exit(0);

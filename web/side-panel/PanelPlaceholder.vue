@@ -31,6 +31,11 @@ const header = computed(() => {
 		const { name, mediaType } = item.details.document;
 		return { title: name, label: `Details of “${name}”`, meta: "Details", ...FILE_LOOK[fileKind(mediaType, name) ?? "text"], inset: false, kind: "details" as const };
 	}
+	if (item?.type === "page") {
+		// As header.ts draws the page that an answer cites.
+		const { sourceName, page } = item.page;
+		return { title: sourceName, label: `Page ${page} of “${sourceName}”`, meta: `Page ${page}`, ...FILE_LOOK.pdf, inset: true, kind: "pdf" as const };
+	}
 	const kind = item ? fileKind(item.file.mediaType, item.file.name) : null;
 	return { title: item?.file.name ?? "", label: item?.file.name ?? "", meta: "", ...FILE_LOOK[kind ?? "image"], inset: kind === "pdf", kind };
 });
