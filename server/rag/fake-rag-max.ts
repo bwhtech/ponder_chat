@@ -20,7 +20,8 @@ export const SEARCH_COST = 0.0002;
 export const ANSWER_COST = 0.03;
 export const FAKE_PROFILE = "rag-max-test";
 
-type FakeSource = Source & { bytes: number[] };
+/** A source, and the bytes of its file, to know the same file again. */
+type FakeSource = Source & { content: number[] };
 type FakeRun = { id: string; knowledgeBase: string; key: string; question: string; answerModel: string | null; result: AnswerResult };
 
 export type FakeRagMax = {
@@ -74,7 +75,7 @@ export async function startFakeRagMax(): Promise<FakeRagMax> {
 		},
 		close: async () => undefined,
 	};
-	const shown = ({ bytes: _bytes, ...source }: FakeSource): Source => source;
+	const shown = ({ content: _content, ...source }: FakeSource): Source => source;
 	const inBase = (knowledgeBase: string) => [...sources.values()].filter((source) => source.knowledgeBase === knowledgeBase);
 	const error = (code: string, message: string, retryable = false) => ({ error: { code, message, retryable } });
 
@@ -93,12 +94,12 @@ export async function startFakeRagMax(): Promise<FakeRagMax> {
 	app.post("/v1/knowledge-bases/:kb/sources", async (c) => {
 		const file = (await c.req.formData()).get("file");
 		if (!(file instanceof File)) return c.json(error("invalid", "Send the PDF as the form field `file`."), 400);
-		const bytes = [...new Uint8Array(await file.arrayBuffer())];
-		if (!Buffer.from(bytes.slice(0, 1024)).includes("%PDF-")) return c.json(error("invalid", `${file.name} is not a PDF.`), 400);
+		const content = [...new Uint8Array(await file.arrayBuffer())];
+		if (!Buffer.from(content.slice(0, 1024)).includes("%PDF-")) return c.json(error("invalid", `${file.name} is not a PDF.`), 400);
 		// The same file twice in one knowledge base is one source.
-		const same = inBase(c.req.param("kb")).find((other) => other.bytes.length === bytes.length && other.bytes.every((byte, index) => byte === bytes[index]));
+		const same = inBase(c.req.param("kb")).find((other) => other.content.length === content.length && other.content.every((byte, index) => byte === content[index]));
 		if (same) return c.json(shown(same));
-		const added: FakeSource = { id: crypto.randomUUID(), knowledgeBase: c.req.param("kb"), name: file.name, pages: 3, bytes, status: "queued", progress: 0, stage: "Waiting", error: null, usage: usage(0, 0, "fake/reader"), createdAt: new Date().toISOString(), readyAt: null };
+		const added: FakeSource = { id: crypto.randomUUID(), knowledgeBase: c.req.param("kb"), name: file.name, pages: 3, bytes: content.length, content, status: "queued", progress: 0, stage: "Waiting", error: null, usage: usage(0, 0, "fake/reader"), createdAt: new Date().toISOString(), readyAt: null };
 		added.usage.byModel = [];
 		sources.set(added.id, added);
 		return c.json(shown(added));

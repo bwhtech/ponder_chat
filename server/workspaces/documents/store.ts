@@ -113,6 +113,20 @@ export function documentStore(sql: PgClient.PgClient, objects: ObjectStore.Objec
 			where id = ${documentId} and status = 'failed'
 			returning generation`,
 	});
+	const findUnsent = SqlSchema.findAll({
+		Request: Schema.Void,
+		Result: DocumentRow,
+		execute: () => sql`select ${sql.literal(COLUMNS)} from workspace_documents d where source_id is null order by created_at, id`,
+	});
+	const reopenWhere = SqlSchema.findOneOption({
+		Request: Schema.String,
+		Result: GenerationRow,
+		execute: (documentId) => sql`
+			update workspace_documents
+			set status = 'reading', error = null, generation = generation + 1, reading_since = now(), progress = null, stage = null
+			where id = ${documentId} and source_id is null
+			returning generation`,
+	});
 	const findReading = SqlSchema.findAll({
 		Request: Schema.String,
 		Result: DocumentRow,
@@ -176,6 +190,11 @@ export function documentStore(sql: PgClient.PgClient, objects: ObjectStore.Objec
 		/** "Try again": a failed document is Reading again, with a new generation. None when it is not failed. */
 		restart: (documentId: string) => decoded(restartWhere(documentId)).pipe(Effect.map(Option.map((row) => row.generation))),
 
+		/** The documents that RAG Max never took: the ones from before RAG Max read them (Documents.sendUnsent). */
+		unsent: decoded(findUnsent(undefined)),
+		/** A document that RAG Max never took is Reading again, with a new generation. None when it has a source by now. */
+		reopen: (documentId: string) => decoded(reopenWhere(documentId)).pipe(Effect.map(Option.map((row) => row.generation))),
+
 		/** The document's source in RAG Max, once RAG Max took the file. */
 		setSource: (documentId: string, sourceId: string, pages: number | null) =>
 			sql`update workspace_documents set source_id = ${sourceId}, page_count = coalesce(${pages}, page_count) where id = ${documentId}`.pipe(Effect.asVoid),
@@ -235,6 +254,8 @@ export type DocumentStore = {
 	readonly insert: (document: NewDocument, key: string | null) => Effect.Effect<void, SqlError>;
 	readonly bytes: (row: Pick<DocumentRow, "id" | "object_key">) => Effect.Effect<Option.Option<Buffer>, SqlError | ObjectStore.ObjectStoreError>;
 	readonly restart: (documentId: string) => Effect.Effect<Option.Option<number>, SqlError>;
+	readonly unsent: Effect.Effect<ReadonlyArray<DocumentRow>, SqlError>;
+	readonly reopen: (documentId: string) => Effect.Effect<Option.Option<number>, SqlError>;
 	readonly setSource: (documentId: string, sourceId: string, pages: number | null) => Effect.Effect<void, SqlError>;
 	readonly report: (documentId: string, generation: number, reported: Reported) => Effect.Effect<void, SqlError>;
 	readonly settle: (documentId: string, generation: number, status: Exclude<DocumentStatus, "reading">, error: string | null) => Effect.Effect<boolean, SqlError>;

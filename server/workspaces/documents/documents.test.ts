@@ -279,13 +279,33 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		const path = `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/2`;
 		const image = await call("bob", "GET", `${path}/image`);
 		assert.deepStrictEqual([image.status, [...image.bytes!.slice(0, 2)], image.bytes![4]], [200, [0xff, 0xd8], 2]);
-		const marks = await call<{ highlight: { x: number }[] }>("bob", "GET", `${path}/highlight?quote=${encodeURIComponent("the exact words of the page")}`);
+		const marks = await call<{ highlight: { x: number; y: number; w: number; h: number }[] }>("bob", "GET", `${path}/highlight?quote=${encodeURIComponent("the exact words of the page")}`);
 		assert.deepStrictEqual(marks.body.highlight, [{ x: 0.1, y: 0.2, w: 0.5, h: 0.03 }]);
 		// Not a workspace of theirs, not a source of this workspace, not a page: all "Not found".
 		assert.strictEqual((await call("dan", "GET", `${path}/image`)).status, 404);
 		assert.strictEqual((await call("dan", "GET", `/api/workspaces/${ids.other}/sources/${sourceId}/pages/2/image`)).status, 404);
 		assert.strictEqual((await call("bob", "GET", `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/99/image`)).status, 404);
 		assert.strictEqual((await call("bob", "GET", `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/x/image`)).status, 404);
+	});
+
+	it("documents from before RAG Max are sent to it once: a PDF is read again, and a file of another type says why it is not", async () => {
+		const legacy = { pdf: `legacy-pdf-${tag}`, text: `legacy-text-${tag}` };
+		await database((sql) =>
+			Effect.all([
+				sql`insert into workspace_documents (id, workspace_id, name, media_type, size, data, status, added_by) values (${legacy.pdf}, ${ids.workspace}, 'old handbook.pdf', 'application/pdf', 20, ${Buffer.from("%PDF-1.7\nold handbook")}, 'ready', ${who.ana})`,
+				sql`insert into workspace_documents (id, workspace_id, name, media_type, size, data, status, added_by) values (${legacy.text}, ${ids.workspace}, 'notes.md', 'text/markdown', 7, ${Buffer.from("# Notes")}, 'ready', ${who.ana})`,
+			]),
+		);
+		assert.deepStrictEqual(await documents((service) => service.sendUnsent), { sent: 1, notPdf: 1 });
+		const seen = await seenBy("ana");
+		const pdfRow = seen.find((document) => document.id === legacy.pdf)!;
+		const textRow = seen.find((document) => document.id === legacy.text)!;
+		assert.strictEqual(pdfRow.status, "reading");
+		assert.strictEqual(rag.sources.get(await sourceOf(legacy.pdf))!.name, "old handbook.pdf");
+		assert.deepStrictEqual([textRow.status, textRow.error], ["failed", "Only PDF documents can be read now. Upload this document as a PDF."]);
+		// Run again, it sends nothing: the PDF has its source, and the text file was told once.
+		assert.deepStrictEqual(await documents((service) => service.sendUnsent), { sent: 0, notPdf: 1 });
+		for (const id of [legacy.pdf, legacy.text]) await documents((service) => service.remove(actor("ana"), ids.workspace, id));
 	});
 
 	it("a delete removes the source from RAG Max first, so a document that Ponder forgot never answers", async () => {

@@ -32,6 +32,8 @@ import { documentStore, summaryOf, type DocumentRow, type DocumentSummary } from
 export type { DocumentSummary } from "./store.ts";
 
 export const PDF_TYPE = "application/pdf";
+/** What a document of another type says, once RAG Max reads the documents: it reads PDFs only. */
+const NOT_PDF = "Only PDF documents can be read now. Upload this document as a PDF.";
 
 /** The file can't be a document. The reason only: the answer names the file (refusalText). */
 export class DocumentRefused extends Schema.TaggedError<DocumentRefused>()("DocumentRefused", {
@@ -92,6 +94,12 @@ export class Documents extends Context.Service<
 		readonly refresh: (workspaceId: string) => Effect.Effect<void, SqlError>;
 		/** For the sweep: refresh every workspace that has a Reading document. Gives how many workspaces. */
 		readonly refreshReading: Effect.Effect<number, SqlError>;
+		/**
+		 * For scripts/rag-backfill.ts, once after the move to RAG Max: sends RAG Max every document that it never took.
+		 * A PDF is Reading again; a file of another type fails with the reason, as RAG Max reads PDFs only. Safe to
+		 * run again: a document that has a source is left alone.
+		 */
+		readonly sendUnsent: Effect.Effect<{ sent: number; notPdf: number }, SqlError>;
 		/** For the sweep: delete the bucket objects of deleted documents that are still there (a crash, a bucket that failed). Gives how many were tried. */
 		readonly removeLeftObjects: Effect.Effect<number, SqlError>;
 		/** For the sweep: remove from RAG Max the knowledge bases of deleted workspaces. Gives how many were tried. */
@@ -316,6 +324,29 @@ const make = Effect.gen(function* () {
 		return summaryOf(Option.getOrThrow(yield* store.find(workspaceId, row.id)));
 	});
 
+	const sendUnsent = Effect.gen(function* () {
+		const counts = { sent: 0, notPdf: 0 };
+		for (const row of yield* store.unsent) {
+			// Told already, by an earlier run of this.
+			if (row.media_type !== PDF_TYPE && row.error === NOT_PDF) {
+				counts.notPdf++;
+				continue;
+			}
+			const generation = yield* store.reopen(row.id);
+			if (Option.isNone(generation)) continue;
+			if (row.media_type !== PDF_TYPE) {
+				yield* store.settle(row.id, generation.value, "failed", NOT_PDF);
+				yield* log.write({ documentId: row.id, workspaceId: row.workspace_id, generation: generation.value, step: "failed", detail: { reason: "not-pdf", mediaType: row.media_type } });
+				counts.notPdf++;
+				continue;
+			}
+			yield* log.write({ documentId: row.id, workspaceId: row.workspace_id, generation: generation.value, step: "reindexed", detail: { reason: "rag-max" } });
+			yield* readAgain(row, generation.value);
+			counts.sent++;
+		}
+		return counts;
+	}).pipe(Effect.withSpan("Documents.sendUnsent"));
+
 	// A minute: the delete that wrote the key deletes its object right after it commits.
 	const removeLeftObjects = store.removeLeftObjects(60).pipe(Effect.withSpan("Documents.removeLeftObjects"));
 
@@ -330,7 +361,7 @@ const make = Effect.gen(function* () {
 		return ids.length;
 	}).pipe(Effect.withSpan("Documents.removeLeftKnowledgeBases"));
 
-	return Documents.of({ upload, remove, log: readLog, retry, file, page, refresh, refreshReading, removeLeftObjects, removeLeftKnowledgeBases });
+	return Documents.of({ upload, remove, log: readLog, retry, file, page, refresh, refreshReading, sendUnsent, removeLeftObjects, removeLeftKnowledgeBases });
 });
 
 export const layer = Layer.effect(Documents, make);

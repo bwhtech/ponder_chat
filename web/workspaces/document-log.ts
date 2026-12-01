@@ -33,7 +33,7 @@ export function stepView(entry: LogEntry): StepView {
 		case "uploaded":
 			return { ...base, title: "Uploaded", facts: join(size(detail.size), typeName(detail.mediaType), plural(detail.pages, "page")) };
 		case "reindexed":
-			return { ...base, title: "Read again", facts: "An editor asked to try again" };
+			return { ...base, title: "Read again", facts: reindexReason(detail) };
 		case "ready":
 			return { ...base, title: "Ready", facts: join(plural(detail.pages, "page"), plural(detail.modelCalls, "model call")), cost, tone: "done" };
 		case "failed":
@@ -41,8 +41,14 @@ export function stepView(entry: LogEntry): StepView {
 	}
 }
 
+/** Why a document was read again: an editor's "Try again", or the move of all documents to RAG Max. */
+function reindexReason(detail: Detail) {
+	return detail.reason === "rag-max" ? "A new reader took over" : "An editor asked to try again";
+}
+
 function failureWords(reason: Detail[string] | undefined) {
 	if (reason === "not-sent") return "The document could not be sent for reading.";
+	if (reason === "not-pdf") return "Only PDF documents can be read now. Upload this document as a PDF.";
 	if (reason === "source-missing") return "The document is no longer held for reading.";
 	return "Something went wrong.";
 }
@@ -91,7 +97,7 @@ export function plainSteps(entries: LogEntry[]): PlainStep[] {
 			case "uploaded":
 				return { ...plain, title: "Uploaded", facts: [typeName(detail.mediaType), plural(detail.pages, "page")].filter(Boolean).join(", ") };
 			case "reindexed":
-				return { ...plain, title: "Read again", facts: "An editor asked to try again" };
+				return { ...plain, title: "Read again", facts: reindexReason(detail) };
 			case "ready":
 				return { ...plain, title: "Ready" };
 			case "failed":
