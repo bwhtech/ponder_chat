@@ -218,7 +218,9 @@ test("a message from a second tab that is behind deletes nothing, and comes back
 	await chat.idle(page);
 	await expect(chat.messages(other)).toHaveCount(2);
 
-	await chat.send(other, "From the second tab");
+	// Not chat.send: the message shows only until the server's answer comes, so the wait for it can miss it.
+	await chat.field(other).fill("From the second tab");
+	await chat.field(other).press("Enter");
 	// The second tab loads the chat as it is saved, and its message goes back in the field to send again.
 	await expect(chat.messages(other).filter({ hasText: "From the first tab" }).first()).toBeVisible();
 	await expect(chat.field(other)).toHaveValue("From the second tab");
