@@ -1,4 +1,6 @@
-import { chat, expect, jsonOf, test } from "../fixtures.ts";
+import { randomUUID } from "node:crypto";
+import { e2e } from "../env.ts";
+import { chat, expect, jsonOf, test, type Thread } from "../fixtures.ts";
 import { slowPdf, textPdf } from "../pdfs.ts";
 
 test.beforeEach(async ({ person, page }) => {
@@ -61,4 +63,22 @@ test("stops reading a PDF that takes too long, and answers other requests meanwh
 	}
 	// The read is stopped after 20 seconds, and the PDF is kept as one with no text, so it is not read again.
 	await expect.poll(text, { timeout: 30_000 }).toBe("");
+});
+
+test("a message with a file that links outside Ponder is refused, and nothing is fetched", async ({ page, fake }) => {
+	const threadId = randomUUID().slice(0, 8);
+	const message = {
+		id: randomUUID(),
+		role: "user",
+		parts: [
+			{ type: "file", url: `${e2e.fakeUrl}/huge.pdf`, mediaType: "application/pdf", filename: "huge.pdf" },
+			{ type: "text", text: "LINKED-FILE read this" },
+		],
+	};
+	const response = await page.request.post("/api/chat", { data: { id: threadId, messages: [message] } });
+	expect(response.status()).toBe(400);
+	expect(await response.text()).toContain("can't be attached");
+	expect(await fake.calls("LINKED-FILE")).toHaveLength(0);
+	// Nothing was saved.
+	expect((await jsonOf<Thread>(await page.request.get(`/api/threads/${threadId}`))).messages ?? []).toHaveLength(0);
 });

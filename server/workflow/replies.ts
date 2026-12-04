@@ -32,6 +32,7 @@ import * as ApprovalUses from "./approval-uses.ts";
 import { messageIdFor, replyStream, saveReply } from "./reply.ts";
 import * as ThreadRuns from "./runs.ts";
 import type { Continued, ThreadRun } from "./runs.ts";
+import { refusedMessage } from "./sent-message.ts";
 import { mergeThread } from "./thread-merge.ts";
 import * as WorkflowRuns from "./WorkflowRuns.ts";
 import { atLeast } from "../workspaces/access.ts";
@@ -74,6 +75,15 @@ export class WorkspaceAccessLost extends Schema.TaggedError<WorkspaceAccessLost>
 }) {
 	override get message() {
 		return "You no longer have access to this chat's workspace. You can read this chat, but not send in it.";
+	}
+}
+
+/** The person's new message carries what can't be sent (sent-message.ts). The message is the plain text the chat shows. */
+export class MessageRefused extends Schema.TaggedError<MessageRefused>()("MessageRefused", {
+	reason: Schema.String,
+}) {
+	override get message() {
+		return this.reason;
 	}
 }
 
@@ -126,7 +136,9 @@ export class Replies extends Context.Service<
 		 * A chat in a workspace needs the person to be able to ask in it, on every message: a
 		 * new chat fails with WorkspaceNotFound, a saved one with WorkspaceAccessLost.
 		 */
-		readonly start: (input: StartInput) => Effect.Effect<Started, OutOfCredits | TooManyReplies | ThreadNotYours | Workspaces.WorkspaceNotFound | WorkspaceAccessLost | SqlError>;
+		readonly start: (
+			input: StartInput,
+		) => Effect.Effect<Started, MessageRefused | OutOfCredits | TooManyReplies | ThreadNotYours | Workspaces.WorkspaceNotFound | WorkspaceAccessLost | SqlError>;
 		/**
 		 * The latest reply of a thread, by the thread id (a reloaded page) or the run id (a
 		 * dropped connection), from `uiStartIndex` (the UI chunks the page has). A finished run
@@ -367,6 +379,8 @@ const make = Effect.gen(function* () {
 
 	const start = Effect.fn("Replies.start")(function* (input: StartInput) {
 		const { threadId, owner, messages } = input;
+		const refused = refusedMessage(messages.at(-1));
+		if (refused) return yield* new MessageRefused({ reason: refused });
 		const checking = yield* Clock.currentTimeMillis;
 		const status = yield* credits.status(owner);
 		const checked = yield* Clock.currentTimeMillis;

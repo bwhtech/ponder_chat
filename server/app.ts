@@ -151,6 +151,15 @@ const streamQuery = z.object({ startIndex: z.coerce.number().int().min(0).max(Nu
 const memoryQuery = z.object({ wait: z.string().optional().catch(undefined) });
 const usageQuery = z.object({ thread: z.string().optional().catch(undefined) });
 
+/**
+ * A message and the thread it goes in, as the page sends them: the longest thread in use
+ * is about 1 MB as JSON. Files go in as links to uploads, not in the body.
+ */
+const chatLimit = bodyLimit({
+	maxSize: 8 * 1024 * 1024,
+	onError: (c) => c.text("This chat is too long to send. Start a new chat.", 413),
+});
+
 // Files attached in the chat. Each person sees only their own.
 const uploadLimit = bodyLimit({
 	maxSize: MAX_FILE_BYTES + 64 * 1024,
@@ -259,7 +268,7 @@ const api = app
 	// A run with no messages fails before it writes, and its stream would never close, so chatBody refuses it.
 	// The chat transport shows the response text as the error, so its errors are plain text.
 	// The chat routes answer a stream, so their type is Response, as it always was: the chat transport reads them.
-	.post("/api/chat", perPerson("chat", { plain: true }), validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
+	.post("/api/chat", perPerson("chat", { plain: true }), chatLimit, validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
 		const body = c.req.valid("json");
 		return route(
 			c,
@@ -268,6 +277,7 @@ const api = app
 				(reply) => createUIMessageStreamResponse({ stream: reply.stream, headers: { "x-workflow-run-id": reply.runId } }),
 			),
 			{
+				MessageRefused: (error, c) => c.text(error.message, 400),
 				OutOfCredits: (error, c) => c.text(error.message, 402),
 				TooManyReplies: (error, c) => c.text(error.message, 429),
 				ThreadNotYours: (_, c) => c.json({ error: "Not found" }, 404),
