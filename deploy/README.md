@@ -14,7 +14,8 @@ Internet ──443──▶ Caddy ──127.0.0.1:3500──▶ ponder-chat (Nod
 | `deploy.sh` | Runs on the build machine. Copies the code and runs `release.sh` on the server. |
 | `release.sh` | Builds a release, migrates, switches, checks health, rolls back if the check fails. |
 | `ponder-chat.service` | The systemd unit. |
-| `Caddyfile` | HTTPS, the blocked workflow route, and requests held during a restart. |
+| `Caddyfile` | HTTPS, the blocked workflow route, the visitor's address, and requests held during a restart. |
+| `cloudflare-ips` | Cloudflare's ranges: the only peers whose `CF-Connecting-IP` Caddy trusts. |
 | `backup.sh` + timer | A nightly dump, encrypted off-site copy, restore test on Sundays. |
 | `sentinel.sh` + timers | Checks every 5 minutes and a daily summary, sent to a phone through ntfy. |
 | `jaeger.sh`, `jaeger.service`, `jaeger.yaml` | Jaeger, which keeps a trace of each reply for 7 days. Installed by hand, once, not by a deploy. |
@@ -32,8 +33,9 @@ Internet ──443──▶ Caddy ──127.0.0.1:3500──▶ ponder-chat (Nod
 
    After this, root cannot log in over SSH. Use `deploy@<ip>`.
 4. Fill in the `FILL_IN` values in `/etc/ponder-chat/env`: the OpenRouter key and the email settings. Add `NOTIFY_URL` for alerts. For the OpenRouter key, you can instead leave `OPENROUTER_API_KEY` empty and paste the key in `/admin`, Settings, after you sign in as an admin. There it is saved encrypted.
-5. Deploy: `deploy/deploy.sh deploy@<ip>`.
-6. Invite people:
+5. If Cloudflare proxies the domain, run `touch /srv/ponder-chat/cloudflare` on the server. The next deploy makes Caddy refuse every connection that does not come from Cloudflare (`deploy/cloudflare-ips`). Do not do this while the domain is `<ip>.sslip.io` or not proxied.
+6. Deploy: `deploy/deploy.sh deploy@<ip>`.
+7. Invite people:
 
    ```bash
    ssh deploy@<ip>
@@ -143,7 +145,8 @@ sudo systemctl start ponder-chat
 
 ## Security
 
-- SSH: keys only, no root login, fail2ban. The firewall allows only 22, 80 and 443.
+- SSH: keys only, no root login, fail2ban. The firewall allows only 22, 80 and 443. On some VM kernels ufw cannot start (`Couldn't determine iptables version`); check `sudo ufw status` after provisioning.
+- Caddy sets `CF-Connecting-IP`, which Better Auth's sign-in limits use, from the visitor's real address. It trusts the header only from Cloudflare's ranges (`deploy/cloudflare-ips`), so a client cannot choose its own address. With `/srv/ponder-chat/cloudflare`, Caddy also refuses direct connections. Update `deploy/cloudflare-ips` when Cloudflare adds a range.
 - PostgreSQL, the app and Jaeger listen only on localhost. Caddy refuses `/.well-known/workflow/*`, which has no authentication.
 - The service runs as `ponder-chat`, with a read-only system and no home folder. It can write only `/var/cache/ponder-chat`.
 - Secrets are in `/etc/ponder-chat/env` (root:ponder-chat, mode 640).

@@ -1,6 +1,22 @@
 # Ponder Chat behind Caddy, which gets and renews the HTTPS certificate.
-# Installed by deploy/release.sh, with DOMAIN from /srv/ponder-chat/domain.
+# Installed by deploy/release.sh, with DOMAIN from /srv/ponder-chat/domain and
+# CLOUDFLARE_IPS from deploy/cloudflare-ips.
+{
+	servers {
+		# The visitor's address is the CF-Connecting-IP header only when Cloudflare sent the
+		# request. From anyone else the header is ignored, and {client_ip} is the peer.
+		trusted_proxies static {$CLOUDFLARE_IPS}
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
 {$DOMAIN} {
+	# cloudflare-only: when /srv/ponder-chat/cloudflare exists, the site sits behind
+	# Cloudflare and nobody else may connect. Otherwise release.sh drops these lines.
+	@direct not remote_ip {$CLOUDFLARE_IPS}
+	abort @direct
+	# end cloudflare-only
+
 	# The workflow's internal route has no authentication. The worker reaches it on
 	# 127.0.0.1; nobody outside may.
 	@workflow path /.well-known/workflow/*
@@ -20,6 +36,9 @@
 	reverse_proxy 127.0.0.1:3500 {
 		# Replies stream as server-sent events: pass each chunk on at once.
 		flush_interval -1
+		# Better Auth keys its sign-in limits on this header (server/auth/Auth.ts). Set it
+		# from {client_ip}, so a request cannot choose its own address.
+		header_up CF-Connecting-IP {client_ip}
 		# During a deploy or a restart the server is down for a few seconds. Caddy holds
 		# new requests and tries again, so the page sees a slow request, not an error.
 		# A request is retried only when it could not connect, so a message is never sent twice.
