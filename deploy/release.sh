@@ -41,7 +41,12 @@ step "Server config: systemd units, Caddy"
 sudo install -m 644 deploy/ponder-chat.service deploy/ponder-chat-backup.service deploy/ponder-chat-backup.timer \
 	deploy/ponder-chat-sentinel.service deploy/ponder-chat-sentinel.timer deploy/ponder-chat-daily.service deploy/ponder-chat-daily.timer /etc/systemd/system/
 sudo install -m 755 deploy/backup.sh deploy/sentinel.sh /usr/local/bin/
-sed "s/{\$DOMAIN}/$(cat $ROOT/domain)/" deploy/Caddyfile | sudo tee /etc/caddy/Caddyfile >/dev/null
+CLOUDFLARE_IPS=$(grep -v '^#' deploy/cloudflare-ips | tr '\n' ' ')
+# Without /srv/ponder-chat/cloudflare, keep the site open to direct visitors.
+CLOUDFLARE_ONLY='/# cloudflare-only:/,/# end cloudflare-only/d'
+[ -e $ROOT/cloudflare ] && CLOUDFLARE_ONLY=''
+sed -e "s/{\$DOMAIN}/$(cat $ROOT/domain)/" -e "s|{\$CLOUDFLARE_IPS}|$CLOUDFLARE_IPS|" -e "$CLOUDFLARE_ONLY" deploy/Caddyfile \
+	| sudo tee /etc/caddy/Caddyfile >/dev/null
 # As the caddy user: validating opens the log file, and a file that root opens first is closed to Caddy.
 sudo install -d -o caddy -g caddy /var/log/caddy
 sudo -u caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
