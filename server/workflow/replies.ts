@@ -297,15 +297,21 @@ const make = Effect.gen(function* () {
 		const saved = isNew ? [] : yield* threads.load(threadId);
 		if (asked && answers.length && !stillAsked(findAssistant(saved, asked.id), answers)) return yield* answeredAgain(threadId, owner, asked, answers);
 		const replyId = replyOf(Option.getOrUndefined(yield* runs.latest(threadId)));
-		let thread = mergeThread(saved, messages, replyId);
-		if (!thread) return yield* sentBehind(threadId);
+		// A new message from a page that does not have the reply being written never saw that
+		// reply, such as a second tab: the cancel would save the reply before the page's message.
+		const last = messages.at(-1);
+		const sendsNew = last?.role === "user" && !saved.some((message) => message.id === last.id);
+		const unseen = previous && sendsNew && !messages.some((message) => message.id === replyOf(previous));
+		if (unseen || !mergeThread(saved, messages, replyId)) return yield* sentBehind(threadId);
 		if (answers.length && !(yield* uses.use(threadId, answers))) return yield* answeredAgain(threadId, owner, asked!, answers);
-		if (previous) {
-			yield* cancel(previous, owner);
-			// The cancel saved what the run wrote, so the thread is built again on that.
-			thread = mergeThread(yield* threads.load(threadId), messages, replyId) ?? thread;
+		if (previous) yield* cancel(previous, owner);
+		// The cancel saved what the run wrote, so the thread is built on what is saved now.
+		const merged = previous ? mergeThread(yield* threads.load(threadId), messages, replyId) : mergeThread(saved, messages, replyId);
+		if (!merged) {
+			// Not saved over: the reply the cancel saved stays, and the answers can be sent again.
+			if (answers.length) yield* Effect.ignore(uses.release(threadId, answers));
+			return yield* sentBehind(threadId);
 		}
-		const merged = thread;
 		// A continued run is a trace of its own that links to the run it carries on (server/tracing/reply-trace.ts).
 		const carriesOn = continued && tracingOn() ? Option.getOrUndefined(yield* runs.latest(threadId))?.runId : undefined;
 		const runId = yield* Effect.gen(function* () {

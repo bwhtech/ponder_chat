@@ -257,6 +257,27 @@ describe.skipIf(!base)("replies that race", () => {
 			}).pipe(onFakeWorkflow),
 		);
 
+		it.effect("a second tab that never saw the reply being written does not stop it", () =>
+			Effect.gen(function* () {
+				const threadId = `thread-unseen-${tag}`;
+				const owner = `test-unseen-${tag}`;
+				const replies = yield* Replies.Replies;
+				const threads = yield* Threads.Threads;
+				const runs = yield* ThreadRuns.ThreadRuns;
+				// A reply failed before it wrote anything; both tabs show the person's message alone.
+				const failed = yield* replies.start({ threadId, owner, messages: [message("u1", "Hi")] });
+				yield* runs.finish(threadId, failed.runId, "test-model", { failed: true });
+				// The first tab retries, and the second tab sends while that reply is written.
+				const retried = yield* replies.start({ threadId, owner, messages: [message("u1", "Hi")] });
+				const cancels = workflow.cancelled.length;
+				const other = yield* replies.start({ threadId, owner, messages: [message("u1", "Hi"), message("u2", "From the other tab")] });
+				assert.isTrue(other.followed);
+				assert.strictEqual(workflow.cancelled.length, cancels, "the reply goes on");
+				assert.strictEqual(Option.getOrThrow(yield* runs.active(threadId)).runId, retried.runId);
+				assert.deepStrictEqual(idsOf(yield* threads.load(threadId)), ["u1"]);
+			}).pipe(onFakeWorkflow),
+		);
+
 		it.effect("Stop and delete at the same time cancel the run once, and the thread is gone", () =>
 			Effect.gen(function* () {
 				const threadId = `thread-stop-delete-${tag}`;

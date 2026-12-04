@@ -41,6 +41,15 @@ const ApprovalUses = await import("../workflow/approval-uses.ts");
 const PythonState = await import("../python/state.ts");
 const Sandbox = await import("../python/pyodide.ts");
 
+/**
+ * The reply ends, as it does before the page sends its next message: the fake's runs never
+ * end, and a page without the reply being written never saw it (replies.ts).
+ */
+const replyEnds = (threadId: string) =>
+	ThreadRuns.ThreadRuns.use((runs) =>
+		Effect.flatMap(runs.active(threadId), Option.match({ onNone: () => Effect.void, onSome: (run) => runs.finish(threadId, run.runId, run.model) })),
+	);
+
 /** The turns Workflow was asked to start, in order. */
 const turns: ChatTurn[] = [];
 const emptyStream = () => Object.assign(new ReadableStream<ModelCallStreamPart>({ start: (controller) => controller.close() }), { getTailIndex: async () => -1 }) as WorkflowReadableStream<ModelCallStreamPart>;
@@ -148,12 +157,14 @@ describe.skipIf(!base)("chats in a workspace", () => {
 				const replies = yield* Replies.Replies;
 				const threads = yield* Threads.Threads;
 				const bound = `chat-a-${tag}`;
+				yield* replyEnds(bound);
 				yield* replies.start({ threadId: bound, owner: bob, messages: [message("m1", "Bonjour"), message("m2", "Encore")], workspaceId: ids.handbook });
 				assert.strictEqual(turns.at(-1)?.workspaceId, ids.notes);
 				assert.deepStrictEqual(yield* threads.workspaceOf(bound), Option.some(ids.notes));
 
 				const plain = `chat-plain-${tag}`;
 				yield* replies.start({ threadId: plain, owner: bob, messages: [message("m1", "Hi")] });
+				yield* replyEnds(plain);
 				yield* replies.start({ threadId: plain, owner: bob, messages: [message("m1", "Hi"), message("m2", "Now in Notes")], workspaceId: ids.notes });
 				assert.isUndefined(turns.at(-1)?.workspaceId);
 				assert.deepStrictEqual(yield* threads.workspaceOf(plain), Option.none());
@@ -285,6 +296,7 @@ describe.skipIf(!base)("chats in a workspace", () => {
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.remove(actor(ana), ids.notes));
 				assert.deepStrictEqual(yield* Threads.Threads.use((threads) => threads.workspaceOf(threadId)), Option.none());
 				assert.isUndefined((yield* read(bob, threadId)).workspaceId);
+				yield* replyEnds(threadId);
 				yield* Replies.Replies.use((replies) => replies.start({ threadId, owner: bob, messages: [message("m1", "Bonjour"), message("m2", "Encore"), message("m3", "Still here?")] }));
 				assert.isUndefined(turns.at(-1)?.workspaceId);
 			}).pipe(onFakeWorkflow),
