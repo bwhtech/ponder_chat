@@ -285,7 +285,7 @@ describe.skipIf(!base)("chats in a workspace", () => {
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.remove(actor(ana), ids.notes));
 				assert.deepStrictEqual(yield* Threads.Threads.use((threads) => threads.workspaceOf(threadId)), Option.none());
 				assert.isUndefined((yield* read(bob, threadId)).workspaceId);
-				yield* Replies.Replies.use((replies) => replies.start({ threadId, owner: bob, messages: [message("m1", "Bonjour"), message("m3", "Still here?")] }));
+				yield* Replies.Replies.use((replies) => replies.start({ threadId, owner: bob, messages: [message("m1", "Bonjour"), message("m2", "Encore"), message("m3", "Still here?")] }));
 				assert.isUndefined(turns.at(-1)?.workspaceId);
 			}).pipe(onFakeWorkflow),
 		);

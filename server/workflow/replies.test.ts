@@ -8,7 +8,7 @@
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as PgClient from "@effect/sql-pg/PgClient";
-import type { UIMessage } from "ai";
+import type { UIMessage, UIMessageChunk } from "ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -41,14 +41,39 @@ const ThreadRuns = await import("./runs.ts");
 const WorkflowRuns = await import("./WorkflowRuns.ts");
 const Threads = await import("../threads/Threads.ts");
 const Sandbox = await import("../python/pyodide.ts");
+const Reply = await import("./reply.ts");
+const { THREAD_CHANGED } = await import("../../shared/replies.ts");
 
 /**
  * Workflow's runtime: run ids in the order the runs start (ULIDs sort so), the runs it was
  * asked to cancel, a status per run ("running" when not set), and the runs whose stream
  * never ends, with a signal when one is read.
  */
-const workflow = { started: [] as string[], cancelled: [] as string[], status: new Map<string, RunStatus>(), endless: new Map<string, Deferred.Deferred<void>>() };
+const workflow = {
+	started: [] as string[],
+	cancelled: [] as string[],
+	status: new Map<string, RunStatus>(),
+	endless: new Map<string, Deferred.Deferred<void>>(),
+	/** What a run wrote: its text, held back from the first read until `gate` opens, and a signal when that read starts. */
+	written: new Map<string, { text: string; gate?: Deferred.Deferred<void>; reading?: Deferred.Deferred<void> }>(),
+};
 const emptyStream = () => Object.assign(new ReadableStream<ModelCallStreamPart>({ start: (controller) => controller.close() }), { getTailIndex: async () => -1 }) as WorkflowReadableStream<ModelCallStreamPart>;
+const textStream = ({ text, gate, reading }: { text: string; gate?: Deferred.Deferred<void>; reading?: Deferred.Deferred<void> }) => {
+	const parts = [
+		{ type: "text-start", id: "t" },
+		{ type: "text-delta", id: "t", delta: text },
+		{ type: "text-end", id: "t" },
+	] as unknown as ModelCallStreamPart[];
+	const stream = new ReadableStream<ModelCallStreamPart>({
+		async start(controller) {
+			if (reading) Deferred.doneUnsafe(reading, Exit.void);
+			if (gate) await Effect.runPromise(Deferred.await(gate));
+			for (const part of parts) controller.enqueue(part);
+			controller.close();
+		},
+	});
+	return Object.assign(stream, { getTailIndex: async () => parts.length - 1 }) as WorkflowReadableStream<ModelCallStreamPart>;
+};
 const endlessStream = () => Object.assign(new ReadableStream<ModelCallStreamPart>(), { getTailIndex: async () => 0 }) as WorkflowReadableStream<ModelCallStreamPart>;
 const fakeWorkflow = Layer.succeed(
 	WorkflowRuns.WorkflowRuns,
@@ -63,6 +88,12 @@ const fakeWorkflow = Layer.succeed(
 		cancel: (runId) => Effect.sync(() => void workflow.cancelled.push(runId)),
 		readable: (runId) =>
 			Effect.sync(() => {
+				const written = workflow.written.get(runId);
+				// Only the first read waits for the gate: the rest read what the run wrote at once.
+				if (written) {
+					workflow.written.set(runId, { text: written.text });
+					return textStream(written);
+				}
 				const reading = workflow.endless.get(runId);
 				if (!reading) return emptyStream();
 				Deferred.doneUnsafe(reading, Exit.void);
@@ -78,6 +109,15 @@ const onFakeWorkflow = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provi
 
 const owner = `test-owner-${tag}`;
 const message = (id: string, text: string): UIMessage => ({ id, role: "user", parts: [{ type: "text", text }] });
+const answer = (id: string, text: string): UIMessage => ({ id, role: "assistant", parts: [{ type: "step-start" }, { type: "text", text, state: "done" }] });
+const idsOf = (messages: UIMessage[]) => messages.map((saved) => saved.id);
+/** The chunks of a reply's stream, read to its end. */
+const chunksOf = (stream: ReadableStream<UIMessageChunk>) =>
+	Effect.promise(async () => {
+		const chunks: UIMessageChunk[] = [];
+		for await (const chunk of stream) chunks.push(chunk);
+		return chunks;
+	});
 
 describe.skipIf(!base)("replies that race", () => {
 	afterAll(() =>
@@ -160,6 +200,60 @@ describe.skipIf(!base)("replies that race", () => {
 				const answered = yield* Fiber.join(answer);
 				assert.strictEqual(workflow.started.length, first + 1, "the answer starts a run");
 				assert.strictEqual(answered.runId, workflow.started.at(-1));
+			}).pipe(onFakeWorkflow),
+		);
+
+		it.effect("the save step of a run that a queued message replaced keeps that message", () =>
+			Effect.gen(function* () {
+				const threadId = `thread-queued-${tag}`;
+				const owner = `test-queued-${tag}`;
+				const replies = yield* Replies.Replies;
+				const threads = yield* Threads.Threads;
+				const { runId } = yield* replies.start({ threadId, owner, messages: [message("u1", "Hi")] });
+				// The run's stream ended, so the page sends the queued message while the run's last step saves.
+				const gate = Deferred.makeUnsafe<void>();
+				const reading = Deferred.makeUnsafe<void>();
+				workflow.written.set(runId, { text: "Hello", gate, reading });
+				const step = yield* Effect.forkChild(Reply.saveRunReply(threadId, owner, runId, "test-model", {}).pipe(Effect.provide(fakeWorkflow)));
+				yield* Deferred.await(reading);
+				const queued = yield* Effect.forkChild(replies.start({ threadId, owner, messages: [message("u1", "Hi"), answer(`msg-${runId}`, "Hello"), message("u2", "And then?")] }));
+				yield* Effect.sleep("200 millis");
+				Deferred.doneUnsafe(gate, Exit.void);
+				yield* Fiber.join(step);
+				const next = yield* Fiber.join(queued);
+				assert.isFalse(next.followed, "the queued message starts a run");
+				assert.deepStrictEqual(idsOf(yield* threads.load(threadId)), ["u1", `msg-${runId}`, "u2"]);
+				workflow.written.delete(runId);
+			}).pipe(onFakeWorkflow),
+		);
+
+		it.effect("a message sent from a page that is behind starts nothing and deletes nothing", () =>
+			Effect.gen(function* () {
+				const threadId = `thread-behind-${tag}`;
+				const owner = `test-behind-${tag}`;
+				const replies = yield* Replies.Replies;
+				const threads = yield* Threads.Threads;
+				const runs = yield* ThreadRuns.ThreadRuns;
+				const first = yield* replies.start({ threadId, owner, messages: [message("u1", "Hi")] });
+				const a1 = answer(`msg-${first.runId}`, "Hello");
+				yield* threads.update(threadId, owner, [message("u1", "Hi"), a1]);
+				yield* runs.finish(threadId, first.runId, "test-model");
+				// The laptop sends, and its reply is saved.
+				const second = yield* replies.start({ threadId, owner, messages: [message("u1", "Hi"), a1, message("u2", "From the laptop")] });
+				const a2 = answer(`msg-${second.runId}`, "Hello, laptop");
+				yield* threads.update(threadId, owner, [message("u1", "Hi"), a1, message("u2", "From the laptop"), a2]);
+				yield* runs.finish(threadId, second.runId, "test-model");
+				const saved = yield* threads.load(threadId);
+
+				// The phone still shows the thread as it was before the laptop's message.
+				const started = workflow.started.length;
+				const phone = yield* replies.start({ threadId, owner, messages: [message("u1", "Hi"), a1, message("u3", "From the phone")] });
+				assert.isTrue(phone.followed);
+				assert.strictEqual(workflow.started.length, started, "no run starts");
+				assert.deepStrictEqual(yield* threads.load(threadId), saved);
+				const chunks = yield* chunksOf(phone.stream);
+				assert.deepInclude(chunks, { type: THREAD_CHANGED, data: { unsent: true }, transient: true });
+				assert.strictEqual(chunks.at(-1)?.type, "finish");
 			}).pipe(onFakeWorkflow),
 		);
 

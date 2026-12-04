@@ -105,6 +105,8 @@ if (workspace.firstMessage) webTools.restore(workspace.firstMessage.web);
 
 /** The server said the saved thread is ahead of this page (THREAD_CHANGED). */
 let threadChanged = false;
+/** The text of a message the server did not take, because this page's thread was behind: it goes back in the field. */
+let unsent = "";
 // The AI SDK loads beside the page (lazy-chat.ts); the messages show without it.
 const { messages, sendMessage, addToolApprovalResponse, status, error, stop, regenerate, resumeStream } = useLazyChat(({ WorkflowChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses }) => ({
 	id: props.threadId,
@@ -123,9 +125,13 @@ const { messages, sendMessage, addToolApprovalResponse, status, error, stop, reg
 	// A connector tool on "Ask first" waits for the person; their answer goes out at once.
 	sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
 	// The server answers an approval that was used already with this, and no run (server/workflow/replies.ts):
-	// the saved thread is ahead of this page, so the page loads it once the reply ends.
+	// the saved thread is ahead of this page, so the page loads it once the reply ends. So
+	// it answers a message sent from a page that is behind, such as a second tab: that
+	// message was not saved, and its text goes back in the field to send again.
 	onData: (part) => {
-		if (part.type === THREAD_CHANGED) threadChanged = true;
+		if (part.type !== THREAD_CHANGED) return;
+		threadChanged = true;
+		if (isRecord(part.data) && part.data.unsent) unsent = textOf(messages.value.findLast((message) => message.role === "user"));
 	},
 	onFinish: () => {
 		emit("saved");
@@ -397,6 +403,9 @@ watch(
 		if (before && !now) remember(props.threadId, { messages: messages.value, running: false, failed: Boolean(error.value), workspaceId: workspace.chosen.value ?? undefined });
 		if (before && !now && threadChanged) {
 			threadChanged = false;
+			// The field is kept as a draft, so the text is there in the thread as it loads.
+			if (unsent && !input.value.trim()) input.value = unsent;
+			unsent = "";
 			void reload(props.threadId);
 		}
 	},
@@ -483,6 +492,11 @@ function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued
 		parts: [...files, ...chosen.map(skillPart), ...quoted.map(citationPart), ...(text ? [{ type: "text" as const, text }] : [])],
 		metadata: web,
 	});
+}
+
+/** The text the person wrote in a message. */
+function textOf(message: UIMessage | undefined) {
+	return (message?.parts ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 }
 
 /** What a reply used, for the line under it: "Sources only", "Sources + web" or "Deep research". */

@@ -200,3 +200,32 @@ test("a chat keeps every message after a workspace page, and sends with all of t
 	const saved = async () => (await jsonOf<{ messages: unknown[] }>(await page.request.get(`/api/threads/${id}`))).messages.length;
 	await expect.poll(saved).toBe(6);
 });
+
+test("a message from a second tab that is behind deletes nothing, and comes back to its field", async ({ page, context }) => {
+	await chat.send(page, "First message, two tabs");
+	await expect(chat.reply(page)).toContainText("You said: First message");
+	await chat.idle(page);
+	await expect.poll(() => new URL(page.url()).searchParams.get("t")).toBeTruthy();
+	const threadId = new URL(page.url()).searchParams.get("t")!;
+
+	const other = await context.newPage();
+	await other.goto(page.url());
+	await expect(chat.messages(other)).toHaveCount(2);
+
+	// The first tab sends again; the second tab still shows the chat as it was.
+	await chat.send(page, "From the first tab");
+	await expect(chat.reply(page)).toContainText("You said: From the first tab");
+	await chat.idle(page);
+	await expect(chat.messages(other)).toHaveCount(2);
+
+	await chat.send(other, "From the second tab");
+	// The second tab loads the chat as it is saved, and its message goes back in the field to send again.
+	await expect(chat.messages(other).filter({ hasText: "From the first tab" }).first()).toBeVisible();
+	await expect(chat.field(other)).toHaveValue("From the second tab");
+	await expect(chat.messages(other)).toHaveCount(4);
+
+	const saved = JSON.stringify((await jsonOf<{ messages: unknown[] }>(await page.request.get(`/api/threads/${threadId}`))).messages);
+	expect(saved).toContain("From the first tab");
+	expect(saved).not.toContain("From the second tab");
+	await other.close();
+});
