@@ -11,6 +11,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { isAuto } from "../../shared/auto-model.ts";
+import { THREAD_CHANGED } from "../../shared/replies.ts";
 import { webModeFor } from "../../shared/web-mode.ts";
 import * as PonderConfig from "../config.ts";
 import * as Credits from "../credits/Credits.ts";
@@ -31,6 +32,7 @@ import * as ApprovalUses from "./approval-uses.ts";
 import { messageIdFor, replyStream, saveReply } from "./reply.ts";
 import * as ThreadRuns from "./runs.ts";
 import type { Continued, ThreadRun } from "./runs.ts";
+import { mergeThread } from "./thread-merge.ts";
 import * as WorkflowRuns from "./WorkflowRuns.ts";
 import { atLeast } from "../workspaces/access.ts";
 import * as Workspaces from "../workspaces/Workspaces.ts";
@@ -216,8 +218,8 @@ const make = Effect.gen(function* () {
 	 * locked and checked again (Workspaces.admit): a delete that came after workspaceFor wins,
 	 * and the chat is not saved into a workspace that let its chats go.
 	 */
-	const saveThread = (input: StartInput, workspaceId: string | undefined, isNew: boolean) => {
-		const save = threads.save(input.threadId, input.owner, input.messages, workspaceId);
+	const saveThread = (input: StartInput, messages: UIMessage[], workspaceId: string | undefined, isNew: boolean) => {
+		const save = threads.save(input.threadId, input.owner, messages, workspaceId);
 		if (!workspaceId || !isNew) return save;
 		return sql.withTransaction(Effect.andThen(workspaces.admit(input.owner, workspaceId, "ask"), save)).pipe(Effect.catchTags({ WorkspaceRefused: Effect.die }));
 	};
@@ -269,6 +271,18 @@ const make = Effect.gen(function* () {
 		return { runId: latest?.runId ?? asked.id, model: latest?.model ?? "", followed: true, stream: chunkStream(settledChunks(saved, asked)) };
 	});
 
+	/**
+	 * What the page gets when its copy of the thread is behind the saved one (thread-merge.ts):
+	 * no run starts, nothing it sent is saved, and the reply going on, if any, goes on. The
+	 * page loads the thread as it is saved, and gets its message back to send again (THREAD_CHANGED).
+	 */
+	const sentBehind = Effect.fnUntraced(function* (threadId: string) {
+		yield* Effect.logWarning(`replies: thread ${threadId} was sent from a page that is behind the saved thread; nothing runs`);
+		const latest = Option.getOrUndefined(yield* runs.latest(threadId));
+		const chunks: UIMessageChunk[] = [{ type: "start" }, { type: THREAD_CHANGED, data: { unsent: true }, transient: true }, { type: "finish" }];
+		return { runId: latest?.runId ?? threadId, model: latest?.model ?? "", followed: true, stream: chunkStream(chunks) };
+	});
+
 	/** Under the thread's lock: the run that answers the thread, a new one or the one already going. */
 	const startRun = Effect.fnUntraced(function* (input: StartInput, model: Models.ChatModel, python: boolean, requested: number) {
 		const { threadId, owner, messages } = input;
@@ -280,16 +294,29 @@ const make = Effect.gen(function* () {
 		// Before anything is stopped or saved: the stale page's thread must not replace the saved one.
 		const asked = continued ? messages.at(-1)! : undefined;
 		const answers = asked ? answersIn(asked) : [];
-		if (asked && answers.length) {
-			const saved = (yield* threads.load(threadId)).find((message) => message.id === asked.id && message.role === "assistant");
-			if (!stillAsked(saved, answers) || !(yield* uses.use(threadId, answers))) return yield* answeredAgain(threadId, owner, asked, answers);
-		}
+		const saved = isNew ? [] : yield* threads.load(threadId);
+		if (asked && answers.length && !stillAsked(findAssistant(saved, asked.id), answers)) return yield* answeredAgain(threadId, owner, asked, answers);
+		const replyId = replyOf(Option.getOrUndefined(yield* runs.latest(threadId)));
+		// A new message from a page that does not have the reply being written never saw that
+		// reply, such as a second tab: the cancel would save the reply before the page's message.
+		const last = messages.at(-1);
+		const sendsNew = last?.role === "user" && !saved.some((message) => message.id === last.id);
+		const unseen = previous && sendsNew && !messages.some((message) => message.id === replyOf(previous));
+		if (unseen || !mergeThread(saved, messages, replyId)) return yield* sentBehind(threadId);
+		if (answers.length && !(yield* uses.use(threadId, answers))) return yield* answeredAgain(threadId, owner, asked!, answers);
 		if (previous) yield* cancel(previous, owner);
+		// The cancel saved what the run wrote, so the thread is built on what is saved now.
+		const merged = previous ? mergeThread(yield* threads.load(threadId), messages, replyId) : mergeThread(saved, messages, replyId);
+		if (!merged) {
+			// Not saved over: the reply the cancel saved stays, and the answers can be sent again.
+			if (answers.length) yield* Effect.ignore(uses.release(threadId, answers));
+			return yield* sentBehind(threadId);
+		}
 		// A continued run is a trace of its own that links to the run it carries on (server/tracing/reply-trace.ts).
 		const carriesOn = continued && tracingOn() ? Option.getOrUndefined(yield* runs.latest(threadId))?.runId : undefined;
 		const runId = yield* Effect.gen(function* () {
 			// The run reads the thread from the database, so it is saved first.
-			yield* saveThread(input, workspaceId, isNew);
+			yield* saveThread(input, merged, workspaceId, isNew);
 			// Under Auto, a reply carried on after an approval goes back to the model that wrote it.
 			const answeredBy = continued && isAuto(model.id) ? Option.getOrUndefined(yield* router.lastAnsweringModel(threadId)) : undefined;
 			// Set here, so the prompt does not read the clock inside the workflow (chat.ts).
@@ -305,7 +332,7 @@ const make = Effect.gen(function* () {
 				answeredBy,
 				workspaceId,
 				// The choice of the person's latest message: a Retry and a reply carried on after an approval read it again.
-				web: webModeFor(messages),
+				web: webModeFor(merged),
 			});
 		}).pipe(
 			// No run carries the answers out, so the page may send them again. The start's own
@@ -475,6 +502,15 @@ function chunkStream(chunks: UIMessageChunk[]) {
 			controller.close();
 		},
 	});
+}
+
+function findAssistant(messages: UIMessage[], id: string) {
+	return messages.find((message) => message.id === id && message.role === "assistant");
+}
+
+/** The message a run writes: the one it carries on, or its own. */
+function replyOf(run: ThreadRun | undefined) {
+	return run && (run.continued?.messageId ?? messageIdFor(run.runId));
 }
 
 /** A thread that ends on an assistant message carries on that message (an approval was answered). */
