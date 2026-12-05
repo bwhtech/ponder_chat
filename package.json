@@ -47,7 +47,7 @@
     "@opentelemetry/sdk-trace": "2.12.1",
     "@openuidev/lang-core": "^0.4.1",
     "@openuidev/vue-lang": "^0.4.2",
-    "@ragmax/client": "file:../../../../../../code/rag_max/packages/client",
+    "@ragmax/client": "https://github.com/bwhtech/rag_max/releases/download/client-v0.1.0/ragmax-client-0.1.0.tgz",
     "@workflow/world-postgres": "^5.1.1",
     "ai": "7.0.162",
     "ajv": "^8.20.0",
