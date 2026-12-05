@@ -195,9 +195,21 @@ export function documentStore(sql: PgClient.PgClient, objects: ObjectStore.Objec
 		/** A document that RAG Max never took is Reading again, with a new generation. None when it has a source by now. */
 		reopen: (documentId: string) => decoded(reopenWhere(documentId)).pipe(Effect.map(Option.map((row) => row.generation))),
 
-		/** The document's source in RAG Max, once RAG Max took the file. */
+		/** The document's source in RAG Max, once RAG Max took the file. False when the document is gone. */
 		setSource: (documentId: string, sourceId: string, pages: number | null) =>
-			sql`update workspace_documents set source_id = ${sourceId}, page_count = coalesce(${pages}, page_count) where id = ${documentId}`.pipe(Effect.asVoid),
+			sql<{ id: string }>`
+				update workspace_documents set source_id = ${sourceId}, page_count = coalesce(${pages}, page_count)
+				where id = ${documentId} returning id`.pipe(Effect.map((rows) => rows.length > 0)),
+
+		/**
+		 * The sources of the workspace's Ready documents: the only ones a chat may search or ask. RAG Max can hold
+		 * a source that Ponder no longer knows (an upload cut short, a retry that met a delete), and such a source
+		 * must never answer.
+		 */
+		readySources: (workspaceId: string) =>
+			sql<{ source_id: string }>`
+				select source_id from workspace_documents
+				where workspace_id = ${workspaceId} and status = 'ready' and source_id is not null order by source_id`.pipe(Effect.map((rows) => rows.map((row) => row.source_id))),
 
 		/** What RAG Max reports while it reads the document. Only while this generation is Reading. */
 		report: (documentId: string, generation: number, reported: Reported) =>
@@ -256,7 +268,8 @@ export type DocumentStore = {
 	readonly restart: (documentId: string) => Effect.Effect<Option.Option<number>, SqlError>;
 	readonly unsent: Effect.Effect<ReadonlyArray<DocumentRow>, SqlError>;
 	readonly reopen: (documentId: string) => Effect.Effect<Option.Option<number>, SqlError>;
-	readonly setSource: (documentId: string, sourceId: string, pages: number | null) => Effect.Effect<void, SqlError>;
+	readonly setSource: (documentId: string, sourceId: string, pages: number | null) => Effect.Effect<boolean, SqlError>;
+	readonly readySources: (workspaceId: string) => Effect.Effect<ReadonlyArray<string>, SqlError>;
 	readonly report: (documentId: string, generation: number, reported: Reported) => Effect.Effect<void, SqlError>;
 	readonly settle: (documentId: string, generation: number, status: Exclude<DocumentStatus, "reading">, error: string | null) => Effect.Effect<boolean, SqlError>;
 	readonly reading: (workspaceId: string) => Effect.Effect<ReadonlyArray<DocumentRow>, SqlError>;

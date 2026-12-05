@@ -37,7 +37,7 @@ export const AUTO_FAIL_ERROR = "The fake reader could not read page 2.";
 
 /** A source, and the bytes of its file, to know the same file again. */
 type FakeSource = Source & { content: number[] };
-type FakeRun = { id: string; knowledgeBase: string; key: string; question: string; answerModel: string | null; result: AnswerResult };
+type FakeRun = { id: string; knowledgeBase: string; key: string; question: string; answerModel: string | null; sources: string[] | null; result: AnswerResult };
 
 export type FakeRagMax = {
 	url: string;
@@ -45,8 +45,10 @@ export type FakeRagMax = {
 	/** Every source it holds, by id. */
 	sources: Map<string, FakeSource>;
 	/** The asks it got, in order: a second call with the same key adds none. */
-	asks: { knowledgeBase: string; question: string; key: string; answerModel: string | null }[];
-	searches: { knowledgeBase: string; query: string }[];
+	asks: { knowledgeBase: string; question: string; key: string; answerModel: string | null; sources: string[] | null }[];
+	searches: { knowledgeBase: string; query: string; sources: string[] | null }[];
+	/** Runs before the route does its work, so a test can make something happen in the middle of a call. */
+	hooks: { add?: () => Promise<void>; retry?: () => Promise<void> };
 	/** The knowledge bases that were removed, in order. */
 	removed: string[];
 	/** What an ask answers, in place of the default. */
@@ -104,6 +106,7 @@ export async function startFakeRagMax(options: FakeRagMaxOptions = {}): Promise<
 		sources,
 		asks: [],
 		searches: [],
+		hooks: {},
 		removed: [],
 		down: false,
 		progress: (sourceId, fraction, stage) => Object.assign(sources.get(sourceId)!, { status: "reading" satisfies SourceStatus, progress: fraction, stage }),
@@ -145,6 +148,7 @@ export async function startFakeRagMax(options: FakeRagMaxOptions = {}): Promise<
 	const missing = (id: string) => error("not_found", `No source ${id}.`);
 
 	app.post("/v1/knowledge-bases/:kb/sources", async (c) => {
+		await fake.hooks.add?.();
 		const file = (await c.req.formData()).get("file");
 		if (!(file instanceof File)) return c.json(error("invalid", "Send the PDF as the form field `file`."), 400);
 		const content = [...new Uint8Array(await file.arrayBuffer())];
@@ -163,7 +167,8 @@ export async function startFakeRagMax(options: FakeRagMaxOptions = {}): Promise<
 		const found = source(c.req.param("kb"), c.req.param("id"));
 		return found ? c.json(shown(found)) : c.json(missing(c.req.param("id")), 404);
 	});
-	app.post("/v1/knowledge-bases/:kb/sources/:id/retry", (c) => {
+	app.post("/v1/knowledge-bases/:kb/sources/:id/retry", async (c) => {
+		await fake.hooks.retry?.();
 		const found = source(c.req.param("kb"), c.req.param("id"));
 		if (!found) return c.json(missing(c.req.param("id")), 404);
 		if (found.status === "failed") {
@@ -204,19 +209,20 @@ export async function startFakeRagMax(options: FakeRagMaxOptions = {}): Promise<
 		return c.json({ highlight: c.req.query("quote") ? [{ x: 0.1, y: 0.2, w: 0.5, h: 0.03 }] : [] });
 	});
 	app.post("/v1/knowledge-bases/:kb/search", async (c) => {
-		const { query } = await c.req.json<{ query: string }>();
-		fake.searches.push({ knowledgeBase: c.req.param("kb"), query });
-		const ready = inBase(c.req.param("kb")).filter((found) => found.status === "ready");
+		const { query, sources: only } = await c.req.json<{ query: string; sources?: string[] }>();
+		fake.searches.push({ knowledgeBase: c.req.param("kb"), query, sources: only ?? null });
+		const ready = inBase(c.req.param("kb")).filter((found) => found.status === "ready" && (!only || only.includes(found.id)));
 		// With `auto`, a passage carries the source's own text, as a real search would.
 		const passages = ready.map((found) => ({ id: `c-${found.id}`, sourceId: found.id, sourceName: found.name, page: Math.min(2, found.pages), text: [`A passage of ${found.name} about: ${query}`, options.auto ? pdfText(found.content) : ""].filter(Boolean).join("\n") }));
 		return c.json({ context: { passages, tokens: 40 * passages.length, budget: 8000, partial: false, partialReason: null }, usage: ready.length ? usage(SEARCH_COST, 2, "fake/embedder") : usage(0, 0, "fake/embedder"), ms: 12 });
 	});
 	app.post("/v1/knowledge-bases/:kb/runs", async (c) => {
 		const knowledgeBase = c.req.param("kb");
-		const { question, key, answerModel } = await c.req.json<{ question: string; key: string; answerModel?: string }>();
+		const { question, key, answerModel, sources: only } = await c.req.json<{ question: string; key: string; answerModel?: string; sources?: string[] }>();
 		const existing = [...runs.values()].find((run) => run.knowledgeBase === knowledgeBase && run.key === key);
-		if (existing && existing.question !== question) return c.json(error("conflict", `The key ${key} was used before with another question.`), 409);
-		const run = existing ?? newRun(knowledgeBase, key, question, answerModel ?? null);
+		// As the real server: the same key with other input is a conflict, never a second answer.
+		if (existing && (existing.question !== question || JSON.stringify(existing.sources) !== JSON.stringify(only ?? null))) return c.json(error("conflict", `The key ${key} was used before with another question.`), 409);
+		const run = existing ?? newRun(knowledgeBase, key, question, answerModel ?? null, only ?? null);
 		return c.json(snapshot(run), 202);
 	});
 	app.get("/v1/runs/:id", (c) => {
@@ -239,14 +245,14 @@ export async function startFakeRagMax(options: FakeRagMaxOptions = {}): Promise<
 		});
 	});
 
-	function newRun(knowledgeBase: string, key: string, question: string, answerModel: string | null): FakeRun {
-		fake.asks.push({ knowledgeBase, question, key, answerModel });
-		const [first] = options.auto && question.includes(AUTO_NOT_FOUND) ? [] : inBase(knowledgeBase).filter((found) => found.status === "ready");
+	function newRun(knowledgeBase: string, key: string, question: string, answerModel: string | null, only: string[] | null): FakeRun {
+		fake.asks.push({ knowledgeBase, question, key, answerModel, sources: only });
+		const [first] = options.auto && question.includes(AUTO_NOT_FOUND) ? [] : inBase(knowledgeBase).filter((found) => found.status === "ready" && (!only || only.includes(found.id)));
 		const page = Math.min(2, first?.pages ?? 2);
 		const cited = first ? [{ sourceId: first.id, sourceName: first.name, page, quote: "the exact words of the page", valid: true, evidence: "text" as const }] : [];
 		const found: Answer = { found: Boolean(first), text: first ? `The answer to "${question}" is on page ${page}.` : "The sources do not contain an answer.", claims: first ? [{ text: `It is on page ${page}.`, citations: cited }] : [], missing: first ? [] : [question], keyPages: first ? [{ sourceId: first.id, sourceName: first.name, page }] : null, verification: first ? { verdict: "same", model: "fake/verifier", where: "", revisedFrom: null } : null, errors: [] };
 		const answer = { ...found, ...fake.answer?.(question) };
-		const run: FakeRun = { id: crypto.randomUUID(), knowledgeBase, key, question, answerModel, result: { answer, profile: { id: FAKE_PROFILE, hash: "0000", departures: [] }, execution: "complete", partialReason: null, usage: first ? usage(ANSWER_COST, 5, "fake/answerer") : usage(0, 0, "fake/answerer"), ms: 40 } };
+		const run: FakeRun = { id: crypto.randomUUID(), knowledgeBase, key, question, answerModel, sources: only, result: { answer, profile: { id: FAKE_PROFILE, hash: "0000", departures: [] }, execution: "complete", partialReason: null, usage: first ? usage(ANSWER_COST, 5, "fake/answerer") : usage(0, 0, "fake/answerer"), ms: 40 } };
 		runs.set(run.id, run);
 		return run;
 	}

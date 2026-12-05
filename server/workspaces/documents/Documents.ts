@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Rect, Source, Usage } from "@ragmax/client";
@@ -191,6 +192,13 @@ const make = Effect.gen(function* () {
 		return ids.length;
 	}).pipe(Effect.withSpan("Documents.refreshReading"));
 
+	/** Removes a source that no document took (a send that met a delete), unless a document has it by now. */
+	const dropSource = (workspaceId: string, sourceId: string) =>
+		store.bySource(workspaceId, sourceId).pipe(
+			Effect.flatMap((other) => (Option.isSome(other) ? Effect.void : Effect.asVoid(Rag.attempt(() => rag.knowledgeBase(workspaceId).sources.remove(sourceId))))),
+			Effect.catch((error) => Effect.logWarning(`workspace documents: could not remove a source that no document took, in workspace ${workspaceId}:`, error.message)),
+		);
+
 	const upload = Effect.fn("Documents.upload")(function* (actor: Workspaces.Actor, workspaceId: string, file: File) {
 		yield* workspaces.check(actor.id, workspaceId, "edit");
 		if (file.size > MAX_FILE_BYTES) return yield* new DocumentRefused({ reason: "too-large" });
@@ -208,11 +216,8 @@ const make = Effect.gen(function* () {
 		if (Option.isSome(yield* store.bySource(workspaceId, source.id))) return yield* new DocumentRefused({ reason: "duplicate" });
 		const document = { id, workspaceId, name, mediaType: PDF_TYPE, data, addedBy: actor.id, sourceId: source.id, pages: source.pages };
 		// When the row can't be kept, the source goes too, unless another upload of the same file made a row for it meanwhile.
-		const dropSource = store.bySource(workspaceId, source.id).pipe(
-			Effect.flatMap((other) => (Option.isSome(other) ? Effect.void : Rag.attempt(() => rag.knowledgeBase(workspaceId).sources.remove(source.id)))),
-			Effect.catch((error) => Effect.logWarning(`workspace documents: could not remove the source of a refused upload in workspace ${workspaceId}:`, error.message)),
-		);
-		const key = yield* store.putBytes(document).pipe(Effect.onError(() => dropSource));
+		const drop = dropSource(workspaceId, source.id);
+		const key = yield* store.putBytes(document).pipe(Effect.onError(() => drop));
 		// Checked again with the workspace locked, so a delete that came meanwhile wins and nothing is added to it.
 		yield* sql
 			.withTransaction(
@@ -222,7 +227,7 @@ const make = Effect.gen(function* () {
 					yield* log.write({ documentId: id, workspaceId, generation: 1, step: "uploaded", detail: { size: data.length, mediaType: PDF_TYPE, pages: source.pages, by: actor.id } });
 				}),
 			)
-			.pipe(Effect.onError(() => Effect.andThen(key ? store.removeObjects([key]) : Effect.void, dropSource)));
+			.pipe(Effect.onError(() => Effect.andThen(key ? store.removeObjects([key]) : Effect.void, drop)));
 		return summaryOf(Option.getOrThrow(yield* store.find(workspaceId, id)));
 	});
 
@@ -244,12 +249,16 @@ const make = Effect.gen(function* () {
 			);
 			if (usage) yield* recordUsage(row, usage);
 		}
-		const keys = yield* sql.withTransaction(
+		const { keys, attached } = yield* sql.withTransaction(
 			Effect.gen(function* () {
 				yield* workspaces.admit(actor.id, workspaceId, "edit");
-				return yield* store.removeRows(row);
+				// A "Try again" that sent the file again may have given the document a new source meanwhile.
+				const now = yield* store.find(workspaceId, row.id);
+				const attached = Option.isSome(now) && now.value.source_id && now.value.source_id !== row.source_id ? now.value.source_id : null;
+				return { keys: yield* store.removeRows(row), attached };
 			}),
 		);
+		if (attached) yield* dropSource(workspaceId, attached);
 		// The bytes only once the rows are gone for good.
 		yield* store.removeObjects(keys);
 	});
@@ -281,46 +290,71 @@ const make = Effect.gen(function* () {
 		return { image: found.bytes, mediaType: found.mediaType, highlight: found.highlight } satisfies DocumentPage;
 	});
 
-	/** Asks RAG Max to read the document again: its source when it has one that failed there, else the stored file once more. */
+	/**
+	 * Asks RAG Max to read the document again: its source when RAG Max can retry it, else the stored file once more.
+	 * Gives the new source when it sent the file: the caller attaches it to the document, or drops it.
+	 */
 	const sendAgain = Effect.fnUntraced(function* (row: DocumentRow) {
 		const kb = rag.knowledgeBase(row.workspace_id);
 		const sourceId = row.source_id;
 		const retried = sourceId ? yield* Rag.attempt(() => kb.sources.retry(sourceId)).pipe(Effect.option) : Option.none<Source>();
-		if (Option.isSome(retried)) return;
+		if (Option.isSome(retried)) return Option.none<Source>();
 		const data = yield* store.bytes(row);
 		if (Option.isNone(data)) return yield* new DocumentNotFound({ documentId: row.id });
 		const bytes = new Uint8Array(data.value);
-		const source = yield* Rag.attempt(() => kb.sources.add({ name: row.name, bytes }));
-		yield* store.setSource(row.id, source.id, source.pages);
+		return Option.some(yield* Rag.attempt(() => kb.sources.add({ name: row.name, bytes })));
 	});
 
 	/** What cannot be sent leaves the document Failed, so "Try again" stays. */
+	const notSent = (row: DocumentRow, generation: number, error: { message: string }) =>
+		Effect.gen(function* () {
+			yield* Effect.logWarning(`workspace documents: could not send document ${row.id} to RAG Max again:`, error.message);
+			if (yield* store.settle(row.id, generation, "failed", "This document could not be sent for reading. Try again.")) {
+				yield* log.write({ documentId: row.id, workspaceId: row.workspace_id, generation, step: "failed", detail: { reason: "not-sent" } });
+			}
+		});
+
+	/** For a document that is Reading already and has no source yet (sendUnsent): refresh passes such a row by. */
 	const readAgain = (row: DocumentRow, generation: number) =>
 		sendAgain(row).pipe(
-			Effect.catch((error) =>
-				Effect.gen(function* () {
-					yield* Effect.logWarning(`workspace documents: could not send document ${row.id} to RAG Max again:`, error.message);
-					if (yield* store.settle(row.id, generation, "failed", "This document could not be sent for reading. Try again.")) {
-						yield* log.write({ documentId: row.id, workspaceId: row.workspace_id, generation, step: "failed", detail: { reason: "not-sent" } });
-					}
-				}),
+			Effect.flatMap((added) =>
+				Option.isNone(added)
+					? Effect.void
+					: Effect.flatMap(store.setSource(row.id, added.value.id, added.value.pages), (kept) => (kept ? Effect.void : dropSource(row.workspace_id, added.value.id))),
 			),
+			Effect.catch((error) => notSent(row, generation, error)),
 		);
 
 	const retry = Effect.fn("Documents.retry")(function* (actor: Workspaces.Actor, workspaceId: string, documentId: string) {
-		// With the workspace locked, as an upload is.
-		const { row, generation } = yield* sql.withTransaction(
-			Effect.gen(function* () {
-				yield* workspaces.admit(actor.id, workspaceId, "edit");
-				const found = yield* store.find(workspaceId, documentId);
-				if (Option.isNone(found)) return yield* new DocumentNotFound({ documentId });
-				const generation = yield* store.restart(found.value.id);
-				if (Option.isNone(generation)) return yield* new DocumentNotFailed({ documentId });
-				yield* log.write({ documentId, workspaceId, generation: generation.value, step: "reindexed", detail: { reason: "asked", by: actor.id } });
-				return { row: found.value, generation: generation.value };
-			}),
-		);
-		yield* readAgain(row, generation);
+		yield* workspaces.check(actor.id, workspaceId, "edit");
+		const found = yield* store.find(workspaceId, documentId);
+		if (Option.isNone(found)) return yield* new DocumentNotFound({ documentId });
+		if (found.value.status !== "failed") return yield* new DocumentNotFailed({ documentId });
+		const row = found.value;
+		// RAG Max first. Until the document is Reading again, a refresh passes it by, so the "failed" that its source
+		// still shows can't end the new reading.
+		const sent = yield* Effect.result(sendAgain(row));
+		const added = Result.isSuccess(sent) ? sent.success : Option.none<Source>();
+		// Then the rows, with the workspace locked, as an upload is: a delete that came meanwhile wins.
+		const generation = yield* sql
+			.withTransaction(
+				Effect.gen(function* () {
+					yield* workspaces.admit(actor.id, workspaceId, "edit");
+					const restarted = yield* store.restart(row.id);
+					if (Option.isNone(restarted)) return restarted;
+					if (Option.isSome(added)) yield* store.setSource(row.id, added.value.id, added.value.pages);
+					yield* log.write({ documentId, workspaceId, generation: restarted.value, step: "reindexed", detail: { reason: "asked", by: actor.id } });
+					return restarted;
+				}),
+			)
+			.pipe(Effect.onError(() => (Option.isSome(added) ? dropSource(workspaceId, added.value.id) : Effect.void)));
+		if (Option.isNone(generation)) {
+			// Deleted, or another "Try again" came first: a file sent for this one belongs to no document.
+			if (Option.isSome(added)) yield* dropSource(workspaceId, added.value.id);
+			if (Option.isNone(yield* store.find(workspaceId, row.id))) return yield* new DocumentNotFound({ documentId });
+			return yield* new DocumentNotFailed({ documentId });
+		}
+		if (Result.isFailure(sent)) yield* notSent(row, generation.value, sent.failure);
 		return summaryOf(Option.getOrThrow(yield* store.find(workspaceId, row.id)));
 	});
 

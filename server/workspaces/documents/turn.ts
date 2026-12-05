@@ -38,16 +38,16 @@ export const workspaceTurn = Effect.fnUntraced(function* ({ owner, workspaceId, 
 	if (Option.isNone(workspace)) return Option.none<WorkspaceTurn>();
 	const store = documentStore(yield* PgClient.PgClient, yield* ObjectStore.ObjectStore);
 	const sources = (yield* store.rows(workspaceId)).filter((row) => row.status === "ready" && row.source_id).map((row) => ({ name: row.name, pages: row.page_count }));
-	const excerpts = research && sources.length ? yield* excerptsFor({ owner, workspaceId, threadId }) : "";
+	const excerpts = research && sources.length ? yield* excerptsFor({ owner, workspaceId, threadId }, [...(yield* store.readySources(workspaceId))]) : "";
 	return Option.some<WorkspaceTurn>({ ...workspace.value, sources, excerpts });
 });
 
 /** The <workspace_excerpts> block for the latest message. A search that fails or takes too long leaves it out, and the reply goes on. */
-const excerptsFor = Effect.fnUntraced(function* ({ owner, workspaceId, threadId }: Omit<TurnInput, "research">) {
+const excerptsFor = Effect.fnUntraced(function* ({ owner, workspaceId, threadId }: Omit<TurnInput, "research">, sources: string[]) {
 	const query = latestText(yield* Threads.Threads.use((threads) => threads.load(threadId))).slice(0, MAX_QUERY);
 	if (!query.trim()) return "";
 	const rag = yield* Rag.Rag;
-	const found = yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).search(query, { deadlineMs: RETRIEVAL_BUDGET_MS })).pipe(
+	const found = yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).search(query, { sources, deadlineMs: RETRIEVAL_BUDGET_MS })).pipe(
 		Effect.timeout(RETRIEVAL_BUDGET_MS + 2_000),
 		Effect.catch((error) => Effect.as(Effect.logWarning(`workspace documents: search failed in workspace ${workspaceId}:`, error.message), null)),
 	);

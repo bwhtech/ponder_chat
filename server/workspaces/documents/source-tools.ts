@@ -1,11 +1,14 @@
+import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { sourceTools, type AskSourcesOutput, type RunEvent, type SourceTool, type SourceToolName, type Usage } from "@ragmax/client";
 import type { SqlError } from "effect/sql/SqlError";
+import * as ObjectStore from "../../files/ObjectStore.ts";
 import * as Rag from "../../rag/Rag.ts";
 import * as Runs from "../../telemetry/Runs.ts";
 import { atLeast } from "../access.ts";
 import * as Workspaces from "../Workspaces.ts";
+import { documentStore } from "./store.ts";
 
 /**
  * The source tools of a workspace chat: one call of ask_sources, search_sources,
@@ -17,6 +20,10 @@ import * as Workspaces from "../Workspaces.ts";
  * model's id for the call, so a step that Workflow runs again gets the same run back and
  * never pays for a second answer.
  */
+
+/** The longest an answer takes is a few minutes, with every planner round. */
+const ASK_TIMEOUT = "6 minutes";
+const TOOL_TIMEOUT = "30 seconds";
 
 /** The tools a workspace chat has. Not view_page: a page picture as a tool result needs a model that reads images there. */
 export const SOURCE_TOOL_NAMES = ["ask_sources", "search_sources", "read_pages", "list_sources"] as const satisfies ReadonlyArray<SourceToolName>;
@@ -58,7 +65,10 @@ export const runSourceTool = Effect.fn("workspace.source-tool")(function* (scope
 	const access = yield* Workspaces.Workspaces.use((workspaces) => workspaces.accessOf(scope.owner, scope.workspaceId));
 	if (!atLeast(access, "ask")) return failed("This chat's workspace can no longer be used.");
 	const rag = yield* Rag.Rag;
-	const tools = sourceTools(rag.knowledgeBase(scope.workspaceId), { turnKey: call.turnKey, answerModel: Option.getOrUndefined(rag.answerModel), searchDeadlineMs: 5_000 });
+	// Only the sources of the workspace's Ready documents, in a fixed order, so a step that runs again asks the same.
+	const store = documentStore(yield* PgClient.PgClient, yield* ObjectStore.ObjectStore);
+	const sources = [...(yield* store.readySources(scope.workspaceId))];
+	const tools = sourceTools(rag.knowledgeBase(scope.workspaceId), { turnKey: call.turnKey, sources, answerModel: Option.getOrUndefined(rag.answerModel), searchDeadlineMs: 5_000 });
 	const tool: SourceTool = tools[call.name];
 	const shown = (answer: AskSourcesOutput["answer"]): SourceAnswer => ({
 		found: answer.found,
@@ -80,6 +90,12 @@ export const runSourceTool = Effect.fn("workspace.source-tool")(function* (scope
 		else if (event.type === "step" && event.step.status === "running") onDraft({ stage: event.step.name });
 	};
 	const result = yield* Rag.attempt(() => tool.execute(call.input, { toolCallId: call.toolCallId, onRunEvent })).pipe(
+		// A server that stops sending, or an answer that never ends, must not hold the reply. The step runs again,
+		// and the same key finds the same run.
+		Effect.timeoutOrElse({
+			duration: call.name === "ask_sources" ? ASK_TIMEOUT : TOOL_TIMEOUT,
+			orElse: () => Effect.fail(new Rag.RagFailed({ code: "unavailable", reason: "RAG Max took too long to answer.", retryable: true })),
+		}),
 		Effect.map((value) => ({ ok: true as const, value })),
 		// What will not go better on another try is the model's to read: a bad input, a source that is gone, a run that failed.
 		Effect.catchIf(

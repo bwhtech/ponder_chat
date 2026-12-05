@@ -9,6 +9,7 @@ import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { createRagClient } from "@ragmax/client";
 import { Hono } from "hono";
 import type { SignedInEnv } from "../../auth.ts";
 import { ANSWER_COST, FAKE_PROFILE, SEARCH_COST, SOURCE_COST, startFakeRagMax } from "../../rag/fake-rag-max.ts";
@@ -187,6 +188,42 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		await documents((service) => service.remove(actor("ana"), ids.workspace, lost));
 	});
 
+	it("Try again asks RAG Max before the document is Reading again, so a refresh in between can't fail the new reading", async () => {
+		const document = (await documents((service) => service.upload(actor("ana"), ids.workspace, pdf("retry and refresh")))).id;
+		const sourceId = await sourceOf(document);
+		rag.settle(sourceId, "failed", "The file has no page that can be read.");
+		assert.strictEqual((await seenBy("ana")).find((row) => row.id === document)!.status, "failed");
+		// While RAG Max takes the retry, the page polls: its refresh sees the source's old "failed".
+		let during = "";
+		rag.hooks.retry = async () => {
+			during = (await database((sql) => sql<{ status: string }>`select status from workspace_documents where id = ${document}`))[0].status;
+			await seenBy("ana");
+		};
+		await documents((service) => service.retry(actor("ana"), ids.workspace, document)).finally(() => (rag.hooks.retry = undefined));
+		assert.strictEqual(during, "failed");
+		rag.settle(sourceId, "ready");
+		assert.strictEqual((await seenBy("ana")).find((row) => row.id === document)!.status, "ready");
+		await documents((service) => service.remove(actor("ana"), ids.workspace, document));
+	});
+
+	it("a Try again that meets a delete leaves no source in RAG Max", async () => {
+		const document = (await documents((service) => service.upload(actor("ana"), ids.workspace, pdf("retry and delete")))).id;
+		rag.sources.delete(await sourceOf(document));
+		assert.strictEqual((await seenBy("ana")).find((row) => row.id === document)!.status, "failed");
+		const before = [...rag.sources.keys()];
+		// RAG Max lost the source, so Try again sends the stored file. The document is deleted while it is on its way.
+		rag.hooks.add = async () => {
+			rag.hooks.add = undefined;
+			await documents((service) => service.remove(actor("ana"), ids.workspace, document));
+		};
+		const refused = await documents((service) => service.retry(actor("ana"), ids.workspace, document)).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		assert.include(String(refused), "DocumentNotFound");
+		assert.deepStrictEqual([...rag.sources.keys()], before);
+	});
+
 	it("a chat turn gets the names of the ready documents, and deep research gets passages with its message", async () => {
 		const threadId = `thread-${tag}`;
 		await runPromise(Threads.Threads.use((threads) => threads.save(threadId, who.bob, [{ id: "m1", role: "user", parts: [{ type: "text", text: "exit site care" }] }])).pipe(Effect.orDie));
@@ -198,7 +235,9 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		]);
 		const research = Option.getOrThrow(await runPromise(workspaceTurn({ owner: who.bob, workspaceId: ids.workspace, threadId, research: true })));
 		assert.include(research.excerpts, "[1] ward manual.pdf, page 2\nA passage of ward manual.pdf about: exit site care");
-		assert.deepStrictEqual(rag.searches.at(-1), { knowledgeBase: ids.workspace, query: "exit site care" });
+		// Only the Ready documents' sources, in a fixed order.
+		const ready = [await sourceOf(ids.manual), await sourceOf(ids.second)].sort();
+		assert.deepStrictEqual(rag.searches.at(-1), { knowledgeBase: ids.workspace, query: "exit site care", sources: ready });
 		// A person who cannot use the workspace gets no turn.
 		assert.isTrue(Option.isNone(await runPromise(workspaceTurn({ owner: who.dan, workspaceId: ids.workspace, threadId, research: false }))));
 	});
@@ -212,7 +251,8 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.deepStrictEqual(answer.claims[0].citations[0], { sourceId: await sourceOf(ids.manual), sourceName: "ward manual.pdf", page: 2, quote: "the exact words of the page", valid: true, evidence: "text" });
 		// The page gets the step, the text as it is written, and then the checked answer, before the second read ends.
 		assert.deepStrictEqual(drafts, [{ stage: "Answer" }, { text: answer.text.slice(0, Math.ceil(answer.text.length / 2)) }, { text: answer.text }, { answer }]);
-		assert.deepStrictEqual(rag.asks.at(-1), { knowledgeBase: ids.workspace, question: "How often is the exit site cleaned?", key: "wrun-1/call-1", answerModel: null });
+		const ready = [await sourceOf(ids.manual), await sourceOf(ids.second)].sort();
+		assert.deepStrictEqual(rag.asks.at(-1), { knowledgeBase: ids.workspace, question: "How often is the exit site cleaned?", key: "wrun-1/call-1", answerModel: null, sources: ready });
 
 		// The step runs again (a restart): the same run in RAG Max, and the same one row of spend.
 		const asked = rag.asks.length;
@@ -257,6 +297,24 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.deepStrictEqual(sources.map((source) => source.name), ["ward manual.pdf", "scanned form.pdf"]);
 		const read = await tool("bob", { name: "read_pages", input: { source_id: sources[0].id, from: 2 }, toolCallId: "call-6", turnKey: "wrun-1" });
 		assert.deepStrictEqual((read.output as { pages: { page: number; text: string }[] }).pages, [{ page: 2, text: "Page 2 of ward manual.pdf." }]);
+	});
+
+	it("a source that Ponder does not know never reaches a chat: the tools and search use only the Ready documents", async () => {
+		// As an upload cut short would leave it: in RAG Max, ready, and in no document of Ponder's.
+		const stray = await createRagClient({ url: rag.url, apiKey: rag.apiKey }).knowledgeBase(ids.workspace).sources.add({ name: "stray.pdf", bytes: new TextEncoder().encode("%PDF-1.7\nstray") });
+		rag.settle(stray.id, "ready");
+		try {
+			const listed = await tool("bob", { name: "list_sources", input: {}, toolCallId: "call-s1", turnKey: "wrun-stray" });
+			assert.notInclude((listed.output as { sources: { name: string }[] }).sources.map((source) => source.name), "stray.pdf");
+			const found = await tool("bob", { name: "search_sources", input: { query: "stray" }, toolCallId: "call-s2", turnKey: "wrun-stray" });
+			assert.notInclude((found.output as { passages: { sourceName: string }[] }).passages.map((passage) => passage.sourceName), "stray.pdf");
+			const read = await tool("bob", { name: "read_pages", input: { source_id: stray.id }, toolCallId: "call-s3", turnKey: "wrun-stray" });
+			assert.isTrue(read.failed);
+			await tool("bob", { name: "ask_sources", input: { question: "What does the stray file say?" }, toolCallId: "call-s4", turnKey: "wrun-stray" });
+			assert.notInclude(rag.asks.at(-1)!.sources ?? [], stray.id);
+		} finally {
+			rag.sources.delete(stray.id);
+		}
 	});
 
 	it("a tool error is the model's to read, a person without access gets nothing, and RAG Max out of reach fails the step", async () => {
