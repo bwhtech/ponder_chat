@@ -118,7 +118,6 @@ function openFile() {
 					<p class="text-sm" :class="step.failed ? 'text-ink-red-6' : 'text-ink-gray-8'">
 						{{ step.title }}<span v-if="step.facts" class="text-ink-gray-6">{{ ` · ${step.facts}` }}</span>
 					</p>
-					<p v-if="step.pages" class="mt-0.5 break-words text-p-sm tabular-nums text-ink-gray-6" data-slot="document-step-pages">{{ step.pages }}</p>
 					<p v-if="step.error" class="mt-0.5 break-words text-p-sm text-ink-gray-6" data-slot="document-step-error">{{ step.error }}</p>
 				</li>
 			</ol>

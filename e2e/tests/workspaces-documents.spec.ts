@@ -1,22 +1,22 @@
 import type { Locator, Page } from "@playwright/test";
-import type { ReceivedCall } from "../fake/script.ts";
+import { AUTO_FAIL, AUTO_FAIL_ERROR, AUTO_NOT_FOUND, AUTO_SLOW } from "../../server/rag/fake-rag-max.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
-import { scanPdf, textPdf } from "../pdfs.ts";
-import { addChats, createWorkspace, documentOf, newPerson, share, textFile, uploadReady, type Upload } from "../workspaces.ts";
+import { textPdf } from "../pdfs.ts";
+import { addChats, createWorkspace, documentOf, newPerson, pdfFile, share, uploadReady, type Upload } from "../workspaces.ts";
 
 /**
- * Workspace documents (docs/workspaces-plan.md, "Tests", 7 to 9): an editor uploads a document,
- * it goes from Indexing to Ready, and answers use it, whole when it fits the model's window and
- * as searched passages when it does not; a document's Details in the side panel, for editors
- * only, with a summary first and the indexing log behind Log; a document that fails, then
- * reads on "Try again"; a PDF whose pages are counted on its row and in Details while the
- * model reads them, and then shown as one step; and a document opened in the side viewer.
+ * Workspace documents (docs/workspaces-plan.md, "Tests", 7 to 9), which RAG Max reads, searches
+ * and answers from: an editor uploads a PDF, it goes from Indexing to Ready, and a question in
+ * a chat goes to ask_sources, whose checked answer is the reply, with its citations; a citation
+ * opens its page in the side panel. A document's Details in the side panel, for editors only,
+ * with a summary first and the log behind Log; a document that fails, then reads on "Try
+ * again"; and a document opened in the side viewer.
  *
- * The fake model quotes the line of the workspace's text that best matches the question, and
- * says whether it came from a whole document or an excerpt (fake/server.ts). Its embeddings
- * are word counts, so a question is near the passage that shares its words. GLM 5.3 has a
- * 40,000-token window there, so a document of 100,000 characters is searched in its chats.
- * The fake page model reads the scans of the PDFs here (pdfs.ts, scanPdf), and fails as told.
+ * The stand-in for RAG Max (server/rag/fake-rag-max.ts, started by start.ts) reads each PDF by
+ * itself in about a second. It fails the first reading of a PDF that holds AUTO_FAIL, keeps one
+ * that holds AUTO_SLOW Indexing, and finds no answer to a question that holds AUTO_NOT_FOUND.
+ * Its answer to a question is "The answer to "<question>" is on page 2.", citing page 2 of the
+ * first ready source.
  */
 const documents = (page: Page) => page.locator('[data-slot="workspace-documents"]');
 const rows = (page: Page) => documents(page).locator('[data-slot="workspace-document"]');
@@ -34,7 +34,7 @@ async function openDetails(page: Page, name: string) {
 	return { details, menu };
 }
 
-test("7. an editor uploads documents; they go from Indexing to Ready, and answers use them whole or searched", async ({ page, person, fake, db }) => {
+test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question is answered from them, with its pages", async ({ page, person, fake, db }) => {
 	test.setTimeout(120_000);
 	const tag = person.id.slice(0, 6);
 	const { id, slug } = await createWorkspace(page, `Office handbook ${tag}`);
@@ -46,19 +46,18 @@ test("7. an editor uploads documents; they go from Indexing to Ready, and answer
 	await expect(documents(page).getByRole("button", { name: "Upload", exact: true })).toHaveCount(0);
 	await expect(rows(page)).toHaveCount(0);
 
-	await test.step("a file the server can't read, picked from the empty area, shows why", async () => {
-		await choose(page, documents(page).getByRole("button", { name: "Upload files" }), { name: "photo.png", mimeType: "image/png", buffer: Buffer.from("not a document") });
-		await expect(documents(page).getByRole("alert")).toHaveText(`“photo.png” can't be read. Upload a PDF, or a text, Markdown, CSV, TSV or JSON file.`);
+	await test.step("a file that is not a PDF, picked from the empty area, shows why", async () => {
+		await choose(page, documents(page).getByRole("button", { name: "Upload files" }), { name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Notes") });
+		await expect(documents(page).getByRole("alert")).toHaveText("“notes.md” can't be read. Upload a PDF.");
 		await expect(rows(page)).toHaveCount(0);
 	});
 
-	const leave = `Staff get 27 days of paid leave a year, code LV-${tag}.`;
-	await test.step("a file dropped on the workspace's sections goes from Indexing to Ready", async () => {
+	await test.step("a PDF dropped on the workspace's sections goes from Indexing to Ready", async () => {
 		await drag(page, "dragenter");
 		await expect(dropState(page)).toBeVisible();
-		await drag(page, "drop", { name: "leave-policy.md", text: `# Leave policy\n\n${leave}\n\nAsk your manager before you book a trip.` });
+		await drag(page, "drop", { name: "leave-policy.pdf", lines: ["Leave policy", `Staff get 27 days of paid leave a year, code LV-${tag}.`] });
 		await expect(dropState(page)).toHaveCount(0);
-		const leaveRow = row(page, "leave-policy.md");
+		const leaveRow = row(page, "leave-policy.pdf");
 		await expect(leaveRow).toContainText("Indexing…");
 		await expect(leaveRow).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
 		await expect(leaveRow).not.toContainText("Indexing…");
@@ -68,66 +67,75 @@ test("7. an editor uploads documents; they go from Indexing to Ready, and answer
 		await expect(documents(page).getByRole("button", { name: "Upload files" })).toHaveCount(0);
 	});
 
-	await test.step("a document that fits goes whole to the model, and the answer quotes it", async () => {
-		const question = `How many days of paid leave do staff get, ${tag}?`;
+	const question = `How many days of paid leave do staff get, ${tag}?`;
+	await test.step("a question goes to ask_sources: its checked answer is the reply, with the page it cites, and the reply ends there", async () => {
+		await fake.chat({ match: question, steps: [{ toolCalls: [{ name: "ask_sources", input: { question } }] }, { text: `The model wrote more, ${tag}.` }] });
 		await chat.send(page, question);
-		await expect(chat.reply(page)).toContainText(`From the document “leave-policy.md”: ${leave}`);
-		const [call] = await fake.calls(question);
-		expect(call.system).toContain('<document name="leave-policy.md">');
-		expect(call.tools).not.toContain("workspace_search");
-		expect(userMessages(call)).not.toContain("<workspace_excerpts>");
+		const answer = chat.reply(page).locator('[data-slot="source-answer"]');
+		await expect(answer).toContainText(`The answer to "${question}" is on page 2.`);
+		await expect(answer).not.toHaveAttribute("data-checking");
+		await expect(answer.locator('[data-slot="source-citation"]')).toHaveText([/leave-policy\.pdf · page 2\s*“the exact words of the page”/]);
+		await chat.idle(page);
+		// The answer ended the reply: the model was not called again after it.
+		await expect(chat.reply(page)).not.toContainText(`The model wrote more, ${tag}.`);
+		const calls = (await fake.calls(question)).filter((call) => call.tools.includes("ask_sources"));
+		expect(calls).toHaveLength(1);
+		// The model has the documents' names and the source tools, not their text.
+		expect(calls[0].system).toContain("<sources>");
+		expect(calls[0].system).toContain("leave-policy.pdf");
+		expect(calls[0].system).not.toContain(`LV-${tag}`);
+		expect(calls[0].tools).toEqual(expect.arrayContaining(["ask_sources", "search_sources", "read_pages", "list_sources"]));
+		expect(calls[0].tools).not.toContain("view_page");
 	});
 
-	const permit = `The visitor parking permit code is PK-${tag}.`;
-	await test.step("a document too large for the model's window is searched, and the answer quotes its passage", async () => {
-		await page.goto(`/?w=${slug}`);
-		await choose(page, documents(page).getByRole("button", { name: "Upload", exact: true }), textFile("handbook.txt", handbook(permit), "text/plain"));
-		await expect(rows(page)).toHaveCount(2);
-		await expect(row(page, "handbook.txt")).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
+	await test.step("a citation opens its page in the side panel, with the quote marked", async () => {
+		await chat.reply(page).locator('[data-slot="source-citation"]').click();
+		const panel = page.getByRole("complementary", { name: "Page 2 of “leave-policy.pdf”" });
+		await expect(panel).toBeVisible();
+		const image = panel.getByRole("img", { name: "Page 2 of leave-policy.pdf" });
+		await expect(image).toBeVisible();
+		await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+		await expect(panel.locator('[data-slot="quote-mark"]')).toHaveCount(1);
+		await expect(panel.locator("blockquote")).toHaveText("“the exact words of the page”");
+		await page.keyboard.press("Escape");
+		await expect(panel).toHaveCount(0);
+	});
 
-		await page.getByRole("button", { name: /^Model:/ }).click();
-		await page.getByRole("option", { name: /GLM 5\.3/ }).click();
-		const question = `What is the visitor parking permit code, ${tag}?`;
-		await chat.send(page, question);
-		await expect(chat.reply(page)).toContainText(`From the excerpt “handbook.txt`);
-		await expect(chat.reply(page)).toContainText(permit);
-		const [call] = await fake.calls(question);
-		expect(call.model).toBe("z-ai/glm-5.3");
-		expect(call.tools).toContain("workspace_search");
-		expect(userMessages(call)).toContain("<workspace_excerpts>");
-		expect(userMessages(call)).toContain(permit);
-		expect(call.system).not.toContain('<document name="handbook.txt">');
-		// The small document still fits, and stays whole.
-		expect(call.system).toContain('<document name="leave-policy.md">');
+	await test.step("a question that the Sources do not answer goes back to the model, which says so", async () => {
+		const missing = `What is the parking code, ${AUTO_NOT_FOUND} ${tag}?`;
+		await fake.chat({ match: missing, steps: [{ toolCalls: [{ name: "ask_sources", input: { question: missing } }] }, { text: `The Sources do not say, ${tag}.` }] });
+		await chat.send(page, missing);
+		await expect(chat.reply(page)).toContainText("Not in Sources");
+		await expect(chat.reply(page)).toContainText(`The Sources do not say, ${tag}.`);
+		await expect(chat.reply(page).locator('[data-slot="source-answer"]')).toHaveCount(0);
+		await chat.idle(page);
 	});
 });
 
 test("8. an editor sees a document's steps in Details; a person who can only ask sees its status only", async ({ page, person, fake, db, browser }) => {
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
-	await fake.page({ match: `PAGEKEY-ok-${tag}`, text: "Exit site care: clean the exit site every second day." });
 	const { id, slug } = await createWorkspace(page, `Dialysis manual ${tag}`);
 	const asker = await newPerson(browser, db, fake, "asks only");
 	await share(page, id, [{ userId: asker.person.id, access: "ask" }]);
 
-	await test.step("the editor uploads a PDF with a scan; its Details show a summary, and its steps behind Log", async () => {
+	await test.step("the editor uploads a PDF; its Details show a summary, and its steps behind Log", async () => {
 		await page.goto(`/?w=${slug}`);
-		await picker(page).setInputFiles({ name: "manual.pdf", mimeType: "application/pdf", buffer: scanPdf("Peritoneal dialysis manual", `PAGEKEY-ok-${tag}`) });
+		await picker(page).setInputFiles({ name: "manual.pdf", mimeType: "application/pdf", buffer: textPdf(["Peritoneal dialysis manual", `Exit site care, ${tag}.`]) });
 		const manual = row(page, "manual.pdf");
 		await expect(manual).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
 
 		const { details, menu } = await openDetails(page, "manual.pdf");
-		// The summary: what the file is, its status, and the pages a model read.
+		// The summary: what the file is, and its status.
 		await expect(details.locator('[data-slot="document-facts"]')).toHaveText(/^PDF · 2 pages · [\d.,]+ (bytes|KB|MB)$/);
 		await expect(details.locator('[data-slot="document-progress"]')).toHaveText(/^Ready · /);
-		await expect(details.locator('[data-slot="document-page-reads"]')).toHaveText("1 page was read from a picture");
 		const steps = details.locator('[data-slot="document-step"]');
 		await expect(steps).toHaveCount(0);
 
 		await details.getByRole("button", { name: "Log" }).click();
 		await expect(details.getByRole("button", { name: "Log" })).toHaveAttribute("aria-expanded", "true");
-		// Plain steps: the scanned page was read from a picture. Models and costs are the admin's.
-		await expect(steps).toHaveText(["Uploaded · PDF, 2 pages", "Read page 2 from a picture", "Ready"]);
+		// Plain steps. Models and costs are the admin's.
+		await expect(steps).toHaveText(["Uploaded · PDF, 2 pages", "Ready"]);
 		await expect(details).not.toContainText("$");
 		await expect(details.getByRole("button", { name: "Try again" })).toHaveCount(0);
 		// No text of the document is in the log.
@@ -155,7 +163,7 @@ test("8. an editor sees a document's steps in Details; a person who can only ask
 		const document = (await documentOf(page, id, "manual.pdf"))!;
 		expect((await asker.page.request.get(`/api/workspaces/${id}/documents/${document.id}/log`)).status()).toBe(403);
 		expect((await asker.page.request.delete(`/api/workspaces/${id}/documents/${document.id}`)).status()).toBe(403);
-		const upload = await asker.page.request.post(`/api/workspaces/${id}/documents`, { multipart: { file: textFile("more.md", "More notes.") } });
+		const upload = await asker.page.request.post(`/api/workspaces/${id}/documents`, { multipart: { file: pdfFile("more.pdf", "More notes.") } });
 		expect(upload.status()).toBe(403);
 		expect((await documentOf(page, id, "manual.pdf"))?.status).toBe("ready");
 	});
@@ -163,43 +171,35 @@ test("8. an editor sees a document's steps in Details; a person who can only ask
 	await asker.context.close();
 });
 
-test("9. a document that fails shows its error, and Try again makes it Ready", async ({ page, person, fake }) => {
+test("9. a document that fails shows its error, and Try again makes it Ready", async ({ page, person }) => {
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
-	// The page model fails the scan once, then reads it.
-	await fake.page({ match: `PAGEKEY-fail-${tag}`, failFirst: 1, error: "The fake page model is down.", text: "Exit site care: clean the exit site every second day." });
 	const { id, slug } = await createWorkspace(page, `Scans ${tag}`);
 	await page.goto(`/?w=${slug}`);
-	await picker(page).setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: scanPdf("Scanned forms", `PAGEKEY-fail-${tag}`) });
+	// The stand-in for RAG Max fails the first reading of this PDF, and reads it the second time.
+	await picker(page).setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: textPdf(["Scanned forms", `${AUTO_FAIL} ${tag}`]) });
 
 	const scan = row(page, "scan.pdf");
 	await expect(scan).toHaveAttribute("data-status", "failed", { timeout: 60_000 });
-	await expect(scan.locator('[data-slot="document-status"]')).toContainText("Could not read page 2");
+	await expect(scan.locator('[data-slot="document-status"]')).toContainText("Could not read it");
 
 	const { details } = await openDetails(page, "scan.pdf");
-	await test.step("Details name the page, in the row's words", async () => {
-		await expect(details.locator('[data-slot="document-status"]')).toHaveText("Could not read page 2");
-		// Said once: the page that stopped the run is the status, not a second line.
-		await expect(details.locator('[data-slot="document-page-reads"]')).toHaveCount(0);
+	await test.step("Details say why, in the reader's own words", async () => {
+		await expect(details.locator('[data-slot="document-status"]')).toContainText("Could not read it");
+		await expect(details.locator('[data-slot="document-cause"]')).toHaveText(AUTO_FAIL_ERROR);
 		await details.getByRole("button", { name: "Log" }).click();
-		await expect(details.locator('[data-step="page-read"]')).toContainText("Could not read page 2");
-		// The model's own error has no plain words: the admin's log keeps it.
-		await expect(details.locator('[data-step="page-read"] [data-slot="document-step-error"]')).toHaveCount(0);
-		// Said once: no second step for the run that failed on that page.
-		await expect(details.locator('[data-step="failed"]')).toHaveCount(0);
+		await expect(details.locator('[data-step="failed"]')).toContainText(AUTO_FAIL_ERROR);
 	});
 
 	await test.step("Try again in Details reads it again; the row and Details follow it to Ready", async () => {
 		await details.getByRole("button", { name: "Try again" }).click();
-		await expect(scan).toHaveAttribute("data-status", "reading");
-		await expect(scan.locator('[data-slot="document-status"]')).not.toContainText("Could not read");
-		await expect(details.locator('[data-slot="document-progress"]')).toContainText("Indexing…");
+		await expect(scan).not.toHaveAttribute("data-status", "failed");
 		await expect(scan).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
 		await expect(scan.locator('[data-slot="document-status"]')).not.toContainText("Could not read");
 
 		await expect(details.locator('[data-slot="document-progress"]')).toHaveText(/^Ready/, { timeout: 15_000 });
 		await expect(details.getByRole("button", { name: "Try again" })).toHaveCount(0);
-		// The log stays open, with the new run under the old one.
+		// The log stays open, with the new reading under the old one.
 		await expect(details.locator('[data-step="reindexed"]')).toContainText("An editor asked to try again");
 		await expect(details.locator('[data-slot="document-step"]').last()).toContainText("Ready");
 	});
@@ -214,56 +214,26 @@ test("9. a document that fails shows its error, and Try again makes it Ready", a
 	});
 });
 
-test("9b. while a model reads a PDF's pages, its row and its Details count them, then it is Ready", async ({ page, person, fake }) => {
+test("9b. while RAG Max reads a PDF, its row and its Details show how far it is and what it does", async ({ page, person }) => {
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
-	const key = `PAGEKEY-held-${tag}`;
-	// A line of text, then three scans. Each read waits until the test lets it go.
-	await fake.page({ match: key, text: "Exit site care: clean the exit site every second day.", hold: true });
 	const { slug } = await createWorkspace(page, `Scanned forms ${tag}`);
 	await page.goto(`/?w=${slug}`);
-	await picker(page).setInputFiles({ name: "forms.pdf", mimeType: "application/pdf", buffer: scanPdf("Ward forms", key, 3) });
+	// The stand-in keeps this PDF Indexing, 40% of the way, reading its pages.
+	await picker(page).setInputFiles({ name: "forms.pdf", mimeType: "application/pdf", buffer: textPdf(["Ward forms", `${AUTO_SLOW} ${tag}`, "Page three"]) });
 	const forms = row(page, "forms.pdf");
-	const status = forms.locator('[data-slot="document-status"]');
 
-	await test.step("once the PDF is parsed, the row counts its text page as read", async () => {
-		await expect(status).toContainText("Indexing… page 1 of 4", { timeout: 30_000 });
+	await test.step("the row says Indexing, with the share done", async () => {
+		await expect(forms.locator('[data-slot="document-status"]')).toContainText("Indexing… 40%", { timeout: 30_000 });
 		await expect(forms).toHaveAttribute("data-status", "reading");
 	});
 
-	const { details, menu } = await openDetails(page, "forms.pdf");
-	const steps = details.locator('[data-slot="document-step"]');
-	const progress = details.locator('[data-slot="document-progress"]');
-	const reads = details.locator('[data-slot="document-page-reads"]');
-
-	await test.step("Details show the same count, with a bar, and each page once it is read", async () => {
-		await expect(progress).toHaveText("Indexing… page 1 of 4");
+	await test.step("Details show the same, with a bar and what is done now", async () => {
+		const { details, menu } = await openDetails(page, "forms.pdf");
+		await expect(details.locator('[data-slot="document-progress"]')).toHaveText("Indexing… 40%");
 		await expect(details.getByRole("progressbar")).toBeVisible();
-		await expect(details.locator('[data-slot="document-facts"]')).toContainText("PDF · 4 pages · ");
-		await details.getByRole("button", { name: "Log" }).click();
-		await expect(steps).toHaveText(["Uploaded · PDF, 4 pages"]);
-
-		await fake.releasePage(key);
-		await expect(progress).toHaveText("Indexing… page 2 of 4", { timeout: 15_000 });
-		await expect(reads).toHaveText("1 page read from a picture so far");
-		await expect(steps).toHaveCount(2);
-		await expect(steps.nth(1)).toHaveText(/^Read page [234] from a picture$/);
-	});
-
-	await test.step("the row and Details follow each page, then say Ready; the log has the pages in one step", async () => {
-		await expect(status).toContainText("Indexing… page 2 of 4", { timeout: 15_000 });
-		await fake.releasePage(key);
-		await expect(status).toContainText("Indexing… page 3 of 4", { timeout: 15_000 });
-		await fake.releasePage(key);
-		await expect(forms).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-		await expect(status).not.toContainText("Indexing");
-
-		await expect(progress).toHaveText(/^Ready · /, { timeout: 15_000 });
-		await expect(details.getByRole("progressbar")).toHaveCount(0);
-		await expect(reads).toHaveText("3 pages were read from pictures");
-		await expect(steps).toHaveText(["Uploaded · PDF, 4 pages", /^Read 3 pages from pictures\s*Pages 2–4$/, "Ready"]);
-		await expect(details.locator('[data-step="page-read"] [data-slot="document-step-pages"]')).toHaveText("Pages 2–4");
-
+		await expect(details.locator('[data-slot="document-stage"]')).toHaveText("Reading pages");
+		await expect(details.locator('[data-slot="document-facts"]')).toContainText("PDF · 3 pages · ");
 		await page.keyboard.press("Escape");
 		await expect(details).toHaveCount(0);
 		await expect(menu).toBeFocused();
@@ -274,7 +244,7 @@ test("10. the page stops reading an Indexing document again once Details close, 
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
 	const { id, slug } = await createWorkspace(page, `Polls ${tag}`);
-	const documentId = await uploadReady(page, id, textFile("notes.md", "Notes."));
+	const documentId = await uploadReady(page, id, pdfFile("notes.pdf", "Notes."));
 	// The page loads the workspace by its slug, then polls it by its id.
 	const workspacePaths = [`/api/workspaces/${slug}`, `/api/workspaces/${id}`];
 	const logPath = `/api/workspaces/${id}/documents/${documentId}/log`;
@@ -313,12 +283,12 @@ test("10. the page stops reading an Indexing document again once Details close, 
 		await page.waitForTimeout(ms);
 		expect(sent[kind], `${kind} requests after it should stop`).toBe(before);
 	};
-	const notes = row(page, "notes.md");
+	const notes = row(page, "notes.pdf");
 	await page.goto(`/?w=${id}`);
 	await expect(notes).toHaveAttribute("data-status", "reading");
 
 	await test.step("closing Details stops reading the log", async () => {
-		const { details } = await openDetails(page, "notes.md");
+		const { details } = await openDetails(page, "notes.pdf");
 		await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
 		await details.getByRole("button", { name: "Close" }).click();
 		await expect(details).toHaveCount(0);
@@ -337,7 +307,7 @@ test("10. the page stops reading an Indexing document again once Details close, 
 
 	await test.step("a deleted document's log is not asked for again", async () => {
 		await page.goto(`/?w=${id}`);
-		const { details } = await openDetails(page, "notes.md");
+		const { details } = await openDetails(page, "notes.pdf");
 		await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
 		await expect(details.locator('[data-slot="document-progress"]')).toHaveText("Indexing…");
 		const gone = page.waitForResponse((response) => new URL(response.url()).pathname === logPath && response.status() === 404, { timeout: 10_000 });
@@ -352,7 +322,7 @@ test("10c. a person removed while a document is Indexing: the next read of the w
 	const tag = person.id.slice(0, 6);
 	const name = `Removed while read ${tag}`;
 	const { id, slug } = await createWorkspace(page, name);
-	await uploadReady(page, id, textFile("notes.md", "Notes."));
+	await uploadReady(page, id, pdfFile("notes.pdf", "Notes."));
 	const editor = await newPerson(browser, db, fake, "removed editor");
 	await share(page, id, [{ userId: editor.person.id, access: "edit" }]);
 	// For the editor, the document stays Indexing, so the page keeps reading the workspace.
@@ -379,8 +349,8 @@ test("10c. a person removed while a document is Indexing: the next read of the w
 		},
 	);
 	await editor.page.goto(`/?w=${slug}`);
-	await expect(row(editor.page, "notes.md")).toHaveAttribute("data-status", "reading");
-	const { details } = await openDetails(editor.page, "notes.md");
+	await expect(row(editor.page, "notes.pdf")).toHaveAttribute("data-status", "reading");
+	const { details } = await openDetails(editor.page, "notes.pdf");
 
 	const refusals: number[] = [];
 	editor.page.on("response", (response) => new URL(response.url()).pathname === `/api/workspaces/${id}` && response.status() >= 400 && refusals.push(response.status()));
@@ -388,7 +358,7 @@ test("10c. a person removed while a document is Indexing: the next read of the w
 	// The next poll, at most a few seconds on.
 	await expect.poll(() => refusals.length, { timeout: 15_000 }).toBeGreaterThan(0);
 	await expect(editor.page.getByText("No workspace here")).toBeVisible();
-	await expect(row(editor.page, "notes.md")).toHaveCount(0);
+	await expect(row(editor.page, "notes.pdf")).toHaveCount(0);
 	await expect(details).toHaveCount(0);
 	await expect(editor.page.locator('[data-slot="workspace-rows"]').getByRole("button", { name, exact: true })).toHaveCount(0);
 	await editor.context.close();
@@ -398,10 +368,10 @@ test("10b. Details closed while Try again is on its way do not read the log agai
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
 	const { id } = await createWorkspace(page, `Races ${tag}`);
-	const documentId = await uploadReady(page, id, textFile("notes.md", "Notes."));
+	const documentId = await uploadReady(page, id, pdfFile("notes.pdf", "Notes."));
 	const logPath = `/api/workspaces/${id}/documents/${documentId}/log`;
 	const retryPath = `/api/workspaces/${id}/documents/${documentId}/retry`;
-	const notes = row(page, "notes.md");
+	const notes = row(page, "notes.pdf");
 
 	// What the page is told about the document, whatever the server says: set by each step.
 	const told: { status: string; error: string | null } = { status: "failed", error: "upstream exploded" };
@@ -448,8 +418,9 @@ test("10b. Details closed while Try again is on its way do not read the log agai
 				await route.fulfill({ json: { document: { ...document, status: "reading", error: null } } });
 			},
 		);
-		const { details } = await openDetails(page, "notes.md");
-		await expect(details.locator('[data-slot="document-status"]')).toHaveText("Could not read it");
+		const { details } = await openDetails(page, "notes.pdf");
+		// The reason, then the server's own words under it.
+		await expect(details.locator('[data-slot="document-status"]')).toHaveText(/^Could not read it\s*upstream exploded$/);
 		await details.getByRole("button", { name: "Try again" }).click();
 		await details.getByRole("button", { name: "Close" }).click();
 		await expect(details).toHaveCount(0);
@@ -463,7 +434,7 @@ test("10b. Details closed while Try again is on its way do not read the log agai
 
 	await test.step("a log read on its way when the row sees Ready does not turn it back to Indexing", async () => {
 		Object.assign(told, { status: "reading", error: null });
-		const { details } = await openDetails(page, "notes.md");
+		const { details } = await openDetails(page, "notes.pdf");
 		const progress = details.locator('[data-slot="document-progress"]');
 		await expect(progress).toHaveText("Indexing…");
 		// The next log read waits, still saying Indexing, while the page's own poll says Ready.
@@ -487,22 +458,11 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
 	const { id, slug } = await createWorkspace(page, `Ward reports ${tag}`);
-	await uploadReady(page, id, textFile("handover.md", `# Night shift handover\n\nCheck each bed before you leave, ${tag}.`));
-	const pdfId = await uploadReady(page, id, { name: "report.pdf", mimeType: "application/pdf", buffer: textPdf(["Ward report", "Beds and staff"]) });
+	const pdfId = await uploadReady(page, id, { name: "report.pdf", mimeType: "application/pdf", buffer: textPdf(["Ward report", `Beds and staff, ${tag}`]) });
 	const asker = await newPerson(browser, db, fake, "opens documents");
 	await share(page, id, [{ userId: asker.person.id, access: "ask" }]);
 	await asker.page.goto(`/?w=${slug}`);
 	const panel = asker.page.locator('[data-slot="side-panel"]');
-
-	await test.step("a Markdown document opens with its name and text", async () => {
-		await row(asker.page, "handover.md").getByRole("button", { name: "handover.md" }).click();
-		await expect(panel.getByRole("heading", { name: "handover.md" })).toBeVisible();
-		await expect(panel.locator('[data-slot="text-file"]')).toContainText(`Check each bed before you leave, ${tag}.`);
-		await expect(panel.locator('[data-slot="text-file"] h1')).toHaveText("Night shift handover");
-		// Escape closes the first file the panel opened, too.
-		await asker.page.keyboard.press("Escape");
-		await expect(panel).toHaveCount(0);
-	});
 
 	await test.step("a PDF opens as its drawn pages", async () => {
 		await row(asker.page, "report.pdf").getByRole("button", { name: "report.pdf" }).click();
@@ -517,9 +477,9 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 
 	await test.step("on a phone the viewer covers the page: focus moves into it, the page behind takes none, and comes back on close", async () => {
 		await asker.page.setViewportSize({ width: 390, height: 844 });
-		const opener = row(asker.page, "handover.md").getByRole("button", { name: "handover.md" });
+		const opener = row(asker.page, "report.pdf").getByRole("button", { name: "report.pdf" });
 		await opener.click();
-		await expect(panel.locator('[data-slot="text-file"]')).toContainText("Night shift handover");
+		await expect(panel.getByRole("img", { name: "Page 1 of 2" })).toBeVisible();
 		await expect(panel).toBeFocused();
 		await expect(asker.page.locator('[data-slot="chat-column"]')).toHaveAttribute("inert", "");
 		for (let tab = 0; tab < 4; tab++) {
@@ -534,32 +494,27 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 		await asker.page.setViewportSize({ width: 1280, height: 720 });
 	});
 
-	await test.step("an editor deletes the document that is open: the viewer closes", async () => {
-		await page.goto(`/?w=${slug}`);
-		const ownerPanel = page.locator('[data-slot="side-panel"]');
-		const handover = row(page, "handover.md");
-		await handover.getByRole("button", { name: "handover.md", exact: true }).click();
-		await expect(ownerPanel.getByRole("heading", { name: "handover.md" })).toBeVisible();
-		await handover.getByRole("button", { name: "Actions for “handover.md”" }).click();
-		await page.getByRole("menuitem", { name: "Delete" }).click();
-		await page.getByRole("dialog", { name: "Delete this document?" }).getByRole("button", { name: "Delete" }).click();
-		await expect(handover).toHaveCount(0);
-		await expect(ownerPanel).toHaveCount(0);
-	});
-
 	await test.step("a person outside the workspace gets 404 for the file", async () => {
 		const outsider = await newPerson(browser, db, fake, "not a member");
 		expect((await outsider.page.request.get(`/api/workspaces/${id}/documents/${pdfId}/file`)).status()).toBe(404);
 		await outsider.context.close();
 	});
 
+	await test.step("an editor deletes the document that is open: the viewer closes", async () => {
+		await page.goto(`/?w=${slug}`);
+		const ownerPanel = page.locator('[data-slot="side-panel"]');
+		const report = row(page, "report.pdf");
+		await report.getByRole("button", { name: "report.pdf", exact: true }).click();
+		await expect(ownerPanel.getByRole("heading", { name: "report.pdf" })).toBeVisible();
+		await report.getByRole("button", { name: "Actions for “report.pdf”" }).click();
+		await page.getByRole("menuitem", { name: "Delete" }).click();
+		await page.getByRole("dialog", { name: "Delete this document?" }).getByRole("button", { name: "Delete" }).click();
+		await expect(report).toHaveCount(0);
+		await expect(ownerPanel).toHaveCount(0);
+	});
+
 	await asker.context.close();
 });
-
-/** What the person's messages sent to the model hold, without the system prompt, which names the excerpts block too. */
-function userMessages(call: ReceivedCall) {
-	return JSON.stringify((call.messages as { role: string }[]).filter((message) => message.role === "user"));
-}
 
 /** Clicks a button that opens the file picker, and picks the file. */
 async function choose(page: Page, button: Locator, file: Upload) {
@@ -568,24 +523,24 @@ async function choose(page: Page, button: Locator, file: Upload) {
 	await (await chooser).setFiles(file);
 }
 
-/** Drags a file over the documents list (dragenter), or drops it there. */
-async function drag(page: Page, type: "dragenter" | "drop", file = { name: "notes.md", text: "Notes." }) {
+/** Drags a PDF over the documents list (dragenter), or drops it there. Each line is a page. */
+async function drag(page: Page, type: "dragenter" | "drop", file = { name: "notes.pdf", lines: ["Notes."] }) {
+	const pdf = textPdf(file.lines).toString("latin1");
 	await documents(page).evaluate(
-		(section, { type, file }) => {
+		(section, { type, name, pdf }) => {
 			const data = new DataTransfer();
-			data.items.add(new File([file.text], file.name, { type: "text/markdown" }));
+			data.items.add(new File([pdf], name, { type: "application/pdf" }));
 			const events = type === "drop" ? ["dragover", "drop"] : ["dragenter", "dragover"];
 			for (const name of events) section.dispatchEvent(new DragEvent(name, { dataTransfer: data, bubbles: true, cancelable: true }));
 		},
-		{ type, file },
+		{ type, name: file.name, pdf },
 	);
 }
 
-/** About 100,000 characters in paragraphs, with `line` in the middle. No other paragraph shares its words. */
 test("Sources and People sit side by side on a wide page, and one under the other while Details narrow it", async ({ page, person, fake, db, browser }) => {
 	const tag = person.id.slice(0, 6);
 	const { id, slug } = await createWorkspace(page, `Food bank ${tag}`);
-	await uploadReady(page, id, textFile("Shift roles and duties.md", "# Shift roles\n\nThe lead opens the warehouse at 8."));
+	await uploadReady(page, id, pdfFile("Shift roles and duties.pdf", "# Shift roles\n\nThe lead opens the warehouse at 8."));
 	const member = await newPerson(browser, db, fake, "Lena Fischer");
 	await share(page, id, [{ userId: member.person.id, access: "ask" }]);
 	await page.goto(`/?w=${slug}`);
@@ -596,13 +551,7 @@ test("Sources and People sit side by side on a wide page, and one under the othe
 	await expect.poll(async () => Math.abs((await top(people)) - (await top(documents(page))))).toBeLessThan(1);
 
 	// Details take the right of the page: the column is too narrow for two, so People goes under Sources.
-	await openDetails(page, "Shift roles and duties.md");
+	await openDetails(page, "Shift roles and duties.pdf");
 	await expect.poll(async () => (await top(people)) - (await documents(page).boundingBox())!.y - (await documents(page).boundingBox())!.height).toBeGreaterThan(0);
 	await member.context.close();
 });
-
-function handbook(line: string) {
-	const paragraphs = Array.from({ length: 900 }, (_, index) => `Section ${index + 1}. Shared desks are cleaned each evening, and kitchen supplies arrive every Monday morning.`);
-	paragraphs.splice(450, 0, line);
-	return `# Office handbook\n\n${paragraphs.join("\n\n")}`;
-}

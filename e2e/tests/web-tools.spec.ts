@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { RESEARCH_MODEL } from "../../shared/web-mode.ts";
 import { chat, expect, test } from "../fixtures.ts";
-import { createWorkspace, textFile, uploadReady, workspacePage } from "../workspaces.ts";
+import { createWorkspace, pdfFile, uploadReady, workspacePage } from "../workspaces.ts";
 
 /**
  * Web and Research under the message box (web/web-tools.ts): what the model is given, and
@@ -53,7 +53,7 @@ test("a workspace chat answers from Sources only; when they fall short it says s
 	const question = `Does the city need a permit ${tag}?`;
 	const url = "https://city.example.com/permits";
 	const { id, slug } = await createWorkspace(page, name);
-	await uploadReady(page, id, textFile("Street events.md", "# Street events\n\nSet up tables by 8:30."));
+	await uploadReady(page, id, pdfFile("Street events.pdf", "# Street events\n\nSet up tables by 8:30."));
 	await fake.chat({
 		match: question,
 		steps: [{ toolCalls: [{ name: "offer_web_search", input: { missing: "city permits" } }] }, { text: "Sources don't cover city permits." }],
@@ -173,8 +173,8 @@ test("Deep research in a workspace gets the workspace's documents, and is told t
 	const tag = person.id.slice(0, 6);
 	const question = `What do our Sources say about shifts ${tag}?`;
 	const { id, slug } = await createWorkspace(page, `Rota ${tag}`);
-	await uploadReady(page, id, textFile("Shifts.md", `# Shifts\n\nMorning shifts start at 7:45 ${tag}.`));
-	await fake.chat({ match: question, steps: [{ text: "Morning shifts start at 7:45 (Shifts.md)." }] });
+	await uploadReady(page, id, pdfFile("Shifts.pdf", `# Shifts\n\nMorning shifts start at 7:45 ${tag}.`));
+	await fake.chat({ match: question, steps: [{ text: "Morning shifts start at 7:45 (Shifts.pdf)." }] });
 	await page.goto(`/?w=${slug}`);
 	await pick(page, "Deep research");
 	await workspacePage.field(page).fill(question);
@@ -184,6 +184,6 @@ test("Deep research in a workspace gets the workspace's documents, and is told t
 	await chat.idle(page);
 	const [call] = await fake.calls(question);
 	expect(call.model).toBe(RESEARCH_MODEL.id);
-	expect(call.system).toContain("Start from its documents");
+	expect(call.system).toContain("Start from the passages of its documents");
 	expect(JSON.stringify([call.system, call.messages])).toContain(`Morning shifts start at 7:45 ${tag}`);
 });

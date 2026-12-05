@@ -54,7 +54,7 @@ export type SystemSpend = { usd: number; calls: number; byFunction: { functionId
 /** GET /api/admin/workspaces (server/workspaces/admin.ts): workspaces open to everyone in full, private ones as totals. */
 export type DocumentStatus = "reading" | "ready" | "failed";
 /** How far an Indexing document is: the same as a workspace's (web/workspaces/documents.ts). */
-export type DocumentProgress = { phase: "pages" | "embedding"; done: number; total: number };
+export type DocumentProgress = { fraction: number; stage: string | null };
 export type OrgDocument = {
 	id: string;
 	name: string;
@@ -63,6 +63,7 @@ export type OrgDocument = {
 	status: DocumentStatus;
 	error: string | null;
 	createdAt: string;
+	pages: number | null;
 	progress: DocumentProgress | null;
 	costUsd: number | null;
 };

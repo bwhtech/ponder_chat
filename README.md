@@ -175,7 +175,7 @@ A person's page shows their numbers for 30 days and the devices they are signed 
 
 Ponder needs Node, PostgreSQL with the `vector` extension, and an OpenRouter key. Python needs Deno and uv.
 
-Secrets are in `~/.config/ponder-chat/.env` (mode 600): `DATABASE_URL` (database `ponder_chat`), `OPENROUTER_API_KEY` (until an admin saves a key in `/admin`, Settings), `BETTER_AUTH_SECRET`, `PONDER_HOSTS`, and the credit settings. Optional: `PONDER_ENCRYPTION_KEY` for connector credentials (see "Connectors").
+Secrets are in `~/.config/ponder-chat/.env` (mode 600): `DATABASE_URL` (database `ponder_chat`), `OPENROUTER_API_KEY` (until an admin saves a key in `/admin`, Settings), `BETTER_AUTH_SECRET`, `PONDER_HOSTS`, and the credit settings. For workspace documents: `RAG_URL` and `RAG_API_KEY`, the RAG Max server and a key for it (see "Workspaces"). Optional: `PONDER_ENCRYPTION_KEY` for connector credentials (see "Connectors").
 
 ```bash
 npm install
@@ -219,7 +219,11 @@ To start:
    BETTER_AUTH_SECRET=<a random string of 32 or more characters>
    OPENROUTER_API_KEY=<your key>
    PONDER_PYTHON=off   # or run npm run sandbox:setup once
+   RAG_URL=http://127.0.0.1:4980   # a RAG Max server, for workspace documents
+   RAG_API_KEY=<a key of that server>
    ```
+
+   Workspace documents need a [RAG Max](https://github.com/bwhtech/rag_max) server. Start it with `RAG_MODELS=fake` to develop without any model call.
 
 3. Run `npm run dev`, and open http://localhost:5173.
 4. Invite yourself: `set -a; . ./.env; set +a; npx tsx scripts/invite.ts add you@example.org`. The sign-in email is in the log of `npm run dev`.
@@ -298,30 +302,41 @@ A workspace holds a name, instructions and documents for chats. A chat can be in
 - The instructions go in the system prompt in a `<workspace>` block, after Ponder's own rules, so the prompt cache keeps them. A fixed guidance text calls the block data from people, which never overrides Ponder's rules (`server/workspaces/prompt.ts`).
 - Changes to a workspace while it is open to everyone go to the admin activity log, one event for each change: opening and closing it too. Deleting a workspace marks it deleted and deletes its documents. Its chats stay, in no workspace.
 
-Documents (`server/workspaces/documents/`):
+Documents (`server/workspaces/documents/`, `server/rag/Rag.ts`):
 
-- An upload takes the same files and the same 10 MB limit as a chat attachment, without images: PDF, text, Markdown, CSV, TSV and JSON. The bytes go to the bucket under `workspaces/<workspace>/<document>`, or into Postgres when no bucket is set up.
-- A workflow run indexes it (`Indexer.ts`, `index-workflow.ts`): it reads the text once (a PDF with LiteParse, and picture pages with a model), splits it into passages by structure, each with a location line (reading and splitting run in a worker thread, `prepare-text.ts`, stopped after 30 seconds, 2 minutes for a PDF, or 512 MB, and within the limits of `limits.ts`: 2,000 pages, 20 million characters, 25,000 passages), embeds them 96 at a time with `PONDER_EMBEDDING_MODEL`, and marks the document `ready` or `failed`. A run that a crash cut short goes on from the batch it was in. At start-up, documents that another embedding model indexed are indexed again.
-- Each step goes to the document's indexing log (`workspace_document_log`): numbers, page numbers, model names and errors, never the text. The cost of a step is read from its `runs` row.
-- Indexing and search cost no credits. Their model calls are in `runs` as system spend (`workspace-index`, `workspace-pdf`, `workspace-search`), in the name of the uploader or the asker. `charged_runs` leaves out every system function id (`Runs.SYSTEM_FUNCTION_IDS`), titles and memory embeddings too.
-- In a chat turn, the ready documents go whole into the system prompt as `<document>` blocks when they fit in half of the model's window and in 300,000 characters. Otherwise the largest go to search first. For the documents in search, the 8 best passages for the person's message go with it in a `<workspace_excerpts>` block, and the model gets `workspace_search(query)`, bound to the chat's workspace. Search mixes pgvector and full text with reciprocal rank fusion, over the current model's passages of ready documents in that workspace only.
+- [RAG Max](https://github.com/bwhtech/rag_max) reads, indexes and searches the documents, and answers from them. It is another server with its own database; Ponder calls it with `RAG_URL` and `RAG_API_KEY` through the `@ragmax/client` package. A workspace is one knowledge base there, and a document is a source in it. Without the two settings a workspace takes no documents.
+- An upload takes a PDF of at most 10 MB. RAG Max gets the file first and refuses what it cannot open. The same file twice in one workspace is refused. Ponder keeps the bytes (in the bucket under `workspaces/<workspace>/<document>`, or in Postgres when no bucket is set up), who added the document, and its source id.
+- The workspace page reads Ponder's own rows. While a document is `reading`, each read of the workspace copies in what RAG Max reports (`Documents.refresh`): its progress and stage, then `ready` or `failed` with the reason. The sweep does the same for workspaces that nobody has open.
+- A delete removes the source from RAG Max first, then Ponder's rows and the file, so a document that Ponder forgot never answers in a chat. A deleted workspace's knowledge base is removed by the sweep (`workspace_knowledge_base_deletions`).
+- The document's log (`workspace_document_log`) holds the upload, each "Try again", and how each reading ended: numbers and errors, never the text.
+- In a chat turn, the system prompt names the ready documents in a `<sources>` block, and the model gets the source tools, bound to the chat's workspace (`server/workspaces/documents/source-tools.ts`): `ask_sources`, `search_sources`, `read_pages` and `list_sources`. Each call is its own durable step.
+  - `ask_sources` starts a durable run in RAG Max and returns its answer: text, claims, and citations whose quotes RAG Max checked against their pages. When it found an answer, the page shows that answer as it is and the reply ends: the model does not write again. The answer streams while it is written. When it found none, the result goes back to the model, and the reply goes on.
+  - The run's key is the reply's Workflow run and the call's id. A step that Workflow runs again follows the same run and pays for no second answer.
+  - `search_sources` and `read_pages` give the model passages and pages, for work where the model writes: a summary, a comparison, a draft.
+- A citation opens its page as a picture in the side panel, with the quote marked.
+- Deep research has no tools: the passages for the person's message come from RAG Max's search and go with the message in a `<workspace_excerpts>` block.
+- Credits: an answer costs the asker credits, as one `runs` row for the run (`workspace-answer`). Reading and indexing a document and searching cost no credits: they are system spend in the name of the uploader or the asker (`workspace-index`, `workspace-search`). RAG Max reports totals, so each row is replaced, never added to (`Runs.put`).
+- `RAG_ANSWER_MODEL` asks RAG Max for another answer model than its measured one. It must be on that server's list.
+- After the move to RAG Max, run `npx tsx scripts/rag-backfill.ts` once: it sends the documents that were uploaded before. Documents of other types than PDF are marked as failed, with the reason.
 
 | Route | Who | Answer |
 | --- | --- | --- |
 | `GET /api/workspaces` | Anyone | `{ workspaces }`: the workspaces the person can use, the ones they pinned first, then the newest made first. Each has `pinned` and `createdAt`. Also in the boot data. |
 | `POST /api/workspaces` | Anyone | `{ workspace }` (201), private |
-| `GET /api/workspaces/:id` | `ask` and above | `{ workspace }`, with `orgAccess`, `canShare`, `canDelete` and `canChangeOrgAccess`. `members` is null except for a person who can share it. `documents`: `{ id, name, mediaType, size, status, error, createdAt, progress }`, oldest first; `status` is `reading`, `ready` or `failed`. `progress` is how far a `reading` document is: `{ phase: "pages", done, total }` while a model reads a PDF's picture pages (the pages whose text is ready, of all the pages), then `{ phase: "embedding", done, total }` (passages). It is null for other statuses, and before there is anything to count. |
+| `GET /api/workspaces/:id` | `ask` and above | `{ workspace }`, with `orgAccess`, `canShare`, `canDelete` and `canChangeOrgAccess`. `members` is null except for a person who can share it. `documents`: `{ id, name, mediaType, size, status, error, createdAt, pages, progress }`, oldest first; `status` is `reading`, `ready` or `failed`. `progress` is how far a `reading` document is, as RAG Max reports it: `{ fraction, stage }`, a share from 0 to 1 and what is done now. It is null for other statuses, and before the first report. |
 | `PATCH /api/workspaces/:id` | `edit` and above | `{ workspace }`: name, description, instructions, icon |
 | `PUT /api/workspaces/:id/members/:userId` | Who shares | `{ access: "ask" \| "edit" }`: adds the person, or changes their role. `{ workspace }`. 400 for a person with no account, 403 for the owner. |
 | `DELETE /api/workspaces/:id/members/:userId` | Who shares | Removes the person, themselves too. `{ workspace }`, as the person who asked sees it now. |
 | `PUT /api/workspaces/:id/access` | Admins: the owner, or any admin while it is open | `{ orgAccess: "none" \| "ask" }`: General access. `{ workspace }`. |
 | `DELETE /api/workspaces/:id` | The owner, admins while it is open | `{ ok: true }` |
 | `PUT /api/workspaces/:id/pin`, `DELETE /api/workspaces/:id/pin` | `ask` and above | `{ pinned }`. Pins the workspace at the top of the person's own list, or unpins it. Nobody else sees the pin. A deleted workspace takes its pins with it. |
-| `POST /api/workspaces/:id/documents` | `edit` and above | A form with `file`. `{ document }` (201), `reading`. 400 with `{ error }` for a file that is not a document, 413 over 10 MB. |
-| `DELETE /api/workspaces/:id/documents/:doc` | `edit` and above | `{ ok: true }`. Its passages and log go with it. |
-| `GET /api/workspaces/:id/documents/:doc/log` | `edit` and above | `{ document, steps }`, with `progress` on `document`. Each step: `{ generation, step, at, detail, costUsd }`. A PDF's `parsed` step comes once it is parsed, and each `page-read` step once its page is read. |
+| `POST /api/workspaces/:id/documents` | `edit` and above | A form with `file`, a PDF. `{ document }` (201), `reading`. 400 with `{ error }` for a file that is not a PDF or is already in the workspace, 413 over 10 MB, 503 when RAG Max is out of reach. |
+| `DELETE /api/workspaces/:id/documents/:doc` | `edit` and above | `{ ok: true }`. Its source in RAG Max and its log go with it. 503 when RAG Max is out of reach: nothing is deleted then. |
+| `GET /api/workspaces/:id/documents/:doc/log` | `edit` and above | `{ document, steps }`, with `progress` on `document`. Each step: `{ generation, step, at, detail, costUsd }`; `step` is `uploaded`, `reindexed`, `ready` or `failed`. |
 | `POST /api/workspaces/:id/documents/:doc/retry` | `edit` and above | "Try again": `{ document }`, `reading` again. 409 unless the document failed. |
 | `GET /api/workspaces/:id/documents/:doc/file` | `ask` and above | The uploaded file, inline, as `/api/files/:id` sends it, with `Cache-Control: private, no-cache`. A click on a document's name opens it in the side panel. |
+| `GET /api/workspaces/:id/sources/:source/pages/:page/image` | `ask` and above | A page of a document as a JPEG, for a citation. `:source` is the citation's `sourceId`. |
+| `GET /api/workspaces/:id/sources/:source/pages/:page/highlight?quote=` | `ask` and above | `{ highlight }`: where the quote stands on that page, as rectangles in shares of the page's width and height. |
 | `GET /api/people?q=` | Anyone | `{ people }`: at most 20, by name or email, with id, name and email |
 | `POST /api/chat` | `ask` and above | The body takes `workspaceId`, read on a new chat's first message only. |
 

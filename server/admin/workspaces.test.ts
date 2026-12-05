@@ -94,15 +94,13 @@ const document = (id: string, workspaceId: string, name: string, status: string,
 			values (${id}, ${workspaceId}, ${name}, 'text/markdown', 1200, ${status}, ${error}, ${by})`,
 	);
 
-/** An indexing run's log: uploaded, one embedded batch with its `runs` row, then ready. */
+/** A document's log: uploaded, then ready, with the `runs` row of what RAG Max's model calls for it cost. */
 const indexed = (documentId: string, workspaceId: string, by: string, costUsd: number) =>
 	Effect.gen(function* () {
 		const log = indexLog(yield* PgClient.PgClient);
-		const runId = `workspace-index:${documentId}:1:0`;
-		yield* run(runId, by, "workspace-index", costUsd);
+		yield* run(`workspace-index:${documentId}`, by, "workspace-index", costUsd);
 		yield* log.write({ documentId, workspaceId, generation: 1, step: "uploaded", detail: { size: 1200, mediaType: "text/markdown", by } });
-		yield* log.write({ documentId, workspaceId, generation: 1, step: "embedded", part: 0, detail: { batch: 0, passages: 3, model: "test/embed", ms: 4 }, runId });
-		yield* log.write({ documentId, workspaceId, generation: 1, step: "ready", detail: { passages: 3, ms: 9 } });
+		yield* log.write({ documentId, workspaceId, generation: 1, step: "ready", detail: { pages: 3, modelCalls: 2 } });
 	});
 
 describe.skipIf(!base)("workspaces and system spend on /admin", () => {
@@ -165,14 +163,13 @@ describe.skipIf(!base)("workspaces and system spend on /admin", () => {
 		);
 	});
 
-	it("gives an organisation document's full log, with the cost of each step from runs", async () => {
+	it("gives an organisation document's full log, with its cost from runs", async () => {
 		const log = await json<DocumentLog>("admin", `/api/admin/workspaces/${ids.org}/documents/${ids.orgDocument}/log`);
 		assert.deepInclude(log.document, { id: ids.orgDocument, name: "handbook.md", status: "ready" });
 		assert.deepStrictEqual(
 			log.steps.map((step) => [step.step, step.costUsd]),
 			[
 				["uploaded", null],
-				["embedded", 0.002],
 				["ready", 0.002],
 			],
 		);

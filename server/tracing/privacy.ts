@@ -185,8 +185,8 @@ const KNOWN_NAMES = [
 	// Effect.fn("Service.operation") in Ponder's services (docs/effect.md), and Effect's SQL transactions.
 	/^[A-Z][A-Za-z]{1,60}\.[a-z][A-Za-z]{1,60}$/,
 	/^sql\.transaction$/,
-	// A workspace document's indexing run and its steps, and a workspace search (workspaces/documents/).
-	/^workspace\.(index|parse|page-read|embed|search)$/,
+	// A source tool of a workspace chat (workspaces/documents/source-tools.ts).
+	/^workspace\.source-tool$/,
 ];
 
 export function cleanName(name: string): string {
