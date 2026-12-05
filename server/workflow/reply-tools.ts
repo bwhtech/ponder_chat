@@ -1,5 +1,4 @@
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
-import { SOURCE_TOOL_SPECS } from "@ragmax/client";
 import { isAuto } from "../../shared/auto-model.ts";
 import type { WebMode } from "../../shared/web-mode.ts";
 import { ARTIFACT_GUIDANCE, artifactTools } from "../artifacts/schema.ts";
@@ -20,7 +19,7 @@ import {
 } from "../search/schema.ts";
 import { needsFetchApproval } from "../search/trusted-pages.ts";
 import type { ActiveSkill } from "../skills.ts";
-import { SOURCE_TOOL_NAMES } from "../workspaces/documents/source-tools.ts";
+import { SOURCE_TOOL_NAMES, sourceToolSpec } from "../workspaces/documents/source-tools.ts";
 import { workspacePrompt, type WorkspaceTurn } from "../workspaces/prompt.ts";
 import type { ChatTurn } from "./chat.ts";
 import { CONNECTOR_GUIDANCE, connectorTools } from "./connectors.ts";
@@ -106,16 +105,16 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 		// Changes only when an admin changes the skills.
 		...skillTools(turn.skills),
 		// The source tools, when the workspace has a document that is ready: RAG Max's own names, descriptions and
-		// input schemas (@ragmax/client). Bound to the chat's workspace: the model gives the question or the query,
-		// never which workspace.
+		// input schemas (@ragmax/client), with Ponder's text for ask_sources' question (sourceToolSpec). Bound to the
+		// chat's workspace: the model gives the question or the query, never which workspace.
 		...(workspaceId &&
 			turn.sources &&
 			Object.fromEntries(
 				SOURCE_TOOL_NAMES.map((name) => [
 					name,
 					tool({
-						description: SOURCE_TOOL_SPECS[name].description,
-						inputSchema: jsonSchema(SOURCE_TOOL_SPECS[name].inputSchema),
+						description: sourceToolSpec(name).description,
+						inputSchema: jsonSchema(sourceToolSpec(name).inputSchema),
 						execute: async (input) => inItsStep({ tool: "sources", name, input, scope: { owner: turn.owner, workspaceId, threadId: turn.threadId } }),
 					}),
 				]),
