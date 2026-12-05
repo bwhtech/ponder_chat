@@ -60,15 +60,20 @@ function duration(seconds: number) {
 	return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-/** The last message shows movement itself: text or reasoning that streams, or a tool that runs. */
+/**
+ * The last message shows movement itself: text or reasoning that streams, or a tool that runs.
+ * A tool whose output is still preliminary runs too: ask_sources shows "Searching Sources" and
+ * then its draft while RAG Max writes (AskSourcesPart.vue), so "Thinking" under it is a second
+ * line for the same work.
+ */
 function moving(last: UIMessage | undefined) {
 	if (last?.role !== "assistant") return false;
 	const part = last.parts.at(-1);
 	if (!part) return false;
 	if (part.type === "text" || part.type === "reasoning") return part.state === "streaming";
 	if (part.type.startsWith("tool-") || part.type === "dynamic-tool") {
-		const state = (part as { state?: string }).state;
-		return state === "input-streaming" || state === "input-available";
+		const { state, preliminary } = part as { state?: string; preliminary?: boolean };
+		return state === "input-streaming" || state === "input-available" || (state === "output-available" && preliminary === true);
 	}
 	return false;
 }
