@@ -74,7 +74,12 @@ test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question 
 		const answer = chat.reply(page).locator('[data-slot="source-answer"]');
 		await expect(answer).toContainText(`The answer to "${question}" is on page 2.`);
 		await expect(answer).not.toHaveAttribute("data-checking");
-		await expect(answer.locator('[data-slot="source-citation"]')).toHaveText([/leave-policy\.pdf · page 2\s*“the exact words of the page”/]);
+		// One line for each document, with a chip for each page it cites.
+		await expect(answer.locator('[data-slot="source-document"]')).toHaveText([/^leave-policy\.pdf\s*p\. 2$/]);
+		// Hovering a chip shows the quote it stands for.
+		await answer.locator('[data-slot="source-citation"]').hover();
+		await expect(page.locator('[data-slot="source-citation-card"]')).toContainText("“the exact words of the page”");
+		await page.mouse.move(0, 0);
 		await chat.idle(page);
 		// The answer ended the reply: the model was not called again after it.
 		await expect(chat.reply(page)).not.toContainText(`The model wrote more, ${tag}.`);
