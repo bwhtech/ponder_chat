@@ -49,7 +49,7 @@ describe("the guidance, by what the reply can do", () => {
 		const prompt = workspacePrompt(workspace);
 		assert.isTrue(prompt.startsWith(WORKSPACE_GUIDANCE));
 		assert.include(prompt, "call ask_sources");
-		assert.include(prompt, "write one complete question");
+		assert.include(prompt, "with the person's question in their own words. Keep its scope");
 		assert.include(prompt, "answer from what you know or from the web");
 		assert.notInclude(prompt, "offer_web_search");
 	});

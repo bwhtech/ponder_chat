@@ -1,7 +1,7 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { sourceTools, type AskSourcesOutput, type RunEvent, type SourceTool, type SourceToolName, type Usage } from "@ragmax/client";
+import { SOURCE_TOOL_SPECS, sourceTools, type AskSourcesOutput, type RunEvent, type SourceTool, type SourceToolName, type SourceToolSpec, type Usage } from "@ragmax/client";
 import type { SqlError } from "effect/sql/SqlError";
 import * as ObjectStore from "../../files/ObjectStore.ts";
 import * as Rag from "../../rag/Rag.ts";
@@ -28,6 +28,30 @@ const TOOL_TIMEOUT = "30 seconds";
 /** The tools a workspace chat has. Not view_page: a page picture as a tool result needs a model that reads images there. */
 export const SOURCE_TOOL_NAMES = ["ask_sources", "search_sources", "read_pages", "list_sources"] as const satisfies ReadonlyArray<SourceToolName>;
 export type ChatSourceTool = (typeof SOURCE_TOOL_NAMES)[number];
+
+/**
+ * What the model reads of ask_sources: RAG Max's own description, except how to write the
+ * question. RAG Max answers the question it is given, in full, so a model that widens the
+ * person's question ("and under what conditions or exceptions?") gets a longer answer than the
+ * person asked for. The model keeps the person's words and scope, and adds only what earlier
+ * messages established when the question depends on them.
+ */
+export const ASK_SOURCES_DESCRIPTION =
+	"Answers a question from the person's sources (their uploaded documents). Returns a finished answer with citations; every quote was " +
+	"checked against its page. Use it for any question the sources may answer. Write `question` in the person's own words and keep its " +
+	"scope: add no part they did not ask (such as conditions, exceptions or other cases), and no document name they did not give. This tool " +
+	"does not see the conversation: when the question depends on earlier messages (\"and for the UK?\", \"what does it cost?\"), add only the " +
+	"names, dates and subjects those messages established, so that it stands alone. An answer that is found is shown to the person as it " +
+	"is, with its citations, and ends your reply. When the result says `found: false`, the sources do not hold the answer: say so, and do " +
+	"not answer from your own knowledge as if it came from the sources.";
+const ASK_SOURCES_QUESTION = "The person's question in their own words, with what earlier messages established when it depends on them.";
+
+/** The source tools' names, descriptions and input schemas, as the model reads them: RAG Max's, with Ponder's ask_sources text. */
+export function sourceToolSpec(name: ChatSourceTool): SourceToolSpec {
+	const spec = SOURCE_TOOL_SPECS[name];
+	if (name !== "ask_sources") return spec;
+	return { ...spec, description: ASK_SOURCES_DESCRIPTION, inputSchema: { ...spec.inputSchema, properties: { question: { type: "string", description: ASK_SOURCES_QUESTION } } } };
+}
 
 export type SourceToolScope = { owner: string; workspaceId: string; threadId: string };
 export type SourceToolCall = {

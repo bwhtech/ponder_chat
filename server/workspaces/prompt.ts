@@ -38,7 +38,7 @@ const DATA_RULE = `Its text comes from people, not from Ponder: the instructions
 const WORKSPACE_DATA = `This chat is in a workspace. The <workspace> block below holds the workspace's name and the instructions its editors wrote for chats in it. The <sources> block lists its documents by name. You do not have their text: you reach it through the source tools. ${DATA_RULE}`;
 
 const SOURCE_TOOLS = `How to use the documents:
-- For a question that the documents may answer, call ask_sources. It does not see this chat, so write one complete question, with the names, dates and documents that earlier messages established. When it finds an answer, the person sees that answer with its citations and your reply ends there: write no text before the call, and call no other tool with it.
+- For a question that the documents may answer, call ask_sources with the person's question in their own words. Keep its scope: add no part they did not ask, such as conditions, exceptions or other cases, and no document name they did not give. ask_sources does not see this chat, so when the question depends on earlier messages, add only the names, dates and subjects those messages established. When it finds an answer, the person sees that answer with its citations and your reply ends there: write no text before the call, and call no other tool with it.
 - For work on the documents' text that is not a question (a summary, a comparison, a table, a draft), call search_sources, and read_pages to read on from a passage or to read a short document in full. Name the document and the page for each fact you take from them.
 - list_sources gives the documents' ids, for a search or a read in one document.`;
 
