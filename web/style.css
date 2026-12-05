@@ -156,7 +156,31 @@
 [data-slot='message-scroller-item'][data-new] [data-reply-actions] {
   animation: fade-in 200ms var(--ease-out-strong);
 }
+
+/* Reply thumbs up / down (ReplyFeedback.vue): tactile press on pointer-down, directional tilt,
+   and smooth fill transition. Pure CSS transitions so rapid clicks retarget from the live value. */
+[data-slot='feedback-icon'] {
+  transition: transform 180ms var(--ease-out-strong);
+}
+[data-slot='feedback-fill'] {
+  transition: fill-opacity 160ms var(--ease-out-strong);
+}
+[data-slot='feedback-up']:active [data-slot='feedback-icon'] {
+  transform: scale(0.9) rotate(-8deg) translateY(-1px);
+  transition-duration: 100ms;
+}
+[data-slot='feedback-down']:active [data-slot='feedback-icon'] {
+  transform: scale(0.9) rotate(8deg) translateY(1px);
+  transition-duration: 100ms;
+}
 @media (prefers-reduced-motion: reduce) {
+  [data-slot='feedback-icon'] {
+    transform: none !important;
+    transition: none !important;
+  }
+  [data-slot='feedback-fill'] {
+    transition: fill-opacity 120ms ease;
+  }
   [data-slot='message-scroller-item'][data-new='assistant'] {
     animation-name: fade-in;
   }
