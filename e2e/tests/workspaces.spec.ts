@@ -995,8 +995,11 @@ test.describe("switching workspaces", () => {
 		await page.goBack();
 		await expect(page).toHaveURL(new RegExp(`[?&]w=${escape(a.slug)}$`));
 		await expect(page.locator('[data-slot="workspace-view"] [aria-busy="true"]')).toBeVisible();
+		// A load that takes more than a moment shows the column's skeleton, not blank space.
+		await expect(page.locator('[data-slot="workspace-skeleton"]')).toBeVisible();
 		await expect(instructionsSection(page)).toHaveCount(0);
 		release();
+		await expect(page.locator('[data-slot="workspace-skeleton"]')).toHaveCount(0);
 		await expect(page.getByText("No workspace here")).toBeVisible();
 	});
 });
