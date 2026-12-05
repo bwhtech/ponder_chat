@@ -3,18 +3,16 @@ import { Tooltip } from "frappe-ui";
 import type { Rating } from "./reply-feedback";
 
 /**
- * Thumbs up / thumbs down controls beside Copy in a reply's action row (ChatView.vue).
- * On older replies (`quiet`), unvoted buttons fade in on hover/focus like Copy, while a
- * chosen vote stays visibly anchored in place without shifting the row.
+ * Thumbs up / thumbs down beside Copy in a reply's action row (ChatView.vue, which also
+ * hides the row on older replies until hover). The same 28px ghost button as Copy. A
+ * chosen thumb is filled in a mid gray, not black, so it reads as chosen without
+ * outweighing the reply. The hover, press and touch area are style.css's, shared with Copy.
  */
-defineProps<{ rating?: Rating; quiet?: boolean }>();
+defineProps<{ rating?: Rating }>();
 const emit = defineEmits<{ vote: [rating: Rating] }>();
 
-const quietClass =
-	"opacity-50 transition-[opacity,color,background-color] duration-150 ease-out-strong focus-visible:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100";
-const visibleClass = "transition-[opacity,color,background-color] duration-150 ease-out-strong motion-reduce:transition-none";
 const baseClass =
-	"relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-4 after:absolute after:inset-0 after:content-[''] active:bg-surface-gray-4 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-surface-gray-3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-gray-8 [@media(pointer:coarse)]:after:-inset-2";
+	"relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-4 transition-[color,background-color] duration-150 ease-out-strong motion-reduce:transition-none after:absolute after:inset-0 after:content-[''] [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-gray-8";
 </script>
 
 <template>
@@ -25,7 +23,7 @@ const baseClass =
 			:data-state="rating === 'up' ? 'active' : 'inactive'"
 			aria-label="Good response"
 			:aria-pressed="rating === 'up'"
-			:class="[baseClass, rating === 'up' ? 'text-ink-gray-9' : 'text-ink-gray-5', quiet && rating !== 'up' ? quietClass : visibleClass]"
+			:class="[baseClass, rating === 'up' ? 'text-ink-gray-6' : 'text-ink-gray-5']"
 			@click="emit('vote', 'up')"
 		>
 			<svg data-slot="feedback-icon" viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -52,7 +50,7 @@ const baseClass =
 			:data-state="rating === 'down' ? 'active' : 'inactive'"
 			aria-label="Bad response"
 			:aria-pressed="rating === 'down'"
-			:class="[baseClass, rating === 'down' ? 'text-ink-gray-9' : 'text-ink-gray-5', quiet && rating !== 'down' ? quietClass : visibleClass]"
+			:class="[baseClass, rating === 'down' ? 'text-ink-gray-6' : 'text-ink-gray-5']"
 			@click="emit('vote', 'down')"
 		>
 			<svg data-slot="feedback-icon" viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

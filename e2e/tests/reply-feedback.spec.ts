@@ -85,10 +85,15 @@ test("rates replies with thumbs up/down, persists across reload without busting 
 	await expect(chat.reply(page)).toContainText("You said: Second question, feedback test");
 	await chat.idle(page);
 
+	// An older reply's buttons hide until the reply is hovered; the newest reply's stay in view.
 	const firstReply = page.locator('[data-slot="message"][data-role="assistant"]').first();
+	const olderButtons = firstReply.locator('[data-slot="reply-buttons"]');
 	await page.mouse.move(5, 5);
-	await expect(firstReply.getByRole("button", { name: "Good response" })).toHaveCSS("opacity", "1");
-	await expect(firstReply.getByRole("button", { name: "Bad response" })).toHaveCSS("opacity", "0.5");
+	await expect(olderButtons).toHaveCSS("opacity", "0");
+	await expect(chat.reply(page).locator('[data-slot="reply-buttons"]')).toHaveCSS("opacity", "1");
+	await firstReply.hover();
+	await expect(olderButtons).toHaveCSS("opacity", "1");
+	await expect(firstReply.getByRole("button", { name: "Good response" })).toHaveAttribute("aria-pressed", "true");
 
 	// Another signed-in person cannot read or change this thread's feedback.
 	const firstMessageId = await firstReply.locator("..").getAttribute("message-id");

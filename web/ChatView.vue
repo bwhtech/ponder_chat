@@ -647,19 +647,16 @@ function replyModelId(message: UIMessage) {
 								<MessageActions
 									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
 									data-reply-actions
-									class="[@media(pointer:coarse)]:gap-x-4"
 								>
+									<!-- The newest reply keeps its buttons in view; older ones show them on hover or focus, and always on touch. -->
 									<span
-										class="inline-flex"
-										:class="{ 'opacity-50 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
+										data-slot="reply-buttons"
+										class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2"
+										:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
 									>
 										<MessageCopyAction :value="replyText(message)" />
+										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
 									</span>
-									<ReplyFeedback
-										:rating="feedback.byMessage.value.get(message.id)"
-										:quiet="message.id !== lastReplyId"
-										@vote="feedback.toggle(message.id, $event)"
-									/>
 									<span v-if="replyModel(message)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
 									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" :class="{ 'ml-1': !replyModel(message) }" data-slot="reply-web"><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span>
 								</MessageActions>

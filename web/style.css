@@ -157,6 +157,28 @@
   animation: fade-in 200ms var(--ease-out-strong);
 }
 
+/* A reply's buttons (Copy and the thumbs): one light gray on hover and a step darker on press, the same for
+   all three. Hover only with a mouse, so a tap leaves no gray behind (frappe-ui's ghost Button hovers on any
+   pointer). Press shows on pointer-down. */
+[data-slot='reply-buttons'] button:is(:hover, :active) {
+  background-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-slot='reply-buttons'] button:hover {
+    background-color: var(--surface-gray-2);
+  }
+}
+[data-slot='reply-buttons'] button:active {
+  background-color: var(--surface-gray-3);
+}
+/* Touch: each button's area is 44px tall and as wide as its half of the 8px gap allows, so neighbours
+   never overlap and the icons sit 36px apart, not 44px. */
+@media (pointer: coarse) {
+  [data-slot='reply-buttons'] button::after {
+    inset: -8px -4px;
+  }
+}
+
 /* Reply thumbs up / down (ReplyFeedback.vue): tactile press on pointer-down, directional tilt,
    and smooth fill transition. Pure CSS transitions so rapid clicks retarget from the live value. */
 [data-slot='feedback-icon'] {
