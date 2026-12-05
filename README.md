@@ -304,7 +304,7 @@ A workspace holds a name, instructions and documents for chats. A chat can be in
 
 Documents (`server/workspaces/documents/`, `server/rag/Rag.ts`):
 
-- [RAG Max](https://github.com/bwhtech/rag_max) reads, indexes and searches the documents, and answers from them. It is another server with its own database; Ponder calls it with `RAG_URL` and `RAG_API_KEY` through the `rag-max-client` package. A workspace is one knowledge base there, and a document is a source in it. Without the two settings a workspace takes no documents.
+- [RAG Max](https://github.com/bwhtech/rag_max) reads, indexes and searches the documents, and answers from them. It is another server with its own database; Ponder calls it with `RAG_URL` and `RAG_API_KEY` through the `@ragmax/client` package. A workspace is one knowledge base there, and a document is a source in it. Without the two settings a workspace takes no documents.
 - An upload takes a PDF of at most 10 MB. RAG Max gets the file first and refuses what it cannot open. The same file twice in one workspace is refused. Ponder keeps the bytes (in the bucket under `workspaces/<workspace>/<document>`, or in Postgres when no bucket is set up), who added the document, and its source id.
 - The workspace page reads Ponder's own rows. While a document is `reading`, each read of the workspace copies in what RAG Max reports (`Documents.refresh`): its progress and stage, then `ready` or `failed` with the reason. The sweep does the same for workspaces that nobody has open.
 - A delete removes the source from RAG Max first, then Ponder's rows and the file, so a document that Ponder forgot never answers in a chat. A deleted workspace's knowledge base is removed by the sweep (`workspace_knowledge_base_deletions`).

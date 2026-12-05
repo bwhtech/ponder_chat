@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRagClient } from "rag-max-client";
+import { createRagClient } from "@ragmax/client";
 
 const database = new URL(process.env.DATABASE_URL ?? "postgres://localhost/none").pathname.slice(1);
 if (!database.includes("demo")) {

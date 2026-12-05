@@ -1,5 +1,5 @@
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
-import { SOURCE_TOOL_SPECS } from "rag-max-client";
+import { SOURCE_TOOL_SPECS } from "@ragmax/client";
 import { isAuto } from "../../shared/auto-model.ts";
 import type { WebMode } from "../../shared/web-mode.ts";
 import { ARTIFACT_GUIDANCE, artifactTools } from "../artifacts/schema.ts";
@@ -106,7 +106,7 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 		// Changes only when an admin changes the skills.
 		...skillTools(turn.skills),
 		// The source tools, when the workspace has a document that is ready: RAG Max's own names, descriptions and
-		// input schemas (rag-max-client). Bound to the chat's workspace: the model gives the question or the query,
+		// input schemas (@ragmax/client). Bound to the chat's workspace: the model gives the question or the query,
 		// never which workspace.
 		...(workspaceId &&
 			turn.sources &&

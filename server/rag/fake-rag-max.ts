@@ -2,11 +2,11 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AddressInfo } from "node:net";
-import type { Answer, AnswerResult, Source, SourceStatus, Usage } from "rag-max-client";
+import type { Answer, AnswerResult, Source, SourceStatus, Usage } from "@ragmax/client";
 
 /**
  * A stand-in for the RAG Max server in the tests and the e2e tests: the outside system, so
- * Ponder's real client (rag-max-client) and its real routes run against it over HTTP. Set
+ * Ponder's real client (@ragmax/client) and its real routes run against it over HTTP. Set
  * RAG_URL to `url` and RAG_API_KEY to `apiKey` before the app's layer is built.
  *
  * It keeps sources in memory and does no reading: a new source is "queued" until the test

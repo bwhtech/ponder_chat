@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { sourceTools, type AskSourcesOutput, type RunEvent, type SourceTool, type SourceToolName, type Usage } from "rag-max-client";
+import { sourceTools, type AskSourcesOutput, type RunEvent, type SourceTool, type SourceToolName, type Usage } from "@ragmax/client";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Rag from "../../rag/Rag.ts";
 import * as Runs from "../../telemetry/Runs.ts";
@@ -10,7 +10,7 @@ import * as Workspaces from "../Workspaces.ts";
 /**
  * The source tools of a workspace chat: one call of ask_sources, search_sources,
  * read_pages or list_sources, run for the reply's step (workflow/steps.ts). The tools
- * themselves are RAG Max's (rag-max-client, sourceTools); this binds them to the chat's
+ * themselves are RAG Max's (@ragmax/client, sourceTools); this binds them to the chat's
  * workspace, checks the asker's access again, and records what the call cost.
  *
  * ask_sources starts a durable run in RAG Max. Its key is the reply's Workflow run and the

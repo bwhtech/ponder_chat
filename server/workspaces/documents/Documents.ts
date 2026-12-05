@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
-import type { Rect, Source, Usage } from "rag-max-client";
+import type { Rect, Source, Usage } from "@ragmax/client";
 import * as ObjectStore from "../../files/ObjectStore.ts";
 import { MAX_FILE_BYTES } from "../../files.ts";
 import * as Rag from "../../rag/Rag.ts";

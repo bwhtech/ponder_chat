@@ -4,13 +4,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { createRagClient, RagError, type KnowledgeBase, type Rag as RagClient, type Run } from "rag-max-client";
+import { createRagClient, RagError, type KnowledgeBase, type Rag as RagClient, type Run } from "@ragmax/client";
 import * as PonderConfig from "../config.ts";
 
 /**
  * RAG Max: the server that reads, indexes and searches workspace documents, and answers
  * questions from them with checked citations. It is another process with its own database;
- * Ponder calls it over HTTP with RAG_URL and RAG_API_KEY (rag-max-client).
+ * Ponder calls it over HTTP with RAG_URL and RAG_API_KEY (@ragmax/client).
  *
  * One workspace is one knowledge base, and a workspace document is a source in it. RAG Max
  * knows API keys and knowledge bases, not people: every caller here checks the person's
