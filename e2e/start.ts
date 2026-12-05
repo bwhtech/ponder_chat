@@ -1,7 +1,7 @@
 /**
  * Starts what the end-to-end tests run against: a new, empty database, the fake
- * OpenRouter (fake/server.ts), the test MCP servers (mcp/server.ts), the stand-in for
- * Microsoft's sign-in (microsoft/server.ts) and Ponder's build (.output/, from `npm run build`).
+ * OpenRouter (fake/server.ts), the test MCP servers (mcp/server.ts), the stand-ins for
+ * Microsoft's sign-in (microsoft/server.ts) and for RAG Max (server/rag/fake-rag-max.ts), and Ponder's build (.output/, from `npm run build`).
  * Playwright runs it as its web server (playwright.config.ts), and stops it after the
  * tests. Run it by hand to look at the app as the tests see it: npx tsx e2e/start.ts
  *
@@ -10,6 +10,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { startFakeRagMax } from "../server/rag/fake-rag-max.ts";
 import { startFake } from "./fake/server.ts";
 import { e2e } from "./env.ts";
 import { startMcp } from "./mcp/server.ts";
@@ -32,14 +33,16 @@ const env = ponderEnv(e2e.port, e2e.databaseUrl);
 const fake = startFake(e2e.fakePort);
 const mcp = startMcp(e2e.mcpPort, e2e.mcpOAuthPort);
 const microsoft = startMicrosoft(e2e.microsoftPort);
+const rag = await startFakeRagMax({ port: e2e.ragPort, auto: true });
 const ponder = spawn("node", [".output/server/index.mjs"], { env, stdio: "inherit" });
-console.log(`e2e: Ponder on ${e2e.baseUrl}, the fake OpenRouter on ${e2e.fakeUrl}, MCP servers on ${e2e.mcpUrl} and ${e2e.mcpOAuthUrl}, the fake Microsoft on ${e2e.microsoftUrl}, database ${database}`);
+console.log(`e2e: Ponder on ${e2e.baseUrl}, the fake OpenRouter on ${e2e.fakeUrl}, MCP servers on ${e2e.mcpUrl} and ${e2e.mcpOAuthUrl}, the fake Microsoft on ${e2e.microsoftUrl}, the fake RAG Max on ${e2e.ragUrl}, database ${database}`);
 
 function stop() {
 	ponder.kill("SIGTERM");
 	fake.close();
 	mcp.close();
 	microsoft.close();
+	void rag.close();
 }
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
@@ -47,5 +50,6 @@ ponder.on("exit", (code) => {
 	fake.close();
 	mcp.close();
 	microsoft.close();
+	void rag.close();
 	process.exit(code ?? 0);
 });

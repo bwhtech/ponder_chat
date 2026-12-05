@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import type { UIMessage } from "ai";
 import postgres from "postgres";
 import { e2e } from "./env.ts";
-import type { ChatScript, MemoryScript, PageScript, ReceivedCall, ReceivedSpan, ReceivedSummary, SearchScript, SentEmail, SummaryScript } from "./fake/script.ts";
+import type { ChatScript, MemoryScript, ReceivedCall, ReceivedSpan, ReceivedSummary, SearchScript, SentEmail, SummaryScript } from "./fake/script.ts";
 import { jsonBody } from "../server/test-json.ts";
 
 /**
@@ -32,16 +32,6 @@ export class Fake {
 
 	async memory(script: MemoryScript) {
 		await this.post("/__fake/memory", script);
-	}
-
-	/** How the page model reads a PDF page that holds `script.match` (pdfs.ts, scanPdf). */
-	async page(script: PageScript) {
-		await this.post("/__fake/page", script);
-	}
-
-	/** Lets `count` page reads of a script with `hold` go, in the order they came. */
-	async releasePage(match: string, count = 1) {
-		await this.post("/__fake/page/release", { match, count });
 	}
 
 	/** The summary of long chats whose transcript contains `match`. */
