@@ -33,7 +33,7 @@ const { adminApi } = await import("./routes.ts");
 
 const who = { admin: `admin-${tag}`, ana: `ana-${tag}`, bob: `bob-${tag}` } as const;
 type Who = keyof typeof who;
-const actor = (person: Who) => ({ id: who[person], email: `${person}-${tag}@example.invalid` });
+const actor = (person: Who) => ({ id: who[person], email: `${person}-${tag}@example.invalid`, origin: "http://localhost" });
 
 /** What must never reach an admin: the private workspace's name, its documents' names, its owner. */
 const SECRET = { workspace: `Zanzibar Plans ${tag}`, document: `Quixotic Ledger ${tag}.pdf`, readyDocument: `Marmalade Notes ${tag}.md`, ownerName: `Anastasia Pemberton ${tag}` };
@@ -319,5 +319,21 @@ describe.skipIf(!base)("workspaces and system spend on /admin", () => {
 				"a private workspace's event keeps its General access only",
 			);
 		}
+	});
+
+	it("counts the active teams added to a workspace open to everyone", async () => {
+		await runPromise(
+			Effect.gen(function* () {
+				const teams = yield* Teams.Teams;
+				const workspaces = yield* Workspaces.Workspaces;
+				const support = yield* teams.create(actor("admin"), { name: `Support ${tag}`, description: "", adminUserId: who.bob });
+				const archived = yield* teams.create(actor("admin"), { name: `Support old ${tag}`, description: "", adminUserId: who.bob });
+				yield* workspaces.setTeam(actor("admin"), ids.org, support.id, "ask");
+				yield* workspaces.setTeam(actor("admin"), ids.org, archived.id, "ask");
+				yield* PgClient.PgClient.use((sql) => sql`update teams set archived_at = now() where id = ${archived.id}`);
+			}),
+		);
+		const report = await json<WorkspacesReport>("admin", "/api/admin/workspaces");
+		assert.strictEqual(report.org.find((workspace) => workspace.id === ids.org)?.teamCount, 1);
 	});
 });
