@@ -95,6 +95,22 @@ test("a team admin adds people by email, invites a new email, and cancels the in
 	await Promise.all([lead.context.close(), colleague.context.close()]);
 });
 
+test("a team admin who makes themselves a member of their only team is asked first, then sees NoAccess", async ({ page, admin, browser, db, fake }) => {
+	void admin;
+	const name = `Legal ${randomBytes(3).toString("hex")}`;
+	const [lead, colleague] = await Promise.all([newPerson(browser, db, fake, "legal lead"), newPerson(browser, db, fake, "legal colleague")]);
+	const { team } = await jsonOf<Team>(await page.request.post("/api/admin/teams", { data: { name, adminUserId: lead.person.id }, headers }));
+	await page.request.put(`/api/admin/teams/${team.id}/members/${colleague.person.id}`, { data: { role: "admin" }, headers });
+
+	await lead.page.goto(`/admin/teams/${team.id}`);
+	await memberRow(lead.page, lead.person.email).getByRole("button", { name: /^Actions for/ }).click();
+	await lead.page.getByRole("menuitem", { name: "Make member" }).click();
+	await lead.page.getByRole("dialog").getByRole("button", { name: "Make member" }).click();
+	await expect(lead.page.getByText("You are now a member")).toBeVisible();
+	await expect(lead.page.getByRole("heading", { name: "This page is for admins" })).toBeVisible();
+	await lead.context.close();
+});
+
 test("an invited email joins the team at its first sign-in", async ({ page, admin, browser, db, fake }) => {
 	void admin;
 	const name = `Legal ${randomBytes(3).toString("hex")}`;

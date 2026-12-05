@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Avatar, Badge, Breadcrumbs, Button, Dropdown, PageHeader, PageHeaderBackButton, PageHeaderMobile, Select, Skeleton, TextInput, toast } from "frappe-ui";
+import { Avatar, Badge, Breadcrumbs, Button, dialog, Dropdown, PageHeader, PageHeaderBackButton, PageHeaderMobile, Select, Skeleton, TextInput, toast } from "frappe-ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { displayName } from "../../../shared/display-name";
@@ -13,6 +13,7 @@ import { plural } from "../../numbers";
 import { teamRoleName } from "../../../shared/team-role";
 import { teamActions } from "../lib/team-actions";
 import { isMobile } from "../lib/viewport";
+import { askViewer, scope, viewer } from "../store";
 
 /**
  * One team (server/teams/Teams.ts): its name and description, which org admins edit, and
@@ -66,7 +67,13 @@ function show(id: string, changed: TeamDetail | null) {
 	if (!shows(id)) return;
 	asked++;
 	if (changed) state.value = { kind: "loaded", team: changed };
-	else void router.push("/teams");
+	else void leave(id);
+}
+
+// Their admin scope may have gone with the team: still an admin goes to Teams, otherwise the shell shows NoAccess.
+async function leave(id: string) {
+	await askViewer();
+	if (scope.value && shows(id)) void router.push("/teams");
 }
 
 // Whether the page still shows team `id`: not after a move to another team or another page.
@@ -87,6 +94,9 @@ const summary = computed(() => {
 });
 
 const nameOf = (person: { name: string; email: string }) => displayName(person.name, person.email);
+const isYou = (person: { id: string }) => person.id === viewer.value?.user.id;
+// A team admin who demotes or removes themselves can no longer manage the team. Org admins still can.
+const losesTeam = (member: TeamMember) => isYou(member) && member.role === "admin" && !team.value?.canOrganise;
 const param = (member: { id: string }) => ({ id: encodeURIComponent(props.id), userId: encodeURIComponent(member.id) });
 
 async function setRole(person: { id: string; name: string; email: string }, role: TeamRole, added: boolean) {
@@ -94,7 +104,7 @@ async function setRole(person: { id: string; name: string; email: string }, role
 	try {
 		show(id, (await unwrap(admin.teams[":id"].members[":userId"].$put({ param: param(person), json: { role } }))).team);
 		const as = teamRoleName(role);
-		toast.success(added ? `Added ${nameOf(person)} as ${as}` : `${nameOf(person)} is now ${as}`);
+		toast.success(added ? `Added ${nameOf(person)} as ${as}` : isYou(person) ? `You are now ${as}` : `${nameOf(person)} is now ${as}`);
 	} catch (e) {
 		toast.error((e as Error).message);
 	}
@@ -104,7 +114,7 @@ async function remove(member: TeamMember) {
 	const id = props.id;
 	try {
 		show(id, (await unwrap(admin.teams[":id"].members[":userId"].$delete({ param: param(member) }))).team);
-		toast.success(`Removed ${nameOf(member)} from the team`);
+		toast.success(isYou(member) ? "You left the team" : `Removed ${nameOf(member)} from the team`);
 	} catch (e) {
 		toast.error((e as Error).message);
 	}
@@ -143,11 +153,29 @@ async function cancelInvite(invite: TeamInvite) {
 
 const inviteActions = (invite: TeamInvite) => [{ label: "Cancel invite", icon: "lucide-mail-x", theme: "red" as const, onClick: () => void cancelInvite(invite) }];
 
-const actionsFor = (member: TeamMember) => [
+function demoteYourself(member: TeamMember, name: string) {
+	dialog.confirm({
+		title: `Make yourself a member of ${name}?`,
+		message: "You stay in the team, but can no longer manage it here. Another team admin or an org admin can make you a team admin again.",
+		confirmLabel: "Make member",
+		onConfirm: () => setRole(member, "member", false),
+	});
+}
+
+function leaveTeam(member: TeamMember, name: string) {
+	dialog.danger({
+		title: `Leave ${name}?`,
+		message: "You can no longer manage it here. Another team admin or an org admin can add you again.",
+		confirmLabel: "Leave team",
+		onConfirm: () => remove(member),
+	});
+}
+
+const actionsFor = (member: TeamMember, name: string) => [
 	member.role === "admin"
-		? { label: "Make member", icon: "lucide-user-round", onClick: () => void setRole(member, "member", false) }
+		? { label: "Make member", icon: "lucide-user-round", onClick: () => (losesTeam(member) ? demoteYourself(member, name) : void setRole(member, "member", false)) }
 		: { label: "Make team admin", icon: "lucide-shield-check", onClick: () => void setRole(member, "admin", false) },
-	{ label: "Remove from team", icon: "lucide-user-round-minus", theme: "red" as const, onClick: () => void remove(member) },
+	{ label: "Remove from team", icon: "lucide-user-round-minus", theme: "red" as const, onClick: () => (losesTeam(member) ? leaveTeam(member, name) : void remove(member)) },
 ];
 
 const editing = ref(false);
@@ -234,7 +262,7 @@ const mobileActions = computed(() => [...(canEdit.value ? [{ label: "Edit team",
 							</div>
 							<p class="truncate text-sm text-ink-gray-6">{{ member.email }}</p>
 						</div>
-						<Dropdown v-if="team.canChangePeople" :options="actionsFor(member)">
+						<Dropdown v-if="team.canChangePeople" :options="actionsFor(member, team.name)">
 							<Button variant="ghost" icon="lucide-ellipsis" :aria-label="`Actions for ${nameOf(member)}`" />
 						</Dropdown>
 					</li>
