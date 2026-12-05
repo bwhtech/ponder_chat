@@ -29,7 +29,8 @@ export type DocumentDetailsRequest = {
 };
 
 /** A page of a workspace document that an answer cites, with the quote to mark on it. */
-export type CitedPage = { workspaceId: string; sourceId: string; sourceName: string; page: number; quote: string };
+/** A cited page, and each quote the answer takes from it. */
+export type CitedPage = { workspaceId: string; sourceId: string; sourceName: string; page: number; quotes: string[] };
 
 export type PanelItem =
 	| { type: "file"; key: string; file: ViewedFile }
@@ -58,7 +59,7 @@ export function viewFile(file: ViewedFile) {
 
 /** The page a citation names, from the citation in the reply. */
 export function viewCitedPage(page: CitedPage) {
-	show({ type: "page", key: `page:${page.sourceId}:${page.page}:${page.quote}`, page });
+	show({ type: "page", key: `page:${page.sourceId}:${page.page}:${page.quotes.join("\u0000")}`, page });
 }
 
 /** `key` names this version of the artifact, so its card in the chat can show that it is open. */
