@@ -44,12 +44,16 @@ export type Overview = {
 	byModel: ModelShare[];
 	/** The app's own calls, in US dollars: no one's credits (server/admin/usage.ts). */
 	system: SystemSpend;
+	/** Thumbs up / down on replies, by model (server/admin/usage.ts). */
+	feedback: FeedbackSummary;
 	people: { id: string; name: string; today: { used: number; limit: number }; credits: number; replies: number; activeDays: number }[];
 	pendingRequests: number;
 	creditsPerUsd: number;
 };
 
 export type SystemSpend = { usd: number; calls: number; byFunction: { functionId: string; usd: number; calls: number }[] };
+export type ModelFeedback = { model: string; up: number; down: number; downRate: number };
+export type FeedbackSummary = { up: number; down: number; byModel: ModelFeedback[] };
 
 /** GET /api/admin/workspaces (server/workspaces/admin.ts): workspaces open to everyone in full, private ones as totals. */
 export type DocumentStatus = "reading" | "ready" | "failed";
