@@ -562,6 +562,19 @@ function isStreaming(message: UIMessage) {
 	return busy.value && message === lastMessage.value;
 }
 
+/** Tools that draw a card in the reply, not a step line (ToolContext.vue). */
+const CARD_TOOLS = new Set(["tool-write_artifact", "tool-show_ui"]);
+
+/** The reply ends in a step line: reasoning, or a tool that is not a card. An answer from Sources is a block of its own. */
+function endsInSteps(message: UIMessage) {
+	const part = message.parts.at(-1);
+	if (!part) return false;
+	if (part.type === "reasoning") return true;
+	if (!part.type.startsWith("tool-") && part.type !== "dynamic-tool") return false;
+	if (CARD_TOOLS.has(part.type)) return false;
+	return !(part.type === "tool-ask_sources" && (part as { output?: { found?: boolean } }).output?.found === true);
+}
+
 function replyText(message: UIMessage) {
 	return message.parts.map((part) => (part.type === "text" ? part.text : "")).filter(Boolean).join("\n\n");
 }
@@ -634,7 +647,12 @@ function replyModelId(message: UIMessage) {
 									@deny="answerApproval($event, false)"
 								/>
 								</div>
-								<Loader v-if="thinking && message === lastMessage && message.role === 'assistant'" :text="thinkingText" />
+								<!-- After steps, "Thinking" is one more step line, so it takes their pitch, not the 10px between blocks. -->
+								<Loader
+									v-if="thinking && message === lastMessage && message.role === 'assistant'"
+									:text="thinkingText"
+									:class="{ '-mt-1.5 [@media(pointer:coarse)]:mt-0.5': endsInSteps(message) }"
+								/>
 								<div v-if="offersWeb(message)" data-slot="offer-web-search">
 									<Button variant="outline" size="sm" icon-left="lucide-globe" class="touch-target" @click="searchWebOnce">Search the web for this</Button>
 								</div>

@@ -117,7 +117,7 @@ function open(place: CitedPlace) {
 		<ToolHeader
 			:state="writing ? 'input-available' : part.state"
 			:tool-name="getToolName(part)"
-			:title="answer ? 'Not in Sources' : part.state === 'output-error' ? 'Could not ask Sources' : 'Reading Sources…'"
+			:title="answer ? 'Not in Sources' : part.state === 'output-error' ? 'Could not search Sources' : 'Searching Sources'"
 			icon="lucide-file-search"
 			:streaming="streaming"
 		/>

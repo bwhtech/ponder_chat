@@ -136,6 +136,13 @@
   }
 }
 
+/* A step that runs says so with its shimmering title ("Searching Sources"), so it shows no
+   "Preparing" or "Running" badge as well (frappe-ui-ai-elements' ToolHeader). Badges that ask for
+   something or say how a step ended ("Needs approval", "Stopped") stay. */
+[data-slot='tool-header'] [data-slot='trace-line'][data-status='running'] > [data-slot='trace-title'] ~ * {
+  display: none;
+}
+
 /* A reply that arrives in this visit rises in; the ones already there on load do not, and your own
    message shows at once.
    A reply's copy and model row fades in when the reply ends. */
