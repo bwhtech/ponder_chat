@@ -90,7 +90,7 @@ export const outOfCredits = Effect.fnUntraced(function* (call: ModelCall, step: 
 export const run = Effect.fnUntraced(function* (call: ModelCall, writable: WritableStream<ModelCallStreamPart>, step: StepAttempt) {
 	const calls = yield* ModelCalls.ModelCalls;
 	const id = ModelCalls.recordId(call.runId, step.stepId, step.attempt);
-	const record = yield* calls.record(id, { threadId: call.threadId, user: call.owner, model: call.modelId });
+	const record = yield* calls.record(id, { threadId: call.threadId, user: call.owner, model: call.modelId, ...(call.functionId && { functionId: call.functionId }) });
 	// This attempt replaces the earlier ones, so none of them stays charged (telemetry/ModelCalls.ts).
 	if (step.attempt > 1) yield* calls.settleEarlierAttempts(call.threadId, call.runId, step.stepId, record.id);
 	return yield* attemptCall(call, writable, step.attempt, record).pipe(Effect.scoped);

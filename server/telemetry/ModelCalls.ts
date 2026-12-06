@@ -77,8 +77,8 @@ const CostRow = Schema.Struct({ id: Schema.String, generation_id: Schema.String 
 export class ModelCalls extends Context.Service<
 	ModelCalls,
 	{
-		/** The row of one attempt, for a call that starts now. Nothing is written until `start`. */
-		readonly record: (id: string, context: { threadId: string; user: string; model: string }) => Effect.Effect<ModelCallRecord>;
+		/** The row of one attempt, for a call that starts now. Nothing is written until `start`. `functionId` is "chat" unless given (a Schedule's run). */
+		readonly record: (id: string, context: { threadId: string; user: string; model: string; functionId?: string }) => Effect.Effect<ModelCallRecord>;
 		/**
 		 * Before an attempt that is not the first: the earlier attempts of the same model call.
 		 * One cut by a crash still says "started", and becomes "interrupted". One that finished,
@@ -111,18 +111,19 @@ const make = Effect.gen(function* () {
 	const openRouter = yield* OpenRouter.OpenRouter;
 	const openRouterKey = yield* OpenRouterKey.OpenRouterKey;
 
-	const record = Effect.fn("ModelCalls.record")(function* (id: string, context: { threadId: string; user: string; model: string }) {
+	const record = Effect.fn("ModelCalls.record")(function* (id: string, context: { threadId: string; user: string; model: string; functionId?: string }) {
 		const startedAt = yield* Clock.currentTimeMillis;
 		const generation = yield* Ref.make(Option.none<string>());
 		const elapsed = Effect.map(Clock.currentTimeMillis, (now) => now - startedAt);
 		const { threadId, user } = context;
+		const functionId = context.functionId ?? "chat";
 
 		const start = Effect.fn("ModelCalls.start")(function* (generationId: string) {
 			yield* Ref.set(generation, Option.some(generationId));
 			yield* sql`
 				insert into runs (id, parent_id, thread_id, "user", function_id, model, steps, input_tokens, output_tokens,
 					cached_tokens, cost_usd, duration_ms, tool_calls, finish_reason, generation_id)
-				values (${id}, null, ${threadId}, ${user}, 'chat', ${context.model}, 1, 0, 0, 0, null, 0, '[]', 'started', ${generationId})
+				values (${id}, null, ${threadId}, ${user}, ${functionId}, ${context.model}, 1, 0, 0, 0, null, 0, '[]', 'started', ${generationId})
 				on conflict (id) do nothing`;
 		});
 
@@ -134,7 +135,7 @@ const make = Effect.gen(function* () {
 			yield* sql`
 				insert into runs (id, parent_id, thread_id, "user", function_id, model, steps, input_tokens, output_tokens,
 					cached_tokens, cost_usd, duration_ms, tool_calls, finish_reason, generation_id)
-				values (${id}, null, ${threadId}, ${user}, 'chat', ${usage.model}, 1, ${usage.inputTokens}, ${usage.outputTokens},
+				values (${id}, null, ${threadId}, ${user}, ${functionId}, ${usage.model}, 1, ${usage.inputTokens}, ${usage.outputTokens},
 					${usage.cachedTokens}, ${usage.costUsd}, ${durationMs}, ${toolCalls}, ${finishReason}, ${generationId})
 				on conflict (id) do update set model = excluded.model, input_tokens = excluded.input_tokens,
 					output_tokens = excluded.output_tokens, cached_tokens = excluded.cached_tokens, cost_usd = excluded.cost_usd,

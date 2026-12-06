@@ -10,7 +10,9 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import type { ScheduleNotify, ScheduleRule, ScheduleRunStatus, ScheduleView, ScheduleWeb } from "../../shared/schedules.ts";
 import { isTimeZone } from "../../shared/schedules.ts";
+import * as AdminEvents from "../admin/AdminEvents.ts";
 import { decodeRows } from "../runtime/Database.ts";
+import * as Settings from "../settings/Settings.ts";
 import * as Workspaces from "../workspaces/Workspaces.ts";
 import { nextRun, nextRunFromNow, Notify, Rule, TimeZoneName, Web } from "./rule.ts";
 
@@ -24,7 +26,14 @@ import { nextRun, nextRunFromNow, Notify, Rule, TimeZoneName, Web } from "./rule
  * which every change here keeps right: the next run after now, in the schedule's zone
  * (rule.ts), or null while it is paused. Each run is a row of `schedule_runs`, one per
  * time the schedule was due, so a claim made twice starts one run.
+ *
+ * Admins can turn Schedules off, and set the most one person may have (settings/Settings.ts):
+ * `create` checks both, for Settings and the chat's tool alike; run.ts checks the switch
+ * before the sweep and Run now. Making, pausing and deleting a schedule go to the admin
+ * activity log (AdminEvents.ts) with the schedule's id and its owner, never its title or prompt.
  */
+
+export { SCHEDULED_FUNCTION_ID } from "../telemetry/Runs.ts";
 
 /** What a person sets on a schedule. The rule, the zone and the modes are checked here again: the chat's tool (#108) calls this too. */
 export type NewSchedule = {
@@ -86,6 +95,25 @@ export class ScheduleNotFound extends Schema.TaggedError<ScheduleNotFound>()("Sc
 	}
 }
 
+/** An admin turned Schedules off (Settings.schedulesEnabled). Routes answer 403. */
+export class SchedulesDisabled extends Schema.TaggedError<SchedulesDisabled>()("SchedulesDisabled", {}) {
+	override get message() {
+		return "Schedules are turned off by your admin.";
+	}
+}
+
+/** The person has as many schedules as admins allow (Settings.maxSchedulesPerUser). Routes answer 400. */
+export class ScheduleLimitReached extends Schema.TaggedError<ScheduleLimitReached>()("ScheduleLimitReached", {
+	max: Schema.Number,
+}) {
+	override get message() {
+		return `You can have at most ${this.max} Schedules. Delete one to make another.`;
+	}
+}
+
+/** Why Ponder paused a schedule, as the activity log keeps it: a kind, not the words Settings shows. */
+export type PauseCause = "workspace" | "model" | "account" | "timezone" | "failures";
+
 const PROBLEMS = {
 	"time-passed": "That time has passed. Pick a time in the future.",
 	rule: "Check when the schedule runs.",
@@ -133,7 +161,8 @@ const ScheduleRow = Schema.Struct({
 });
 type ScheduleRow = typeof ScheduleRow.Type;
 const TimeZoneRow = Schema.Struct({ timezone: Schema.NullOr(Schema.String) });
-const DueRow = Schema.Struct({ id: Schema.String, rule: Rule, timezone: Schema.String, next_run_at: Schema.Date });
+const EmailRow = Schema.Struct({ email: Schema.String });
+const DueRow = Schema.Struct({ id: Schema.String, owner: Schema.String, rule: Rule, timezone: Schema.String, next_run_at: Schema.Date });
 const PendingRow = Schema.Struct({ id: Schema.String, rule: Rule, scheduled_for: Schema.Date });
 const ClaimRow = Schema.Struct({
 	id: Schema.String,
@@ -201,7 +230,11 @@ export class Schedules extends Context.Service<
 		readonly list: (owner: string) => Effect.Effect<ScheduleView[], SqlError>;
 		readonly get: (id: string, owner: string) => Effect.Effect<ScheduleView, ScheduleNotFound | SqlError>;
 		/** Saves a new schedule, running from its next time. */
-		readonly create: (owner: string, input: NewSchedule) => Effect.Effect<ScheduleView, InvalidSchedule | Workspaces.WorkspaceNotFound | SqlError>;
+		/** Refused while Schedules are off, and when the person has as many as admins allow: counted under a lock on the person, so two at once can't pass it. */
+		readonly create: (
+			owner: string,
+			input: NewSchedule,
+		) => Effect.Effect<ScheduleView, SchedulesDisabled | ScheduleLimitReached | InvalidSchedule | Workspaces.WorkspaceNotFound | SqlError>;
 		/**
 		 * Changes the person's schedule. A new rule or zone moves its next run. Pausing clears the
 		 * next run; resuming sets a fresh one and clears why Ponder paused it, and its failures.
@@ -235,7 +268,7 @@ export class Schedules extends Context.Service<
 		/** The claimed run did not start, and why. */
 		readonly markEnded: (runId: string, end: RunEnd) => Effect.Effect<void, SqlError>;
 		/** Pauses the schedule because it can't run (its workspace, model or account is gone), saying why. */
-		readonly autoPause: (id: string, reason: string) => Effect.Effect<void, SqlError>;
+		readonly autoPause: (id: string, reason: string, cause: PauseCause) => Effect.Effect<void, SqlError>;
 		/** The zone the person's browser gave first, for a new schedule's default; none before that. */
 		readonly userTimezone: (owner: string) => Effect.Effect<Option.Option<string>, SqlError>;
 		/** Keeps the zone as the person's, unless they have one already, or it is not an IANA zone. */
@@ -246,6 +279,18 @@ export class Schedules extends Context.Service<
 const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
 	const workspaces = yield* Workspaces.Workspaces;
+	const settings = yield* Settings.Settings;
+	const events = yield* AdminEvents.AdminEvents;
+
+	/**
+	 * A schedule's event in the activity log, done by its owner (or by Ponder for them) and
+	 * to them, so the person filter finds it. Its id and how it changed only: the title and
+	 * the prompt are the person's own.
+	 */
+	const audit = Effect.fnUntraced(function* (action: "schedule.created" | "schedule.paused" | "schedule.deleted", owner: string, after: Record<string, string>) {
+		const [user] = yield* decodeRows(EmailRow)(sql`select email from users where id = ${owner}`).pipe(Effect.orElseSucceed(() => []));
+		yield* events.record({ actor: { id: owner, email: user?.email ?? owner }, action, target: owner, after });
+	});
 
 	const migrate = Effect.gen(function* () {
 		// The person's zone, from their browser, for a new schedule and the chat's tool.
@@ -347,19 +392,30 @@ const make = Effect.gen(function* () {
 			: workspaces.check(owner, workspaceId, "ask").pipe(Effect.catchTags({ WorkspaceRefused: () => new Workspaces.WorkspaceNotFound({ workspaceId }) }));
 
 	const create = Effect.fn("Schedules.create")(function* (owner: string, input: NewSchedule) {
+		const { schedulesEnabled, maxSchedulesPerUser } = yield* settings.get;
+		if (!schedulesEnabled) return yield* new SchedulesDisabled();
 		const schedule = yield* checked(input);
 		yield* checkWorkspace(owner, schedule.workspaceId);
 		const nextRunAt = yield* nextRunOf(schedule.rule, schedule.timezone);
 		const id = randomUUID();
-		yield* sql`
-			insert into schedules (id, owner, title, prompt, model, web, workspace_id, rule, timezone, notify, include_reply_email, next_run_at)
-			values (${id}, ${owner}, ${schedule.title}, ${schedule.prompt}, ${schedule.model}, ${schedule.web}, ${schedule.workspaceId},
-				${sql.json(schedule.rule)}, ${schedule.timezone}, ${schedule.notify}, ${schedule.includeReplyEmail}, ${nextRunAt})`;
+		yield* sql.withTransaction(
+			Effect.gen(function* () {
+				// The person's row, locked until the insert: a second create waits, then counts this one.
+				yield* sql`select id from users where id = ${owner} for update`;
+				const [had] = yield* sql<{ count: number }>`select count(*)::int as count from schedules where owner = ${owner}`;
+				if ((had?.count ?? 0) >= maxSchedulesPerUser) return yield* new ScheduleLimitReached({ max: maxSchedulesPerUser });
+				yield* sql`
+					insert into schedules (id, owner, title, prompt, model, web, workspace_id, rule, timezone, notify, include_reply_email, next_run_at)
+					values (${id}, ${owner}, ${schedule.title}, ${schedule.prompt}, ${schedule.model}, ${schedule.web}, ${schedule.workspaceId},
+						${sql.json(schedule.rule)}, ${schedule.timezone}, ${schedule.notify}, ${schedule.includeReplyEmail}, ${nextRunAt})`;
+			}),
+		);
+		yield* audit("schedule.created", owner, { schedule: id });
 		return yield* get(id, owner).pipe(Effect.catchTags({ ScheduleNotFound: Effect.die }));
 	});
 
 	const update = Effect.fn("Schedules.update")(function* (id: string, owner: string, changes: ScheduleChanges) {
-		yield* sql.withTransaction(
+		const paused = yield* sql.withTransaction(
 			Effect.gen(function* () {
 				// Locked until the change is saved, so a run claimed at the same time (#105) waits for it.
 				yield* sql`select id from schedules where id = ${id} and owner = ${owner} for update`;
@@ -393,14 +449,17 @@ const make = Effect.gen(function* () {
 						consecutive_failures = case when ${resumed} then 0 else consecutive_failures end,
 						updated_at = now()
 					where id = ${id} and owner = ${owner}`;
+				return before.enabled && !enabled;
 			}),
 		);
+		if (paused) yield* audit("schedule.paused", owner, { schedule: id, by: "person" });
 		return yield* get(id, owner);
 	});
 
 	const remove = Effect.fn("Schedules.remove")(function* (id: string, owner: string) {
 		const deleted = yield* sql<{ id: string }>`delete from schedules where id = ${id} and owner = ${owner} returning id`;
 		if (deleted.length === 0) return yield* new ScheduleNotFound({ scheduleId: id });
+		yield* audit("schedule.deleted", owner, { schedule: id });
 	});
 
 	const userTimezone = Effect.fn("Schedules.userTimezone")(function* (owner: string) {
@@ -431,11 +490,12 @@ const make = Effect.gen(function* () {
 		const claimed = yield* sql.withTransaction(
 			Effect.gen(function* () {
 				const due = yield* decodeRows(DueRow)(sql`
-					select id, rule, timezone, next_run_at from schedules
+					select id, owner, rule, timezone, next_run_at from schedules
 					where enabled and next_run_at <= ${now}
 					order by next_run_at limit ${CLAIM_LIMIT}
 					for update skip locked`);
 				const runIds: string[] = [];
+				const lostZones: { id: string; owner: string }[] = [];
 				for (const row of due) {
 					const next = Option.getOrNull(Option.map(nextRun(row.rule, row.timezone, DateTime.makeUnsafe(now)), DateTime.toDateUtc));
 					const missed = now.getTime() - row.next_run_at.getTime() > graceOf(row.rule);
@@ -454,11 +514,13 @@ const make = Effect.gen(function* () {
 							last_run_at = ${starts ? now : sql`last_run_at`}
 						where id = ${row.id}`;
 					if (starts) runIds.push(runId);
+					if (lost) lostZones.push({ id: row.id, owner: row.owner });
 				}
-				return runIds;
+				return { runIds, lostZones };
 			}),
 		);
-		return yield* claims(claimed);
+		for (const { id, owner } of claimed.lostZones) yield* audit("schedule.paused", owner, { schedule: id, by: "ponder", reason: "timezone" });
+		return yield* claims(claimed.runIds);
 	}).pipe(Effect.withSpan("Schedules.claimDue"));
 
 	const claimStale = Effect.gen(function* () {
@@ -512,8 +574,11 @@ const make = Effect.gen(function* () {
 			where id = ${runId}`;
 	});
 
-	const autoPause = Effect.fn("Schedules.autoPause")(function* (id: string, reason: string) {
-		yield* sql`update schedules set enabled = false, paused_reason = ${reason}, next_run_at = null, updated_at = now() where id = ${id}`;
+	const autoPause = Effect.fn("Schedules.autoPause")(function* (id: string, reason: string, cause: PauseCause) {
+		const paused = yield* sql<{ owner: string }>`
+			update schedules set enabled = false, paused_reason = ${reason}, next_run_at = null, updated_at = now() where id = ${id}
+			returning owner`;
+		for (const { owner } of paused) yield* audit("schedule.paused", owner, { schedule: id, by: "ponder", reason: cause });
 	});
 
 	return Schedules.of({

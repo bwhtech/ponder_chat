@@ -32,6 +32,10 @@ export type AppSettings = {
 	compactionModel: string;
 	/** How much Auto may spend on a request (models/AutoRouter.ts). */
 	autoCostTier: AutoCostTier;
+	/** Off: no one can make a Schedule or run one now, and the sweep starts none (schedules/). Schedules already made stay. */
+	schedulesEnabled: boolean;
+	/** The most Schedules one person may have, paused ones too (Schedules.create). */
+	maxSchedulesPerUser: number;
 };
 
 export const AUTO_COST_TIERS = ["low", "medium", "high"] as const;
@@ -39,6 +43,10 @@ export type AutoCostTier = (typeof AUTO_COST_TIERS)[number];
 
 /** Cheap, with a 1M-token window on every private (ZDR) endpoint. */
 export const DEFAULT_COMPACTION_MODEL = "deepseek/deepseek-v4.1-flash";
+
+/** The most Schedules a person may have, until an admin changes it, and the range an admin may set. */
+export const DEFAULT_MAX_SCHEDULES_PER_USER = 10;
+export const MAX_SCHEDULES_RANGE = { min: 1, max: 100 } as const;
 
 export type CreditSettings = Pick<AppSettings, "defaultDailyCredits" | "creditsPerUsd">;
 
@@ -50,6 +58,8 @@ const SettingsRow = Schema.Struct({
 	pdf_text_on_server: Schema.Boolean,
 	compaction_model: Schema.NullOr(Schema.String),
 	auto_cost_tier: Schema.Literals(AUTO_COST_TIERS),
+	schedules_enabled: Schema.Boolean,
+	max_schedules_per_user: Schema.Number,
 });
 
 export class Settings extends Context.Service<
@@ -63,6 +73,9 @@ export class Settings extends Context.Service<
 		readonly setPdfTextOnServer: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
 		readonly setCompactionModel: (model: string, by: string) => Effect.Effect<void, SqlError>;
 		readonly setAutoCostTier: (tier: AutoCostTier, by: string) => Effect.Effect<void, SqlError>;
+		readonly setSchedulesEnabled: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
+		/** Within MAX_SCHEDULES_RANGE: the route checks it. Schedules a person has above it stay. */
+		readonly setMaxSchedulesPerUser: (max: number, by: string) => Effect.Effect<void, SqlError>;
 	}
 >()("ponder/settings/Settings") {}
 
@@ -88,12 +101,15 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table settings add column if not exists pdf_text_on_server boolean not null default true`;
 		yield* sql`alter table settings add column if not exists compaction_model text`;
 		yield* sql`alter table settings add column if not exists auto_cost_tier text not null default 'medium'`;
+		yield* sql`alter table settings add column if not exists schedules_enabled boolean not null default true`;
+		yield* sql`alter table settings add column if not exists max_schedules_per_user integer not null default ${sql.literal(String(DEFAULT_MAX_SCHEDULES_PER_USER))}`;
 	});
 
 	const findSettings = SqlSchema.findOneOption({
 		Request: Schema.Void,
 		Result: SettingsRow,
-		execute: () => sql`select default_daily_credits, credits_per_usd, pdf_text_on_server, compaction_model, auto_cost_tier from settings where id = 1`,
+		execute: () => sql`select default_daily_credits, credits_per_usd, pdf_text_on_server, compaction_model, auto_cost_tier,
+			schedules_enabled, max_schedules_per_user from settings where id = 1`,
 	});
 
 	// No span of its own: every reply reads the settings, nearly always from the cache.
@@ -110,6 +126,8 @@ const make = Effect.gen(function* () {
 			pdfTextOnServer: row.pdf_text_on_server,
 			compactionModel: row.compaction_model ?? DEFAULT_COMPACTION_MODEL,
 			autoCostTier: row.auto_cost_tier,
+			schedulesEnabled: row.schedules_enabled,
+			maxSchedulesPerUser: row.max_schedules_per_user,
 		};
 		yield* Ref.set(cached, Option.some({ settings, at: yield* Clock.currentTimeMillis }));
 		return settings;
@@ -140,7 +158,17 @@ const make = Effect.gen(function* () {
 		yield* forget;
 	});
 
-	return Settings.of({ migrate, get, update, setPdfTextOnServer, setCompactionModel, setAutoCostTier });
+	const setSchedulesEnabled = Effect.fn("Settings.setSchedulesEnabled")(function* (on: boolean, by: string) {
+		yield* sql`update settings set schedules_enabled = ${on}, updated_by = ${by}, updated_at = now() where id = 1`;
+		yield* forget;
+	});
+
+	const setMaxSchedulesPerUser = Effect.fn("Settings.setMaxSchedulesPerUser")(function* (max: number, by: string) {
+		yield* sql`update settings set max_schedules_per_user = ${max}, updated_by = ${by}, updated_at = now() where id = 1`;
+		yield* forget;
+	});
+
+	return Settings.of({ migrate, get, update, setPdfTextOnServer, setCompactionModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser });
 });
 
 export const layer = Layer.effect(Settings, make);

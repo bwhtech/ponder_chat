@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
 import { problem } from "../runtime/Database.ts";
+import * as Settings from "../settings/Settings.ts";
 import * as Replies from "../workflow/replies.ts";
 import * as Schedules from "./Schedules.ts";
 
@@ -44,9 +45,10 @@ export const startClaim = Effect.fn("Schedules.startClaim")(function* (claim: Sc
 	const schedules = yield* Schedules.Schedules;
 	const replies = yield* Replies.Replies;
 	const ended = (end: Schedules.RunEnd) => Effect.as(schedules.markEnded(claim.runId, end), end);
-	const paused = (reason: string) =>
+	const paused = (cause: keyof typeof PAUSED) =>
 		Effect.gen(function* () {
-			yield* schedules.autoPause(claim.scheduleId, reason);
+			const reason = PAUSED[cause];
+			yield* schedules.autoPause(claim.scheduleId, reason, cause);
 			return yield* ended({ status: "failed", error: reason });
 		});
 	return yield* replies
@@ -66,9 +68,9 @@ export const startClaim = Effect.fn("Schedules.startClaim")(function* (claim: Sc
 			Effect.catchTags({
 				OutOfCredits: (error) => ended({ status: "skipped_credits", error: error.message }),
 				TooManyReplies: (error) => ended({ status: "skipped_busy", error: error.message }),
-				WorkspaceNotFound: () => paused(PAUSED.workspace),
-				ModelUnavailable: () => paused(PAUSED.model),
-				AccountDisabled: () => paused(PAUSED.account),
+				WorkspaceNotFound: () => paused("workspace"),
+				ModelUnavailable: () => paused("model"),
+				AccountDisabled: () => paused("account"),
 				// The chat's id is the run's own: another person's chat with it is a bug, not the schedule's fault.
 				ThreadNotYours: (error) => Effect.die(error),
 			}),
@@ -79,9 +81,11 @@ export const startClaim = Effect.fn("Schedules.startClaim")(function* (claim: Sc
  * The sweep's job: claims the due runs, the ones a crash left claimed, and the busy ones
  * due a retry, then starts each in turn. One that fails to start does not stop the others.
  *
- * The admin's switch for schedules (#108) goes here, before the claims.
+ * While an admin has Schedules off, it claims nothing: the due ones wait, and once turned
+ * on again they run if still in their grace, or are recorded missed.
  */
-export const startDueSchedules: Effect.Effect<void, SqlError, Schedules.Schedules | Replies.Replies> = Effect.gen(function* () {
+export const startDueSchedules: Effect.Effect<void, SqlError, Schedules.Schedules | Replies.Replies | Settings.Settings> = Effect.gen(function* () {
+	if (!(yield* Settings.Settings.use((settings) => settings.get)).schedulesEnabled) return;
 	const schedules = yield* Schedules.Schedules;
 	// Stale first: a busy run claimed again below is not stale yet.
 	const claims = [...(yield* schedules.claimDue), ...(yield* schedules.claimStale), ...(yield* schedules.claimBusyRetries)];
@@ -94,8 +98,9 @@ export const startDueSchedules: Effect.Effect<void, SqlError, Schedules.Schedule
 	}
 }).pipe(Effect.withSpan("Schedules.startDue"));
 
-/** Run now: the person's schedule runs at once, through the same start as the sweep's. */
+/** Run now: the person's schedule runs at once, through the same start as the sweep's. Refused while an admin has Schedules off. */
 export const runNow = Effect.fn("Schedules.runNow")(function* (scheduleId: string, owner: string) {
+	if (!(yield* Settings.Settings.use((settings) => settings.get)).schedulesEnabled) return yield* new Schedules.SchedulesDisabled();
 	const schedules = yield* Schedules.Schedules;
 	return yield* startClaim(yield* schedules.claimNow(scheduleId, owner));
 });

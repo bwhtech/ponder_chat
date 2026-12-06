@@ -6,6 +6,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import * as PonderConfig from "../config.ts";
 import { startDueSchedules } from "../schedules/run.ts";
 import * as Schedules from "../schedules/Schedules.ts";
+import type * as Settings from "../settings/Settings.ts";
 import * as ModelCalls from "../telemetry/ModelCalls.ts";
 import * as Documents from "../workspaces/documents/Documents.ts";
 import * as Replies from "./replies.ts";
@@ -27,7 +28,7 @@ import * as Replies from "./replies.ts";
  */
 export const sweeps = Effect.gen(function* () {
 	const { sweepSeconds } = yield* PonderConfig.PonderConfig;
-	const jobs: ReadonlyArray<{ name: string; run: Effect.Effect<unknown, SqlError, Replies.Replies | ModelCalls.ModelCalls | Documents.Documents | Schedules.Schedules> }> = [
+	const jobs: ReadonlyArray<{ name: string; run: Effect.Effect<unknown, SqlError, Replies.Replies | ModelCalls.ModelCalls | Documents.Documents | Schedules.Schedules | Settings.Settings> }> = [
 		{ name: "finish ended runs", run: Replies.Replies.use((replies) => replies.finishEndedRuns) },
 		{ name: "get the cost of model calls", run: ModelCalls.ModelCalls.use((calls) => calls.fillCosts) },
 		{ name: "restart stalled document indexing", run: Documents.Documents.use((documents) => documents.restartStalled) },

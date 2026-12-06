@@ -23,6 +23,15 @@ export function describe(event: Activity): Described {
 	return describer ? describer(before, after) : { text: skillTitle(event.action), details: [] };
 }
 
+/** Why Ponder paused a Schedule (server/schedules/Schedules.ts, PauseCause). */
+const PAUSE_REASONS: Record<string, string> = {
+	workspace: "Its workspace was deleted, or they can no longer use it",
+	model: "Its model is no longer available",
+	account: "Their account is disabled",
+	timezone: "Its time zone is no longer known",
+	failures: "It failed too many times in a row",
+};
+
 const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> = {
 	"update-user": (before, after) => ({ text: updateText(before, after), details: userChanges(before, after) }),
 	"set-role": (before, after) => ({ text: roleText(before, after), details: [] }),
@@ -62,6 +71,18 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Changed what Auto may spend",
 		details: [`${tierName(before.autoCostTier)} → ${tierName(after.autoCostTier)}`],
 	}),
+	"set-schedules": (_, after) => ({ text: `Turned Schedules ${after.schedulesEnabled ? "on" : "off"}`, details: [] }),
+	"set-max-schedules": (before, after) => ({
+		text: "Changed the Schedules per person",
+		details: [`${before.maxSchedulesPerUser} → ${after.maxSchedulesPerUser}`],
+	}),
+	// A person's own Schedules (server/schedules/Schedules.ts): the actor and the target are the owner. The server keeps the id, never the title or prompt.
+	"schedule.created": () => ({ text: "Made a Schedule", details: [] }),
+	"schedule.paused": (_, after) => ({
+		text: after.by === "ponder" ? "Ponder paused their Schedule" : "Paused a Schedule",
+		details: after.by === "ponder" ? [PAUSE_REASONS[String(after.reason)] ?? "It could not run"] : [],
+	}),
+	"schedule.deleted": () => ({ text: "Deleted a Schedule", details: [] }),
 	"set-openrouter-key": () => ({ text: "Changed the OpenRouter key", details: [] }),
 	"set-logo": (_, after) => ({ text: `Changed the logo for ${themeName(after.theme)}`, details: [] }),
 	"remove-logo": (before) => ({ text: `Removed the logo for ${themeName(before.theme)}`, details: [] }),
