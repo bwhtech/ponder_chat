@@ -8,6 +8,7 @@ import { me } from "./account";
 import { client } from "./api";
 import { useDraft } from "./drafts";
 import { canUndo, MEMORY_LABELS, useRememberedNotes } from "./remembered-notes";
+import { useReplyFeedback } from "./reply-feedback";
 import { closeOpenCalls, useMessageQueue, waitingOnPerson, type Queued } from "./message-queue";
 import { isAuto } from "../shared/auto-model";
 import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models } from "./models";
@@ -42,6 +43,7 @@ import {
 	MessageCopyAction,
 	MessageParts,
 	loadTranscript,
+	ReplyFeedback,
 	SkillChip,
 	ToolContext,
 	transcriptReady,
@@ -169,10 +171,14 @@ if (props.initialMessages.length) void loadTranscript().catch(() => undefined);
 
 const notes = useRememberedNotes(props.threadId);
 const { byMessage: remembered, fresh: newSaves, undo: undoRemembered } = notes;
+const feedback = useReplyFeedback(props.threadId);
 
 onMounted(() => {
-	// A new chat has no replies, so nothing was remembered from it yet.
-	if (props.initialMessages.length) void notes.load();
+	// A new chat has no replies, so nothing was remembered or rated in it yet.
+	if (props.initialMessages.length) {
+		void notes.load();
+		void feedback.load();
+	}
 	// The reply was still being written when the thread loaded (after a reload, say): follow it.
 	if (props.running) void resumeStream();
 	const first = workspace.firstMessage;
@@ -660,12 +666,17 @@ function replyModelId(message: UIMessage) {
 									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
 									data-reply-actions
 								>
-									<MessageCopyAction
-										:value="replyText(message)"
-										:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-visible:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
-									/>
-									<span v-if="replyModel(message)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
-									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-web"><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span>
+									<!-- The newest reply keeps its buttons in view; older ones show them on hover or focus, and always on touch. -->
+									<span
+										data-slot="reply-buttons"
+										class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2"
+										:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
+									>
+										<MessageCopyAction :value="replyText(message)" />
+										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
+									</span>
+									<span v-if="replyModel(message)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
+									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" :class="{ 'ml-1': !replyModel(message) }" data-slot="reply-web"><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span>
 								</MessageActions>
 								<div
 									v-for="{ save, operations } in remembered.get(message.id) ?? []"

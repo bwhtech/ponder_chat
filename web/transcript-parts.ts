@@ -44,6 +44,7 @@ export const MessageParts = part("MessageParts");
 export const CitationChip = part("CitationChip");
 export const CiteSelection = part("CiteSelection");
 export const CompactionDivider = part("CompactionDivider");
+export const ReplyFeedback = part("ReplyFeedback");
 export const SkillChip = part("SkillChip");
 export const ToolContext = part("ToolContext");
 
