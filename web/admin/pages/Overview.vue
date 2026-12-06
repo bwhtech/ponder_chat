@@ -196,39 +196,6 @@ function openRequests() {
 				</div>
 			</section>
 
-			<!-- Chats and Schedules' runs, apart (server/admin/usage.ts): totals only, never a prompt. -->
-			<section aria-label="Chats and Schedules" class="space-y-3" data-slot="source-spend">
-				<div class="flex items-baseline justify-between gap-3">
-					<h2 class="text-base-semibold text-ink-gray-9">Chats and Schedules</h2>
-					<span class="text-sm text-ink-gray-6">Last {{ range }} days</span>
-				</div>
-				<List :columns="isMobile ? ['minmax(0,1fr)', '4rem', '5rem'] : ['minmax(0,1fr)', '6rem', '6rem']" :row-height="52" class="-mx-3 list-row-px-3">
-					<ListHeader>
-						<ListHeaderCell>Source</ListHeaderCell>
-						<ListHeaderCell class="justify-end">Replies</ListHeaderCell>
-						<ListHeaderCell class="justify-end">Credits</ListHeaderCell>
-					</ListHeader>
-					<ListRows :items="sources" row-key="key" v-slot="{ item }">
-						<ListRow :data-source="item.key">
-							<ListCell>
-								<div class="min-w-0">
-									<div class="truncate text-base text-ink-gray-8">{{ item.label }}</div>
-									<div class="truncate text-sm text-ink-gray-6">{{ item.what }}</div>
-								</div>
-							</ListCell>
-							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">
-								<Skeleton v-if="item.replies === null" class="h-3 w-8 rounded-4" />
-								<template v-else>{{ count(item.replies) }}</template>
-							</ListCell>
-							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">
-								<Skeleton v-if="item.credits === null" class="h-3 w-12 rounded-4" />
-								<template v-else>{{ credits(item.credits) }}</template>
-							</ListCell>
-						</ListRow>
-					</ListRows>
-				</List>
-			</section>
-
 			<section class="space-y-3">
 				<div class="flex items-baseline justify-between">
 					<h2 class="text-base-semibold text-ink-gray-9">Who uses Ponder</h2>
@@ -280,6 +247,39 @@ function openRequests() {
 				<EmptyState v-else-if="!loading" icon="lucide-users" title="No one has used Ponder yet" body="People show here after their first reply." />
 
 				<ListSkeleton v-if="loading" :avatar="isMobile ? 'lg' : 'sm'" :two-lines="isMobile" label="Loading people" />
+			</section>
+
+			<!-- Chats and Schedules' runs, apart (server/admin/usage.ts): totals only, never a prompt. -->
+			<section aria-label="Chats and Schedules" class="space-y-3" data-slot="source-spend">
+				<div class="flex items-baseline justify-between gap-3">
+					<h2 class="text-base-semibold text-ink-gray-9">Chats and Schedules</h2>
+					<span class="text-sm text-ink-gray-6">Last {{ range }} days</span>
+				</div>
+				<List :columns="isMobile ? ['minmax(0,1fr)', '4rem', '5rem'] : ['minmax(0,1fr)', '6rem', '6rem']" :row-height="52" class="-mx-3 list-row-px-3">
+					<ListHeader>
+						<ListHeaderCell>Source</ListHeaderCell>
+						<ListHeaderCell class="justify-end">Replies</ListHeaderCell>
+						<ListHeaderCell class="justify-end">Credits</ListHeaderCell>
+					</ListHeader>
+					<ListRows :items="sources" row-key="key" v-slot="{ item }">
+						<ListRow :data-source="item.key">
+							<ListCell>
+								<div class="min-w-0">
+									<div class="truncate text-base text-ink-gray-8">{{ item.label }}</div>
+									<div class="truncate text-sm text-ink-gray-6">{{ item.what }}</div>
+								</div>
+							</ListCell>
+							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">
+								<Skeleton v-if="item.replies === null" class="h-3 w-8 rounded-4" />
+								<template v-else>{{ count(item.replies) }}</template>
+							</ListCell>
+							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">
+								<Skeleton v-if="item.credits === null" class="h-3 w-12 rounded-4" />
+								<template v-else>{{ credits(item.credits) }}</template>
+							</ListCell>
+						</ListRow>
+					</ListRows>
+				</List>
 			</section>
 
 			<!-- Thumbs up / down on replies, by model (server/admin/usage.ts). -->
