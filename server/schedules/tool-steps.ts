@@ -29,7 +29,7 @@ export type ChatSchedule = {
 };
 
 /** The zone a new Schedule runs in: the one the model gave, the person's saved zone, or UTC. */
-const zoneFor = Effect.fnUntraced(function* (owner: string, given: string | undefined) {
+const zoneFor = Effect.fn("Schedules.zoneFor")(function* (owner: string, given: string | undefined) {
 	if (given) return { timezone: given, timezoneSource: "given" as const };
 	const saved = yield* Schedules.use((schedules) => schedules.userTimezone(owner));
 	return Option.isSome(saved) ? { timezone: saved.value, timezoneSource: "saved" as const } : { timezone: "UTC", timezoneSource: "fallback" as const };

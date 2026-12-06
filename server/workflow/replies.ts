@@ -415,7 +415,7 @@ const make = Effect.gen(function* () {
 	const isActive = (owner: string) => Effect.map(sql<{ id: string }>`select id from users where id = ${owner} and banned is not true`, (rows) => rows.length > 0);
 
 	/** The model a schedule names: Auto, as `pick` gives it, or exactly that model while it is available. */
-	const exactModel = Effect.fnUntraced(function* (id: string) {
+	const exactModel = Effect.fn("Replies.exactModel")(function* (id: string) {
 		// "auto" too: what the API takes for Auto, as the default model does.
 		if (isAuto(id) || id === "auto") return yield* models.pick(AUTO_MODEL_ID);
 		const found = (yield* models.available).models.find((model) => model.id === id);
@@ -426,8 +426,8 @@ const make = Effect.gen(function* () {
 		const { threadId, owner, workspaceId } = input;
 		if (!(yield* isActive(owner))) return yield* new AccountDisabled({ owner });
 		const status = yield* credits.status(owner);
-		const checked = yield* Clock.currentTimeMillis;
-		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checked) / 3_600_000)) });
+		const checkedAt = yield* Clock.currentTimeMillis;
+		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checkedAt) / 3_600_000)) });
 		const model = yield* exactModel(input.model);
 		const python = yield* sandbox.ready;
 		const messages: UIMessage[] = [{ id: input.messageId, role: "user", parts: [{ type: "text", text: input.prompt }], metadata: { web: input.web } }];
@@ -436,9 +436,11 @@ const make = Effect.gen(function* () {
 			runs.withLock(
 				threadId,
 				Effect.gen(function* () {
-					// Started already, by a start that a crash cut off before it was recorded.
-					const started = Option.getOrUndefined(yield* runs.latest(threadId));
-					if (started) return { runId: started.runId };
+					// Started already, by a start that a crash cut off before it was recorded. The workflow
+					// makes the run's id inside workflow.start, and setActive below records it at once, before
+					// run.ts saves it on schedule_runs: a crash after this returns is found here on the retry.
+					const started = yield* runs.latest(threadId);
+					if (Option.isSome(started)) return { runId: started.value.runId };
 					if (Option.getOrElse(yield* ownerOf(threadId), () => owner) !== owner) return yield* new ThreadNotYours({ threadId });
 					if ((yield* runs.inFlight(owner, threadId)) >= MAX_REPLIES_IN_FLIGHT) return yield* new TooManyReplies();
 					const thread = { id: threadId, owner, title: input.title, scheduleId: input.scheduleId, workspaceId, messages };
@@ -449,7 +451,7 @@ const make = Effect.gen(function* () {
 							.withTransaction(Effect.andThen(workspaces.admit(owner, workspaceId, "ask"), threads.createScheduled(thread)))
 							.pipe(Effect.catchTags({ WorkspaceRefused: () => new Workspaces.WorkspaceNotFound({ workspaceId }) }));
 					} else yield* threads.createScheduled(thread);
-					const today = new Date(checked).toDateString();
+					const today = new Date(checkedAt).toDateString();
 					const runId = yield* workflow.start({
 						threadId,
 						owner,

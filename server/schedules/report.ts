@@ -19,6 +19,10 @@ import * as Schedules from "./Schedules.ts";
  *   approves one for them; they approve it in the chat, and the run carries on there;
  * - done: anything else.
  *
+ * Only the run's own turn counts: the prompt and the replies to it, up to the person's next
+ * message in the chat (scheduledTurn). A run that waits for an approval is read again each
+ * time its chat runs once more, until its turn no longer waits: then it is done, or failed.
+ *
  * Three failures in a row pause the schedule (Schedules.MAX_FAILURES). The emails about
  * the runs it settled go from notify.ts, which reads them from schedule_runs.
  */
@@ -39,7 +43,16 @@ const MAX_NAME = 60;
 /** The connector's error: its name, as its tool's result gave it, cut short. */
 export const connectorError = (name: string | null) => `${name ?? "A connector"} needs you to sign in again. Reconnect it in Settings, Connectors.`;
 
-/** The tool parts of the run's replies. A schedule's chat has the one prompt, so every assistant message is the run's. */
+/**
+ * The run's turn: the prompt (the chat's first message) and the replies to it, up to the
+ * person's next message. What they ask later in the same chat is their own chat.
+ */
+export function scheduledTurn<M extends UIMessage>(messages: ReadonlyArray<M>): ReadonlyArray<M> {
+	const next = messages.findIndex((message, at) => at > 0 && message.role === "user");
+	return next === -1 ? messages : messages.slice(0, next);
+}
+
+/** The tool parts of the replies in `messages` (the run's turn). */
 const toolParts = (messages: ReadonlyArray<UIMessage>) => messages.filter((message) => message.role === "assistant").flatMap((message) => message.parts.filter(isToolUIPart));
 
 /** The reply waits for the person to approve a tool: its last message has a call that asks. */
@@ -86,8 +99,11 @@ export const reportFinishedSchedules: Effect.Effect<Schedules.Settled[], SqlErro
 	const settled: Schedules.Settled[] = [];
 	for (const run of yield* schedules.finishedRuns) {
 		yield* Effect.gen(function* () {
-			const messages = run.end === "lost" ? [] : yield* threads.load(run.threadId);
-			const done = yield* schedules.settle(run, outcomeOf(run.end, messages));
+			const turn = run.end === "lost" ? [] : scheduledTurn(yield* threads.load(run.threadId));
+			const messageId = turn.filter((message) => message.role === "assistant").at(-1)?.id ?? null;
+			// An approved run's end is that of the run that carried on its reply; a later run of the person's own says nothing of it.
+			const end = run.awaiting && run.latestMessageId !== messageId ? "finished" : run.end;
+			const done = yield* schedules.settle(run, outcomeOf(end, turn), messageId);
 			if (Option.isSome(done)) settled.push(done.value);
 		}).pipe(
 			Effect.catchCause((cause) =>

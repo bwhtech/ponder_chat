@@ -118,8 +118,10 @@ Two new independent fibers are added to `server/workflow/sweep.ts` (running on `
 ### 2. `reportFinishedSchedules`
 1. Join `schedule_runs (status = 'started')` against `thread_runs (finished_at IS NOT NULL)`.
 2. Inspect the settled run and saved thread:
-   - Check `thread_runs.failed` / `cancelled`, any pending `tool-approval-request` in the last assistant message (`needs_approval`), and any connector OAuth errors recorded during the turn.
-   - Compute `duration_ms` and sum `cost_usd` from `charged_runs` for `run_id`.
+   - Read only the scheduled turn: the prompt and its replies, up to the person's next message in the chat.
+   - Check `thread_runs.failed` / `cancelled`, any pending `tool-approval-request` in the turn's last assistant message (`needs_approval`), and any connector OAuth errors recorded during the turn.
+   - Compute `duration_ms` and sum `cost_usd` from `charged_runs` for the turn: the chat's calls, but only the ones before a later turn of the person's own.
+   - A `needs_approval` run is read again each time its chat's run finishes. Once its turn no longer waits (the person approved in the chat), it becomes `done` (or `failed`) with the approval's cost, and no second email.
 3. Update `schedule_runs` (`status`, `error`, `finished_at`, `duration_ms`, `cost_usd`), set `threads.unread = TRUE`, and update `schedules.consecutive_failures`:
    - `done` or `needs_approval` → reset `consecutive_failures = 0`.
    - `failed` (or connector auth failure) → increment `consecutive_failures`; at **3 in a row**, set `enabled = FALSE` and `paused_reason`.

@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
+import type * as Statement from "effect/sql/Statement";
 import type { ScheduleNotify, ScheduleRule, ScheduleRunStatus, ScheduleRunView, ScheduleView, ScheduleWeb } from "../../shared/schedules.ts";
 import { isTimeZone } from "../../shared/schedules.ts";
 import * as AdminEvents from "../admin/AdminEvents.ts";
@@ -184,6 +185,8 @@ const FinishedRow = Schema.Struct({
 	owner: Schema.String,
 	thread_id: Schema.String,
 	end: Schema.Literals(["finished", "failed", "cancelled", "lost"]),
+	awaiting: Schema.Boolean,
+	latest_message_id: Schema.NullOr(Schema.String),
 });
 const SettledRow = Schema.Struct({ schedule_id: Schema.String, owner: Schema.String, thread_id: Schema.String });
 const NoticeRow = Schema.Struct({
@@ -252,14 +255,22 @@ export const REPORT_LIMIT = 50;
 /** A started run whose chat has no workflow run recorded this long after its start is reported lost. */
 export const LOST_RUN_MS = 60 * 60_000;
 
-/** A started run whose workflow run has ended, for the report (report.ts). */
+/**
+ * A run for the report (report.ts): a started run whose workflow run has ended, or a run
+ * that waits for an approval (`awaiting`) whose chat has run again since, as after the
+ * person approved the tool in the chat.
+ */
 export type FinishedRun = {
 	runId: string;
 	scheduleId: string;
 	owner: string;
 	threadId: string;
-	/** How its workflow run ended; "lost" when its chat has no workflow run recorded (deleted, or never saved). */
+	/** How its chat's latest workflow run ended; "lost" when its chat has no workflow run recorded (deleted, or never saved). */
 	end: "finished" | "failed" | "cancelled" | "lost";
+	/** It was settled as needs_approval already: the report reads its turn again. */
+	awaiting: boolean;
+	/** The message that the chat's latest workflow run carried on (an approval answered), if any. */
+	latestMessageId: string | null;
 };
 
 /** How a started run ended, as the report read it from its chat (report.ts). */
@@ -404,12 +415,19 @@ export class Schedules extends Context.Service<
 		readonly finishedRuns: Effect.Effect<FinishedRun[], SqlError>;
 		/**
 		 * Records how the started run ended, in one transaction: its status, its duration
-		 * and its cost (every charged call of its chat: model calls, web searches,
-		 * compaction), marks its chat unread, and counts its schedule's failures in a row.
-		 * Done or waiting for an approval resets the count; the MAX_FAILURES-th failure pauses
-		 * a schedule that runs, saying `pauseReason`. None when the run was settled already.
+		 * and its cost (the charged calls of its turn: model calls, web searches, compaction),
+		 * marks its chat unread, and counts its schedule's failures in a row. Done or waiting
+		 * for an approval resets the count; the MAX_FAILURES-th failure pauses a schedule that
+		 * runs, saying `pauseReason`. None when the run was settled already.
+		 *
+		 * `messageId` is the turn's reply (report.ts, scheduledTurn): a later workflow run that
+		 * carries it on (an approval answered) is the run's own, any other is the person's chat.
+		 *
+		 * An `awaiting` run that still waits keeps its status, and is not read again until its
+		 * chat runs once more. One that no longer waits gets its new status, end and cost,
+		 * without an email (the person answered it in the chat) or a count of failures.
 		 */
-		readonly settle: (run: FinishedRun, outcome: Outcome) => Effect.Effect<Option.Option<Settled>, SqlError>;
+		readonly settle: (run: FinishedRun, outcome: Outcome, messageId: string | null) => Effect.Effect<Option.Option<Settled>, SqlError>;
 		/**
 		 * The settled runs (done, needs_approval, failed) whose email is not sent yet, that
 		 * ended in the last NOTIFY_WINDOW_MS, at most REPORT_LIMIT, oldest first (notify.ts).
@@ -440,8 +458,8 @@ const make = Effect.gen(function* () {
 	 * to them, so the person filter finds it. Its id and how it changed only: the title and
 	 * the prompt are the person's own.
 	 */
-	const audit = Effect.fnUntraced(function* (action: "schedule.created" | "schedule.paused" | "schedule.deleted", owner: string, after: Record<string, string>) {
-		const [user] = yield* decodeRows(EmailRow)(sql`select email from users where id = ${owner}`).pipe(Effect.orElseSucceed(() => []));
+	const audit = Effect.fn("Schedules.audit")(function* (action: "schedule.created" | "schedule.paused" | "schedule.deleted", owner: string, after: Record<string, string>) {
+		const [user] = yield* decodeRows(EmailRow)(sql`select email from users where id = ${owner}`);
 		yield* events.record({ actor: { id: owner, email: user?.email ?? owner }, action, target: owner, after });
 	});
 
@@ -582,7 +600,7 @@ const make = Effect.gen(function* () {
 	});
 
 	/** The fields, checked: a bad rule or zone says which. */
-	const checked = Effect.fnUntraced(function* (input: NewSchedule) {
+	const checked = Effect.fn("Schedules.checked")(function* (input: NewSchedule) {
 		const invalid = (reason: InvalidSchedule["reason"]) => () => new InvalidSchedule({ reason });
 		const fields = yield* Schema.decodeUnknownEffect(Fields)({ ...input, title: input.title.trim(), prompt: input.prompt.trim() }).pipe(Effect.mapError(invalid("fields")));
 		const rule = yield* Schema.decodeUnknownEffect(Rule)(input.rule).pipe(Effect.mapError(invalid("rule")));
@@ -591,7 +609,7 @@ const make = Effect.gen(function* () {
 	});
 
 	/** The next run from now; a one-time schedule whose time has passed can't run. */
-	const nextRunOf = Effect.fnUntraced(function* (rule: ScheduleRule, timezone: string) {
+	const nextRunOf = Effect.fn("Schedules.nextRunOf")(function* (rule: ScheduleRule, timezone: string) {
 		const next = yield* nextRunFromNow(rule, timezone);
 		if (Option.isNone(next)) return yield* new InvalidSchedule({ reason: "time-passed" });
 		return DateTime.toDateUtc(next.value);
@@ -735,14 +753,20 @@ const make = Effect.gen(function* () {
 		return yield* claims(claimed.runIds);
 	}).pipe(Effect.withSpan("Schedules.claimDue"));
 
+	/** The pending runs still in their grace at `now`, and the ones past it. */
+	const byGrace = (rows: ReadonlyArray<typeof PendingRow.Type>, now: number) => {
+		const late = (row: typeof PendingRow.Type) => now - row.scheduled_for.getTime() > graceOf(row.rule);
+		return { inGrace: rows.filter((row) => !late(row)).map((row) => row.id), late: rows.filter(late).map((row) => row.id) };
+	};
+
 	const claimStale = Effect.gen(function* () {
 		const now = yield* Clock.currentTimeMillis;
 		const stale = yield* decodeRows(PendingRow)(sql`
 			select r.id, s.rule, r.scheduled_for from schedule_runs r join schedules s on s.id = r.schedule_id
 			where r.status = 'claimed' and r.run_id is null and r.created_at <= ${new Date(now - STALE_CLAIM_MS)}`);
-		const late = stale.filter((row) => now - row.scheduled_for.getTime() > graceOf(row.rule)).map((row) => row.id);
+		const { inGrace, late } = byGrace(stale, now);
 		if (late.length) yield* sql`update schedule_runs set status = 'missed' where id in ${sql.in(late)} and status = 'claimed'`;
-		return yield* claims(stale.filter((row) => !late.includes(row.id)).map((row) => row.id));
+		return yield* claims(inGrace);
 	}).pipe(Effect.withSpan("Schedules.claimStale"));
 
 	const claimBusyRetries = Effect.gen(function* () {
@@ -752,7 +776,7 @@ const make = Effect.gen(function* () {
 			select r.id, s.rule, r.scheduled_for from schedule_runs r join schedules s on s.id = r.schedule_id
 			where r.status = 'skipped_busy' and r.busy_retries = 0 and r.thread_id is not null
 				and r.created_at <= ${new Date(now - BUSY_RETRY_MS)} and r.scheduled_for >= ${new Date(now - 60 * 60_000)}`);
-		const inGrace = busy.filter((row) => now - row.scheduled_for.getTime() <= graceOf(row.rule)).map((row) => row.id);
+		const { inGrace } = byGrace(busy, now);
 		if (!inGrace.length) return [];
 		// Claimed by this update only: a second sweep at once finds none to retry.
 		const retried = yield* sql<{ id: string }>`
@@ -788,11 +812,11 @@ const make = Effect.gen(function* () {
 
 	const finishedRuns = Effect.gen(function* () {
 		const rows = yield* decodeRows(FinishedRow)(sql`
-			select r.id, r.schedule_id, s.owner, r.thread_id,
+			select r.id, r.schedule_id, s.owner, r.thread_id, r.status = 'needs_approval' as awaiting, tr.message_id as latest_message_id,
 				case
 					when tr.thread_id is null then 'lost'
 					-- A newer run in the chat (the person carried on in it) means this one ended; how, its chat says.
-					when tr.run_id <> r.run_id then 'finished'
+					when r.status = 'started' and tr.run_id <> r.run_id then 'finished'
 					when tr.failed then 'failed'
 					when tr.cancelled then 'cancelled'
 					else 'finished'
@@ -800,18 +824,85 @@ const make = Effect.gen(function* () {
 			from schedule_runs r
 			join schedules s on s.id = r.schedule_id
 			left join thread_runs tr on tr.thread_id = r.thread_id
-			where r.status = 'started' and r.thread_id is not null
-				and (tr.finished_at is not null or tr.run_id <> r.run_id
-					or (tr.thread_id is null and r.started_at <= now() - make_interval(secs => ${LOST_RUN_MS / 1000})))
+			where r.thread_id is not null and (
+				(r.status = 'started' and (tr.finished_at is not null or tr.run_id <> r.run_id
+					or (tr.thread_id is null and r.started_at <= now() - make_interval(secs => ${LOST_RUN_MS / 1000}))))
+				-- Waits for an approval, and its chat ran again since: the person may have answered it.
+				or (r.status = 'needs_approval' and tr.run_id <> r.run_id and tr.finished_at is not null))
 			order by r.created_at limit ${REPORT_LIMIT}`);
-		return rows.map((row): FinishedRun => ({ runId: row.id, scheduleId: row.schedule_id, owner: row.owner, threadId: row.thread_id, end: row.end }));
+		return rows.map(
+			(row): FinishedRun => ({
+				runId: row.id,
+				scheduleId: row.schedule_id,
+				owner: row.owner,
+				threadId: row.thread_id,
+				end: row.end,
+				awaiting: row.awaiting,
+				latestMessageId: row.latest_message_id,
+			}),
+		);
 	}).pipe(Effect.withSpan("Schedules.finishedRuns"));
 
-	const settle = Effect.fn("Schedules.settle")(function* (run: FinishedRun, outcome: Outcome) {
+	/**
+	 * The cost of the run's turn: the charged calls of its chat (`r`), but when the chat's
+	 * latest workflow run (`tr`) is a later turn of the person's own, only the calls before
+	 * that turn began. `laterTurn` says which (settle).
+	 */
+	const turnCost = (laterTurn: Statement.Fragment) =>
+		sql`(select round(coalesce(sum(c.cost_usd), 0), 6)::float8 from charged_runs c
+			where c.thread_id = r.thread_id and (${laterTurn} is not true or c.created_at < tr.started_at))`;
+
+	/**
+	 * A run that waited for an approval, whose chat ran again (settle). While its turn still
+	 * waits, it keeps its status, and moves to the chat's latest run, so it is read again
+	 * only after the next. Else it takes its new status, the end of its turn and the cost of
+	 * it all, approval included. Its email went already, or is not sent now: the person
+	 * answered it in the chat. It does not count towards the schedule's failures in a row.
+	 */
+	const resolveAwaiting = (run: FinishedRun, outcome: Outcome, turnEnd: Statement.Fragment, laterTurn: Statement.Fragment) =>
+		Effect.gen(function* () {
+			if (outcome.status === "needs_approval") {
+				yield* sql`
+					update schedule_runs r set run_id = tr.run_id from thread_runs tr
+					where r.id = ${run.runId} and tr.thread_id = r.thread_id and r.status = 'needs_approval'`;
+				return Option.none<Settled>();
+			}
+			const failed = outcome.status === "failed";
+			const error = failed ? outcome.error : null;
+			const [row] = yield* decodeRows(SettledRow)(sql`
+				update schedule_runs r set status = ${outcome.status}, error = ${error}, reconnect = ${failed && outcome.reconnect},
+					run_id = tr.run_id, finished_at = ${turnEnd},
+					duration_ms = greatest(0, round(extract(epoch from ${turnEnd} - coalesce(r.started_at, r.created_at)) * 1000))::int,
+					cost_usd = ${turnCost(laterTurn)},
+					notified_at = coalesce(r.notified_at, now())
+				from schedules s, thread_runs tr
+				where r.id = ${run.runId} and s.id = r.schedule_id and tr.thread_id = r.thread_id
+					and r.status = 'needs_approval' and tr.run_id <> r.run_id and tr.finished_at is not null
+				returning r.schedule_id, s.owner, r.thread_id`);
+			if (!row) return Option.none<Settled>();
+			return Option.some<Settled>({
+				runId: run.runId,
+				scheduleId: row.schedule_id,
+				owner: row.owner,
+				threadId: row.thread_id,
+				status: outcome.status,
+				error,
+				paused: false,
+				pausedReason: null,
+			});
+		});
+
+	const settle = Effect.fn("Schedules.settle")(function* (run: FinishedRun, outcome: Outcome, messageId: string | null) {
 		const failed = outcome.status === "failed";
 		const error = failed ? outcome.error : null;
 		// When its own workflow run finished; a run that is lost, or that a newer one replaced, ends now.
 		const ended = sql`case when tr.run_id = r.run_id then tr.finished_at end`;
+		// The chat's latest workflow run is a later turn of the person's own: not the run, and
+		// not one that carries on its reply (an approval answered). Its calls are not the run's.
+		const laterTurn = sql`(tr.run_id <> r.run_id and tr.message_id is distinct from ${messageId})`;
+		// The end of the run's turn: when the run, or the one that carried on its reply, finished; else by the later turn's start.
+		const turnEnd = sql`case when ${laterTurn} then tr.started_at else tr.finished_at end`;
+		if (run.awaiting) return yield* resolveAwaiting(run, outcome, turnEnd, laterTurn);
 		return yield* sql.withTransaction(
 			Effect.gen(function* () {
 				// Only a run still started: a second report of it changes nothing.
@@ -819,7 +910,7 @@ const make = Effect.gen(function* () {
 					update schedule_runs r set status = ${outcome.status}, error = ${error}, reconnect = ${failed && outcome.reconnect},
 						finished_at = coalesce(${ended}, now()),
 						duration_ms = greatest(0, round(extract(epoch from coalesce(${ended}, now()) - coalesce(r.started_at, r.created_at)) * 1000))::int,
-						cost_usd = (select round(coalesce(sum(c.cost_usd), 0), 6)::float8 from charged_runs c where c.thread_id = r.thread_id)
+						cost_usd = ${turnCost(laterTurn)}
 					from schedules s, schedule_runs me left join thread_runs tr on tr.thread_id = me.thread_id
 					where r.id = ${run.runId} and me.id = r.id and s.id = r.schedule_id and r.status = 'started'
 					returning r.schedule_id, s.owner, r.thread_id`);

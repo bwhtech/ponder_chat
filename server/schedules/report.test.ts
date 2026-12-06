@@ -85,7 +85,8 @@ const signedOut: UIMessage = {
 	],
 } as UIMessage;
 
-type End = { messages?: UIMessage[]; failed?: boolean; cancelled?: boolean; finished?: boolean; costs?: { usd: number; functionId?: string; finish?: string }[]; startedAgo?: number; createdAgo?: number };
+type Cost = { usd: number; functionId?: string; finish?: string; at?: Date };
+type End = { messages?: UIMessage[]; failed?: boolean; cancelled?: boolean; finished?: boolean; costs?: Cost[]; startedAgo?: number; createdAgo?: number };
 /** A started run of the schedule, whose workflow run ended as `end` says. */
 async function started(scheduleId: string, end: End = {}) {
 	const n = made++;
@@ -106,20 +107,58 @@ async function started(scheduleId: string, end: End = {}) {
 				insert into thread_runs (thread_id, run_id, model, started_at, finished_at, cancelled, failed)
 				values (${threadId}, ${workflowRunId}, 'auto', ${startedAt}, ${end.finished === false ? null : new Date(startedAt.getTime() + 42_000)},
 					${end.cancelled ?? false}, ${end.failed ?? false})`;
+		}),
+	);
+	await charge(threadId, workflowRunId, end.costs ?? []);
+	return { runId, threadId, workflowRunId };
+}
+
+/** Model calls of the chat's workflow run, each made `at` (now by default). */
+async function charge(threadId: string, workflowRunId: string, costs: Cost[]) {
+	await database((sql) =>
+		Effect.gen(function* () {
 			let call = 0;
-			for (const cost of end.costs ?? []) {
+			for (const cost of costs) {
 				yield* sql`
-					insert into runs (id, thread_id, "user", function_id, model, steps, input_tokens, output_tokens, cached_tokens, cost_usd, duration_ms, finish_reason)
-					values (${`${workflowRunId}:${call++}`}, ${threadId}, ${ana}, ${cost.functionId ?? "chat"}, 'm', 1, 1, 1, 0, ${cost.usd}, 1, ${cost.finish ?? "stop"})`;
+					insert into runs (id, thread_id, "user", function_id, model, steps, input_tokens, output_tokens, cached_tokens, cost_usd, duration_ms, finish_reason, created_at)
+					values (${`${workflowRunId}:${call++}`}, ${threadId}, ${ana}, ${cost.functionId ?? "chat"}, 'm', 1, 1, 1, 0, ${cost.usd}, 1, ${cost.finish ?? "stop"},
+						${cost.at ?? new Date()})`;
 			}
 		}),
 	);
-	return { runId, threadId };
 }
 
-type RunRow = { status: string; error: string | null; finished_at: Date | null; duration_ms: number | null; cost_usd: number | null; reconnect: boolean };
+/**
+ * The person carried on in the run's chat: its messages are now `messages`, and its latest
+ * workflow run (`workflowRunId`) began `startedAgo` ms ago and finished, carrying on the
+ * message `continues` (an approval answered) or none (a turn of their own).
+ */
+async function carriedOn(threadId: string, workflowRunId: string, messages: UIMessage[], { continues = null, startedAgo = 20_000, failed = false }: { continues?: string | null; startedAgo?: number; failed?: boolean } = {}) {
+	const startedAt = new Date(Date.now() - startedAgo);
+	await database((sql) =>
+		Effect.gen(function* () {
+			yield* sql`update threads set messages = ${sql.json(messages)}, unread = false where id = ${threadId}`;
+			yield* sql`
+				update thread_runs set run_id = ${workflowRunId}, message_id = ${continues}, started_at = ${startedAt},
+					finished_at = ${new Date(startedAt.getTime() + 10_000)}, failed = ${failed}, cancelled = false
+				where thread_id = ${threadId}`;
+		}),
+	);
+}
+
+type RunRow = {
+	status: string;
+	error: string | null;
+	finished_at: Date | null;
+	duration_ms: number | null;
+	cost_usd: number | null;
+	reconnect: boolean;
+	run_id: string | null;
+	notified_at: Date | null;
+};
 const runOf = async (runId: string) =>
-	(await database((sql) => sql<RunRow>`select status, error, finished_at, duration_ms, cost_usd, reconnect from schedule_runs where id = ${runId}`))[0]!;
+	(await database((sql) => sql<RunRow>`select status, error, finished_at, duration_ms, cost_usd, reconnect, run_id, notified_at from schedule_runs where id = ${runId}`))[0]!;
+const toNotify = () => runPromise(Schedules.Schedules.use((service) => service.toNotify));
 type ScheduleRow = { enabled: boolean; paused_reason: string | null; next_run_at: Date | null; consecutive_failures: number };
 const scheduleOf = async (id: string) =>
 	(await database((sql) => sql<ScheduleRow>`select enabled, paused_reason, next_run_at, consecutive_failures from schedules where id = ${id}`))[0]!;
@@ -203,6 +242,80 @@ describe.skipIf(!base)("schedule run reports", () => {
 		assert.strictEqual(settled?.status, "needs_approval");
 		assert.isTrue(await unread(threadId));
 		assert.deepInclude(await scheduleOf(id), { consecutive_failures: 0, enabled: true });
+	});
+
+	it("settles a run that waits for an approval as done once the person approved it in the chat, with the approval's cost, and no second email", async () => {
+		const id = await schedule();
+		const { runId, threadId } = await started(id, { messages: [user, waiting], costs: [{ usd: 0.002, at: new Date(Date.now() - 60_000) }] });
+		await report();
+		assert.strictEqual((await runOf(runId)).status, "needs_approval");
+		// Its email went (notify.ts).
+		const notifiedAt = new Date(Date.now() - 30_000);
+		await database((sql) => sql`update schedule_runs set notified_at = ${notifiedAt} where id = ${runId}`);
+		const before = await get<{ schedule: ScheduleView }>(`/api/schedules/${id}`);
+		assert.strictEqual(before.body.schedule.lastRunStatus, "needs_approval");
+
+		// The person approved the tool in the chat: a run carried on the reply, and finished it.
+		const approved = {
+			id: "a",
+			role: "assistant",
+			parts: [
+				{ type: "text", text: "I need to post this." },
+				{ type: "tool-connector_call", toolCallId: "c1", state: "output-available", input: { tool: "linear__create_issue" }, output: "Created." },
+				{ type: "text", text: "Posted." },
+			],
+		} as UIMessage;
+		const continuation = `wrun_${tag}_approved_${made++}`;
+		await carriedOn(threadId, continuation, [user, approved], { continues: "a" });
+		await charge(threadId, continuation, [{ usd: 0.003 }]);
+
+		const [settled] = await report();
+
+		const row = await runOf(runId);
+		assert.deepInclude(row, { status: "done", error: null, run_id: continuation });
+		assert.closeTo(row.cost_usd!, 0.005, 1e-9);
+		assert.strictEqual(row.notified_at?.getTime(), notifiedAt.getTime());
+		assert.deepInclude(settled, { runId, status: "done", paused: false });
+		assert.notInclude(
+			(await toNotify()).map((each) => each.runId),
+			runId,
+		);
+		const after = await get<{ schedule: ScheduleView }>(`/api/schedules/${id}`);
+		// Settings no longer asks for the person's attention (web/schedules/api.ts, needsAttention).
+		assert.strictEqual(after.body.schedule.lastRunStatus, "done");
+		assert.deepInclude(after.body.schedule.stats, { successCount: 1, needsApprovalCount: 0 });
+		assert.deepStrictEqual(await report(), []);
+	});
+
+	it("keeps a run that waits for an approval while the person chats on without answering it, and reads it once per run", async () => {
+		const id = await schedule();
+		const { runId, threadId } = await started(id, { messages: [user, waiting] });
+		await report();
+		// The person asked something else; the tool still waits for their approval in the run's turn.
+		const later = `wrun_${tag}_later_${made++}`;
+		await carriedOn(threadId, later, [user, waiting, { id: "u2", role: "user", parts: [{ type: "text", text: "And the weather?" }] }, said("Sunny.")]);
+
+		assert.deepStrictEqual(await report(), []);
+		assert.deepInclude(await runOf(runId), { status: "needs_approval", run_id: later });
+		assert.deepStrictEqual(await report(), []);
+	});
+
+	it("settles a run by its own turn and cost when the person chatted on in its chat before the report", async () => {
+		const id = await schedule();
+		const { runId, threadId } = await started(id, { costs: [{ usd: 0.002, at: new Date(Date.now() - 60_000) }] });
+		// Before the sweep, the person asked more in the chat: that turn waits for an approval, and its run failed.
+		const mine = `wrun_${tag}_mine_${made++}`;
+		const asked: UIMessage = { id: "u2", role: "user", parts: [{ type: "text", text: "Post it to Linear." }] };
+		await carriedOn(threadId, mine, [user, said("Here is your digest."), asked, { ...waiting, id: "b" }], { failed: true });
+		await charge(threadId, mine, [{ usd: 0.5 }]);
+
+		const [settled] = await report();
+
+		const row = await runOf(runId);
+		assert.deepInclude(row, { status: "done", error: null });
+		assert.strictEqual(settled?.status, "done");
+		assert.closeTo(row.cost_usd!, 0.002, 1e-9);
+		assert.strictEqual((await scheduleOf(id)).consecutive_failures, 0);
 	});
 
 	it("fails a run whose connector needed a new sign-in, naming it, and counts the failure", async () => {

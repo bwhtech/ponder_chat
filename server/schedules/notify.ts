@@ -7,6 +7,7 @@ import * as Mailer from "../email/Mailer.ts";
 import { originOf } from "../hosts.ts";
 import { problem } from "../runtime/Database.ts";
 import * as Threads from "../threads/Threads.ts";
+import { scheduledTurn } from "./report.ts";
 import * as Schedules from "./Schedules.ts";
 
 /**
@@ -48,9 +49,9 @@ export function wantsEmail(run: Pick<Schedules.RunToNotify, "notify" | "status">
 	return run.notify === "every_run" || run.status !== "done";
 }
 
-/** The text of the run's reply: the text parts of its last assistant message, without reasoning or tools, cut at MAX_REPLY. */
+/** The text of the run's reply: the text parts of its turn's last assistant message, without reasoning or tools, cut at MAX_REPLY. */
 export function replyText(messages: ReadonlyArray<UIMessage>) {
-	const last = messages.filter((message) => message.role === "assistant").at(-1);
+	const last = scheduledTurn(messages).filter((message) => message.role === "assistant").at(-1);
 	const text = (last?.parts ?? [])
 		.flatMap((part) => (part.type === "text" ? [part.text.trim()] : []))
 		.filter(Boolean)
@@ -91,9 +92,10 @@ export const notifySettledRuns: Effect.Effect<void, SqlError, Schedules.Schedule
 			// Marked before it goes: a second sweep at once finds it taken.
 			if (!(yield* schedules.claimNotice(run.runId))) return;
 			yield* mailer.send(Mailer.scheduleRunEmail(run.email, noticeOf(run, origin, reply))).pipe(
-				Effect.catchTag("EmailNotSent", (error) =>
-					Effect.andThen(schedules.releaseNotice(run.runId), Effect.logWarning(`schedules: could not email about run ${run.runId}: ${error.message}`)),
-				),
+				Effect.catchTags({
+					EmailNotSent: (error) =>
+						Effect.andThen(schedules.releaseNotice(run.runId), Effect.logWarning(`schedules: could not email about run ${run.runId}: ${error.message}`)),
+				}),
 			);
 		}).pipe(
 			Effect.catchCause((cause) =>
