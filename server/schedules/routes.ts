@@ -1,0 +1,100 @@
+import { type Context, Hono } from "hono";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { z } from "zod";
+import { SCHEDULE_NOTIFY, SCHEDULE_WEB_MODES } from "../../shared/schedules.ts";
+import type { SignedInEnv } from "../auth.ts";
+import { route } from "../runtime/route.ts";
+import { validate } from "../validate.ts";
+import type * as Workspaces from "../workspaces/Workspaces.ts";
+import * as Schedules from "./Schedules.ts";
+
+/**
+ * /api/schedules: the signed-in person's own schedules (Schedules.ts), for Settings →
+ * Schedules. Another person's schedule answers 404. The body's shape is checked here;
+ * the rule and the zone are checked again by the service, which says what is wrong.
+ *
+ * `browserTimezone` is the zone of the person's browser. The first one is kept as theirs
+ * (users.timezone), for the next schedule's default and the chat's tool.
+ */
+type Env = SignedInEnv;
+
+const ownerOf = (c: Context<Env>) => c.get("user").id;
+const schedules = <A, E>(use: (service: Schedules.Schedules["Service"]) => Effect.Effect<A, E>) => Schedules.Schedules.use(use);
+
+const hour = z.number().int().min(0).max(23);
+const minute = z.number().int().min(0).max(59);
+const rule = z.discriminatedUnion("freq", [
+	z.object({ freq: z.literal("once"), runAt: z.string().max(16) }),
+	z.object({ freq: z.literal("hourly"), minute }),
+	z.object({ freq: z.literal("daily"), hour, minute }),
+	z.object({ freq: z.literal("weekly"), byweekday: z.array(z.number().int().min(0).max(6)).min(1).max(7), hour, minute }),
+	z.object({ freq: z.literal("monthly"), bymonthday: z.number().int().min(1).max(31), hour, minute }),
+]);
+const fields = {
+	title: z.string().trim().min(1).max(120),
+	prompt: z.string().trim().min(1).max(8000),
+	model: z.string().min(1).max(200),
+	web: z.enum(SCHEDULE_WEB_MODES),
+	workspaceId: z.string().max(100).nullable(),
+	rule,
+	timezone: z.string().max(100),
+	notify: z.enum(SCHEDULE_NOTIFY),
+	includeReplyEmail: z.boolean(),
+};
+const browserTimezone = z.string().max(100).optional();
+const createBody = z.object({ ...fields, browserTimezone });
+const updateBody = z.object({ ...z.object(fields).partial().shape, enabled: z.boolean().optional(), browserTimezone });
+
+/** A JSON body that fits the schema, or a 400 with the first problem. */
+const body = <Schema extends z.ZodType>(schema: Schema) => validate("json", schema, { error: "Check the values and try again." });
+
+const notFound = (_: Schedules.ScheduleNotFound, c: Context) => c.json({ error: "Not found" }, 404);
+const invalid = (error: Schedules.InvalidSchedule | Workspaces.WorkspaceNotFound, c: Context) => c.json({ error: error.message }, 400);
+
+/** Keeps the browser's zone as the person's, when they have none yet. */
+const rememberZone = (owner: string, zone: string | undefined) => (zone ? schedules((service) => service.saveUserTimezone(owner, zone)) : Effect.void);
+
+export const schedulesApi = new Hono<Env>()
+	// The list, and the person's zone for a new schedule's default (null before their first).
+	.get("/", (c) =>
+		route(
+			c,
+			Effect.map(
+				Effect.all([schedules((service) => service.list(ownerOf(c))), schedules((service) => service.userTimezone(ownerOf(c)))]),
+				([list, timezone]) => c.json({ schedules: list, timezone: Option.getOrNull(timezone) }),
+			),
+		),
+	)
+
+	.post("/", body(createBody), (c) => {
+		const { browserTimezone, ...input } = c.req.valid("json");
+		return route(
+			c,
+			schedules((service) => service.create(ownerOf(c), input)).pipe(
+				Effect.tap(() => rememberZone(ownerOf(c), browserTimezone)),
+				Effect.map((schedule) => c.json({ schedule }, 201)),
+			),
+			{ InvalidSchedule: invalid, WorkspaceNotFound: invalid },
+		);
+	})
+
+	.get("/:id", (c) => route(c, Effect.map(schedules((service) => service.get(c.req.param("id"), ownerOf(c))), (schedule) => c.json({ schedule })), { ScheduleNotFound: notFound }))
+
+	// Any field; `enabled` pauses (false) or resumes (true).
+	.patch("/:id", body(updateBody), (c) => {
+		const { browserTimezone, ...changes } = c.req.valid("json");
+		return route(
+			c,
+			schedules((service) => service.update(c.req.param("id"), ownerOf(c), changes)).pipe(
+				Effect.tap(() => rememberZone(ownerOf(c), browserTimezone)),
+				Effect.map((schedule) => c.json({ schedule })),
+			),
+			{ ScheduleNotFound: notFound, InvalidSchedule: invalid, WorkspaceNotFound: invalid },
+		);
+	})
+
+	// The chats its runs opened stay.
+	.delete("/:id", (c) =>
+		route(c, Effect.map(schedules((service) => service.remove(c.req.param("id"), ownerOf(c))), () => c.json({ ok: true })), { ScheduleNotFound: notFound }),
+	);

@@ -25,6 +25,7 @@ import * as Files from "./files.ts";
 import { fileHeaders, MAX_FILE_BYTES, refusalText } from "./files.ts";
 import * as Memory from "./memory.ts";
 import { memoryApi } from "./memory/routes.ts";
+import { schedulesApi } from "./schedules/routes.ts";
 import * as Models from "./models/Models.ts";
 import type { LimitName } from "./limits/RateLimits.ts";
 import { limitPerPerson } from "./rate-limit.ts";
@@ -304,6 +305,9 @@ const api = app
 			),
 		),
 	)
+
+	// Schedules (server/schedules/): the person's own prompts that run at a time or on a cadence.
+	.route("/api/schedules", schedulesApi)
 
 	// Memory (server/memory/routes.ts): what Ponder remembers about the person, and the decisions behind it.
 	.route("/api/memory", memoryApi)

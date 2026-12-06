@@ -34,6 +34,7 @@ import * as Tracing from "../tracing/Tracing.ts";
 import * as ApprovalUses from "../workflow/approval-uses.ts";
 import * as ChatModels from "../workflow/model.ts";
 import * as Replies from "../workflow/replies.ts";
+import * as Schedules from "../schedules/Schedules.ts";
 import * as ThreadRuns from "../workflow/runs.ts";
 import * as WorkflowRuns from "../workflow/WorkflowRuns.ts";
 import * as Documents from "../workspaces/documents/Documents.ts";
@@ -52,7 +53,7 @@ import * as Http from "./Http.ts";
  * Tracing and the logger come last, so every layer above, and every effect the runtime
  * runs, logs and traces through them.
  */
-export const layer = Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.layer).pipe(
+export const layer = Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.layer, Schedules.layer).pipe(
 	Layer.provideMerge(Layer.mergeAll(Summarizer.layer, RunPython.layer, SearchBackend.layer, Workspaces.layer, Indexer.layer, Teams.layer)),
 	Layer.provideMerge(
 		Layer.mergeAll(
