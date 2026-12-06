@@ -104,6 +104,8 @@ async function refresh() {
 		for (const id of pending.keys()) if (fresh.some((thread) => thread.id === id)) pending.delete(id);
 		threads.value = [...pending.values(), ...fresh];
 		localStorage.setItem(LIST_KEY, JSON.stringify(fresh));
+		// The open chat is read, even when its run ended after it opened.
+		markRead(current.value);
 	} catch {
 		// Offline: keep the list this device has.
 	} finally {
@@ -232,6 +234,7 @@ async function load(id: string) {
 	if (peeked) show(peeked);
 	else loading.value = true;
 	current.value = id;
+	markRead(id);
 
 	const cached = peeked ?? (await readThread(id));
 	if (token !== opening) return;
@@ -371,6 +374,18 @@ async function remove(id: string) {
 	}
 }
 
+/**
+ * A schedule's chat is unread until it is opened: the dot goes at once, and the server is
+ * told (POST, as GET /api/threads/:id may answer from its cache). Offline, the next list
+ * brings the dot back, and the next open clears it.
+ */
+function markRead(id: string) {
+	if (!threads.value.some((thread) => thread.id === id && thread.unread)) return;
+	threads.value = threads.value.map((thread) => (thread.id === id ? { ...thread, unread: undefined } : thread));
+	localStorage.setItem(LIST_KEY, JSON.stringify(threads.value.filter((thread) => !pending.has(thread.id))));
+	void client.api.threads[":id"].read.$post({ param: { id: encodeURIComponent(id) } }).catch(() => undefined);
+}
+
 function storedList(): ThreadSummary[] {
 	try {
 		const stored: unknown = JSON.parse(localStorage.getItem(LIST_KEY) ?? "[]");
@@ -387,7 +402,9 @@ function isThreadSummary(value: unknown): value is ThreadSummary {
 		typeof value.title === "string" &&
 		typeof value.updatedAt === "string" &&
 		typeof value.messages === "number" &&
-		(value.workspaceId === undefined || typeof value.workspaceId === "string")
+		(value.workspaceId === undefined || typeof value.workspaceId === "string") &&
+		(value.scheduleId === undefined || typeof value.scheduleId === "string") &&
+		(value.unread === undefined || value.unread === true)
 	);
 }
 

@@ -7,6 +7,7 @@ import type { SignedInEnv } from "../auth.ts";
 import { route } from "../runtime/route.ts";
 import { validate } from "../validate.ts";
 import type * as Workspaces from "../workspaces/Workspaces.ts";
+import { runNow, type Outcome } from "./run.ts";
 import * as Schedules from "./Schedules.ts";
 
 /**
@@ -93,6 +94,27 @@ export const schedulesApi = new Hono<Env>()
 			{ ScheduleNotFound: notFound, InvalidSchedule: invalid, WorkspaceNotFound: invalid },
 		);
 	})
+
+	// Run now: the run starts at once, in a new chat. One that can't start says why:
+	// out of credits (402), too many replies going (429), or what is gone, and the schedule paused (400).
+	.post("/:id/run", (c) =>
+		route(
+			c,
+			Effect.map(runNow(c.req.param("id"), ownerOf(c)), (outcome: Outcome) => {
+				switch (outcome.status) {
+					case "started":
+						return c.json({ run: { threadId: outcome.threadId, status: outcome.status } }, 201);
+					case "skipped_credits":
+						return c.json({ error: outcome.error }, 402);
+					case "skipped_busy":
+						return c.json({ error: outcome.error }, 429);
+					case "failed":
+						return c.json({ error: `Paused: ${outcome.error}` }, 400);
+				}
+			}),
+			{ ScheduleNotFound: notFound },
+		),
+	)
 
 	// The chats its runs opened stay.
 	.delete("/:id", (c) =>

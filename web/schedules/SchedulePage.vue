@@ -10,6 +10,7 @@ import PanelBody from "../settings/PanelBody.vue";
 import PanelHeader from "../settings/PanelHeader.vue";
 import { settings } from "../settings/state";
 import { toast } from "../toasts";
+import { runNow } from "./run-now";
 import { workspaces } from "../workspaces/store";
 import { browserTimezone, createSchedule, deleteSchedule, savedTimezone, schedules, timezoneOptions, updateSchedule, type ScheduleInput, type ScheduleView } from "./api";
 import ScheduleRowsSkeleton from "./ScheduleRowsSkeleton.vue";
@@ -193,6 +194,14 @@ function remove() {
 }
 
 const badge = computed(() => schedule.value && badgeOf(schedule.value));
+
+const running = ref(false);
+async function run() {
+	if (!schedule.value) return;
+	running.value = true;
+	await runNow(schedule.value);
+	running.value = false;
+}
 </script>
 
 <template>
@@ -298,6 +307,7 @@ const badge = computed(() => schedule.value && badgeOf(schedule.value));
 			<div class="flex flex-wrap gap-2 border-t border-outline-gray-1 pt-5">
 				<Button type="submit" variant="solid" theme="gray" :label="isNew ? 'Create schedule' : 'Save'" :loading="saving" />
 				<template v-if="schedule">
+					<Button icon-left="lucide-play" label="Run now" :loading="running" @click="run" />
 					<Button v-if="schedule.enabled" icon-left="lucide-pause" label="Pause" :loading="pausing" @click="setEnabled(false)" />
 					<Button v-else-if="!(schedule.rule.freq === 'once' && schedule.lastRunAt)" icon-left="lucide-play" label="Resume" :loading="pausing" @click="setEnabled(true)" />
 					<Button theme="red" variant="subtle" icon-left="lucide-trash-2" label="Delete" @click="remove" />

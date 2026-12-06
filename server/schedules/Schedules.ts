@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as PgClient from "@effect/sql-pg/PgClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -11,7 +12,7 @@ import type { ScheduleNotify, ScheduleRule, ScheduleRunStatus, ScheduleView, Sch
 import { isTimeZone } from "../../shared/schedules.ts";
 import { decodeRows } from "../runtime/Database.ts";
 import * as Workspaces from "../workspaces/Workspaces.ts";
-import { nextRunFromNow, Notify, Rule, TimeZoneName, Web } from "./rule.ts";
+import { nextRun, nextRunFromNow, Notify, Rule, TimeZoneName, Web } from "./rule.ts";
 
 /**
  * Schedules: a person's saved prompt that Ponder runs at a time, or on a cadence, in their
@@ -19,9 +20,10 @@ import { nextRunFromNow, Notify, Rule, TimeZoneName, Web } from "./rule.ts";
  * `schedule_runs` tables and what Settings → Schedules does with them. Every method takes
  * the owner, and acts only on that person's schedules: another person's is not found.
  *
- * The sweep that starts the runs, and the runs' history, come later (#105, #107). They
- * read `next_run_at`, which every change here keeps right: the next run after now, in the
- * schedule's zone (rule.ts), or null while it is paused.
+ * The sweep claims the due runs here, and starts them (run.ts). It reads `next_run_at`,
+ * which every change here keeps right: the next run after now, in the schedule's zone
+ * (rule.ts), or null while it is paused. Each run is a row of `schedule_runs`, one per
+ * time the schedule was due, so a claim made twice starts one run.
  */
 
 /** What a person sets on a schedule. The rule, the zone and the modes are checked here again: the chat's tool (#108) calls this too. */
@@ -39,6 +41,41 @@ export type NewSchedule = {
 
 /** A change: any of the fields, and `enabled` to pause (false) or resume (true). */
 export type ScheduleChanges = Partial<NewSchedule> & { enabled?: boolean };
+
+/**
+ * A run claimed and ready to start (run.ts): what its chat needs. Its chat's id comes from
+ * the run's, so a run started again after a crash finds the chat it started.
+ */
+export type Claim = {
+	runId: string;
+	scheduleId: string;
+	owner: string;
+	threadId: string;
+	scheduledFor: Date;
+	title: string;
+	prompt: string;
+	model: string;
+	web: ScheduleWeb;
+	workspaceId: string | null;
+	timezone: string;
+	rule: ScheduleRule;
+};
+
+/** The most due schedules one sweep claims, so a busy minute (9:00) does not start them all at once. */
+export const CLAIM_LIMIT = 20;
+/** A claimed run with no workflow run after this long was cut off by a crash: it starts again. */
+export const STALE_CLAIM_MS = 2 * 60_000;
+/** A run skipped as busy tries once more, this long after. */
+export const BUSY_RETRY_MS = 5 * 60_000;
+
+/** The chat a run opens. */
+export const threadIdFor = (runId: string) => `sched-${runId}`;
+
+/**
+ * How late a run may still start: half its interval, at most an hour. Later, it is marked
+ * missed, so a 7 PM digest is not sent at 3 AM after the server was down.
+ */
+export const graceOf = (rule: ScheduleRule) => (rule.freq === "hourly" ? 30 : 60) * 60_000;
 
 /** No such schedule, or not the person's. Routes answer 404. */
 export class ScheduleNotFound extends Schema.TaggedError<ScheduleNotFound>()("ScheduleNotFound", {
@@ -96,6 +133,42 @@ const ScheduleRow = Schema.Struct({
 });
 type ScheduleRow = typeof ScheduleRow.Type;
 const TimeZoneRow = Schema.Struct({ timezone: Schema.NullOr(Schema.String) });
+const DueRow = Schema.Struct({ id: Schema.String, rule: Rule, timezone: Schema.String, next_run_at: Schema.Date });
+const PendingRow = Schema.Struct({ id: Schema.String, rule: Rule, scheduled_for: Schema.Date });
+const ClaimRow = Schema.Struct({
+	id: Schema.String,
+	schedule_id: Schema.String,
+	owner: Schema.String,
+	thread_id: Schema.String,
+	scheduled_for: Schema.Date,
+	title: Schema.String,
+	prompt: Schema.String,
+	model: Schema.String,
+	web: Web,
+	workspace_id: Schema.NullOr(Schema.String),
+	timezone: Schema.String,
+	rule: Rule,
+});
+
+function claimOf(row: typeof ClaimRow.Type): Claim {
+	return {
+		runId: row.id,
+		scheduleId: row.schedule_id,
+		owner: row.owner,
+		threadId: row.thread_id,
+		scheduledFor: row.scheduled_for,
+		title: row.title,
+		prompt: row.prompt,
+		model: row.model,
+		web: row.web,
+		workspaceId: row.workspace_id,
+		timezone: row.timezone,
+		rule: row.rule,
+	};
+}
+
+/** How a run that did not start ended. */
+export type RunEnd = { status: "skipped_credits" | "skipped_busy" | "failed"; error: string };
 
 function viewOf(row: ScheduleRow): ScheduleView {
 	return {
@@ -140,6 +213,29 @@ export class Schedules extends Context.Service<
 		) => Effect.Effect<ScheduleView, ScheduleNotFound | InvalidSchedule | Workspaces.WorkspaceNotFound | SqlError>;
 		/** Deletes the person's schedule and its runs. The chats it made stay, each still marked with its id. */
 		readonly remove: (id: string, owner: string) => Effect.Effect<void, ScheduleNotFound | SqlError>;
+		/**
+		 * Claims the schedules that are due, at most CLAIM_LIMIT, in one transaction that skips
+		 * rows another sweep holds: each gets a run (one per time it was due, however often it
+		 * is claimed) and its next run after now. A one-time schedule then turns off. A run
+		 * later than its grace (graceOf) is recorded missed, and does not start.
+		 */
+		readonly claimDue: Effect.Effect<Claim[], SqlError>;
+		/**
+		 * The claimed runs that never got a workflow run (a crash between the claim and the
+		 * start), STALE_CLAIM_MS after their claim: still in their grace they start again, the
+		 * others are marked missed.
+		 */
+		readonly claimStale: Effect.Effect<Claim[], SqlError>;
+		/** The runs skipped as busy BUSY_RETRY_MS ago and still in their grace, claimed once more: one retry each. */
+		readonly claimBusyRetries: Effect.Effect<Claim[], SqlError>;
+		/** Run now: a run of the person's schedule, due now, whether it is paused or not. Skipped as busy, it is not retried: the person saw why. */
+		readonly claimNow: (id: string, owner: string) => Effect.Effect<Claim, ScheduleNotFound | SqlError>;
+		/** The claimed run has its workflow run. */
+		readonly markStarted: (runId: string, workflowRunId: string) => Effect.Effect<void, SqlError>;
+		/** The claimed run did not start, and why. */
+		readonly markEnded: (runId: string, end: RunEnd) => Effect.Effect<void, SqlError>;
+		/** Pauses the schedule because it can't run (its workspace, model or account is gone), saying why. */
+		readonly autoPause: (id: string, reason: string) => Effect.Effect<void, SqlError>;
 		/** The zone the person's browser gave first, for a new schedule's default; none before that. */
 		readonly userTimezone: (owner: string) => Effect.Effect<Option.Option<string>, SqlError>;
 		/** Keeps the zone as the person's, unless they have one already, or it is not an IANA zone. */
@@ -154,10 +250,6 @@ const make = Effect.gen(function* () {
 	const migrate = Effect.gen(function* () {
 		// The person's zone, from their browser, for a new schedule and the chat's tool.
 		yield* sql`alter table users add column if not exists timezone text`;
-		// A chat that a run opened: its schedule (kept after the schedule is deleted), and unread until opened.
-		yield* sql`alter table threads add column if not exists schedule_id text`;
-		yield* sql`alter table threads add column if not exists unread boolean not null default false`;
-		yield* sql`create index if not exists idx_threads_schedule on threads (schedule_id) where schedule_id is not null`;
 		// Rows change at each run, so vacuum sooner than Postgres's default 20 % of the table.
 		yield* sql`
 			create table if not exists schedules (
@@ -203,6 +295,8 @@ const make = Effect.gen(function* () {
 				created_at timestamptz not null default now(),
 				unique (schedule_id, scheduled_for)
 			) with (autovacuum_vacuum_scale_factor = 0.05)`;
+		// A run skipped because the person had too many replies going gets one more try (claimBusyRetries).
+		yield* sql`alter table schedule_runs add column if not exists busy_retries int not null default 0`;
 		yield* sql`create index if not exists idx_schedule_runs_schedule on schedule_runs (schedule_id, created_at desc)`;
 		yield* sql`create index if not exists idx_schedule_runs_inflight on schedule_runs (status, created_at) where status in ('claimed', 'started')`;
 	});
@@ -319,7 +413,126 @@ const make = Effect.gen(function* () {
 		yield* sql`update users set timezone = ${timezone} where id = ${owner} and timezone is null`;
 	});
 
-	return Schedules.of({ migrate, list, get, create, update, remove, userTimezone, saveUserTimezone });
+	const claims = (runIds: ReadonlyArray<string>) =>
+		runIds.length === 0
+			? Effect.succeed<Claim[]>([])
+			: Effect.map(
+					decodeRows(ClaimRow)(sql`
+						select r.id, r.schedule_id, s.owner, r.thread_id, r.scheduled_for, s.title, s.prompt, s.model, s.web,
+							s.workspace_id, s.timezone, s.rule
+						from schedule_runs r join schedules s on s.id = r.schedule_id
+						where r.id in ${sql.in(runIds)} and r.thread_id is not null
+						order by r.scheduled_for`),
+					(rows) => rows.map(claimOf),
+				);
+
+	const claimDue = Effect.gen(function* () {
+		const now = new Date(yield* Clock.currentTimeMillis);
+		const claimed = yield* sql.withTransaction(
+			Effect.gen(function* () {
+				const due = yield* decodeRows(DueRow)(sql`
+					select id, rule, timezone, next_run_at from schedules
+					where enabled and next_run_at <= ${now}
+					order by next_run_at limit ${CLAIM_LIMIT}
+					for update skip locked`);
+				const runIds: string[] = [];
+				for (const row of due) {
+					const next = Option.getOrNull(Option.map(nextRun(row.rule, row.timezone, DateTime.makeUnsafe(now)), DateTime.toDateUtc));
+					const missed = now.getTime() - row.next_run_at.getTime() > graceOf(row.rule);
+					const runId = randomUUID();
+					const inserted = yield* sql`
+						insert into schedule_runs (id, schedule_id, scheduled_for, thread_id, status)
+						values (${runId}, ${row.id}, ${row.next_run_at}, ${missed ? null : threadIdFor(runId)}, ${missed ? "missed" : "claimed"})
+						on conflict (schedule_id, scheduled_for) do nothing
+						returning id`;
+					const starts = !missed && inserted.length > 0;
+					// No next run: a one-time schedule is done; any other has a zone this runtime lost.
+					const lost = next === null && row.rule.freq !== "once";
+					yield* sql`
+						update schedules set next_run_at = ${next}, enabled = ${next !== null},
+							paused_reason = ${lost ? "Its time zone is no longer known. Pick another." : sql`paused_reason`},
+							last_run_at = ${starts ? now : sql`last_run_at`}
+						where id = ${row.id}`;
+					if (starts) runIds.push(runId);
+				}
+				return runIds;
+			}),
+		);
+		return yield* claims(claimed);
+	}).pipe(Effect.withSpan("Schedules.claimDue"));
+
+	const claimStale = Effect.gen(function* () {
+		const now = yield* Clock.currentTimeMillis;
+		const stale = yield* decodeRows(PendingRow)(sql`
+			select r.id, s.rule, r.scheduled_for from schedule_runs r join schedules s on s.id = r.schedule_id
+			where r.status = 'claimed' and r.run_id is null and r.created_at <= ${new Date(now - STALE_CLAIM_MS)}`);
+		const late = stale.filter((row) => now - row.scheduled_for.getTime() > graceOf(row.rule)).map((row) => row.id);
+		if (late.length) yield* sql`update schedule_runs set status = 'missed' where id in ${sql.in(late)} and status = 'claimed'`;
+		return yield* claims(stale.filter((row) => !late.includes(row.id)).map((row) => row.id));
+	}).pipe(Effect.withSpan("Schedules.claimStale"));
+
+	const claimBusyRetries = Effect.gen(function* () {
+		const now = yield* Clock.currentTimeMillis;
+		// The longest grace is an hour: older runs can't start, and are not read.
+		const busy = yield* decodeRows(PendingRow)(sql`
+			select r.id, s.rule, r.scheduled_for from schedule_runs r join schedules s on s.id = r.schedule_id
+			where r.status = 'skipped_busy' and r.busy_retries = 0 and r.thread_id is not null
+				and r.created_at <= ${new Date(now - BUSY_RETRY_MS)} and r.scheduled_for >= ${new Date(now - 60 * 60_000)}`);
+		const inGrace = busy.filter((row) => now - row.scheduled_for.getTime() <= graceOf(row.rule)).map((row) => row.id);
+		if (!inGrace.length) return [];
+		// Claimed by this update only: a second sweep at once finds none to retry.
+		const retried = yield* sql<{ id: string }>`
+			update schedule_runs set status = 'claimed', busy_retries = busy_retries + 1, error = null
+			where id in ${sql.in(inGrace)} and status = 'skipped_busy' and busy_retries = 0
+			returning id`;
+		return yield* claims(retried.map((row) => row.id));
+	}).pipe(Effect.withSpan("Schedules.claimBusyRetries"));
+
+	const claimNow = Effect.fn("Schedules.claimNow")(function* (id: string, owner: string) {
+		const now = new Date(yield* Clock.currentTimeMillis);
+		const runId = randomUUID();
+		const inserted = yield* sql`
+			insert into schedule_runs (id, schedule_id, scheduled_for, thread_id, status, busy_retries)
+			select ${runId}, id, ${now}, ${threadIdFor(runId)}, 'claimed', 1 from schedules where id = ${id} and owner = ${owner}
+			returning id`;
+		if (!inserted.length) return yield* new ScheduleNotFound({ scheduleId: id });
+		yield* sql`update schedules set last_run_at = ${now} where id = ${id}`;
+		const [claim] = yield* claims([runId]);
+		return claim ?? (yield* new ScheduleNotFound({ scheduleId: id }));
+	});
+
+	const markStarted = Effect.fn("Schedules.markStarted")(function* (runId: string, workflowRunId: string) {
+		yield* sql`update schedule_runs set status = 'started', run_id = ${workflowRunId}, started_at = now(), error = null where id = ${runId}`;
+	});
+
+	const markEnded = Effect.fn("Schedules.markEnded")(function* (runId: string, end: RunEnd) {
+		yield* sql`
+			update schedule_runs set status = ${end.status}, error = ${end.error},
+				finished_at = ${end.status === "failed" ? sql`now()` : sql`finished_at`}
+			where id = ${runId}`;
+	});
+
+	const autoPause = Effect.fn("Schedules.autoPause")(function* (id: string, reason: string) {
+		yield* sql`update schedules set enabled = false, paused_reason = ${reason}, next_run_at = null, updated_at = now() where id = ${id}`;
+	});
+
+	return Schedules.of({
+		migrate,
+		list,
+		get,
+		create,
+		update,
+		remove,
+		claimDue,
+		claimStale,
+		claimBusyRetries,
+		claimNow,
+		markStarted,
+		markEnded,
+		autoPause,
+		userTimezone,
+		saveUserTimezone,
+	});
 });
 
 export const layer = Layer.effect(Schedules, make);

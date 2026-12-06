@@ -8,7 +8,7 @@ import { useThreads, type ThreadSummary } from "./threads";
 
 /**
  * The person's threads, grouped by when they were last active, with a search box above.
- * Each row has rename, export and delete. While the box has text, the list shows the
+ * Each row has rename, export and delete. A schedule's chat shows a clock, and a dot while it is unread. While the box has text, the list shows the
  * chats that match, each with an excerpt.
  */
 const props = withDefaults(
@@ -155,7 +155,12 @@ function askDelete(thread: ThreadSummary) {
 						>
 							<!-- SidebarItem keeps an 8px gap for an icon; these rows have none, so the title takes it back
 							     and starts on the sidebar's 16px edge with the search icon, the group label and the credits. -->
-							<span class="-ml-2 truncate text-sm leading-tighter">{{ thread.title }}</span>
+							<!-- A schedule's chat has a clock after its title, and a dot until it is opened (threads.ts marks it read). -->
+							<span class="-ml-2 flex min-w-0 items-center gap-1.5">
+								<span class="truncate text-sm leading-tighter" :class="{ 'font-medium text-ink-gray-9': thread.unread }">{{ thread.title }}</span>
+								<span v-if="thread.scheduleId" class="lucide-clock size-3.5 shrink-0 text-ink-gray-4" role="img" aria-label="Scheduled" />
+								<span v-if="thread.unread" class="size-1.5 shrink-0 rounded-full bg-surface-blue-7" role="img" aria-label="Unread" />
+							</span>
 							<template #suffix>
 								<Dropdown :options="menu(thread)" align="end">
 									<template #trigger>

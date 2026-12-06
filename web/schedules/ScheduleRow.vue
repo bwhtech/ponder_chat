@@ -4,9 +4,10 @@ import { computed, ref } from "vue";
 import { settings } from "../settings/state";
 import { toast } from "../toasts";
 import { updateSchedule, type ScheduleView } from "./api";
+import { runNow } from "./run-now";
 import { badgeOf, cadenceText, nextRunText } from "./state";
 
-/** One schedule in the list: its title, when it runs, its next run, its state, and Pause or Resume. */
+/** One schedule in the list: its title, when it runs, its next run, its state, Run now, and Pause or Resume. */
 const props = defineProps<{ schedule: ScheduleView }>();
 const s = computed(() => props.schedule);
 const open = () => (settings.schedule = s.value.id);
@@ -15,6 +16,12 @@ const meta = computed(() => (s.value.enabled ? `${cadenceText(s.value)} · ${nex
 const resumable = computed(() => !(s.value.rule.freq === "once" && s.value.lastRunAt));
 
 const saving = ref(false);
+const running = ref(false);
+async function run() {
+	running.value = true;
+	await runNow(s.value);
+	running.value = false;
+}
 async function setEnabled(enabled: boolean) {
 	saving.value = true;
 	try {
@@ -44,6 +51,7 @@ async function setEnabled(enabled: boolean) {
 				<p v-if="s.pausedReason && !s.enabled" class="truncate text-sm text-ink-amber-6" :title="s.pausedReason">{{ s.pausedReason }}</p>
 			</div>
 		</button>
+		<Button size="sm" variant="ghost" icon="lucide-play" :aria-label="`Run “${s.title}” now`" title="Run now" :loading="running" class="shrink-0" @click="run" />
 		<Button v-if="s.enabled" size="sm" label="Pause" :loading="saving" class="shrink-0" @click="setEnabled(false)" />
 		<Button v-else-if="resumable" size="sm" label="Resume" :loading="saving" class="shrink-0" @click="setEnabled(true)" />
 	</div>

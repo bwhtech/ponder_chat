@@ -1,6 +1,7 @@
 import type { UIMessageChunk } from "ai";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Memory from "../memory.ts";
 import { problem } from "../runtime/Database.ts";
 import * as ModelCalls from "../telemetry/ModelCalls.ts";
@@ -75,7 +76,8 @@ const STATUS_PARTS = new Set(["step-start", "data-compaction"]);
  * for a run cut short (`cancelled`: what it wrote up to the moment it was stopped). A
  * `failed` run is saved the same way, and marked so the page offers Retry (runs.ts).
  * The reply replaces a message with the same id, so saving twice is safe.
- * Memory then decides, in the background, what the turn adds (server/memory.ts).
+ * Memory then decides, in the background, what the turn adds (server/memory.ts), except
+ * in a schedule's chat.
  */
 // The span's name and attribute are the ones the reply's save always had: tracing.spec.ts looks for them.
 export const saveReply = Effect.fn("reply.save")(function* (threadId: string, owner: string, runId: string, model: string, { cancelled = false, failed = false, continued = null }: SaveOptions = {}) {
@@ -98,7 +100,9 @@ export const saveReply = Effect.fn("reply.save")(function* (threadId: string, ow
 		if (at === -1) messages.push(reply);
 		else messages[at] = reply;
 		// Only into the thread as it is: a thread deleted while the reply was written stays deleted.
-		if (yield* threads.update(threadId, owner, messages)) {
+		// A schedule's chat is not remembered: the same prompt, run again and again, would fill
+		// the person's Memory (docs/schedules-plan.md). Its run still recalls Memory (steps.ts).
+		if ((yield* threads.update(threadId, owner, messages)) && Option.isNone(yield* threads.scheduleOf(threadId))) {
 			// It starts the save in the background, and does not wait for it.
 			yield* Memory.Memory.use((memory) => memory.rememberTurn({ threadId, user: owner }, messages));
 		}

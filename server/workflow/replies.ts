@@ -10,8 +10,8 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
-import { isAuto } from "../../shared/auto-model.ts";
-import { webModeFor } from "../../shared/web-mode.ts";
+import { AUTO_MODEL_ID, isAuto } from "../../shared/auto-model.ts";
+import { webModeFor, type KeptWebMode } from "../../shared/web-mode.ts";
 import * as PonderConfig from "../config.ts";
 import * as Credits from "../credits/Credits.ts";
 import * as Memory from "../memory.ts";
@@ -91,6 +91,24 @@ export class TooManyReplies extends Schema.TaggedError<TooManyReplies>()("TooMan
 	}
 }
 
+/** The model a schedule names is no longer one a person can pick. */
+export class ModelUnavailable extends Schema.TaggedError<ModelUnavailable>()("ModelUnavailable", {
+	model: Schema.String,
+}) {
+	override get message() {
+		return "Its model is no longer available. Pick another model.";
+	}
+}
+
+/** The person's account is gone, or banned: nothing runs for them unattended. */
+export class AccountDisabled extends Schema.TaggedError<AccountDisabled>()("AccountDisabled", {
+	owner: Schema.String,
+}) {
+	override get message() {
+		return "Your account is disabled.";
+	}
+}
+
 /**
  * A call's cost is known only when it ends, so replies started together can't see each
  * other's spending. This bounds how far past the limit they can go.
@@ -104,6 +122,23 @@ export type StartInput = {
 	model?: string;
 	/** The workspace of a new chat. Read on its first message only: a chat's workspace never changes. */
 	workspaceId?: string;
+};
+
+/** A reply that nobody waits for: a schedule's run (schedules/run.ts), in a new chat of its own. */
+export type UnattendedInput = {
+	/** The new chat's id. Starting the same id again, after a crash, starts nothing new. */
+	threadId: string;
+	owner: string;
+	/** The chat's title, set now: an unattended chat is not named by a model. */
+	title: string;
+	scheduleId: string;
+	prompt: string;
+	/** "auto", or a model that must still be available: no fallback to another. */
+	model: string;
+	web: KeptWebMode;
+	workspaceId: string | null;
+	/** The id of the prompt's message. */
+	messageId: string;
 };
 
 export class Replies extends Context.Service<
@@ -125,6 +160,19 @@ export class Replies extends Context.Service<
 		 * new chat fails with WorkspaceNotFound, a saved one with WorkspaceAccessLost.
 		 */
 		readonly start: (input: StartInput) => Effect.Effect<Started, OutOfCredits | TooManyReplies | ThreadNotYours | Workspaces.WorkspaceNotFound | WorkspaceAccessLost | SqlError>;
+		/**
+		 * Starts a reply that nobody follows, in a new unread chat with the prompt as its only
+		 * message, under the same rules as `start`: the owner's credits, their replies in flight,
+		 * and their access to the workspace. Also: their account must be active, and a model
+		 * that is no longer available fails rather than falls back. The chat is not named by a
+		 * model, and its reply is not remembered (reply.ts).
+		 *
+		 * When the chat already has a run (a start that a crash cut off after the run began),
+		 * that run's id comes back, and nothing new starts.
+		 */
+		readonly startUnattended: (
+			input: UnattendedInput,
+		) => Effect.Effect<{ runId: string }, OutOfCredits | TooManyReplies | ThreadNotYours | ModelUnavailable | AccountDisabled | Workspaces.WorkspaceNotFound | SqlError>;
 		/**
 		 * The latest reply of a thread, by the thread id (a reloaded page) or the run id (a
 		 * dropped connection), from `uiStartIndex` (the UI chunks the page has). A finished run
@@ -362,6 +410,63 @@ const make = Effect.gen(function* () {
 		return { runId: started.runId, followed: started.followed, stream } satisfies Started;
 	});
 
+	/** Whether the person has an account that is not banned. */
+	const isActive = (owner: string) => Effect.map(sql<{ id: string }>`select id from users where id = ${owner} and banned is not true`, (rows) => rows.length > 0);
+
+	/** The model a schedule names: Auto, as `pick` gives it, or exactly that model while it is available. */
+	const exactModel = Effect.fnUntraced(function* (id: string) {
+		// "auto" too: what the API takes for Auto, as the default model does.
+		if (isAuto(id) || id === "auto") return yield* models.pick(AUTO_MODEL_ID);
+		const found = (yield* models.available).models.find((model) => model.id === id);
+		return found ?? (yield* new ModelUnavailable({ model: id }));
+	});
+
+	const startUnattended = Effect.fn("Replies.startUnattended")(function* (input: UnattendedInput) {
+		const { threadId, owner, workspaceId } = input;
+		if (!(yield* isActive(owner))) return yield* new AccountDisabled({ owner });
+		const status = yield* credits.status(owner);
+		const checked = yield* Clock.currentTimeMillis;
+		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checked) / 3_600_000)) });
+		const model = yield* exactModel(input.model);
+		const python = yield* sandbox.ready;
+		const messages: UIMessage[] = [{ id: input.messageId, role: "user", parts: [{ type: "text", text: input.prompt }], metadata: { web: input.web } }];
+		return yield* runs.withPersonLock(
+			owner,
+			runs.withLock(
+				threadId,
+				Effect.gen(function* () {
+					// Started already, by a start that a crash cut off before it was recorded.
+					const started = Option.getOrUndefined(yield* runs.latest(threadId));
+					if (started) return { runId: started.runId };
+					if (Option.getOrElse(yield* ownerOf(threadId), () => owner) !== owner) return yield* new ThreadNotYours({ threadId });
+					if ((yield* runs.inFlight(owner, threadId)) >= MAX_REPLIES_IN_FLIGHT) return yield* new TooManyReplies();
+					const thread = { id: threadId, owner, title: input.title, scheduleId: input.scheduleId, workspaceId, messages };
+					if (workspaceId) {
+						if (!atLeast(yield* workspaces.accessOf(owner, workspaceId), "ask")) return yield* new Workspaces.WorkspaceNotFound({ workspaceId });
+						// As saveThread: a delete that came after the check wins.
+						yield* sql
+							.withTransaction(Effect.andThen(workspaces.admit(owner, workspaceId, "ask"), threads.createScheduled(thread)))
+							.pipe(Effect.catchTags({ WorkspaceRefused: () => new Workspaces.WorkspaceNotFound({ workspaceId }) }));
+					} else yield* threads.createScheduled(thread);
+					const today = new Date(checked).toDateString();
+					const runId = yield* workflow.start({
+						threadId,
+						owner,
+						model: { id: model.id, name: model.name },
+						python,
+						today,
+						maxSteps: config.maxSteps,
+						continued: null,
+						...(workspaceId && { workspaceId }),
+						web: input.web,
+					});
+					yield* runs.setActive(threadId, runId, model.id, null);
+					return { runId };
+				}),
+			),
+		);
+	});
+
 	const follow = Effect.fn("Replies.follow")(function* (id: string, owner: string, uiStartIndex: number = 0) {
 		const run = Option.getOrUndefined(yield* runs.latest(id));
 		if (!run || !(yield* mayUse(run.threadId, owner))) return Option.none<Reply>();
@@ -451,7 +556,7 @@ const make = Effect.gen(function* () {
 		}
 	}).pipe(Effect.withSpan("Replies.finishEndedRuns"));
 
-	return Replies.of({ start, follow, stop, remove, whenFinished, finishEndedRuns });
+	return Replies.of({ start, startUnattended, follow, stop, remove, whenFinished, finishEndedRuns });
 });
 
 export const layer = Layer.effect(Replies, make);

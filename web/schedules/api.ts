@@ -77,5 +77,10 @@ export async function deleteSchedule(id: string) {
 	schedules.value = schedules.value?.filter((each) => each.id !== id);
 }
 
+/** Run now: the run starts at once, in a new chat, whose id this gives. Fails saying why it could not start. */
+export async function runSchedule(id: string) {
+	return (await unwrap(api[":id"].run.$post(one(id)), "The schedule could not run.")).run.threadId;
+}
+
 /** A schedule that needs the person: Ponder paused it, or a run waits for an approval. For the dot on the tab. */
 export const needsAttention = (schedule: ScheduleView) => (!schedule.enabled && Boolean(schedule.pausedReason)) || schedule.lastRunStatus === "needs_approval";

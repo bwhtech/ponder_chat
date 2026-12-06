@@ -1,0 +1,101 @@
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import type { SqlError } from "effect/sql/SqlError";
+import { problem } from "../runtime/Database.ts";
+import * as Replies from "../workflow/replies.ts";
+import * as Schedules from "./Schedules.ts";
+
+/**
+ * Starting a schedule's runs: the due ones, from the sweep (workflow/sweep.ts), and Run
+ * now, from Settings → Schedules (routes.ts). Both go through startClaim, which starts the
+ * claimed run as an unattended reply (Replies.startUnattended) and records how it went:
+ *
+ * - started: the run has its workflow run; its end is read later (#107);
+ * - out of credits: skipped_credits, and the next time runs as usual;
+ * - too many replies in flight: skipped_busy, tried once more 5 minutes later;
+ * - its workspace, model or account is gone: failed, and the schedule is paused, saying why.
+ *
+ * The start runs outside the claim's transaction. A crash between the two leaves the run
+ * claimed; the next sweeps start it again (Schedules.claimStale), and a chat that has a run
+ * already starts nothing new.
+ */
+export type Outcome = { status: "started"; runId: string; threadId: string } | Schedules.RunEnd;
+
+/** Why Ponder paused a schedule, as Settings shows it. */
+export const PAUSED = {
+	workspace: "Its workspace was deleted, or you can no longer use it.",
+	model: "Its model is no longer available. Pick another model.",
+	account: "Your account is disabled.",
+} as const;
+
+/** "Morning digest · 6 Dec", in the schedule's zone; an hourly one adds the time. */
+export function threadTitle(claim: Pick<Schedules.Claim, "title" | "scheduledFor" | "timezone" | "rule">) {
+	const day = new Intl.DateTimeFormat("en-GB", {
+		day: "numeric",
+		month: "short",
+		timeZone: claim.timezone,
+		...(claim.rule.freq === "hourly" && { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+	}).format(claim.scheduledFor);
+	return `${claim.title} · ${day}`;
+}
+
+/** Starts the claimed run, and records how it went. Fails only on the database: the run then stays claimed, for claimStale. */
+export const startClaim = Effect.fn("Schedules.startClaim")(function* (claim: Schedules.Claim) {
+	const schedules = yield* Schedules.Schedules;
+	const replies = yield* Replies.Replies;
+	const ended = (end: Schedules.RunEnd) => Effect.as(schedules.markEnded(claim.runId, end), end);
+	const paused = (reason: string) =>
+		Effect.gen(function* () {
+			yield* schedules.autoPause(claim.scheduleId, reason);
+			return yield* ended({ status: "failed", error: reason });
+		});
+	return yield* replies
+		.startUnattended({
+			threadId: claim.threadId,
+			owner: claim.owner,
+			title: threadTitle(claim),
+			scheduleId: claim.scheduleId,
+			prompt: claim.prompt,
+			model: claim.model,
+			web: claim.web,
+			workspaceId: claim.workspaceId,
+			messageId: `prompt-${claim.runId}`,
+		})
+		.pipe(
+			Effect.flatMap(({ runId }) => Effect.as(schedules.markStarted(claim.runId, runId), { status: "started", runId, threadId: claim.threadId } satisfies Outcome)),
+			Effect.catchTags({
+				OutOfCredits: (error) => ended({ status: "skipped_credits", error: error.message }),
+				TooManyReplies: (error) => ended({ status: "skipped_busy", error: error.message }),
+				WorkspaceNotFound: () => paused(PAUSED.workspace),
+				ModelUnavailable: () => paused(PAUSED.model),
+				AccountDisabled: () => paused(PAUSED.account),
+				// The chat's id is the run's own: another person's chat with it is a bug, not the schedule's fault.
+				ThreadNotYours: (error) => Effect.die(error),
+			}),
+		);
+});
+
+/**
+ * The sweep's job: claims the due runs, the ones a crash left claimed, and the busy ones
+ * due a retry, then starts each in turn. One that fails to start does not stop the others.
+ *
+ * The admin's switch for schedules (#108) goes here, before the claims.
+ */
+export const startDueSchedules: Effect.Effect<void, SqlError, Schedules.Schedules | Replies.Replies> = Effect.gen(function* () {
+	const schedules = yield* Schedules.Schedules;
+	// Stale first: a busy run claimed again below is not stale yet.
+	const claims = [...(yield* schedules.claimDue), ...(yield* schedules.claimStale), ...(yield* schedules.claimBusyRetries)];
+	for (const claim of claims) {
+		yield* startClaim(claim).pipe(
+			Effect.catchCause((cause) =>
+				Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError(`schedules: could not start run ${claim.runId}:`, problem(Cause.squash(cause))),
+			),
+		);
+	}
+}).pipe(Effect.withSpan("Schedules.startDue"));
+
+/** Run now: the person's schedule runs at once, through the same start as the sweep's. */
+export const runNow = Effect.fn("Schedules.runNow")(function* (scheduleId: string, owner: string) {
+	const schedules = yield* Schedules.Schedules;
+	return yield* startClaim(yield* schedules.claimNow(scheduleId, owner));
+});

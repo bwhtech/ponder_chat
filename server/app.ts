@@ -257,6 +257,17 @@ const api = app
 
 	.get("/api/threads/:id", (c) => route(c, threadResponse(c, c.req.param("id"), userOf(c))))
 
+	// Opened: a schedule's chat is no longer unread. A POST, as GET /api/threads/:id may answer 304 from its cache.
+	.post("/api/threads/:id/read", (c) =>
+		route(
+			c,
+			Effect.map(
+				Threads.Threads.use((threads) => threads.markRead(c.req.param("id"), userOf(c))),
+				(marked) => (marked ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404)),
+			),
+		),
+	)
+
 	// A run with no messages fails before it writes, and its stream would never close, so chatBody refuses it.
 	// The chat transport shows the response text as the error, so its errors are plain text.
 	// The chat routes answer a stream, so their type is Response, as it always was: the chat transport reads them.
