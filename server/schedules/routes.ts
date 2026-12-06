@@ -47,6 +47,12 @@ const fields = {
 const browserTimezone = z.string().max(100).optional();
 const createBody = z.object({ ...fields, browserTimezone });
 const updateBody = z.object({ ...z.object(fields).partial().shape, enabled: z.boolean().optional(), browserTimezone });
+/** The runs a page of history has, unless the query says. */
+const RUNS_PAGE = 20;
+const runsPage = z.object({
+	limit: z.coerce.number().int().min(1).max(Schedules.MAX_RUNS_PAGE).optional(),
+	offset: z.coerce.number().int().min(0).max(100_000).optional(),
+});
 const previewBody = z.object({ rule, timezone: z.string().max(100).refine(isTimeZone).optional() });
 
 /** A JSON body that fits the schema, or a 400 with the first problem. */
@@ -85,7 +91,19 @@ export const schedulesApi = new Hono<Env>()
 		);
 	})
 
-	.get("/:id", (c) => route(c, Effect.map(schedules((service) => service.get(c.req.param("id"), ownerOf(c))), (schedule) => c.json({ schedule })), { ScheduleNotFound: notFound }))
+	// The schedule, with a page of its runs, newest first: `offset` from the page before's `nextOffset`.
+	.get("/:id", validate("query", runsPage), (c) => {
+		const id = c.req.param("id");
+		const { limit = RUNS_PAGE, offset = 0 } = c.req.valid("query");
+		return route(
+			c,
+			Effect.map(
+				Effect.all([schedules((service) => service.get(id, ownerOf(c))), schedules((service) => service.runs(id, ownerOf(c), { limit, offset }))]),
+				([schedule, page]) => c.json({ schedule, runs: page.runs, nextOffset: page.nextOffset }),
+			),
+			{ ScheduleNotFound: notFound },
+		);
+	})
 
 	// Any field; `enabled` pauses (false) or resumes (true).
 	.patch("/:id", body(updateBody), (c) => {

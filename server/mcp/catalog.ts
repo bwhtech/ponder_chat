@@ -178,10 +178,16 @@ export class Catalog {
 	}
 }
 
+/**
+ * What a connector tool's result says, after the connector's name, when its sign-in ended.
+ * A schedule's run report (schedules/report.ts) looks for it in the run's tool results.
+ */
+export const SIGN_IN_AGAIN = "needs the person to sign in again, in Settings, Connectors.";
+
 /** Why a connector has no tools now, for the model. */
 export function unavailableText(connector: CatalogConnector) {
 	return connector.unavailable === "sign-in"
-		? `${connector.name} needs the person to sign in again, in Settings, Connectors.`
+		? `${connector.name} ${SIGN_IN_AGAIN}`
 		: `${connector.name}'s server is failing. Ponder tries it again every few minutes.`;
 }
 

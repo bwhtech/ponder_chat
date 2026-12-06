@@ -48,8 +48,44 @@ export type ScheduleView = {
 	lastRunAt: string | null;
 	/** The status of its latest run, or null before its first. */
 	lastRunStatus: ScheduleRunStatus | null;
+	/** Its latest run failed because a connector needs a new sign-in: Settings offers Reconnect. */
+	needsReconnect: boolean;
+	/** Its runs of the last 30 days. */
+	stats: ScheduleStats;
 	createdAt: string;
 	updatedAt: string;
+};
+
+/**
+ * A schedule's runs of the last 30 days, from what each run kept when it ended
+ * (schedule_runs). Runs that did not start (skipped or missed) are not counted.
+ */
+export type ScheduleStats = {
+	/** The runs that ran: done, failed, or waiting for an approval. */
+	runCount: number;
+	successCount: number;
+	failureCount: number;
+	needsApprovalCount: number;
+	totalCostUsd: number;
+	/** The cost in credits, as Settings → Usage counts them. */
+	totalCredits: number;
+};
+
+/** One run of a schedule, for its history in Settings → Schedules (GET /api/schedules/:id). */
+export type ScheduleRunView = {
+	id: string;
+	scheduledFor: string;
+	/** The chat it opened; null when it opened none (missed, or skipped before its chat was saved), or the chat was deleted. */
+	threadId: string | null;
+	status: ScheduleRunStatus;
+	error: string | null;
+	startedAt: string | null;
+	finishedAt: string | null;
+	durationMs: number | null;
+	costUsd: number | null;
+	credits: number | null;
+	/** It failed because a connector needs a new sign-in. */
+	reconnect: boolean;
 };
 
 /** What the list shows as the schedule's state. */

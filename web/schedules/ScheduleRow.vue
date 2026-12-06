@@ -5,14 +5,18 @@ import { settings } from "../settings/state";
 import { toast } from "../toasts";
 import { updateSchedule, type ScheduleView } from "./api";
 import { runNow } from "./run-now";
-import { badgeOf, cadenceText, nextRunText } from "./state";
+import { badgeOf, cadenceText, lastRunText, nextRunText, rollupText } from "./state";
 
-/** One schedule in the list: its title, when it runs, its next run, its state, Run now, and Pause or Resume. */
+/**
+ * One schedule in the list: its title, when it runs, its next run, its state, its last run
+ * and its last 30 days, Run now, and Pause or Resume.
+ */
 const props = defineProps<{ schedule: ScheduleView }>();
 const s = computed(() => props.schedule);
 const open = () => (settings.schedule = s.value.id);
 const badge = computed(() => badgeOf(s.value));
 const meta = computed(() => (s.value.enabled ? `${cadenceText(s.value)} · ${nextRunText(s.value)}` : cadenceText(s.value)));
+const runs = computed(() => [lastRunText(s.value), rollupText(s.value)].filter(Boolean).join(" · "));
 const resumable = computed(() => !(s.value.rule.freq === "once" && s.value.lastRunAt));
 
 const saving = ref(false);
@@ -49,6 +53,7 @@ async function setEnabled(enabled: boolean) {
 				</div>
 				<p class="truncate text-sm text-ink-gray-6" :title="meta">{{ meta }}</p>
 				<p v-if="s.pausedReason && !s.enabled" class="truncate text-sm text-ink-amber-6" :title="s.pausedReason">{{ s.pausedReason }}</p>
+				<p v-else class="truncate text-sm text-ink-gray-6" :title="runs" data-slot="schedule-runs">{{ runs }}</p>
 			</div>
 		</button>
 		<Button size="sm" variant="ghost" icon="lucide-play" :aria-label="`Run “${s.title}” now`" title="Run now" :loading="running" class="shrink-0" @click="run" />

@@ -11,6 +11,7 @@ import { Skeleton } from "frappe-ui";
 			<div class="flex-1 space-y-1.5">
 				<div class="flex h-[1lh] items-center text-base-medium"><Skeleton class="h-3.5 w-36 rounded-4" /></div>
 				<div class="flex h-[1lh] items-center text-sm"><Skeleton class="h-3 w-64 max-w-full rounded-4" /></div>
+				<div class="flex h-[1lh] items-center text-sm"><Skeleton class="h-3 w-48 max-w-full rounded-4" /></div>
 			</div>
 			<Skeleton class="h-7 w-16 rounded-4" />
 		</div>

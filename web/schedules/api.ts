@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import type { ScheduleNotify, ScheduleRule, ScheduleView, ScheduleWeb } from "../../shared/schedules";
+import type { ScheduleNotify, ScheduleRule, ScheduleRunView, ScheduleView, ScheduleWeb } from "../../shared/schedules";
 import { client, unwrap } from "../api";
 
 /**
@@ -7,7 +7,7 @@ import { client, unwrap } from "../api";
  * zone the person's browser first gave (their default for a new one), and the changes.
  * Each change answers the schedule as the server now has it, with its next run.
  */
-export type { ScheduleRule, ScheduleView } from "../../shared/schedules";
+export type { ScheduleRule, ScheduleRunView, ScheduleView } from "../../shared/schedules";
 
 export type ScheduleInput = {
 	title: string;
@@ -75,6 +75,19 @@ export async function updateSchedule(id: string, changes: Partial<ScheduleInput>
 export async function deleteSchedule(id: string) {
 	await unwrap(api[":id"].$delete(one(id)));
 	schedules.value = schedules.value?.filter((each) => each.id !== id);
+}
+
+/** The runs a page of a schedule's history has. */
+export const RUNS_PAGE = 20;
+
+/**
+ * A page of the schedule's runs, newest first, from `offset`; `nextOffset` is null on the
+ * last page. The schedule comes with it, as the server now has it, and goes in the list.
+ */
+export async function loadScheduleRuns(id: string, offset = 0) {
+	const answer = await unwrap(api[":id"].$get({ ...one(id), query: { limit: String(RUNS_PAGE), offset: String(offset) } }), "The runs could not load.");
+	keep(answer.schedule);
+	return { runs: answer.runs, nextOffset: answer.nextOffset };
 }
 
 /** Run now: the run starts at once, in a new chat, whose id this gives. Fails saying why it could not start. */

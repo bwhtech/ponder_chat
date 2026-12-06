@@ -8,20 +8,36 @@ import EmptyState from "../EmptyState.vue";
 import { defaultModel, loadModels, models } from "../models";
 import PanelBody from "../settings/PanelBody.vue";
 import PanelHeader from "../settings/PanelHeader.vue";
-import { settings } from "../settings/state";
+import { credits as creditsText, count } from "../numbers";
+import { openSettings, settings } from "../settings/state";
 import { toast } from "../toasts";
 import { runNow } from "./run-now";
 import { workspaces } from "../workspaces/store";
-import { browserTimezone, createSchedule, deleteSchedule, savedTimezone, schedules, timezoneOptions, updateSchedule, type ScheduleInput, type ScheduleView } from "./api";
+import {
+	browserTimezone,
+	createSchedule,
+	deleteSchedule,
+	loadScheduleRuns,
+	savedTimezone,
+	schedules,
+	timezoneOptions,
+	updateSchedule,
+	type ScheduleInput,
+	type ScheduleRunView,
+	type ScheduleView,
+} from "./api";
 import ScheduleRowsSkeleton from "./ScheduleRowsSkeleton.vue";
+import ScheduleRuns from "./ScheduleRuns.vue";
 import { badgeOf, nextRunText, tomorrow } from "./state";
 
 /**
  * One schedule, or a new one (`id` "new"): its title, its prompt, when it runs and in which
  * time zone, the model, workspace and web search of its runs, and its emails. Pause, Resume
- * and Delete for one that is saved.
+ * and Delete for one that is saved, with its last 30 days and its runs: a run's chat opens
+ * in the page, and Settings closes (SettingsModal.vue).
  */
 const props = defineProps<{ id: string }>();
+const emit = defineEmits<{ openThread: [id: string] }>();
 const isNew = computed(() => props.id === "new");
 const schedule = computed(() => (isNew.value ? undefined : schedules.value?.find((each) => each.id === props.id)));
 const back = () => (settings.schedule = null);
@@ -194,6 +210,44 @@ function remove() {
 }
 
 const badge = computed(() => schedule.value && badgeOf(schedule.value));
+const reconnect = () => openSettings("connectors");
+
+/** The run history: undefined until its first page loads. */
+const runs = ref<ScheduleRunView[] | undefined>();
+const nextOffset = ref<number | null>(null);
+const runsError = ref("");
+const loadingRuns = ref(false);
+async function loadRuns(more = false) {
+	if (isNew.value) return;
+	loadingRuns.value = true;
+	runsError.value = "";
+	try {
+		const page = await loadScheduleRuns(props.id, more ? (nextOffset.value ?? 0) : 0);
+		runs.value = more ? [...(runs.value ?? []), ...page.runs] : page.runs;
+		nextOffset.value = page.nextOffset;
+	} catch (error) {
+		runsError.value = error instanceof Error ? error.message : "The runs could not load.";
+	} finally {
+		loadingRuns.value = false;
+	}
+}
+onMounted(() => void loadRuns());
+// A run started here, or a schedule changed, shows its runs as they are now.
+watch(
+	() => schedule.value?.lastRunAt,
+	(now, before) => before !== undefined && now !== before && void loadRuns(),
+);
+
+const stats = computed(() => {
+	const totals = schedule.value?.stats;
+	if (!totals) return [];
+	return [
+		{ label: "Runs", value: count(totals.runCount) },
+		{ label: "Done", value: count(totals.successCount) },
+		{ label: "Failed", value: count(totals.failureCount) },
+		{ label: "Credits", value: creditsText(totals.totalCredits) },
+	];
+});
 
 const running = ref(false);
 async function run() {
@@ -229,13 +283,23 @@ async function run() {
 				</div>
 			</div>
 
-			<Alert
-				v-if="schedule && !schedule.enabled && schedule.pausedReason"
-				theme="amber"
-				title="Ponder paused this schedule"
-				:description="schedule.pausedReason"
-				:primary-action="{ label: 'Resume', onClick: () => setEnabled(true) }"
-			/>
+			<template v-if="schedule">
+				<Alert
+					v-if="!schedule.enabled && schedule.pausedReason"
+					theme="amber"
+					title="Ponder paused this schedule"
+					:description="schedule.pausedReason"
+					:primary-action="schedule.needsReconnect ? { label: 'Reconnect', onClick: reconnect } : { label: 'Resume', onClick: () => setEnabled(true) }"
+					:secondary-action="schedule.needsReconnect ? { label: 'Resume', onClick: () => setEnabled(true) } : undefined"
+				/>
+				<Alert
+					v-else-if="schedule.needsReconnect"
+					theme="amber"
+					title="A connector needs you to sign in again"
+					description="The latest run could not use it. Reconnect it before the next run."
+					:primary-action="{ label: 'Reconnect', onClick: reconnect }"
+				/>
+			</template>
 
 			<section class="space-y-4">
 				<FormControl v-model="form.title" label="Title" placeholder="Morning news digest" :maxlength="120" required autocomplete="off" />
@@ -315,5 +379,20 @@ async function run() {
 				<Button v-else label="Cancel" @click="back" />
 			</div>
 		</form>
+
+		<section v-if="schedule" class="space-y-4 border-t border-outline-gray-1 pb-6 pt-5" data-slot="schedule-performance">
+			<div class="space-y-1">
+				<h3 class="text-base-semibold text-ink-gray-9">Performance</h3>
+				<p class="text-p-sm text-ink-gray-6">Last 30 days</p>
+			</div>
+			<dl class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+				<div v-for="stat in stats" :key="stat.label" class="rounded-4 border border-outline-gray-1 px-3 py-2.5">
+					<dt class="text-sm text-ink-gray-6">{{ stat.label }}</dt>
+					<dd class="text-lg-semibold text-ink-gray-8">{{ stat.value }}</dd>
+				</div>
+			</dl>
+			<h3 class="pt-2 text-base-semibold text-ink-gray-9">Run history</h3>
+			<ScheduleRuns :runs="runs" :error="runsError" :loading="loadingRuns" :more="nextOffset !== null" @retry="loadRuns()" @more="loadRuns(true)" @open-thread="(id) => emit('openThread', id)" />
+		</section>
 	</PanelBody>
 </template>

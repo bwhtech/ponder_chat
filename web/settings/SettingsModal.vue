@@ -76,7 +76,7 @@ watch(
 				<ConnectorsPanel v-else />
 			</SettingsPanel>
 			<SettingsPanel value="schedules">
-				<SchedulePage v-if="settings.schedule && !schedulesError" :key="settings.schedule" :id="settings.schedule" />
+				<SchedulePage v-if="settings.schedule && !schedulesError" :key="settings.schedule" :id="settings.schedule" @open-thread="openThread" />
 				<SchedulesPanel v-else />
 			</SettingsPanel>
 		</SettingsContent>

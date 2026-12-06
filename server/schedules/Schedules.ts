@@ -8,9 +8,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
-import type { ScheduleNotify, ScheduleRule, ScheduleRunStatus, ScheduleView, ScheduleWeb } from "../../shared/schedules.ts";
+import type { ScheduleNotify, ScheduleRule, ScheduleRunStatus, ScheduleRunView, ScheduleView, ScheduleWeb } from "../../shared/schedules.ts";
 import { isTimeZone } from "../../shared/schedules.ts";
+import { toCredits } from "../credits/Credits.ts";
 import { decodeRows } from "../runtime/Database.ts";
+import * as Settings from "../settings/Settings.ts";
 import * as Workspaces from "../workspaces/Workspaces.ts";
 import { nextRun, nextRunFromNow, Notify, Rule, TimeZoneName, Web } from "./rule.ts";
 
@@ -128,9 +130,36 @@ const ScheduleRow = Schema.Struct({
 	next_run_at: Schema.NullOr(Schema.Date),
 	last_run_at: Schema.NullOr(Schema.Date),
 	last_run_status: Schema.NullOr(Schema.Literals(RUN_STATUSES)),
+	last_run_reconnect: Schema.NullOr(Schema.Boolean),
+	run_count: Schema.Number,
+	success_count: Schema.Number,
+	failure_count: Schema.Number,
+	needs_approval_count: Schema.Number,
+	cost_usd: Schema.Number,
 	created_at: Schema.Date,
 	updated_at: Schema.Date,
 });
+const RunRow = Schema.Struct({
+	id: Schema.String,
+	scheduled_for: Schema.Date,
+	thread_id: Schema.NullOr(Schema.String),
+	status: Schema.Literals(RUN_STATUSES),
+	error: Schema.NullOr(Schema.String),
+	started_at: Schema.NullOr(Schema.Date),
+	finished_at: Schema.NullOr(Schema.Date),
+	duration_ms: Schema.NullOr(Schema.Number),
+	cost_usd: Schema.NullOr(Schema.Number),
+	reconnect: Schema.Boolean,
+});
+const FinishedRow = Schema.Struct({
+	id: Schema.String,
+	schedule_id: Schema.String,
+	owner: Schema.String,
+	thread_id: Schema.String,
+	end: Schema.Literals(["finished", "failed", "cancelled", "lost"]),
+});
+const SettledRow = Schema.Struct({ schedule_id: Schema.String, owner: Schema.String, thread_id: Schema.String });
+const FailuresRow = Schema.Struct({ enabled: Schema.Boolean, consecutive_failures: Schema.Number });
 type ScheduleRow = typeof ScheduleRow.Type;
 const TimeZoneRow = Schema.Struct({ timezone: Schema.NullOr(Schema.String) });
 const DueRow = Schema.Struct({ id: Schema.String, rule: Rule, timezone: Schema.String, next_run_at: Schema.Date });
@@ -170,7 +199,58 @@ function claimOf(row: typeof ClaimRow.Type): Claim {
 /** How a run that did not start ended. */
 export type RunEnd = { status: "skipped_credits" | "skipped_busy" | "failed"; error: string };
 
-function viewOf(row: ScheduleRow): ScheduleView {
+/** Failures in a row that pause a schedule (settle). */
+export const MAX_FAILURES = 3;
+/** The days of runs that Settings → Schedules counts (ScheduleView.stats). */
+export const STATS_DAYS = 30;
+/** The most runs of history one page gives. */
+export const MAX_RUNS_PAGE = 50;
+/** The most finished runs one report reads; the rest wait for the next sweep. */
+export const REPORT_LIMIT = 50;
+/** A started run whose chat has no workflow run recorded this long after its start is reported lost. */
+export const LOST_RUN_MS = 60 * 60_000;
+
+/** A started run whose workflow run has ended, for the report (report.ts). */
+export type FinishedRun = {
+	runId: string;
+	scheduleId: string;
+	owner: string;
+	threadId: string;
+	/** How its workflow run ended; "lost" when its chat has no workflow run recorded (deleted, or never saved). */
+	end: "finished" | "failed" | "cancelled" | "lost";
+};
+
+/** How a started run ended, as the report read it from its chat (report.ts). */
+export type Outcome =
+	| { status: "done" | "needs_approval" }
+	| {
+			status: "failed";
+			error: string;
+			/** A connector needs a new sign-in: Settings offers Reconnect. */
+			reconnect: boolean;
+			/** Why the schedule pauses, if this is its MAX_FAILURES-th failure in a row. */
+			pauseReason: string;
+	  };
+
+/**
+ * A run the report settled: what an email about it needs (#109). `paused` when this run's
+ * failure paused its schedule. The emails mark `schedule_runs.notified_at` once sent.
+ */
+export type Settled = {
+	runId: string;
+	scheduleId: string;
+	owner: string;
+	threadId: string;
+	status: Outcome["status"];
+	error: string | null;
+	paused: boolean;
+	pausedReason: string | null;
+};
+
+/** A page of a schedule's runs, newest first; `nextOffset` is null on the last page. */
+export type RunsPage = { runs: ScheduleRunView[]; nextOffset: number | null };
+
+function viewOf(row: ScheduleRow, creditsPerUsd: number): ScheduleView {
 	return {
 		id: row.id,
 		title: row.title,
@@ -187,6 +267,15 @@ function viewOf(row: ScheduleRow): ScheduleView {
 		nextRunAt: row.next_run_at?.toISOString() ?? null,
 		lastRunAt: row.last_run_at?.toISOString() ?? null,
 		lastRunStatus: row.last_run_status,
+		needsReconnect: row.last_run_reconnect === true,
+		stats: {
+			runCount: row.run_count,
+			successCount: row.success_count,
+			failureCount: row.failure_count,
+			needsApprovalCount: row.needs_approval_count,
+			totalCostUsd: row.cost_usd,
+			totalCredits: toCredits(row.cost_usd, creditsPerUsd),
+		},
 		createdAt: row.created_at.toISOString(),
 		updatedAt: row.updated_at.toISOString(),
 	};
@@ -200,6 +289,8 @@ export class Schedules extends Context.Service<
 		/** The person's schedules, newest first, each with its latest run's status. */
 		readonly list: (owner: string) => Effect.Effect<ScheduleView[], SqlError>;
 		readonly get: (id: string, owner: string) => Effect.Effect<ScheduleView, ScheduleNotFound | SqlError>;
+		/** A page of the person's schedule's runs, newest first: at most `limit` (up to MAX_RUNS_PAGE), after the first `offset`. */
+		readonly runs: (id: string, owner: string, page: { limit: number; offset: number }) => Effect.Effect<RunsPage, ScheduleNotFound | SqlError>;
 		/** Saves a new schedule, running from its next time. */
 		readonly create: (owner: string, input: NewSchedule) => Effect.Effect<ScheduleView, InvalidSchedule | Workspaces.WorkspaceNotFound | SqlError>;
 		/**
@@ -234,6 +325,20 @@ export class Schedules extends Context.Service<
 		readonly markStarted: (runId: string, workflowRunId: string) => Effect.Effect<void, SqlError>;
 		/** The claimed run did not start, and why. */
 		readonly markEnded: (runId: string, end: RunEnd) => Effect.Effect<void, SqlError>;
+		/**
+		 * The started runs whose workflow run ended, at most REPORT_LIMIT, oldest first: the
+		 * ones the report reads (report.ts). A run whose chat has no workflow run recorded
+		 * LOST_RUN_MS after it started is among them, lost.
+		 */
+		readonly finishedRuns: Effect.Effect<FinishedRun[], SqlError>;
+		/**
+		 * Records how the started run ended, in one transaction: its status, its duration
+		 * and its cost (every charged call of its chat: model calls, web searches,
+		 * compaction), marks its chat unread, and counts its schedule's failures in a row.
+		 * Done or waiting for an approval resets the count; the MAX_FAILURES-th failure pauses
+		 * a schedule that runs, saying `pauseReason`. None when the run was settled already.
+		 */
+		readonly settle: (run: FinishedRun, outcome: Outcome) => Effect.Effect<Option.Option<Settled>, SqlError>;
 		/** Pauses the schedule because it can't run (its workspace, model or account is gone), saying why. */
 		readonly autoPause: (id: string, reason: string) => Effect.Effect<void, SqlError>;
 		/** The zone the person's browser gave first, for a new schedule's default; none before that. */
@@ -246,6 +351,7 @@ export class Schedules extends Context.Service<
 const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
 	const workspaces = yield* Workspaces.Workspaces;
+	const settings = yield* Settings.Settings;
 
 	const migrate = Effect.gen(function* () {
 		// The person's zone, from their browser, for a new schedule and the chat's tool.
@@ -299,29 +405,84 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table schedule_runs add column if not exists busy_retries int not null default 0`;
 		yield* sql`create index if not exists idx_schedule_runs_schedule on schedule_runs (schedule_id, created_at desc)`;
 		yield* sql`create index if not exists idx_schedule_runs_inflight on schedule_runs (status, created_at) where status in ('claimed', 'started')`;
+		// A run that failed because a connector needs a new sign-in (report.ts), for Reconnect.
+		yield* sql`alter table schedule_runs add column if not exists reconnect boolean not null default false`;
+		// When the run's email was sent (#109); null until then.
+		yield* sql`alter table schedule_runs add column if not exists notified_at timestamptz`;
 	});
 
-	/** The person's schedules, or the one with `id`, with the status of each one's latest run. */
+	/**
+	 * The person's schedules, or the one with `id`, with the status of each one's latest run
+	 * and its runs of the last STATS_DAYS days, from what each run kept (settle): the
+	 * schedule's index on schedule_runs reads them, not the model calls in `runs`.
+	 */
 	const select = (owner: string, id?: string) =>
 		decodeRows(ScheduleRow)(sql`
 			select s.id, s.title, s.prompt, s.model, s.web, s.workspace_id, s.rule, s.timezone, s.notify,
 				s.include_reply_email, s.enabled, s.paused_reason, s.next_run_at, s.last_run_at,
-				s.created_at, s.updated_at, latest.status as last_run_status
+				s.created_at, s.updated_at, latest.status as last_run_status, latest.reconnect as last_run_reconnect,
+				stats.run_count, stats.success_count, stats.failure_count, stats.needs_approval_count, stats.cost_usd
 			from schedules s
 			left join lateral (
-				select status from schedule_runs r where r.schedule_id = s.id order by r.created_at desc limit 1
+				select status, reconnect from schedule_runs r where r.schedule_id = s.id order by r.created_at desc limit 1
 			) latest on true
+			cross join lateral (
+				select
+					count(*) filter (where status in ('done', 'failed', 'needs_approval'))::int as run_count,
+					count(*) filter (where status = 'done')::int as success_count,
+					count(*) filter (where status = 'failed')::int as failure_count,
+					count(*) filter (where status = 'needs_approval')::int as needs_approval_count,
+					round(coalesce(sum(cost_usd), 0)::numeric, 6)::float8 as cost_usd
+				from schedule_runs r
+				where r.schedule_id = s.id and r.created_at > now() - make_interval(days => ${STATS_DAYS})
+			) stats
 			where s.owner = ${owner} ${id === undefined ? sql`` : sql`and s.id = ${id}`}
 			order by s.created_at desc`);
 
+	const creditsPerUsd = Effect.map(settings.get, (current) => current.creditsPerUsd);
+
 	const list = Effect.fn("Schedules.list")(function* (owner: string) {
-		return (yield* select(owner)).map(viewOf);
+		const rate = yield* creditsPerUsd;
+		return (yield* select(owner)).map((row) => viewOf(row, rate));
 	});
 
 	const get = Effect.fn("Schedules.get")(function* (id: string, owner: string) {
 		const [row] = yield* select(owner, id);
 		if (!row) return yield* new ScheduleNotFound({ scheduleId: id });
-		return viewOf(row);
+		return viewOf(row, yield* creditsPerUsd);
+	});
+
+	const runs = Effect.fn("Schedules.runs")(function* (id: string, owner: string, page: { limit: number; offset: number }) {
+		const owned = yield* sql`select id from schedules where id = ${id} and owner = ${owner}`;
+		if (!owned.length) return yield* new ScheduleNotFound({ scheduleId: id });
+		const limit = Math.max(1, Math.min(MAX_RUNS_PAGE, Math.floor(page.limit)));
+		const offset = Math.max(0, Math.floor(page.offset));
+		// One more than the page, to know whether another follows. A chat that was deleted is not linked.
+		const rows = yield* decodeRows(RunRow)(sql`
+			select r.id, r.scheduled_for, t.id as thread_id, r.status, r.error, r.started_at, r.finished_at, r.duration_ms, r.cost_usd, r.reconnect
+			from schedule_runs r left join threads t on t.id = r.thread_id and t.owner = ${owner}
+			where r.schedule_id = ${id}
+			order by r.scheduled_for desc, r.created_at desc
+			limit ${limit + 1} offset ${offset}`);
+		const rate = yield* creditsPerUsd;
+		return {
+			runs: rows.slice(0, limit).map(
+				(row): ScheduleRunView => ({
+					id: row.id,
+					scheduledFor: row.scheduled_for.toISOString(),
+					threadId: row.thread_id,
+					status: row.status,
+					error: row.error,
+					startedAt: row.started_at?.toISOString() ?? null,
+					finishedAt: row.finished_at?.toISOString() ?? null,
+					durationMs: row.duration_ms,
+					costUsd: row.cost_usd,
+					credits: row.cost_usd === null ? null : toCredits(row.cost_usd, rate),
+					reconnect: row.reconnect,
+				}),
+			),
+			nextOffset: rows.length > limit ? offset + limit : null,
+		} satisfies RunsPage;
 	});
 
 	/** The fields, checked: a bad rule or zone says which. */
@@ -365,7 +526,7 @@ const make = Effect.gen(function* () {
 				yield* sql`select id from schedules where id = ${id} and owner = ${owner} for update`;
 				const [row] = yield* select(owner, id);
 				if (!row) return yield* new ScheduleNotFound({ scheduleId: id });
-				const before = viewOf(row);
+				const before = viewOf(row, 0);
 				const { enabled = before.enabled, ...fields } = changes;
 				const schedule = yield* checked({
 					title: fields.title ?? before.title,
@@ -512,6 +673,68 @@ const make = Effect.gen(function* () {
 			where id = ${runId}`;
 	});
 
+	const finishedRuns = Effect.gen(function* () {
+		const rows = yield* decodeRows(FinishedRow)(sql`
+			select r.id, r.schedule_id, s.owner, r.thread_id,
+				case
+					when tr.thread_id is null then 'lost'
+					-- A newer run in the chat (the person carried on in it) means this one ended; how, its chat says.
+					when tr.run_id <> r.run_id then 'finished'
+					when tr.failed then 'failed'
+					when tr.cancelled then 'cancelled'
+					else 'finished'
+				end as end
+			from schedule_runs r
+			join schedules s on s.id = r.schedule_id
+			left join thread_runs tr on tr.thread_id = r.thread_id
+			where r.status = 'started' and r.thread_id is not null
+				and (tr.finished_at is not null or tr.run_id <> r.run_id
+					or (tr.thread_id is null and r.started_at <= now() - make_interval(secs => ${LOST_RUN_MS / 1000})))
+			order by r.created_at limit ${REPORT_LIMIT}`);
+		return rows.map((row): FinishedRun => ({ runId: row.id, scheduleId: row.schedule_id, owner: row.owner, threadId: row.thread_id, end: row.end }));
+	}).pipe(Effect.withSpan("Schedules.finishedRuns"));
+
+	const settle = Effect.fn("Schedules.settle")(function* (run: FinishedRun, outcome: Outcome) {
+		const failed = outcome.status === "failed";
+		const error = failed ? outcome.error : null;
+		// When its own workflow run finished; a run that is lost, or that a newer one replaced, ends now.
+		const ended = sql`case when tr.run_id = r.run_id then tr.finished_at end`;
+		return yield* sql.withTransaction(
+			Effect.gen(function* () {
+				// Only a run still started: a second report of it changes nothing.
+				const [row] = yield* decodeRows(SettledRow)(sql`
+					update schedule_runs r set status = ${outcome.status}, error = ${error}, reconnect = ${failed && outcome.reconnect},
+						finished_at = coalesce(${ended}, now()),
+						duration_ms = greatest(0, round(extract(epoch from coalesce(${ended}, now()) - coalesce(r.started_at, r.created_at)) * 1000))::int,
+						cost_usd = (select round(coalesce(sum(c.cost_usd), 0), 6)::float8 from charged_runs c where c.thread_id = r.thread_id)
+					from schedules s, schedule_runs me left join thread_runs tr on tr.thread_id = me.thread_id
+					where r.id = ${run.runId} and me.id = r.id and s.id = r.schedule_id and r.status = 'started'
+					returning r.schedule_id, s.owner, r.thread_id`);
+				if (!row) return Option.none<Settled>();
+				yield* sql`update threads set unread = true where id = ${row.thread_id}`;
+				const [before] = yield* decodeRows(FailuresRow)(sql`select enabled, consecutive_failures from schedules where id = ${row.schedule_id} for update`);
+				const count = failed ? (before?.consecutive_failures ?? 0) + 1 : 0;
+				// Only a schedule that runs is paused: one the person paused stays as they left it.
+				const pausedReason = failed && before?.enabled && count >= MAX_FAILURES ? outcome.pauseReason : null;
+				yield* sql`
+					update schedules set consecutive_failures = ${count}, updated_at = now()
+						${pausedReason === null ? sql`` : sql`, enabled = false, paused_reason = ${pausedReason}, next_run_at = null`}
+					where id = ${row.schedule_id}`;
+				const paused = pausedReason !== null;
+				return Option.some<Settled>({
+					runId: run.runId,
+					scheduleId: row.schedule_id,
+					owner: row.owner,
+					threadId: row.thread_id,
+					status: outcome.status,
+					error,
+					paused,
+					pausedReason,
+				});
+			}),
+		);
+	});
+
 	const autoPause = Effect.fn("Schedules.autoPause")(function* (id: string, reason: string) {
 		yield* sql`update schedules set enabled = false, paused_reason = ${reason}, next_run_at = null, updated_at = now() where id = ${id}`;
 	});
@@ -520,6 +743,7 @@ const make = Effect.gen(function* () {
 		migrate,
 		list,
 		get,
+		runs,
 		create,
 		update,
 		remove,
@@ -529,6 +753,8 @@ const make = Effect.gen(function* () {
 		claimNow,
 		markStarted,
 		markEnded,
+		finishedRuns,
+		settle,
 		autoPause,
 		userTimezone,
 		saveUserTimezone,
