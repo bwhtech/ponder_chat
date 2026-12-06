@@ -33,7 +33,7 @@ function gateWorld(answer: (request: HttpClientRequest.HttpClientRequest) => Eff
 		if (request.body._tag === "Uint8Array") bodies.push(JSON.parse(new TextDecoder().decode(request.body.body)));
 		return Effect.map(answer(request), (response) => HttpClientResponse.fromWeb(request, response));
 	});
-	const runs = Runs.Runs.of({ migrate: Effect.void, insert: (row) => Effect.sync(() => void rows.push(row)), usageReport: () => Effect.die("unused") });
+	const runs = Runs.Runs.of({ migrate: Effect.void, insert: (row) => Effect.sync(() => void rows.push(row)), put: () => Effect.die("unused"), usageReport: () => Effect.die("unused") });
 	const key = OpenRouterKey.OpenRouterKey.of({
 		key: Effect.succeed("test-key"),
 		provider: Effect.die("unused"),

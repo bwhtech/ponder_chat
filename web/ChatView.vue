@@ -8,6 +8,7 @@ import { me } from "./account";
 import { client } from "./api";
 import { useDraft } from "./drafts";
 import { canUndo, MEMORY_LABELS, useRememberedNotes } from "./remembered-notes";
+import { useReplyFeedback } from "./reply-feedback";
 import { closeOpenCalls, useMessageQueue, waitingOnPerson, type Queued } from "./message-queue";
 import { isAuto } from "../shared/auto-model";
 import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models } from "./models";
@@ -42,6 +43,7 @@ import {
 	MessageCopyAction,
 	MessageParts,
 	loadTranscript,
+	ReplyFeedback,
 	SkillChip,
 	ToolContext,
 	transcriptReady,
@@ -105,6 +107,8 @@ if (workspace.firstMessage) webTools.restore(workspace.firstMessage.web);
 
 /** The server said the saved thread is ahead of this page (THREAD_CHANGED). */
 let threadChanged = false;
+/** The text of a message the server did not take, because this page's thread was behind: it goes back in the field. */
+let unsent = "";
 // The AI SDK loads beside the page (lazy-chat.ts); the messages show without it.
 const { messages, sendMessage, addToolApprovalResponse, status, error, stop, regenerate, resumeStream } = useLazyChat(({ WorkflowChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses }) => ({
 	id: props.threadId,
@@ -123,9 +127,13 @@ const { messages, sendMessage, addToolApprovalResponse, status, error, stop, reg
 	// A connector tool on "Ask first" waits for the person; their answer goes out at once.
 	sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
 	// The server answers an approval that was used already with this, and no run (server/workflow/replies.ts):
-	// the saved thread is ahead of this page, so the page loads it once the reply ends.
+	// the saved thread is ahead of this page, so the page loads it once the reply ends. So
+	// it answers a message sent from a page that is behind, such as a second tab: that
+	// message was not saved, and its text goes back in the field to send again.
 	onData: (part) => {
-		if (part.type === THREAD_CHANGED) threadChanged = true;
+		if (part.type !== THREAD_CHANGED) return;
+		threadChanged = true;
+		if (isRecord(part.data) && part.data.unsent) unsent = textOf(messages.value.findLast((message) => message.role === "user"));
 	},
 	onFinish: () => {
 		emit("saved");
@@ -163,10 +171,14 @@ if (props.initialMessages.length) void loadTranscript().catch(() => undefined);
 
 const notes = useRememberedNotes(props.threadId);
 const { byMessage: remembered, fresh: newSaves, undo: undoRemembered } = notes;
+const feedback = useReplyFeedback(props.threadId);
 
 onMounted(() => {
-	// A new chat has no replies, so nothing was remembered from it yet.
-	if (props.initialMessages.length) void notes.load();
+	// A new chat has no replies, so nothing was remembered or rated in it yet.
+	if (props.initialMessages.length) {
+		void notes.load();
+		void feedback.load();
+	}
 	// The reply was still being written when the thread loaded (after a reload, say): follow it.
 	if (props.running) void resumeStream();
 	const first = workspace.firstMessage;
@@ -397,6 +409,9 @@ watch(
 		if (before && !now) remember(props.threadId, { messages: messages.value, running: false, failed: Boolean(error.value), workspaceId: workspace.chosen.value ?? undefined });
 		if (before && !now && threadChanged) {
 			threadChanged = false;
+			// The field is kept as a draft, so the text is there in the thread as it loads.
+			if (unsent && !input.value.trim()) input.value = unsent;
+			unsent = "";
 			void reload(props.threadId);
 		}
 	},
@@ -485,6 +500,11 @@ function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued
 	});
 }
 
+/** The text the person wrote in a message. */
+function textOf(message: UIMessage | undefined) {
+	return (message?.parts ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+}
+
 /** What a reply used, for the line under it: "Sources only", "Sources + web" or "Deep research". */
 function replyWeb(message: UIMessage) {
 	return webLabel(askedWith(messages.value, message), Boolean(workspace.chosen.value));
@@ -546,6 +566,19 @@ function refusalOf(value: unknown) {
 
 function isStreaming(message: UIMessage) {
 	return busy.value && message === lastMessage.value;
+}
+
+/** Tools that draw a card in the reply, not a step line (ToolContext.vue). */
+const CARD_TOOLS = new Set(["tool-write_artifact", "tool-show_ui"]);
+
+/** The reply ends in a step line: reasoning, or a tool that is not a card. An answer from Sources is a block of its own. */
+function endsInSteps(message: UIMessage) {
+	const part = message.parts.at(-1);
+	if (!part) return false;
+	if (part.type === "reasoning") return true;
+	if (!part.type.startsWith("tool-") && part.type !== "dynamic-tool") return false;
+	if (CARD_TOOLS.has(part.type)) return false;
+	return !(part.type === "tool-ask_sources" && (part as { output?: { found?: boolean } }).output?.found === true);
 }
 
 function replyText(message: UIMessage) {
@@ -620,7 +653,12 @@ function replyModelId(message: UIMessage) {
 									@deny="answerApproval($event, false)"
 								/>
 								</div>
-								<Loader v-if="thinking && message === lastMessage && message.role === 'assistant'" :text="thinkingText" />
+								<!-- After steps, "Thinking" is one more step line, so it takes their pitch, not the 10px between blocks. -->
+								<Loader
+									v-if="thinking && message === lastMessage && message.role === 'assistant'"
+									:text="thinkingText"
+									:class="{ '-mt-1.5 [@media(pointer:coarse)]:mt-0.5': endsInSteps(message) }"
+								/>
 								<div v-if="offersWeb(message)" data-slot="offer-web-search">
 									<Button variant="outline" size="sm" icon-left="lucide-globe" class="touch-target" @click="searchWebOnce">Search the web for this</Button>
 								</div>
@@ -628,12 +666,17 @@ function replyModelId(message: UIMessage) {
 									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
 									data-reply-actions
 								>
-									<MessageCopyAction
-										:value="replyText(message)"
-										:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-visible:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
-									/>
-									<span v-if="replyModel(message)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
-									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-web"><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span>
+									<!-- The newest reply keeps its buttons in view; older ones show them on hover or focus, and always on touch. -->
+									<span
+										data-slot="reply-buttons"
+										class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2"
+										:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
+									>
+										<MessageCopyAction :value="replyText(message)" />
+										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
+									</span>
+									<span v-if="replyModel(message)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
+									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" :class="{ 'ml-1': !replyModel(message) }" data-slot="reply-web"><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span>
 								</MessageActions>
 								<div
 									v-for="{ save, operations } in remembered.get(message.id) ?? []"

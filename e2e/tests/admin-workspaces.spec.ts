@@ -2,7 +2,8 @@ import type { APIRequestContext } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { e2e } from "../env.ts";
 import { expect, jsonOf, randomIp, signIn, test, uniqueEmail } from "../fixtures.ts";
-import { scanPdf } from "../pdfs.ts";
+import { AUTO_FAIL, AUTO_FAIL_ERROR } from "../../server/rag/fake-rag-max.ts";
+import { textPdf } from "../pdfs.ts";
 
 /**
  * /admin/workspaces and the overview's System line (server/workspaces/admin.ts,
@@ -23,11 +24,14 @@ async function createWorkspace(request: APIRequestContext, access: "open" | "pri
 	return id;
 }
 
-/** Uploads a document, Markdown unless `file` says otherwise, and waits until it is ready. */
-async function addDocument(request: APIRequestContext, workspaceId: string, name: string, file?: { mimeType: string; buffer: Buffer }) {
-	const text = `# ${name}\n\nThe night shift hands over at seven. ${"Check each bed before you leave. ".repeat(20)}`;
+/**
+ * Uploads a PDF document, of a few lines unless `file` says otherwise, and waits until it is
+ * `status` (ready by default). The stand-in for RAG Max reads it by itself (server/rag/fake-rag-max.ts).
+ */
+async function addDocument(request: APIRequestContext, workspaceId: string, name: string, file?: { mimeType: string; buffer: Buffer }, status = "ready") {
+	const pdf = textPdf([name, "The night shift hands over at seven.", "Check each bed before you leave."]);
 	const uploaded = await request.post(`/api/workspaces/${workspaceId}/documents`, {
-		multipart: { file: { name, ...(file ?? { mimeType: "text/markdown", buffer: Buffer.from(text) }) } },
+		multipart: { file: { name, ...(file ?? { mimeType: "application/pdf", buffer: pdf }) } },
 		headers,
 	});
 	expect(uploaded.status(), await uploaded.text()).toBe(201);
@@ -37,7 +41,7 @@ async function addDocument(request: APIRequestContext, workspaceId: string, name
 			const { workspace } = await jsonOf<{ workspace: { documents: { id: string; status: string }[] } }>(await request.get(`/api/workspaces/${workspaceId}`));
 			return workspace.documents.find((document) => document.id === id)?.status;
 		}, { timeout: 30_000 })
-		.toBe("ready");
+		.toBe(status);
 	return id;
 }
 
@@ -45,8 +49,8 @@ test("an admin sees workspaces open to everyone with each document's log, and pr
 	void admin;
 	const mark = randomBytes(3).toString("hex");
 	const orgName = `Ward handbook ${mark}`;
-	const orgDocument = `handover-${mark}.md`;
-	const secret = { workspace: `Saffron diary ${mark}`, document: `tangerine-letters-${mark}.md` };
+	const orgDocument = `handover-${mark}.pdf`;
+	const secret = { workspace: `Saffron diary ${mark}`, document: `tangerine-letters-${mark}.pdf` };
 
 	const orgId = await createWorkspace(page.request, "open", orgName);
 	await addDocument(page.request, orgId, orgDocument);
@@ -78,8 +82,11 @@ test("an admin sees workspaces open to everyone with each document's log, and pr
 	const log = page.getByRole("dialog");
 	await expect(log.getByText(orgDocument).first()).toBeVisible();
 	await expect(log.locator('[data-step="uploaded"]')).toContainText("Uploaded");
-	await expect(log.locator('[data-step="embedded"]')).toContainText("Embedded batch 1");
+	await expect(log.locator('[data-step="uploaded"]')).toContainText("PDF · 3 pages");
+	// RAG Max reads it: one step for the end of its reading, with what its model calls cost.
 	await expect(log.locator('[data-step="ready"]')).toContainText("Ready");
+	await expect(log.locator('[data-step="ready"]')).toContainText("2 model calls");
+	await expect(log.locator('[data-step="ready"]')).toContainText(/\$[\d.]+ in total/);
 	await page.keyboard.press("Escape");
 	await expect(log).toHaveCount(0);
 
@@ -102,12 +109,11 @@ test("the page follows a document while it is being read, and so does its open l
 	void admin;
 	const mark = randomBytes(3).toString("hex");
 	const orgName = `Reading ward ${mark}`;
-	const orgDocument = `rota-${mark}.md`;
+	const orgDocument = `rota-${mark}.pdf`;
 	const orgId = await createWorkspace(page.request, "open", orgName);
 	await addDocument(page.request, orgId, orgDocument);
 
-	// The first answers say the document is still Indexing, with a model on its second page of five; the later ones
-	// say what the server says (Ready).
+	// The first answers say the document is still Indexing, 40% of the way; the later ones say what the server says (Ready).
 	let held = 2;
 	await page.route("**/api/admin/workspaces", async (route) => {
 		const response = await route.fetch();
@@ -116,7 +122,7 @@ test("the page follows a document while it is being read, and so does its open l
 			held--;
 			for (const document of body.org.find((workspace) => workspace.id === orgId)?.documents ?? []) {
 				document.status = "reading";
-				document.progress = { phase: "pages", done: 2, total: 5 };
+				document.progress = { fraction: 0.4, stage: "Reading pages" };
 			}
 		}
 		await route.fulfill({ response, json: body });
@@ -125,44 +131,43 @@ test("the page follows a document while it is being read, and so does its open l
 	await page.goto("/admin/workspaces");
 	const row = page.getByRole("article", { name: orgName }).locator(`[data-document="${orgDocument}"]`);
 	// On a wide screen the progress is a line of its own under the status.
-	await expect(row.locator('[data-slot="document-status"]')).toHaveText(/^Indexing…\s*page 2 of 5$/);
+	await expect(row.locator('[data-slot="document-status"]')).toHaveText(/^Indexing…\s*40%$/);
 	await row.click();
 	const log = page.getByRole("dialog");
-	await expect(log.locator('[data-slot="document-progress"]')).toHaveText("Indexing… page 2 of 5");
+	await expect(log.locator('[data-slot="document-progress"]')).toHaveText("Indexing… 40%");
 	// No reload: the page reads the report again, and the row and the open log say Ready.
 	await expect(log.locator('[data-slot="document-log"] > p').first()).toContainText("Ready", { timeout: 15_000 });
 	await page.keyboard.press("Escape");
 	await expect(row).toContainText("Ready");
 });
 
-test("an admin's log shows a PDF's page reads as one row, which opens to each page", async ({ page, admin, fake }) => {
+test("an admin's log shows a reading that failed with the reader's own words, then the reading again that made it Ready", async ({ page, admin }) => {
 	void admin;
 	const mark = randomBytes(3).toString("hex");
-	const key = `PAGEKEY-admin-${mark}`;
-	await fake.page({ match: key, text: "Exit site care: clean the exit site every second day." });
 	const orgName = `Scanned ward ${mark}`;
 	const name = `forms-${mark}.pdf`;
 	const orgId = await createWorkspace(page.request, "open", orgName);
-	// A line of text, then three scans that the page model reads.
-	await addDocument(page.request, orgId, name, { mimeType: "application/pdf", buffer: scanPdf("Ward forms", key, 3) });
+	// The stand-in for RAG Max fails the first reading of a PDF that holds AUTO_FAIL.
+	const documentId = await addDocument(page.request, orgId, name, { mimeType: "application/pdf", buffer: textPdf(["Ward forms", AUTO_FAIL]) }, "failed");
 
 	await page.goto("/admin/workspaces");
-	await page.getByRole("article", { name: orgName }).locator(`[data-document="${name}"]`).click();
+	const row = page.getByRole("article", { name: orgName }).locator(`[data-document="${name}"]`);
+	await expect(row).toContainText("Failed");
+	await row.click();
 	const log = page.getByRole("dialog");
-	const group = log.locator('[data-step="page-reads"]');
-	const toggle = group.getByRole("button");
-	const pages = group.locator('[data-step="page-read"]');
-	await expect(toggle).toHaveText(/^3 pages read by \S+/);
-	await expect(group).toContainText("Pages 2–4");
-	await expect(toggle).toHaveAttribute("aria-expanded", "false");
-	await expect(pages).toHaveCount(0);
+	await expect(log.locator('[data-step="failed"]')).toContainText(AUTO_FAIL_ERROR);
+	await page.keyboard.press("Escape");
 
-	await toggle.click();
-	await expect(toggle).toHaveAttribute("aria-expanded", "true");
-	await expect(pages).toHaveCount(3);
-	await expect(pages.first()).toContainText("Page 2 read by a model");
-	await toggle.click();
-	await expect(pages).toHaveCount(0);
+	const retried = await page.request.post(`/api/workspaces/${orgId}/documents/${documentId}/retry`, { headers });
+	expect(retried.ok(), await retried.text()).toBe(true);
+	// Reading the workspace copies RAG Max's status, as an editor's page does while it waits.
+	await expect
+		.poll(async () => (await jsonOf<{ workspace: { documents: { id: string; status: string }[] } }>(await page.request.get(`/api/workspaces/${orgId}`))).workspace.documents.find((document) => document.id === documentId)?.status, { timeout: 15_000 })
+		.toBe("ready");
+	await page.reload();
+	await expect(row).toContainText("Ready");
+	await row.click();
+	await expect(log.locator('[data-step="reindexed"]')).toContainText("An editor asked to try again");
 	await expect(log.locator('[data-step="ready"]')).toContainText("Ready");
 });
 
@@ -180,7 +185,7 @@ test("the overview shows the System line, apart from anyone's credits", async ({
 	// A tiny spend reads "<$0.0001".
 	await expect(system.getByText(/^Last 14 days · <?\$/)).toBeVisible();
 	await expect(system.getByText("They are not counted against anyone's credits.", { exact: false })).toBeVisible();
-	for (const line of ["Chat names", "Memory", "Workspace documents", "Picture pages", "Workspace search"]) await expect(system.getByText(line, { exact: true })).toBeVisible();
+	for (const line of ["Chat names", "Memory", "Workspace documents", "Workspace search"]) await expect(system.getByText(line, { exact: true })).toBeVisible();
 
 	await page.getByText("30 days", { exact: true }).first().click();
 	await expect(system.getByText(/^Last 30 days · <?\$/)).toBeVisible();

@@ -31,6 +31,7 @@ useTestSchema(schema);
 
 const { runPromise, dispose } = await import("../runtime/runtime.ts");
 const Threads = await import("../threads/Threads.ts");
+const ReplyFeedback = await import("../threads/ReplyFeedback.ts");
 const AdminEvents = await import("../admin/AdminEvents.ts");
 const AdminReports = await import("../admin/AdminReports.ts");
 const Runs = await import("../telemetry/Runs.ts");
@@ -144,6 +145,7 @@ describe.skipIf(!base)("admin controls on Schedules", () => {
 		await runPromise(
 			Effect.gen(function* () {
 				yield* Threads.Threads.use((threads) => threads.migrate);
+				yield* ReplyFeedback.ReplyFeedback.use((feedback) => feedback.migrate);
 				yield* AdminEvents.AdminEvents.use((events) => events.migrate);
 				yield* Runs.Runs.use((runs) => runs.migrate);
 				yield* Settings.Settings.use((service) => service.migrate);

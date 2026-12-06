@@ -136,6 +136,13 @@
   }
 }
 
+/* A step that runs says so with its shimmering title ("Searching Sources"), so it shows no
+   "Preparing" or "Running" badge as well (frappe-ui-ai-elements' ToolHeader). Badges that ask for
+   something or say how a step ended ("Needs approval", "Stopped") stay. */
+[data-slot='tool-header'] [data-slot='trace-line'][data-status='running'] > [data-slot='trace-title'] ~ * {
+  display: none;
+}
+
 /* A reply that arrives in this visit rises in; the ones already there on load do not, and your own
    message shows at once.
    A reply's copy and model row fades in when the reply ends. */
@@ -156,7 +163,53 @@
 [data-slot='message-scroller-item'][data-new] [data-reply-actions] {
   animation: fade-in 200ms var(--ease-out-strong);
 }
+
+/* A reply's buttons (Copy and the thumbs): one light gray on hover and a step darker on press, the same for
+   all three. Hover only with a mouse, so a tap leaves no gray behind (frappe-ui's ghost Button hovers on any
+   pointer). Press shows on pointer-down. */
+[data-slot='reply-buttons'] button:is(:hover, :active) {
+  background-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-slot='reply-buttons'] button:hover {
+    background-color: var(--surface-gray-2);
+  }
+}
+[data-slot='reply-buttons'] button:active {
+  background-color: var(--surface-gray-3);
+}
+/* Touch: each button's area is 44px tall and as wide as its half of the 8px gap allows, so neighbours
+   never overlap and the icons sit 36px apart, not 44px. */
+@media (pointer: coarse) {
+  [data-slot='reply-buttons'] button::after {
+    inset: -8px -4px;
+  }
+}
+
+/* Reply thumbs up / down (ReplyFeedback.vue): tactile press on pointer-down, directional tilt,
+   and smooth fill transition. Pure CSS transitions so rapid clicks retarget from the live value. */
+[data-slot='feedback-icon'] {
+  transition: transform 180ms var(--ease-out-strong);
+}
+[data-slot='feedback-fill'] {
+  transition: fill-opacity 160ms var(--ease-out-strong);
+}
+[data-slot='feedback-up']:active [data-slot='feedback-icon'] {
+  transform: scale(0.9) rotate(-8deg) translateY(-1px);
+  transition-duration: 100ms;
+}
+[data-slot='feedback-down']:active [data-slot='feedback-icon'] {
+  transform: scale(0.9) rotate(8deg) translateY(1px);
+  transition-duration: 100ms;
+}
 @media (prefers-reduced-motion: reduce) {
+  [data-slot='feedback-icon'] {
+    transform: none !important;
+    transition: none !important;
+  }
+  [data-slot='feedback-fill'] {
+    transition: fill-opacity 120ms ease;
+  }
   [data-slot='message-scroller-item'][data-new='assistant'] {
     animation-name: fade-in;
   }

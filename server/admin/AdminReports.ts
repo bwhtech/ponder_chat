@@ -15,7 +15,8 @@ import { type Activity, type Named, PAGE, workspaceIds, toActivity, unknownTarge
 import * as AdminEvents from "./AdminEvents.ts";
 import { deviceName, displayName, type Person, PersonRow, toPerson } from "./people.ts";
 import * as Runs from "../telemetry/Runs.ts";
-import { byModel, bySource, lastDays, limitsOf, systemSpend, Usage } from "./usage.ts";
+import { RATINGS } from "../threads/ReplyFeedback.ts";
+import { byModel, bySource, feedbackByModel, lastDays, limitsOf, systemSpend, Usage } from "./usage.ts";
 
 /**
  * What /admin reads (admin/routes.ts): its sidebar's counts, the Overview (with the
@@ -29,6 +30,7 @@ const UsageRow = Schema.Struct({ user: Schema.String, day: Schema.String, usd: S
 const ModelRow = Schema.Struct({ model: Schema.String, usd: Schema.Number });
 const SourceRow = Schema.Struct({ scheduled: Schema.Boolean, usd: Schema.Number, replies: Schema.Number });
 const SystemRow = Schema.Struct({ function_id: Schema.String, usd: Schema.Number, calls: Schema.Number });
+const FeedbackRow = Schema.Struct({ model: Schema.NullOr(Schema.String), rating: Schema.Literals(RATINGS), votes: Schema.Number });
 const OwnRow = Schema.Struct({ user_id: Schema.String, daily_credits: Schema.Number });
 const ExtraRow = Schema.Struct({ user_id: Schema.String, credits: Schema.Number });
 const SessionRow = Schema.Struct({ user_agent: Schema.NullOr(Schema.String), updated_at: Schema.Date });
@@ -103,6 +105,14 @@ const makeReads = Effect.gen(function* () {
 			where created_at >= ${since} and function_id = any(${[...Runs.SYSTEM_FUNCTION_IDS]})
 			group by 1`,
 	});
+	const findFeedback = SqlSchema.findAll({
+		Request: Schema.Date,
+		Result: FeedbackRow,
+		execute: (since) => sql`
+			select model, rating, count(*)::int as votes from reply_feedback
+			where updated_at >= ${since}
+			group by 1, 2`,
+	});
 	const findOwn = SqlSchema.findAll({ Request: Schema.Void, Result: OwnRow, execute: () => sql`select user_id, daily_credits from credit_limits` });
 	const findExtra = SqlSchema.findAll({
 		Request: Schema.String,
@@ -147,6 +157,12 @@ const makeReads = Effect.gen(function* () {
 		return systemSpend(yield* findSystem(since).pipe(Effect.catchTags({ SchemaError: Effect.die })));
 	});
 
+	/** Thumbs up / down on replies over the last `days` days, by model. */
+	const feedbackSummary = Effect.fn("AdminReports.feedbackSummary")(function* (days: number) {
+		const since = new Date(`${lastDays(days, yield* today)[0]}T00:00:00Z`);
+		return feedbackByModel(yield* findFeedback(since).pipe(Effect.catchTags({ SchemaError: Effect.die })));
+	});
+
 	/** The limit for today of each person. Both tables are small, so they are read whole. */
 	const limitsToday = Effect.gen(function* () {
 		const { defaultDailyCredits } = yield* settings.get;
@@ -163,21 +179,22 @@ const makeReads = Effect.gen(function* () {
 		return new Map(rows.map((row): [string, Named] => [row.id, { id: row.id, name: displayName(row.name, row.email), email: row.email }]));
 	});
 
-	return { sql, settings, usage, creditsByModel, creditsBySource, systemCost, limitsToday, namesOf };
+	return { sql, settings, usage, creditsByModel, creditsBySource, systemCost, feedbackSummary, limitsToday, namesOf };
 });
 
 type Reads = Effect.Success<typeof makeReads>;
 
-function makeOverview({ sql, settings, usage, creditsByModel, creditsBySource, systemCost, limitsToday }: Reads, extraCredits: ExtraCredits.ExtraCredits["Service"]) {
+function makeOverview({ sql, settings, usage, creditsByModel, creditsBySource, systemCost, feedbackSummary, limitsToday }: Reads, extraCredits: ExtraCredits.ExtraCredits["Service"]) {
 	const findAccounts = SqlSchema.findAll({ Request: Schema.Void, Result: NamedRow, execute: () => sql`select id, name, email from users` });
 	return Effect.fn("AdminReports.overview")(function* (days: number) {
-		const [usageOf, limits, models, sources, system, accounts, pending, { creditsPerUsd }] = yield* Effect.all(
+		const [usageOf, limits, models, sources, system, feedback, accounts, pending, { creditsPerUsd }] = yield* Effect.all(
 			[
 				usage(Math.max(days, 2)),
 				limitsToday,
 				creditsByModel(days),
 				creditsBySource(days),
 				systemCost(days),
+				feedbackSummary(days),
 				findAccounts(undefined).pipe(Effect.catchTags({ SchemaError: Effect.die })),
 				extraCredits.pendingCount,
 				settings.get,
@@ -204,6 +221,8 @@ function makeOverview({ sql, settings, usage, creditsByModel, creditsBySource, s
 			bySource: sources,
 			/** No one's credits: in US dollars. */
 			system,
+			/** Thumbs up / down on replies, by model (admin/usage.ts). */
+			feedback,
 			people,
 			pendingRequests: pending,
 			creditsPerUsd,

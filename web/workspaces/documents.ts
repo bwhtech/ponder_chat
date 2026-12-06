@@ -6,14 +6,12 @@ import { count } from "../numbers";
 /**
  * A workspace's documents (server/workspaces/documents/): the list comes with the workspace
  * (store.ts, fetchWorkspace), and everyone who can ask opens each file in the side viewer;
- * people who can edit it upload, delete, read the indexing log and ask for "Try again".
+ * people who can edit it upload, delete, read the log and ask for "Try again". RAG Max reads
+ * and indexes each document; the server copies what it reports into the list.
  */
 export type DocumentStatus = "reading" | "ready" | "failed";
-/**
- * How far an Indexing document is (server/workspaces/documents/store.ts, progressOf): the
- * pages whose text is ready while a model reads a PDF's pictures, then the passages embedded.
- */
-export type DocumentProgress = { phase: "pages" | "embedding"; done: number; total: number };
+/** How far an Indexing document is (server/workspaces/documents/store.ts, progressOf): a share from 0 to 1, and what is done now, in words. */
+export type DocumentProgress = { fraction: number; stage: string | null };
 export type WorkspaceDocument = {
 	id: string;
 	name: string;
@@ -22,19 +20,21 @@ export type WorkspaceDocument = {
 	status: DocumentStatus;
 	error: string | null;
 	createdAt: string;
+	/** Its pages, once they are counted. */
+	pages: number | null;
 	/** Null unless it is Indexing and there is something to count. */
 	progress: DocumentProgress | null;
 };
 
-export type LogStep = "uploaded" | "reindexed" | "parsed" | "page-read" | "chunked" | "embedded" | "ready" | "failed";
-/** One step of the indexing log: numbers, page numbers, model names and errors, never document text. */
+export type LogStep = "uploaded" | "reindexed" | "ready" | "failed";
+/** One step of a document's log: numbers and errors, never document text. */
 export type LogEntry = { generation: number; step: LogStep; at: string; detail: Record<string, string | number | boolean | null>; costUsd: number | null };
 export type DocumentLog = { document: WorkspaceDocument; steps: LogEntry[] };
 
 /** The same limit as a chat attachment (server/files.ts). */
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 /** The file picker's types: the server decides, and says why it refuses one. */
-export const DOCUMENT_TYPES = "application/pdf,.pdf,.txt,.md,.csv,.tsv,.json,text/plain,text/markdown,text/csv,text/tab-separated-values,application/json";
+export const DOCUMENT_TYPES = "application/pdf,.pdf";
 
 const param = (workspaceId: string, documentId?: string) => ({ id: encodeURIComponent(workspaceId), doc: encodeURIComponent(documentId ?? "") });
 
@@ -71,6 +71,21 @@ export function documentFile(workspaceId: string, document: WorkspaceDocument): 
 	return { name: document.name, mediaType: document.mediaType, url: `/api/workspaces/${id}/documents/${doc}/file` };
 }
 
+/** The picture of a page that an answer cites (server/workspaces/routes.ts): for everyone who can ask. */
+export function sourcePageImage(workspaceId: string, sourceId: string, page: number) {
+	return `/api/workspaces/${encodeURIComponent(workspaceId)}/sources/${encodeURIComponent(sourceId)}/pages/${page}/image`;
+}
+
+/** Where a quote stands on that page: rectangles, as shares of the page's width and height. None when it is not found there. */
+export async function fetchQuoteMarks(workspaceId: string, sourceId: string, page: number, quote: string): Promise<{ x: number; y: number; w: number; h: number }[]> {
+	if (!quote.trim()) return [];
+	const answer = await unwrap(
+		client.api.workspaces[":id"].sources[":source"].pages[":page"].highlight.$get({ param: { id: encodeURIComponent(workspaceId), source: encodeURIComponent(sourceId), page: String(page) }, query: { quote } }),
+		"The quote could not be found on the page.",
+	);
+	return "highlight" in answer ? answer.highlight : [];
+}
+
 /** A file's size, such as "820 bytes", "14 KB" or "1.2 MB". */
 export function fileSize(bytes: number) {
 	if (bytes < 1024) return `${count(bytes)} ${bytes === 1 ? "byte" : "bytes"}`;
@@ -80,49 +95,32 @@ export function fileSize(bytes: number) {
 
 export const STATUS_LABELS: Record<DocumentStatus, string> = { reading: "Indexing…", ready: "Ready", failed: "Failed" };
 
-/** How far an Indexing document is, in a few words: "page 12 of 40", or "45%" of its passages embedded. None when there is nothing to count. */
+/** How far an Indexing document is, in a few words: "45%". None when there is nothing to count. */
 export function progressText(progress: DocumentProgress | null) {
-	if (!progress || progress.total <= 0) return null;
-	if (progress.phase === "pages") return `page ${count(progress.done)} of ${count(progress.total)}`;
-	return `${count(Math.floor((progress.done / progress.total) * 100))}%`;
+	const percent = progressPercent(progress);
+	return percent === null ? null : `${count(Math.floor(percent))}%`;
 }
 
 /** How far an Indexing document is, from 0 to 100, for a progress bar; null when there is nothing to count. */
 export function progressPercent(progress: DocumentProgress | null) {
-	if (!progress || progress.total <= 0) return null;
-	return Math.min(100, Math.max(0, (progress.done / progress.total) * 100));
+	if (!progress || !Number.isFinite(progress.fraction)) return null;
+	return Math.min(100, Math.max(0, progress.fraction * 100));
 }
 
-/** A status in words, with an Indexing document's progress: "Indexing… page 12 of 40", "Indexing… 45%", "Indexing…", "Ready". */
+/** A status in words, with an Indexing document's progress: "Indexing… 45%", "Indexing…", "Ready". */
 export function statusLabel(document: Pick<WorkspaceDocument, "status" | "progress">) {
 	const progress = document.status === "reading" ? progressText(document.progress) : null;
 	return progress ? `${STATUS_LABELS.reading} ${progress}` : STATUS_LABELS[document.status];
 }
 
-/**
- * Why a document failed, in a few words: the row's status ("2.3 MB · Could not read page 3")
- * and the title of the step that failed in Details say the same. A page the model could not
- * read is named by its number (server/workspaces/documents/read-pdf.ts). The admin's log keeps
- * the server's own words.
- */
-export function failureReason(error: string | null) {
-	const page = /^Page (\d+)\b/.exec(error ?? "");
-	if (page) return `Could not read page ${page[1]}`;
-	if (/\bno text\b/.test(error ?? "")) return "Found no text to read";
-	if (/^This table is too/.test(error ?? "")) return "The table is too large";
-	if (/too large (or complex )?to read/.test(error ?? "")) return "Too large to read";
+/** Why a document failed, in a few words, for its row: "2.3 MB · Could not read it". Details give the cause (failureCause). */
+export function failureReason(_error: string | null) {
 	return "Could not read it";
 }
 
-/** A failure's cause, when it has plain words (a model's own error has none): the line under the failed step in Details. */
+/** A failure's cause, in the server's words, which are written for a person: the line under the failed step in Details. */
 export function failureCause(error: string | null) {
-	if (/time(d)? ?out/i.test(error ?? "")) return "It took too long.";
-	if (/missing from storage/.test(error ?? "")) return "The file is missing. Upload it again.";
-	// The reader ran out of memory (server/workspaces/documents/prepare-text.ts).
-	if (/too large or complex/.test(error ?? "")) return "It is too large or complex to read. Split it into smaller files.";
-	// The server's own words (csv.ts, limits.ts): what is too large, and what to change.
-	if (/^(This table is too|The document is too large to read:)/.test(error ?? "")) return error;
-	return null;
+	return error?.trim() || null;
 }
 
 /** A PDF's icon, or a text file's. */
@@ -142,10 +140,11 @@ function isWorkspaceDocument(value: unknown): value is WorkspaceDocument {
 		typeof value.size === "number" &&
 		STATUSES.has(value.status) &&
 		(value.error === null || typeof value.error === "string") &&
+		(value.pages === null || typeof value.pages === "number") &&
 		(value.progress === null || isProgress(value.progress))
 	);
 }
 
 function isProgress(value: unknown): value is DocumentProgress {
-	return isRecord(value) && (value.phase === "pages" || value.phase === "embedding") && typeof value.done === "number" && typeof value.total === "number";
+	return isRecord(value) && typeof value.fraction === "number" && (value.stage === null || typeof value.stage === "string");
 }

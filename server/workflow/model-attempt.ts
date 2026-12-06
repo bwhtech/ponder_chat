@@ -168,6 +168,9 @@ const modelStream = Effect.fnUntraced(
 			telemetry: traceOnly(),
 			// Errors come as stream parts, which this attempt handles.
 			onError: () => {},
+			// The server fetches no file by its link: a tool's result can link to a file of any size.
+			// The link goes to OpenRouter as it is. The person's files come as data (file-context.ts).
+			experimental_download: leaveLinksToProvider,
 		});
 		const seen: { error?: unknown; finish?: Finish } = {};
 		// The model's small pieces are joined before they are written (coalesce.ts).
@@ -306,4 +309,9 @@ function usageOf(call: ModelCall, finish: Finish, toolCalls: ModelToolCall[]): M
 function traceOnly() {
 	const tracing = tracingState()?.integration;
 	return tracing ? { integrations: [tracing], recordInputs: false, recordOutputs: false } : { isEnabled: false };
+}
+
+/** Downloads nothing: each link is passed on to the provider as a link. */
+async function leaveLinksToProvider(requested: ReadonlyArray<unknown>) {
+	return requested.map(() => null);
 }

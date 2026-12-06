@@ -5,16 +5,7 @@ import { answeredApprovals, signApprovalStep, verifyApprovalStep, withoutApprova
 import { CreditsRanOutError, modelCallStep, type ModelCall, type ModelToolCall } from "./model-call.ts";
 import { STEP_BOUNDARY } from "./stream-parts.ts";
 import type { ToolSetup, ToolsTurn } from "./reply-tools.ts";
-import {
-	callConnectorToolStep,
-	createScheduleStep,
-	listSchedulesStep,
-	planToolCallsStep,
-	runPythonStep,
-	webFetchStep,
-	webSearchStep,
-	workspaceSearchStep,
-} from "./steps.ts";
+import { callConnectorToolStep, createScheduleStep, listSchedulesStep, planToolCallsStep, runPythonStep, sourceToolStep, webFetchStep, webSearchStep } from "./steps.ts";
 import { errorText, outcomeParts, toolMessage, toolSpans, type PlannedCall, type StepCall, type ToolOutcome, type ToolSpan } from "./tool-outcomes.ts";
 
 export type Reply = {
@@ -38,8 +29,8 @@ export type CallGuard = {
 
 /**
  * The reply's agent loop, in workflow code: a model call, then its tool calls, until the
- * model answers without tools, a call waits for the person, or `maxSteps` model calls
- * are made. Each model call is one durable step with its own retries (model-call.ts), and
+ * model answers without tools, a call waits for the person, an answer from the workspace's
+ * documents ends the reply (ask_sources), or `maxSteps` model calls are made. Each model call is one durable step with its own retries (model-call.ts), and
  * each tool call is its own step, so nothing that finished runs again after a restart.
  *
  * The tools are plain data here: one step checks a response's calls and runs the ones
@@ -91,12 +82,19 @@ class ReplyLoop {
 		return guard.estimate;
 	}
 
-	/** Runs the calls, or asks the person first. False when the reply waits for the person. */
+	/**
+	 * Runs the calls, or asks the person first. False when the reply ends here: it waits for the person, or
+	 * ask_sources found an answer, which the page shows as it is (the call's result), so no model writes again.
+	 */
 	private async runToolCalls(calls: ModelToolCall[]) {
 		const planned = await planToolCallsStep(this.reply.tools.turn, calls, this.messages);
 		const asks = planned.filter((plan) => plan.ask).map((plan) => plan.call);
 		const outcomes = await Promise.all(planned.filter((plan) => !plan.ask).map((plan) => this.outcomeOf(plan)));
 		this.messages = [...this.messages, ...toolMessage(outcomes)];
+		if (!asks.length && outcomes.some((outcome) => outcome.completesReply)) {
+			await writePartsStep(this.reply.writable, outcomeParts(outcomes), toolSpans(outcomes));
+			return false;
+		}
 		if (!asks.length) {
 			await writePartsStep(this.reply.writable, [...outcomeParts(outcomes), ...STEP_BOUNDARY], toolSpans(outcomes));
 			return true;
@@ -145,6 +143,14 @@ class ReplyLoop {
 		// Never asked: the calls to ask about are left out before, and an approved call is not asked again.
 		if (plan.ask) return { call: plan.call, output: "The call waits for the person.", failed: true, start, end: start };
 		if ("outcome" in plan) return { call: plan.call, ...plan.outcome, start, end: start };
+		// A source tool gives its own outcome: its error is the model's to read, and an answer can end the reply.
+		if (plan.step.tool === "sources") {
+			try {
+				return { call: plan.call, ...(await sourceToolStep(plan.step, plan.call.toolCallId, this.reply.writable)), start, end: Date.now() };
+			} catch (error) {
+				return { call: plan.call, output: errorText(error), failed: true, start, end: Date.now() };
+			}
+		}
 		try {
 			return { call: plan.call, output: await runToolStep(plan.step, this.reply.call), failed: false, start, end: Date.now() };
 		} catch (error) {
@@ -185,7 +191,7 @@ async function writePartsStep(writable: WritableStream<ModelCallStreamPart>, par
 }
 
 /** Runs a call in its own durable step (reply-tools.ts says which). */
-function runToolStep(step: StepCall, { threadId, owner }: { threadId: string; owner: string }): Promise<unknown> {
+function runToolStep(step: Exclude<StepCall, { tool: "sources" }>, { threadId, owner }: { threadId: string; owner: string }): Promise<unknown> {
 	switch (step.tool) {
 		case "web_search":
 			return webSearchStep(step.input, threadId, owner);
@@ -193,8 +199,6 @@ function runToolStep(step: StepCall, { threadId, owner }: { threadId: string; ow
 			return webFetchStep(step.input);
 		case "run_python":
 			return runPythonStep(step.input, threadId, owner);
-		case "workspace_search":
-			return workspaceSearchStep(step.input, step.scope);
 		case "connector_call":
 			return callConnectorToolStep(step.connectionId, step.toolName, step.input, owner, step.approved).catch(interruptedOrThrow);
 		case "list_schedules":

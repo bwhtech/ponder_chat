@@ -5,6 +5,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import postgres from "postgres";
+import { FAKE_RAG_KEY } from "../server/rag/fake-rag-max.ts";
 import { FAKE_KEY } from "./fake/server.ts";
 import { e2e } from "./env.ts";
 
@@ -44,6 +45,9 @@ export function ponderEnv(port: number, databaseUrl: string): NodeJS.ProcessEnv 
 		CLOUDFLARE_ACCOUNT_ID: "fake",
 		CLOUDFLARE_EMAIL_TOKEN: "fake",
 		PONDER_EMAIL_FROM: "Ponder Chat <ponder@example.com>",
+		// Workspace documents go to the stand-in for RAG Max (server/rag/fake-rag-max.ts), which reads them by itself.
+		RAG_URL: e2e.ragUrl,
+		RAG_API_KEY: FAKE_RAG_KEY,
 		// Sign-in with Microsoft goes to the stand-in (microsoft/server.ts), once a test sets it up.
 		PONDER_MICROSOFT_AUTHORITY: e2e.microsoftUrl,
 		// The test MCP servers are on 127.0.0.1 and use http. This lets connectors reach them (server/net/NetGuard.ts).

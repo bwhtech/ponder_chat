@@ -18,11 +18,11 @@ export const SYSTEM_FUNCTION_IDS = [
 	TITLE_FUNCTION_ID,
 	// Memories and memory searches (memory/pgvector-index.ts).
 	"memory-embed",
-	// A workspace document's passages, one row for each batch (workspaces/documents/Indexer.ts).
+	// What RAG Max's models cost to read and index a workspace document, one row for each document (workspaces/documents/Documents.ts).
 	"workspace-index",
-	// A picture page of a workspace PDF, read by a model.
+	// A picture page of a workspace PDF, read by a model: Ponder's own reader, before RAG Max. Old rows only.
 	"workspace-pdf",
-	// The question of a workspace search, in a chat.
+	// A search of a workspace's documents in a chat: the passages for search_sources, or for deep research (workspaces/documents/source-tools.ts).
 	"workspace-search",
 ] as const;
 export type SystemFunctionId = (typeof SYSTEM_FUNCTION_IDS)[number];
@@ -36,6 +36,12 @@ export const SCHEDULED_FUNCTION_ID = "scheduled-chat";
 export const REPLY_FUNCTION_IDS = ["chat", SCHEDULED_FUNCTION_ID] as const;
 /** The calls that summarize a long chat (compaction/summarize.ts). The person's reply needs them, so they cost credits. */
 export const COMPACTION_FUNCTION_ID = "compaction";
+/**
+ * An answer from a workspace's documents (ask_sources): one row for each answer, with what all of RAG Max's
+ * model calls for it cost (workspaces/documents/source-tools.ts). It is the person's reply, so it costs credits.
+ * Its finish reason is "stop" when the answer ended the reply, and "tool-calls" when the reply's model went on.
+ */
+export const ANSWER_FUNCTION_ID = "workspace-answer";
 
 /**
  * How a reply's model call ends when it did not finish (ModelCalls.ts): still running or
@@ -112,6 +118,11 @@ export class Runs extends Context.Service<
 		/** Saves a run, once: a second run with the same id is left out. */
 		readonly insert: (run: RunRow) => Effect.Effect<void, SqlError>;
 		/**
+		 * Saves a run whose numbers are a total so far, and replaces the run with the same id. For what RAG Max
+		 * reports: its usage is cumulative, so a later report, a retry or a replay never counts a call twice.
+		 */
+		readonly put: (run: RunRow) => Effect.Effect<void, SqlError>;
+		/**
 		 * Read-only usage for `GET /api/usage?thread=`: a person's runs, for one thread or the latest 100,
 		 * with totals. Subagent runs carry the thread of the run that called them. The list has
 		 * every row; the totals leave out the model calls that cost no credits (UNCHARGED_CALLS)
@@ -142,7 +153,8 @@ const make = Effect.gen(function* () {
 			// A view's query can't take parameters, so the constant goes in as text.
 			yield* sql.unsafe(`
 				create view charged_runs as
-				select runs.*, (function_id in (${quoted(REPLY_FUNCTION_IDS)}) and parent_id is null and finish_reason not in ('tool-calls', 'stopped')) as is_reply
+				select runs.*, ((function_id in (${quoted(REPLY_FUNCTION_IDS)}) and parent_id is null and finish_reason not in ('tool-calls', 'stopped'))
+					or (function_id = '${ANSWER_FUNCTION_ID}' and finish_reason = 'stop')) as is_reply
 				from runs where coalesce(function_id, '') not in (${quoted(SYSTEM_FUNCTION_IDS)})
 					and finish_reason not in (${quoted(UNCHARGED_CALLS)})`);
 		}),
@@ -189,6 +201,18 @@ const make = Effect.gen(function* () {
 			on conflict (id) do nothing`;
 	});
 
+	const put = Effect.fn("Runs.put")(function* (run: RunRow) {
+		yield* sql`
+			insert into runs (id, parent_id, thread_id, "user", function_id, model, steps, input_tokens, output_tokens,
+				cached_tokens, cost_usd, duration_ms, tool_calls, finish_reason, generation_id)
+			values (${run.id}, ${run.parentId}, ${run.threadId}, ${run.user}, ${run.functionId}, ${run.model}, ${run.steps},
+				${run.inputTokens}, ${run.outputTokens}, ${run.cachedTokens}, ${run.costUsd}, ${run.durationMs},
+				${sql.json(run.toolCalls)}, ${run.finishReason}, ${run.generationId ?? null})
+			on conflict (id) do update set model = excluded.model, steps = excluded.steps, input_tokens = excluded.input_tokens,
+				output_tokens = excluded.output_tokens, cost_usd = excluded.cost_usd, duration_ms = excluded.duration_ms,
+				finish_reason = excluded.finish_reason`;
+	});
+
 	const where = ({ user, thread }: typeof UsageQuery.Type) => (thread !== undefined ? sql`"user" = ${user} and thread_id = ${thread}` : sql`"user" = ${user}`);
 
 	const findRuns = SqlSchema.findAll({
@@ -220,7 +244,7 @@ const make = Effect.gen(function* () {
 		return { totals, runs };
 	});
 
-	return Runs.of({ migrate, insert, usageReport });
+	return Runs.of({ migrate, insert, put, usageReport });
 });
 
 export const layer = Layer.effect(Runs, make);

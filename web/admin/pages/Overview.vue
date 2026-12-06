@@ -84,6 +84,8 @@ const sources = computed(() => {
 		{ key: "schedules", label: "Schedules", what: "Replies that Schedules ran on their own", ...(by?.schedules ?? { credits: null, replies: null }) },
 	];
 });
+const feedback = computed(() => data.value?.feedback ?? { up: 0, down: 0, byModel: [] });
+const feedbackTotal = computed(() => feedback.value.up + feedback.value.down);
 
 function openRequests() {
 	void router.push("/requests");
@@ -278,6 +280,42 @@ function openRequests() {
 				<EmptyState v-else-if="!loading" icon="lucide-users" title="No one has used Ponder yet" body="People show here after their first reply." />
 
 				<ListSkeleton v-if="loading" :avatar="isMobile ? 'lg' : 'sm'" :two-lines="isMobile" label="Loading people" />
+			</section>
+
+			<!-- Thumbs up / down on replies, by model (server/admin/usage.ts). -->
+			<section aria-label="Feedback" class="space-y-3" data-slot="reply-feedback">
+				<div class="flex items-baseline justify-between gap-3">
+					<h2 class="text-base-semibold text-ink-gray-9">Feedback</h2>
+					<span class="flex h-[1lh] items-center text-sm tabular-nums text-ink-gray-6">
+						<Skeleton v-if="loading" class="h-3 w-36 rounded-4" />
+						<template v-else-if="feedbackTotal">Last {{ range }} days · {{ count(feedback.up) }} up · {{ count(feedback.down) }} down</template>
+						<template v-else>Last {{ range }} days · No votes</template>
+					</span>
+				</div>
+				<p class="text-p-sm text-ink-gray-6">Thumbs up and down on replies, by model. Votes keep no chat text.</p>
+				<List
+					v-if="feedback.byModel.length"
+					:columns="isMobile ? ['minmax(0,1fr)', '3.5rem', '3.5rem', '4.5rem'] : ['minmax(0,1fr)', '5rem', '5rem', '6rem']"
+					:row-height="44"
+					class="-mx-3 list-row-px-3"
+				>
+					<ListHeader>
+						<ListHeaderCell>Model</ListHeaderCell>
+						<ListHeaderCell class="justify-end">Up</ListHeaderCell>
+						<ListHeaderCell class="justify-end">Down</ListHeaderCell>
+						<ListHeaderCell class="justify-end">% down</ListHeaderCell>
+					</ListHeader>
+					<ListRows :items="feedback.byModel" row-key="model" v-slot="{ item }">
+						<ListRow :data-model="item.model">
+							<ListCell><span class="truncate text-base text-ink-gray-8">{{ item.model }}</span></ListCell>
+							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">{{ count(item.up) }}</ListCell>
+							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">{{ count(item.down) }}</ListCell>
+							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">{{ count(item.downRate) }}%</ListCell>
+						</ListRow>
+					</ListRows>
+				</List>
+				<EmptyState v-else-if="!loading" icon="lucide-thumbs-up" title="No reply feedback yet" :body="`Votes from the last ${range} days show here.`" />
+				<ListSkeleton v-if="loading" :avatar="false" :rows="2" label="Loading feedback" />
 			</section>
 
 			<!-- The app's own calls (server/admin/usage.ts): the names are known, so only the numbers wait. -->

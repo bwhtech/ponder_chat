@@ -34,6 +34,7 @@ import { searchThreads } from "./thread-search.ts";
 import * as Database from "./runtime/Database.ts";
 import { route } from "./runtime/route.ts";
 import { threadResponse } from "./thread-cache.ts";
+import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as Runs from "./telemetry/Runs.ts";
 import { validate } from "./validate.ts";
@@ -151,6 +152,16 @@ const chatBody = z.object({ id: z.string(), messages: z.array(z.custom<UIMessage
 const streamQuery = z.object({ startIndex: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).catch(0) });
 const memoryQuery = z.object({ wait: z.string().optional().catch(undefined) });
 const usageQuery = z.object({ thread: z.string().optional().catch(undefined) });
+const feedbackBody = z.object({ rating: z.enum(ReplyFeedback.RATINGS) });
+
+/**
+ * A message and the thread it goes in, as the page sends them: the longest thread in use
+ * is about 1 MB as JSON. Files go in as links to uploads, not in the body.
+ */
+const chatLimit = bodyLimit({
+	maxSize: 8 * 1024 * 1024,
+	onError: (c) => c.text("This chat is too long to send. Start a new chat.", 413),
+});
 
 // Files attached in the chat. Each person sees only their own.
 const uploadLimit = bodyLimit({
@@ -268,10 +279,55 @@ const api = app
 		),
 	)
 
+	// Thumbs up / down on a chat's replies (threads/ReplyFeedback.ts). Separate from /api/threads/:id
+	// so voting never changes the saved thread or invalidates its cache on the person's device.
+	.get("/api/threads/:id/feedback", (c) =>
+		route(
+			c,
+			Effect.map(
+				ReplyFeedback.ReplyFeedback.use((feedback) => feedback.forThread(c.req.param("id"), userOf(c))),
+				(feedback) => c.json({ feedback }, 200, { "Cache-Control": "no-store" }),
+			),
+		),
+	)
+
+	.put("/api/threads/:id/feedback/:messageId", validate("json", feedbackBody), (c) => {
+		const threadId = c.req.param("id");
+		const messageId = c.req.param("messageId");
+		const owner = userOf(c);
+		const { rating } = c.req.valid("json");
+		return route(
+			c,
+			Effect.gen(function* () {
+				const feedback = yield* ReplyFeedback.ReplyFeedback;
+				let saved = yield* feedback.vote(threadId, messageId, owner, rating);
+				// A vote right as the stream ends can arrive a moment before the run's last step saves the reply.
+				if (!saved) {
+					const threadOwner = yield* Threads.Threads.use((threads) => threads.owner(threadId));
+					if (Option.isSome(threadOwner) && threadOwner.value === owner) {
+						yield* Replies.Replies.use((replies) => replies.whenFinished(threadId));
+						saved = yield* feedback.vote(threadId, messageId, owner, rating);
+					}
+				}
+				return saved ? c.json({ rating }) : c.json({ error: "Not found" }, 404);
+			}),
+		);
+	})
+
+	.delete("/api/threads/:id/feedback/:messageId", (c) =>
+		route(
+			c,
+			Effect.map(
+				ReplyFeedback.ReplyFeedback.use((feedback) => feedback.clear(c.req.param("id"), c.req.param("messageId"), userOf(c))),
+				(cleared) => (cleared ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404)),
+			),
+		),
+	)
+
 	// A run with no messages fails before it writes, and its stream would never close, so chatBody refuses it.
 	// The chat transport shows the response text as the error, so its errors are plain text.
 	// The chat routes answer a stream, so their type is Response, as it always was: the chat transport reads them.
-	.post("/api/chat", perPerson("chat", { plain: true }), validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
+	.post("/api/chat", perPerson("chat", { plain: true }), chatLimit, validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
 		const body = c.req.valid("json");
 		return route(
 			c,
@@ -280,6 +336,7 @@ const api = app
 				(reply) => createUIMessageStreamResponse({ stream: reply.stream, headers: { "x-workflow-run-id": reply.runId } }),
 			),
 			{
+				MessageRefused: (error, c) => c.text(error.message, 400),
 				OutOfCredits: (error, c) => c.text(error.message, 402),
 				TooManyReplies: (error, c) => c.text(error.message, 429),
 				ThreadNotYours: (_, c) => c.json({ error: "Not found" }, 404),

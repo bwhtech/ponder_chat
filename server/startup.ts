@@ -22,6 +22,7 @@ import * as Schedules from "./schedules/Schedules.ts";
 import * as Secrets from "./secrets/Secrets.ts";
 import * as Skills from "./skills.ts";
 import { seedStandardSkills } from "./standard-skills.ts";
+import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as Telemetry from "./telemetry/Telemetry.ts";
 import * as Teams from "./teams/Teams.ts";
@@ -31,7 +32,6 @@ import * as ApprovalUses from "./workflow/approval-uses.ts";
 import * as ThreadRuns from "./workflow/runs.ts";
 import * as WebBuild from "./web-build.ts";
 import * as OpenRouter from "./openrouter/OpenRouter.ts";
-import * as Documents from "./workspaces/documents/Documents.ts";
 import * as Workspaces from "./workspaces/Workspaces.ts";
 
 /**
@@ -55,13 +55,6 @@ export async function startup() {
 	const lock = await runPromise(Scope.make());
 	await runPromise(becomeTheOnlyWorker.pipe(Scope.provide(lock)));
 	await runPromise(releaseDeadWorkers);
-	// Before the worker resumes the runs a stop left: documents whose passages another embedding model made are
-	// indexed again with a new generation, so the run of a document that was Reading can't fail it (Documents.ts).
-	await runPromise(
-		Documents.Documents.use((documents) => documents.reindexOutdated).pipe(
-			Effect.catchTags({ SqlError: (error) => Effect.logError("workspace documents: could not check for documents to index again:", sqlMessage(error)) }),
-		),
-	);
 	const { getWorld } = await import("workflow/runtime");
 	const world = await getWorld();
 	await world.start?.();
@@ -92,6 +85,7 @@ const migrateAll = Effect.gen(function* () {
 	yield* Telemetry.Telemetry.use((telemetry) => telemetry.setup);
 	yield* threads.migrate;
 	// After threads: its tables reference them.
+	yield* ReplyFeedback.ReplyFeedback.use((feedback) => feedback.migrate);
 	yield* CompactionStore.CompactionStore.use((store) => store.migrate);
 	// Before Auth: Better Auth is made with the sign-in providers that are set up.
 	yield* SignInProviders.SignInProviders.use((providers) => providers.migrate);

@@ -11,6 +11,8 @@ import RunPythonPart from "./RunPythonPart.vue";
 import { scheduleLabel } from "./schedules/approval";
 import UseSkillPart from "./skills/UseSkillPart.vue";
 import OfferWebSearchPart from "./OfferWebSearchPart.vue";
+import AskSourcesPart from "./workspaces/AskSourcesPart.vue";
+import SourceToolPart from "./workspaces/SourceToolPart.vue";
 import WebToolPart from "./WebToolPart.vue";
 
 /**
@@ -23,8 +25,10 @@ import WebToolPart from "./WebToolPart.vue";
  * artifact (write_artifact) is a card that opens it in the side panel. Connector steps show
  * as "Linear · Create issue", and a search as what it looked for (connectors/labels.ts). A card
  * (show_ui) draws in the reply, and its buttons send messages through `send`. A reply that
- * found no answer in the workspace's Sources says so in a line (offer_web_search). A new
- * Schedule waits on a card that says when it runs and what it costs (schedules/approval.ts).
+ * found no answer in the workspace's Sources says so in a line (offer_web_search). An answer
+ * from the workspace's Sources (ask_sources) is the reply itself, with its citations; a
+ * search or a read of them is one line. A new Schedule waits on a card that says when it
+ * runs and what it costs (schedules/approval.ts).
  */
 const props = defineProps<{ messages: UIMessage[]; send?: (text: string) => void }>();
 
@@ -32,8 +36,20 @@ const props = defineProps<{ messages: UIMessage[]; send?: (text: string) => void
 if (!connectors.value) void loadConnectors().catch(() => undefined);
 
 provideToolRenderers(
-	{ run_python: RunPythonPart, web_search: WebToolPart, web_fetch: WebToolPart, use_skill: UseSkillPart, write_artifact: ArtifactPart, show_ui: ShowUiPart, offer_web_search: OfferWebSearchPart },
-	{ foldable: ["web_search", "web_fetch"] },
+	{
+		run_python: RunPythonPart,
+		web_search: WebToolPart,
+		web_fetch: WebToolPart,
+		use_skill: UseSkillPart,
+		write_artifact: ArtifactPart,
+		show_ui: ShowUiPart,
+		offer_web_search: OfferWebSearchPart,
+		ask_sources: AskSourcesPart,
+		search_sources: SourceToolPart,
+		read_pages: SourceToolPart,
+		list_sources: SourceToolPart,
+	},
+	{ foldable: ["web_search", "web_fetch", "search_sources", "read_pages", "list_sources"] },
 );
 provideCardSend((text) => props.send?.(text));
 provideToolLabels((name, part) => {

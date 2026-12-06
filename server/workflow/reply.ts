@@ -113,10 +113,23 @@ export const saveReply = Effect.fn("reply.save")(function* (threadId: string, ow
 /**
  * The run's last step (saveReplyStep): settles its model calls, then saves its reply.
  * Untraced, so reply.save stays the step's child.
+ *
+ * Under the thread's lock, as a new message, Stop and delete are (replies.ts): the run's
+ * stream ends before this step, so the page can send its next message while the step
+ * runs. A cancel does not stop a step that runs already. So a run that a newer one
+ * replaced, or that Stop cancelled, saves nothing here: the cancel saved its reply, and
+ * the newer run's thread, with the person's new message, must stay as it is.
  */
 export const saveRunReply = Effect.fnUntraced(function* (threadId: string, owner: string, runId: string, model: string, options: SaveOptions) {
 	yield* settleModelCalls(threadId, runId);
-	yield* saveReply(threadId, owner, runId, model, options);
+	const runs = yield* ThreadRuns.ThreadRuns;
+	yield* runs.withLock(
+		threadId,
+		Effect.gen(function* () {
+			if (yield* runs.superseded(threadId, runId)) return yield* Effect.logInfo(`reply: run ${runId} was replaced or stopped; its cancel saved its reply`);
+			yield* saveReply(threadId, owner, runId, model, options);
+		}),
+	);
 });
 
 /** Marks the run finished, and failed, when saving its reply failed, so the thread does not look busy forever (finishRunStep). */

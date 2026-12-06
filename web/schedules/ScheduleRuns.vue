@@ -2,8 +2,7 @@
 import { Badge, Button, Skeleton } from "frappe-ui";
 import { clockTime, when } from "../dates";
 import EmptyState from "../EmptyState.vue";
-import { credits } from "../numbers";
-import { duration } from "../workspaces/document-log";
+import { count, credits } from "../numbers";
 import type { ScheduleRunView } from "./api";
 import { RUN_BADGES } from "./state";
 
@@ -14,6 +13,15 @@ import { RUN_BADGES } from "./state";
  */
 defineProps<{ runs: ScheduleRunView[] | undefined; error: string; loading: boolean; more: boolean }>();
 const emit = defineEmits<{ retry: []; more: []; openThread: [id: string] }>();
+
+function duration(ms: number) {
+	if (!Number.isFinite(ms)) return null;
+	if (ms < 1000) return `${count(Math.round(ms))} ms`;
+	const seconds = ms / 1000;
+	if (seconds < 60) return `${count(Math.round(seconds * 10) / 10)} s`;
+	const minutes = Math.floor(seconds / 60);
+	return `${count(minutes)} min ${count(Math.round(seconds - minutes * 60))} s`;
+}
 
 /** "3 hours ago, 7:00 PM · 42 s · 1.2 credits". */
 function meta(run: ScheduleRunView) {

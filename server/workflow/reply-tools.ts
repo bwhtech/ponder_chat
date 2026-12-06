@@ -1,4 +1,4 @@
-import { tool, type ModelMessage, type ToolSet } from "ai";
+import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { isAuto } from "../../shared/auto-model.ts";
 import type { WebMode } from "../../shared/web-mode.ts";
 import { ARTIFACT_GUIDANCE, artifactTools } from "../artifacts/schema.ts";
@@ -20,7 +20,8 @@ import {
 import { SCHEDULE_GUIDANCE, scheduleTools } from "../schedules/tools.ts";
 import { needsFetchApproval } from "../search/trusted-pages.ts";
 import type { ActiveSkill } from "../skills.ts";
-import { WORKSPACE_SEARCH, WORKSPACE_SEARCH_DESCRIPTION, workspacePrompt, workspaceSearchInput, type WorkspaceTurn } from "../workspaces/prompt.ts";
+import { SOURCE_TOOL_NAMES, sourceToolSpec } from "../workspaces/documents/source-tools.ts";
+import { workspacePrompt, type WorkspaceTurn } from "../workspaces/prompt.ts";
 import type { ChatTurn } from "./chat.ts";
 import { CONNECTOR_GUIDANCE, connectorTools } from "./connectors.ts";
 import type { ModelToolCall, ToolSpec } from "./model-call.ts";
@@ -48,8 +49,8 @@ export type ToolsTurn = {
 	skills: ActiveSkill[];
 	/** The pages web_fetch may read in this thread without asking the person (search/trusted-pages.ts). */
 	trustedPages: string[];
-	/** The workspace's documents that workspace_search reads; none when every document is given whole. */
-	searchDocumentIds: string[];
+	/** The chat's workspace has a document that is ready: the reply gets the source tools. */
+	sources: boolean;
 	/** A workspace chat with the web off: the model may offer a search instead. */
 	sourcesOnly: boolean;
 };
@@ -65,7 +66,7 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 	if (turn.web === "research") return {};
 	// With the web off the model has neither tool, so no prompt can talk it into a search.
 	const web = turn.web !== "off";
-	const { workspaceId, searchDocumentIds } = turn;
+	const { workspaceId } = turn;
 	return {
 		...(web && {
 			[WEB_SEARCH]: tool({
@@ -106,17 +107,21 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 		...skillTools(turn.skills),
 		// list_schedules and create_schedule, which waits for the person's approval (server/schedules/tools.ts).
 		...scheduleTools(),
-		// Only when some of the workspace's documents are searched, not given whole. Bound to the chat's workspace:
-		// the model gives the query, never which workspace or documents.
+		// The source tools, when the workspace has a document that is ready: RAG Max's own names, descriptions and
+		// input schemas (@ragmax/client), with Ponder's text for ask_sources' question (sourceToolSpec). Bound to the
+		// chat's workspace: the model gives the question or the query, never which workspace.
 		...(workspaceId &&
-			searchDocumentIds.length && {
-				[WORKSPACE_SEARCH]: tool({
-					description: WORKSPACE_SEARCH_DESCRIPTION,
-					inputSchema: workspaceSearchInput,
-					execute: async (input) =>
-						inItsStep({ tool: "workspace_search", input, scope: { owner: turn.owner, workspaceId, threadId: turn.threadId, documentIds: searchDocumentIds } }),
-				}),
-			}),
+			turn.sources &&
+			Object.fromEntries(
+				SOURCE_TOOL_NAMES.map((name) => [
+					name,
+					tool({
+						description: sourceToolSpec(name).description,
+						inputSchema: jsonSchema(sourceToolSpec(name).inputSchema),
+						execute: async (input) => inItsStep({ tool: "sources", name, input, scope: { owner: turn.owner, workspaceId, threadId: turn.threadId } }),
+					}),
+				]),
+			)),
 	};
 }
 
@@ -142,10 +147,10 @@ export function systemPrompt(turn: ChatTurn, context: { guidance: string; worksp
 	const { workspace, sourcesOnly } = context;
 	const parts =
 		turn.web === "research"
-			? [researchInstructions(turn), workspace ? workspacePrompt(workspace) : "", context.guidance]
+			? [researchInstructions(turn), workspace ? workspacePrompt(workspace, { mode: "research" }) : "", context.guidance]
 			: [
 					instructions(turn),
-					workspace ? workspacePrompt(workspace, { sourcesOnly }) : "",
+					workspace ? workspacePrompt(workspace, { mode: sourcesOnly ? "sources-only" : "tools" }) : "",
 					skillsGuidance(context.skills),
 					context.catalog.connectors.length ? CONNECTOR_GUIDANCE : "",
 					context.guidance,
@@ -172,7 +177,7 @@ Cite each fact from the web with its source's number in brackets right after it,
 		workspaceId
 			? `
 
-This chat is in a workspace. Start from its documents, below and with the message: they are the person's Sources. Cite a fact from them by the document's name, and the page when there is one, in parentheses, like (Handbook.pdf, page 4), never with a number. Say which parts of the report come from Sources and which from the web. You cannot search the documents yourself here: what is given is all you have of them.`
+This chat is in a workspace. Start from the passages of its documents that come with the message: they are the person's Sources. Cite a fact from them by the document's name and the page, in parentheses, like (Handbook.pdf, page 4), never with a number. Say which parts of the report come from Sources and which from the web. You cannot search the documents yourself here: what is given is all you have of them.`
 			: ""
 	}`;
 }
