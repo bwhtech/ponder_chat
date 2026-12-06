@@ -95,5 +95,10 @@ export async function runSchedule(id: string) {
 	return (await unwrap(api[":id"].run.$post(one(id)), "The schedule could not run.")).run.threadId;
 }
 
+/** A schedule whose latest run has not settled yet. Settings loads the list again until it does (SettingsModal.vue). */
+export const isRunning = (schedule: ScheduleView) => schedule.lastRunStatus === "claimed" || schedule.lastRunStatus === "started";
+/** How often Settings loads the list again while a run goes. */
+export const RUNNING_POLL_MS = 2000;
+
 /** A schedule that needs the person: Ponder paused it, or a run waits for an approval. For the dot on the tab. */
 export const needsAttention = (schedule: ScheduleView) => (!schedule.enabled && Boolean(schedule.pausedReason)) || schedule.lastRunStatus === "needs_approval";

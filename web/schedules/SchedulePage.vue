@@ -232,9 +232,9 @@ async function loadRuns(more = false) {
 	}
 }
 onMounted(() => void loadRuns());
-// A run started here, or a schedule changed, shows its runs as they are now.
+// A run started here, or one that settled (Settings loads the list again while it goes), shows the runs as they are now.
 watch(
-	() => schedule.value?.lastRunAt,
+	() => schedule.value && `${schedule.value.lastRunAt}|${schedule.value.lastRunStatus}`,
 	(now, before) => before !== undefined && now !== before && void loadRuns(),
 );
 

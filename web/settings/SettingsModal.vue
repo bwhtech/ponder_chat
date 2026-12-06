@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { Button, SettingsContent, SettingsDialog, SettingsNavGroup, SettingsNavItem, SettingsPanel, SettingsSidebar } from "frappe-ui";
-import { computed, watch } from "vue";
+import { computed, onBeforeUnmount, watch } from "vue";
 import { connectors, connectorsError, loadConnectors } from "../connectors/api";
 import ConnectorPage from "../connectors/ConnectorPage.vue";
 import ConnectorsPanel from "../connectors/ConnectorsPanel.vue";
-import { loadSchedules, needsAttention, schedules, schedulesError } from "../schedules/api";
+import { isRunning, loadSchedules, needsAttention, RUNNING_POLL_MS, schedules, schedulesError } from "../schedules/api";
 import SchedulePage from "../schedules/SchedulePage.vue";
 import SchedulesPanel from "../schedules/SchedulesPanel.vue";
 import AccountPanel from "./AccountPanel.vue";
@@ -48,6 +48,18 @@ watch(
 	},
 	{ immediate: true },
 );
+
+// While a schedule's run goes, Schedules loads the list again every few seconds, so its
+// status, its credits and its page's run history follow the run to its end.
+let poll: ReturnType<typeof setTimeout> | undefined;
+watch(
+	[() => settings.open && settings.tab === "schedules", schedules],
+	([showing, list]) => {
+		clearTimeout(poll);
+		if (showing && list?.some(isRunning)) poll = setTimeout(() => void loadSchedules().catch(() => undefined), RUNNING_POLL_MS);
+	},
+);
+onBeforeUnmount(() => clearTimeout(poll));
 </script>
 
 <template>
