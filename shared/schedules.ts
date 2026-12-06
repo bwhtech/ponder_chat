@@ -141,3 +141,49 @@ export function describeRule(rule: ScheduleRule): string {
 		}
 	}
 }
+
+/** The chat's schedule tools (server/schedules/tools.ts), by the names the model calls them. */
+export const LIST_SCHEDULES = "list_schedules";
+export const CREATE_SCHEDULE = "create_schedule";
+
+/**
+ * Where a new schedule's zone came from: the model gave it, the person's saved zone
+ * (users.timezone), or UTC, for a person who has none saved yet.
+ */
+export type TimezoneSource = "given" | "saved" | "fallback";
+
+/** What create_schedule would save, as the approval card shows it (POST /api/schedules/preview). */
+export type SchedulePreview = { timezone: string; timezoneSource: TimezoneSource; nextRunAt: string | null };
+
+const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+/** An instant as wall-clock time in the schedule's zone: "Mon 7 Dec, 7:00 PM". */
+export function zonedRunText(iso: string, timezone: string): string {
+	const parts = new Intl.DateTimeFormat("en-US", { timeZone: timezone, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(iso));
+	const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((each) => each.type === type)?.value ?? 0);
+	const [year, month, day] = [part("year"), part("month"), part("day")];
+	const weekday = SHORT_DAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+	return `${weekday} ${day} ${MONTH_NAMES[month - 1]}, ${clockText(part("hour") % 24, part("minute"))}`;
+}
+
+/** The zone's name, and where it came from when the model did not give it. */
+function zoneText({ timezone, timezoneSource }: Pick<SchedulePreview, "timezone" | "timezoneSource">): string {
+	const name = timezone.replaceAll("_", " ");
+	if (timezoneSource === "saved") return `${name} (your time zone)`;
+	if (timezoneSource === "fallback") return `${name} (you have no saved time zone)`;
+	return name;
+}
+
+/** What the schedule costs: each run uses the person's daily credits, and an hourly one runs 24 times a day. */
+export function creditText(rule: ScheduleRule): string {
+	return rule.freq === "hourly" ? "Runs 24 times a day, and each run uses your daily credits" : "Uses your daily credits";
+}
+
+/**
+ * create_schedule's approval card, in plain English: "Every Monday at 7:00 PM ·
+ * Asia/Kolkata · Next run: Mon 7 Dec, 7:00 PM · Uses your daily credits".
+ */
+export function approvalSummary(rule: ScheduleRule, preview: SchedulePreview): string {
+	const next = preview.nextRunAt ? `Next run: ${zonedRunText(preview.nextRunAt, preview.timezone)}` : "That time has passed, so it would never run";
+	return [describeRule(rule), zoneText(preview), next, creditText(rule)].join(" · ");
+}

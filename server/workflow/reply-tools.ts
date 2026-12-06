@@ -17,6 +17,7 @@ import {
 	webFetchInput,
 	webSearchInput,
 } from "../search/schema.ts";
+import { SCHEDULE_GUIDANCE, scheduleTools } from "../schedules/tools.ts";
 import { needsFetchApproval } from "../search/trusted-pages.ts";
 import type { ActiveSkill } from "../skills.ts";
 import { WORKSPACE_SEARCH, WORKSPACE_SEARCH_DESCRIPTION, workspacePrompt, workspaceSearchInput, type WorkspaceTurn } from "../workspaces/prompt.ts";
@@ -103,6 +104,8 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 		...connectorTools(turn.catalog, turn.owner),
 		// Changes only when an admin changes the skills.
 		...skillTools(turn.skills),
+		// list_schedules and create_schedule, which waits for the person's approval (server/schedules/tools.ts).
+		...scheduleTools(),
 		// Only when some of the workspace's documents are searched, not given whole. Bound to the chat's workspace:
 		// the model gives the query, never which workspace or documents.
 		...(workspaceId &&
@@ -186,7 +189,9 @@ ${WEB_GUIDANCE[web]}
 
 ${ARTIFACT_GUIDANCE}
 
-${GENUI_GUIDANCE}${
+${GENUI_GUIDANCE}
+
+${SCHEDULE_GUIDANCE}${
 		python
 			? `
 

@@ -158,6 +158,17 @@ describe.skipIf(!base)("Schedules", () => {
 		assert.strictEqual((await call<List>("bob", "GET", "/api/schedules")).body.timezone, "America/New_York");
 	});
 
+	it("previews the chat's new schedule: the zone it would use, and its next run", async () => {
+		type Preview = { preview: { timezone: string; timezoneSource: string; nextRunAt: string | null } };
+		const given = await call<Preview>("ana", "POST", "/api/schedules/preview", { rule: { freq: "daily", hour: 7, minute: 0 }, timezone: "Asia/Kolkata" });
+		assert.strictEqual(given.status, 200, JSON.stringify(given.body));
+		assert.deepInclude(given.body.preview, { timezone: "Asia/Kolkata", timezoneSource: "given" });
+		assert.strictEqual(new Date(given.body.preview.nextRunAt!).toISOString().slice(11), "01:30:00.000Z");
+		const passed = await call<Preview>("ana", "POST", "/api/schedules/preview", { rule: { freq: "once", runAt: "2020-01-01T09:00" }, timezone: "UTC" });
+		assert.isNull(passed.body.preview.nextRunAt);
+		assert.strictEqual((await call("ana", "POST", "/api/schedules/preview", { rule: { freq: "daily", hour: 7, minute: 0 }, timezone: "+05:30" })).status, 400);
+	});
+
 	it("changes a schedule, and moves its next run when its rule or zone changes", async () => {
 		const made = await create("ana");
 		const changed = await call<One>("ana", "PATCH", `/api/schedules/${made.id}`, {
