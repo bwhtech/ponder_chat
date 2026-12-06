@@ -1,0 +1,81 @@
+import { ref } from "vue";
+import type { ScheduleNotify, ScheduleRule, ScheduleView, ScheduleWeb } from "../../shared/schedules";
+import { client, unwrap } from "../api";
+
+/**
+ * The person's schedules (server/schedules/), for Settings → Schedules: the list, the
+ * zone the person's browser first gave (their default for a new one), and the changes.
+ * Each change answers the schedule as the server now has it, with its next run.
+ */
+export type { ScheduleRule, ScheduleView } from "../../shared/schedules";
+
+export type ScheduleInput = {
+	title: string;
+	prompt: string;
+	model: string;
+	web: ScheduleWeb;
+	workspaceId: string | null;
+	rule: ScheduleRule;
+	timezone: string;
+	notify: ScheduleNotify;
+	includeReplyEmail: boolean;
+};
+
+/** Undefined until loaded. */
+export const schedules = ref<ScheduleView[] | undefined>();
+/** Why the newest load failed. Empty while it loads and once it loads. */
+export const schedulesError = ref("");
+/** The person's saved zone; null before their first schedule. */
+export const savedTimezone = ref<string | null>(null);
+
+const api = client.api.schedules;
+const one = (id: string) => ({ param: { id } });
+
+/** This browser's IANA zone, such as "Asia/Kolkata". */
+export const browserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** The zones to pick from: this runtime's own list, with the ones already in use added. */
+export function timezoneOptions(...inUse: (string | null | undefined)[]) {
+	const zones = new Set<string>(Intl.supportedValuesOf("timeZone"));
+	for (const zone of inUse) if (zone) zones.add(zone);
+	return [...zones].sort().map((zone) => ({ label: zone.replaceAll("_", " "), value: zone }));
+}
+
+let newestLoad = 0;
+export async function loadSchedules() {
+	const load = ++newestLoad;
+	schedulesError.value = "";
+	try {
+		const answer = await unwrap(api.$get(), "Your schedules could not load.");
+		if (load !== newestLoad) return;
+		schedules.value = answer.schedules;
+		savedTimezone.value = answer.timezone;
+	} catch (error) {
+		if (load === newestLoad) schedulesError.value = error instanceof Error ? error.message : "Your schedules could not load.";
+		throw error;
+	}
+}
+
+/** Puts a changed schedule in the list, or adds it first. */
+function keep(schedule: ScheduleView) {
+	const list = schedules.value ?? [];
+	schedules.value = list.some((each) => each.id === schedule.id) ? list.map((each) => (each.id === schedule.id ? schedule : each)) : [schedule, ...list];
+	savedTimezone.value ??= browserTimezone();
+	return schedule;
+}
+
+export async function createSchedule(input: ScheduleInput) {
+	return keep((await unwrap(api.$post({ json: { ...input, browserTimezone: browserTimezone() } }))).schedule);
+}
+
+export async function updateSchedule(id: string, changes: Partial<ScheduleInput> & { enabled?: boolean }) {
+	return keep((await unwrap(api[":id"].$patch({ ...one(id), json: { ...changes, browserTimezone: browserTimezone() } }))).schedule);
+}
+
+export async function deleteSchedule(id: string) {
+	await unwrap(api[":id"].$delete(one(id)));
+	schedules.value = schedules.value?.filter((each) => each.id !== id);
+}
+
+/** A schedule that needs the person: Ponder paused it, or a run waits for an approval. For the dot on the tab. */
+export const needsAttention = (schedule: ScheduleView) => (!schedule.enabled && Boolean(schedule.pausedReason)) || schedule.lastRunStatus === "needs_approval";

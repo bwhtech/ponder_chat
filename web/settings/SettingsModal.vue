@@ -4,6 +4,9 @@ import { computed, watch } from "vue";
 import { connectors, connectorsError, loadConnectors } from "../connectors/api";
 import ConnectorPage from "../connectors/ConnectorPage.vue";
 import ConnectorsPanel from "../connectors/ConnectorsPanel.vue";
+import { loadSchedules, needsAttention, schedules, schedulesError } from "../schedules/api";
+import SchedulePage from "../schedules/SchedulePage.vue";
+import SchedulesPanel from "../schedules/SchedulesPanel.vue";
 import AccountPanel from "./AccountPanel.vue";
 import MemoryPanel from "./MemoryPanel.vue";
 import TeamsPanel from "./TeamsPanel.vue";
@@ -21,10 +24,12 @@ const tab = computed({
 	set: (value: string | number | undefined) => {
 		settings.tab = value as SettingsTab;
 		settings.connector = null;
+		settings.schedule = null;
 	},
 });
 const connector = computed(() => connectors.value?.find((each) => each.id === settings.connector));
 const attention = computed(() => connectors.value?.filter((each) => each.status !== "connected").length ?? 0);
+const scheduleAttention = computed(() => schedules.value?.filter(needsAttention).length ?? 0);
 
 function openThread(id: string) {
 	settings.open = false;
@@ -35,7 +40,12 @@ function openThread(id: string) {
 // fails, Connectors shows why, with Retry (connectorsError in connectors/api.ts).
 watch(
 	() => settings.open,
-	(open) => open && void loadConnectors().catch(() => undefined),
+	(open) => {
+		if (!open) return;
+		void loadConnectors().catch(() => undefined);
+		// The same for schedules: a paused one or a run that waits for approval shows its dot.
+		void loadSchedules().catch(() => undefined);
+	},
 	{ immediate: true },
 );
 </script>
@@ -50,6 +60,9 @@ watch(
 					<template v-if="each.value === 'connectors'" #suffix>
 						<span v-if="attention" class="size-2 rounded-full bg-surface-amber-7" role="img" :aria-label="`${attention} need attention`" />
 					</template>
+					<template v-else-if="each.value === 'schedules'" #suffix>
+						<span v-if="scheduleAttention" class="size-2 rounded-full bg-surface-amber-7" role="img" :aria-label="`${scheduleAttention} need attention`" />
+					</template>
 				</SettingsNavItem>
 			</SettingsNavGroup>
 		</SettingsSidebar>
@@ -61,6 +74,10 @@ watch(
 			<SettingsPanel value="connectors">
 				<ConnectorPage v-if="connector && !connectorsError" :key="connector.id" :connector="connector" />
 				<ConnectorsPanel v-else />
+			</SettingsPanel>
+			<SettingsPanel value="schedules">
+				<SchedulePage v-if="settings.schedule && !schedulesError" :key="settings.schedule" :id="settings.schedule" />
+				<SchedulesPanel v-else />
 			</SettingsPanel>
 		</SettingsContent>
 		<!-- Close. A phone has no backdrop to tap, since the dialog fills the screen (style.css). After the content, so the dialog does not open with focus on it. -->
