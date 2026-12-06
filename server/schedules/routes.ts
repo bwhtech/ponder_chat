@@ -2,12 +2,13 @@ import { type Context, Hono } from "hono";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { z } from "zod";
-import { SCHEDULE_NOTIFY, SCHEDULE_WEB_MODES } from "../../shared/schedules.ts";
+import { isTimeZone, SCHEDULE_NOTIFY, SCHEDULE_WEB_MODES } from "../../shared/schedules.ts";
 import type { SignedInEnv } from "../auth.ts";
 import { route } from "../runtime/route.ts";
 import { validate } from "../validate.ts";
 import type * as Workspaces from "../workspaces/Workspaces.ts";
 import * as Schedules from "./Schedules.ts";
+import { schedulePreview } from "./tool-steps.ts";
 
 /**
  * /api/schedules: the signed-in person's own schedules (Schedules.ts), for Settings →
@@ -45,6 +46,7 @@ const fields = {
 const browserTimezone = z.string().max(100).optional();
 const createBody = z.object({ ...fields, browserTimezone });
 const updateBody = z.object({ ...z.object(fields).partial().shape, enabled: z.boolean().optional(), browserTimezone });
+const previewBody = z.object({ rule, timezone: z.string().max(100).refine(isTimeZone).optional() });
 
 /** A JSON body that fits the schema, or a 400 with the first problem. */
 const body = <Schema extends z.ZodType>(schema: Schema) => validate("json", schema, { error: "Check the values and try again." });
@@ -66,6 +68,9 @@ export const schedulesApi = new Hono<Env>()
 			),
 		),
 	)
+
+	// What the chat's create_schedule would save, for its approval card (web/schedules/approval.ts): the zone it would use, and the next run.
+	.post("/preview", body(previewBody), (c) => route(c, Effect.map(schedulePreview(ownerOf(c), c.req.valid("json")), (preview) => c.json({ preview }))))
 
 	.post("/", body(createBody), (c) => {
 		const { browserTimezone, ...input } = c.req.valid("json");
