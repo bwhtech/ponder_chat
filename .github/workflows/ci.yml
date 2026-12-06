@@ -78,7 +78,7 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       E2E_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/ponder_e2e
     steps:
@@ -108,8 +108,8 @@ jobs:
           cat /tmp/pg.log; docker logs pg; exit 1
 
       # On the service's own "postgres" database, which the e2e tests do not use (vitest.config.ts).
-      - name: Run the server's unit tests, with Postgres
-        run: npm run test
+      - name: Run the unit tests with Postgres and coverage
+        run: npm run test:coverage
         env:
           TEST_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/postgres
 
@@ -129,11 +129,14 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --only-shell chromium
 
-      - name: Build Ponder
-        run: npm run build
+      - name: Build Ponder with coverage sourcemaps
+        run: npm run build:coverage
 
-      - name: Run the end-to-end tests
-        run: npx playwright test
+      - name: Run the end-to-end tests with coverage
+        run: npm run e2e:coverage
+
+      - name: Merge coverage and enforce 95% threshold
+        run: npm run coverage:merge -- --min-lines 95 --min-statements 95
 
       # The connector checks write to the database that the tests made, which has Ponder's tables.
       - name: Run the connector checks
@@ -150,4 +153,12 @@ jobs:
           path: |
             playwright-report/
             test-results/
+          retention-days: 14
+
+      - name: Upload the coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: .coverage/merged/
           retention-days: 14

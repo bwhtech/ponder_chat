@@ -149,7 +149,8 @@ const make = Effect.gen(function* () {
 	 */
 	const migrateChargedRuns = sql.withTransaction(
 		Effect.gen(function* () {
-			yield* sql`drop view if exists charged_runs`;
+			const [{ schema }] = yield* sql<{ schema: string }>`select current_schema() as schema`;
+			yield* sql`drop view if exists ${sql(schema)}.charged_runs`;
 			// A view's query can't take parameters, so the constant goes in as text.
 			yield* sql.unsafe(`
 				create view charged_runs as

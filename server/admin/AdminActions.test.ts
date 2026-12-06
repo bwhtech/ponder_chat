@@ -1,0 +1,648 @@
+/**
+ * What admins change on /admin (AdminActions.ts), on stand-ins for every service it uses:
+ * each action's checks and refusals, what it changes, and what it records in the activity
+ * log. No database: the stand-ins keep their state in memory, so each test sees exactly
+ * which calls an action made.
+ */
+import { assert, describe, it } from "@effect/vitest";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
+import * as Auth from "../auth/Auth.ts";
+import { InvalidSettings, type MicrosoftSettings, type MicrosoftStatus } from "../auth/microsoft.ts";
+import * as SignInProviders from "../auth/SignInProviders.ts";
+import * as Branding from "../branding/Branding.ts";
+import * as Credits from "../credits/Credits.ts";
+import * as ExtraCredits from "../credits/ExtraCredits.ts";
+import * as Mailer from "../email/Mailer.ts";
+import * as Models from "../models/Models.ts";
+import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
+import * as Accounts from "../people/Accounts.ts";
+import * as Invites from "../people/Invites.ts";
+import * as Settings from "../settings/Settings.ts";
+import { expected } from "../test-json.ts";
+import * as AdminActions from "./AdminActions.ts";
+import * as AdminEvents from "./AdminEvents.ts";
+import * as AdminReports from "./AdminReports.ts";
+
+const admin: AdminActions.Actor = { id: "admin-1", email: "admin@example.invalid" };
+const ORIGIN = "https://ponder.example";
+const headers = new Headers({ cookie: "session=1" });
+
+/** A service with only the methods a test needs: a call to any other fails the test as a defect. */
+const stub = <I, S>(tag: Context.Key<I, S>, impl: Partial<S>) => Layer.succeed(tag, expected<S>(impl));
+
+const MICROSOFT_OFF: MicrosoftStatus = { enabled: false, tenantId: "", clientId: "", signUps: "invited", allowedDomains: [], hasSecret: false, secretUnreadable: false, updatedAt: null };
+const TENANT_A = "11111111-1111-1111-1111-111111111111";
+const TENANT_B = "22222222-2222-2222-2222-222222222222";
+
+type AuthCall = { endpoint: string; body: unknown; headers: Headers };
+
+/** The stand-ins' state, and the layer of AdminActions on them. */
+function world(options: {
+	accounts?: Record<string, string>;
+	invited?: Record<string, number | null>;
+	ownLimits?: Record<string, number>;
+	admins?: string[];
+	taken?: string[];
+	teamInvites?: Invites.CancelledTeamInvite[];
+	emailOn?: boolean;
+	microsoft?: MicrosoftStatus;
+	signedInWithMicrosoft?: boolean;
+	linked?: string[];
+	failEmailTo?: string[];
+	privateModels?: string[];
+	keyProblem?: string;
+	logoRefused?: Branding.LogoRefused;
+	logos?: Branding.LogoVersions;
+	saveMicrosoft?: (settings: MicrosoftSettings) => Effect.Effect<MicrosoftStatus, InvalidSettings>;
+	saveEmail?: (enabled: boolean) => Effect.Effect<boolean, SignInProviders.EmailNeeded>;
+	authRefusal?: Auth.AuthRefused;
+	decide?: Option.Option<string>;
+} = {}) {
+	const accounts = new Map(Object.entries(options.accounts ?? { "ana-1": "ana@example.invalid", "admin-1": admin.email }));
+	const invited = new Map(Object.entries(options.invited ?? {}));
+	const ownLimits = new Map(Object.entries(options.ownLimits ?? {}));
+	const linked = new Set(options.linked ?? []);
+	const state = {
+		events: [] as AdminEvents.AdminEvent[],
+		sent: [] as Mailer.Email[],
+		authCalls: [] as AuthCall[],
+		grants: [] as { user: string; credits: number; by: string }[],
+		allowed: [] as { email: string; invite: Invites.Invite | undefined }[],
+		decisions: [] as { id: number; decision: ExtraCredits.Decision; by: string }[],
+		savedKeys: [] as string[],
+		savedLogos: [] as { theme: Branding.Theme; bytes: number; by: string }[],
+		logs: [] as string[],
+		settings: {
+			defaultDailyCredits: 100,
+			creditsPerUsd: 1000,
+			pdfTextOnServer: true,
+			compactionModel: Settings.DEFAULT_COMPACTION_MODEL,
+			autoCostTier: "medium",
+			schedulesEnabled: true,
+			maxSchedulesPerUser: 10,
+		} satisfies Settings.AppSettings as Settings.AppSettings,
+		emailOn: options.emailOn ?? true,
+		microsoft: options.microsoft ?? MICROSOFT_OFF,
+		logos: options.logos ?? { light: null, dark: null },
+		ownLimits,
+		invited,
+	};
+
+	const recordAuth = (endpoint: string) => (input: { body: unknown; headers: Headers }) => {
+		state.authCalls.push({ endpoint, ...input });
+		return Promise.resolve({ status: true });
+	};
+	const api = expected<Auth.AuthApi>({
+		setRole: recordAuth("setRole"),
+		revokeUserSessions: recordAuth("revokeUserSessions"),
+		banUser: recordAuth("banUser"),
+		unbanUser: recordAuth("unbanUser"),
+	});
+	const settingsChange = (change: (on: Settings.AppSettings) => void) => Effect.sync(() => change(state.settings));
+
+	const services = Layer.mergeAll(
+		stub(Auth.Auth, {
+			call: <A>(endpoint: (api: Auth.AuthApi) => Promise<A>) =>
+				options.authRefusal ? Effect.fail(options.authRefusal) : Effect.promise(() => endpoint(api)),
+		}),
+		stub(Accounts.Accounts, {
+			hasAccount: (idOrEmail) => Effect.succeed(accounts.has(idOrEmail) || [...accounts.values()].includes(idOrEmail)),
+			emailOf: (userId) => Effect.succeed(Option.fromNullishOr(accounts.get(userId))),
+		}),
+		stub(Invites.Invites, {
+			inviteCredits: (email) => Effect.succeed(invited.has(email) ? Option.some(invited.get(email) ?? null) : Option.none()),
+			setInviteCredits: (email, credits) =>
+				Effect.sync(() => {
+					if (!invited.has(email)) return false;
+					invited.set(email, credits);
+					return true;
+				}),
+			taken: (emails) => Effect.succeed(emails.filter((email) => (options.taken ?? []).includes(email))),
+			allow: (email, invite) => Effect.sync(() => void (state.allowed.push({ email, invite }), invited.set(email, invite?.dailyCredits ?? null))),
+			invited: (email) => Effect.succeed(invited.has(email)),
+			disallow: (email) =>
+				Effect.sync(() => {
+					const was = invited.delete(email);
+					return { invited: was, teamInvites: options.teamInvites ?? [] };
+				}),
+		}),
+		stub(Credits.Credits, {
+			ownLimit: (user) => Effect.succeed(Option.fromNullishOr(ownLimits.get(user))),
+			setDailyCredits: (user, credits) => Effect.sync(() => void (credits === null ? ownLimits.delete(user) : ownLimits.set(user, credits))),
+		}),
+		stub(ExtraCredits.ExtraCredits, {
+			grant: (user, credits, by) => Effect.sync(() => void state.grants.push({ user, credits, by })),
+			decide: (id, decision, by) => Effect.sync(() => (state.decisions.push({ id, decision, by }), options.decide ?? Option.some("ana-1"))),
+		}),
+		stub(Settings.Settings, {
+			get: Effect.sync(() => ({ ...state.settings })),
+			update: (input) => settingsChange((on) => Object.assign(on, input)),
+			setPdfTextOnServer: (on) => settingsChange((settings) => (settings.pdfTextOnServer = on)),
+			setCompactionModel: (model) => settingsChange((settings) => (settings.compactionModel = model)),
+			setAutoCostTier: (tier) => settingsChange((settings) => (settings.autoCostTier = tier)),
+			setSchedulesEnabled: (on) => settingsChange((settings) => (settings.schedulesEnabled = on)),
+			setMaxSchedulesPerUser: (max) => settingsChange((settings) => (settings.maxSchedulesPerUser = max)),
+		}),
+		stub(Branding.Branding, {
+			save: (theme, upload, by) =>
+				options.logoRefused
+					? Effect.fail(options.logoRefused)
+					: Effect.sync(() => {
+							state.savedLogos.push({ theme, bytes: upload.length, by });
+							state.logos = { ...state.logos, [theme]: 7 };
+							return { data: upload, mediaType: "image/png", version: 7 };
+						}),
+			remove: (theme) =>
+				Effect.sync(() => {
+					const had = state.logos[theme] !== null;
+					state.logos = { ...state.logos, [theme]: null };
+					return had;
+				}),
+			versions: Effect.sync(() => state.logos),
+		}),
+		stub(SignInProviders.SignInProviders, {
+			active: Effect.sync(() => ({ version: 1, microsoft: Option.none(), email: state.emailOn })),
+			microsoft: Effect.sync(() => state.microsoft),
+			saveMicrosoft: (settings) =>
+				(options.saveMicrosoft ?? ((input) => Effect.succeed({ ...MICROSOFT_OFF, ...input, hasSecret: true })))(settings).pipe(
+					Effect.tap((saved) =>
+						Effect.sync(() => {
+							state.microsoft = saved;
+							if (!saved.enabled) state.emailOn = true;
+						}),
+					),
+				),
+			saveEmail: (enabled) =>
+				(options.saveEmail ?? Effect.succeed)(enabled).pipe(Effect.tap((after) => Effect.sync(() => (state.emailOn = after)))),
+			signedInSinceSaved: () => Effect.succeed(options.signedInWithMicrosoft ?? false),
+			unlink: (userId) => Effect.sync(() => linked.delete(userId)),
+		}),
+		stub(OpenRouterKey.OpenRouterKey, {
+			check: () => Effect.succeed(Option.fromNullishOr(options.keyProblem)),
+			save: (key) => Effect.sync(() => void state.savedKeys.push(key)),
+			status: Effect.sync(() => ({ source: state.savedKeys.length ? "settings" : "environment", unreadable: false, updatedAt: null, updatedBy: null })),
+		}),
+		stub(Models.Models, {
+			privateModels: Effect.succeed(
+				(options.privateModels ?? ["deepseek/deepseek-v4.1-flash", "openai/gpt-zdr"]).map((id) => ({ id, name: `Name of ${id}`, provider: "p", description: "d", readsPdf: false })),
+			),
+		}),
+		stub(Mailer.Mailer, {
+			send: (email) =>
+				(options.failEmailTo ?? []).includes(email.to) ? Effect.fail(new Mailer.EmailNotSent({ status: 500 })) : Effect.sync(() => void state.sent.push(email)),
+		}),
+		stub(AdminEvents.AdminEvents, { record: (event) => Effect.sync(() => void state.events.push(event)) }),
+		stub(AdminReports.AdminReports, {
+			admins: Effect.succeed((options.admins ?? ["admin-1"]).map((id) => ({ id, name: id, email: `${id}@example.invalid` }))),
+		}),
+	);
+	const logger = Logger.make(({ message }) => state.logs.push((Array.isArray(message) ? message : [message]).join(" ")));
+	const layer = AdminActions.layer.pipe(Layer.provide(services), Layer.provideMerge(Logger.layer([logger])));
+	/** Runs one of the actions on this world. */
+	const run = <A, E>(use: (actions: AdminActions.AdminActions["Service"]) => Effect.Effect<A, E>) =>
+		Effect.runPromise(AdminActions.AdminActions.use(use).pipe(Effect.provide(layer)));
+	/** The refusal of one of the actions on this world. */
+	const refusal = <A, E>(use: (actions: AdminActions.AdminActions["Service"]) => Effect.Effect<A, E>) =>
+		Effect.runPromise(AdminActions.AdminActions.use(use).pipe(Effect.flip, Effect.provide(layer)));
+	return { state, run, refusal, linked };
+}
+
+describe("AdminActions", () => {
+	describe("setDailyCredits", () => {
+		it("sets a person's own limit, and logs the limit before and after", async () => {
+			const { state, run } = world({ ownLimits: { "ana-1": 50 } });
+			await run((actions) => actions.setDailyCredits(admin, "ana-1", 300));
+			assert.strictEqual(state.ownLimits.get("ana-1"), 300);
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "set-daily-credits", target: "ana-1", before: { dailyCredits: 50 }, after: { dailyCredits: 300 } }]);
+		});
+
+		it("puts a person back on the default with null", async () => {
+			const { state, run } = world({ ownLimits: { "ana-1": 50 } });
+			await run((actions) => actions.setDailyCredits(admin, "ana-1", null));
+			assert.isFalse(state.ownLimits.has("ana-1"));
+			assert.deepStrictEqual(state.events[0]?.after, { dailyCredits: null });
+		});
+
+		it("sets an invite's limit by its email, in lowercase", async () => {
+			const { state, run } = world({ invited: { "new@example.invalid": null } });
+			await run((actions) => actions.setDailyCredits(admin, "New@Example.invalid", 40));
+			assert.strictEqual(state.invited.get("new@example.invalid"), 40);
+			assert.deepInclude(state.events[0], { target: "new@example.invalid", before: { dailyCredits: null }, after: { dailyCredits: 40 } });
+		});
+
+		it("refuses no one: an unknown person or an email with no invite, and logs nothing", async () => {
+			const { state, refusal } = world();
+			assert.strictEqual((await refusal((actions) => actions.setDailyCredits(admin, "ghost", 10)))._tag, "NoOne");
+			const noInvite = await refusal((actions) => actions.setDailyCredits(admin, "ghost@example.invalid", 10));
+			assert.instanceOf(noInvite, AdminActions.NoOne);
+			assert.strictEqual(noInvite.message, "No one here.");
+			assert.deepStrictEqual(state.events, []);
+		});
+	});
+
+	describe("grant", () => {
+		it("grants extra credits for today and logs them", async () => {
+			const { state, run } = world();
+			await run((actions) => actions.grant(admin, "ana-1", 25));
+			assert.deepStrictEqual(state.grants, [{ user: "ana-1", credits: 25, by: "admin-1" }]);
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "grant-credits", target: "ana-1", after: { credits: 25 } }]);
+		});
+
+		it("refuses a person with no account", async () => {
+			const { state, refusal } = world();
+			assert.strictEqual((await refusal((actions) => actions.grant(admin, "ghost", 5)))._tag, "NoOne");
+			assert.deepStrictEqual(state.grants, []);
+		});
+	});
+
+	describe("setRole", () => {
+		it("makes a person an admin through Better Auth, with the admin's headers", async () => {
+			const { state, run } = world();
+			await run((actions) => actions.setRole(headers, "ana-1", "admin"));
+			assert.deepStrictEqual(state.authCalls, [{ endpoint: "setRole", body: { userId: "ana-1", role: "admin" }, headers }]);
+		});
+
+		it("refuses to make the last admin a user", async () => {
+			const { state, refusal } = world({ admins: ["admin-1"] });
+			const error = await refusal((actions) => actions.setRole(headers, "admin-1", "user"));
+			assert.instanceOf(error, AdminActions.LastAdmin);
+			assert.strictEqual(error.message, "Ponder Chat needs at least one admin.");
+			assert.deepStrictEqual(state.authCalls, []);
+		});
+
+		it("lets an admin become a user while another admin stays", async () => {
+			const { state, run } = world({ admins: ["admin-1", "admin-2"] });
+			await run((actions) => actions.setRole(headers, "admin-2", "user"));
+			assert.deepStrictEqual(state.authCalls.map((call) => call.body), [{ userId: "admin-2", role: "user" }]);
+		});
+
+		it("passes on Better Auth's refusal", async () => {
+			const { refusal } = world({ authRefusal: new Auth.AuthRefused({ status: 403, reason: "You cannot change your own role" }) });
+			const error = await refusal((actions) => actions.setRole(headers, "ana-1", "admin"));
+			assert.deepInclude(error, { _tag: "AuthRefused", status: 403, reason: "You cannot change your own role" });
+		});
+	});
+
+	describe("sign-out, ban and unban", () => {
+		it("ends a person's sessions", async () => {
+			const { state, run } = world();
+			await run((actions) => actions.signOut(headers, "ana-1"));
+			assert.deepStrictEqual(state.authCalls, [{ endpoint: "revokeUserSessions", body: { userId: "ana-1" }, headers }]);
+		});
+
+		it("bans for some days with a reason, in seconds", async () => {
+			const { state, run } = world();
+			await run((actions) => actions.ban(headers, { userId: "ana-1", reason: "Spam", days: 2 }));
+			assert.deepStrictEqual(state.authCalls[0]?.body, { userId: "ana-1", banReason: "Spam", banExpiresIn: 172_800 });
+		});
+
+		it("bans for good without a reason: neither goes to Better Auth", async () => {
+			const { state, run } = world();
+			await run((actions) => actions.ban(headers, { userId: "ana-1", reason: "", days: null }));
+			assert.deepStrictEqual(state.authCalls[0]?.body, { userId: "ana-1", banReason: undefined, banExpiresIn: undefined });
+		});
+
+		it("unbans", async () => {
+			const { state, run } = world();
+			await run((actions) => actions.unban(headers, "ana-1"));
+			assert.deepStrictEqual(state.authCalls.map(({ endpoint, body }) => ({ endpoint, body })), [{ endpoint: "unbanUser", body: { userId: "ana-1" } }]);
+		});
+
+		it("passes on a refused ban", async () => {
+			const { refusal } = world({ authRefusal: new Auth.AuthRefused({ status: 400, reason: "You cannot ban yourself" }) });
+			assert.strictEqual((await refusal((actions) => actions.ban(headers, { userId: "admin-1", reason: "", days: 1 }))).message, "You cannot ban yourself");
+		});
+	});
+
+	describe("invite", () => {
+		it("invites each email once, without emails unless asked, and logs each", async () => {
+			const { state, run } = world();
+			const result = await run((actions) =>
+				actions.invite(admin, ORIGIN, { emails: ["a@example.invalid", "b@example.invalid", "a@example.invalid"], note: "Pilot", dailyCredits: 30, sendEmail: false }),
+			);
+			assert.deepStrictEqual(result, { invited: 2, notSent: [] });
+			assert.deepStrictEqual(state.allowed, [
+				{ email: "a@example.invalid", invite: { note: "Pilot", invitedBy: "admin-1", dailyCredits: 30 } },
+				{ email: "b@example.invalid", invite: { note: "Pilot", invitedBy: "admin-1", dailyCredits: 30 } },
+			]);
+			assert.deepStrictEqual(state.sent, []);
+			assert.deepStrictEqual(
+				state.events.map((event) => [event.action, event.target, event.after]),
+				[
+					["invite", "a@example.invalid", { note: "Pilot", dailyCredits: 30, emailed: false }],
+					["invite", "b@example.invalid", { note: "Pilot", dailyCredits: 30, emailed: false }],
+				],
+			);
+		});
+
+		it("invites none when any email is taken, and says which", async () => {
+			const { state, run } = world({ taken: ["b@example.invalid"] });
+			const result = await run((actions) => actions.invite(admin, ORIGIN, { emails: ["a@example.invalid", "b@example.invalid"], note: "", dailyCredits: null, sendEmail: true }));
+			assert.deepStrictEqual(result, { taken: ["b@example.invalid"] });
+			assert.deepStrictEqual([state.allowed, state.sent, state.events], [[], [], []]);
+		});
+
+		it("emails the invites with links to the origin, and lists those it could not send", async () => {
+			const { state, run } = world({ failEmailTo: ["b@example.invalid"] });
+			const result = await run((actions) => actions.invite(admin, ORIGIN, { emails: ["a@example.invalid", "b@example.invalid"], note: "", dailyCredits: null, sendEmail: true }));
+			assert.deepStrictEqual(result, { invited: 2, notSent: ["b@example.invalid"] });
+			assert.deepStrictEqual(state.sent.map((email) => email.to), ["a@example.invalid"]);
+			assert.include(state.sent[0]?.text, ORIGIN);
+			assert.include(state.sent[0]?.text, "sends you a code");
+			assert.deepStrictEqual(state.events.map((event) => event.after?.emailed), [true, false]);
+			assert.isTrue(state.logs.some((line) => line.includes("The email could not be sent (500).")));
+		});
+
+		it("tells the invited to sign in with Microsoft while email sign-in is off", async () => {
+			const { state, run } = world({ emailOn: false });
+			await run((actions) => actions.invite(admin, ORIGIN, { emails: ["a@example.invalid"], note: "", dailyCredits: null, sendEmail: true }));
+			assert.include(state.sent[0]?.text, "Sign in with Microsoft");
+		});
+	});
+
+	describe("sendInvite", () => {
+		it("emails an invite again and logs it", async () => {
+			const { state, run } = world({ invited: { "a@example.invalid": null }, emailOn: false });
+			await run((actions) => actions.sendInvite(admin, ORIGIN, "a@example.invalid"));
+			assert.deepStrictEqual(state.sent.map((email) => email.to), ["a@example.invalid"]);
+			assert.include(state.sent[0]?.text, "Sign in with Microsoft");
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "send-invite", target: "a@example.invalid" }]);
+		});
+
+		it("refuses an email with no invite", async () => {
+			const { refusal } = world();
+			assert.strictEqual((await refusal((actions) => actions.sendInvite(admin, ORIGIN, "ghost@example.invalid")))._tag, "NoOne");
+		});
+
+		it("fails when the email is not sent, logs why, and records nothing", async () => {
+			const { state, refusal } = world({ invited: { "a@example.invalid": null }, failEmailTo: ["a@example.invalid"] });
+			const error = await refusal((actions) => actions.sendInvite(admin, ORIGIN, "a@example.invalid"));
+			assert.instanceOf(error, Mailer.EmailNotSent);
+			assert.deepStrictEqual(state.events, []);
+			assert.isTrue(state.logs.some((line) => line.includes("email:")));
+		});
+	});
+
+	describe("removeInvite", () => {
+		it("takes an invite back and logs it", async () => {
+			const { state, run } = world({ invited: { "a@example.invalid": null } });
+			await run((actions) => actions.removeInvite(admin, "a@example.invalid"));
+			assert.isFalse(state.invited.has("a@example.invalid"));
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "remove-invite", target: "a@example.invalid" }]);
+		});
+
+		it("logs each team invite it cancelled, also when there was no org invite", async () => {
+			const teamInvites = [{ team: "t1", name: "Design", role: "member" as const }];
+			const { state, run } = world({ teamInvites });
+			await run((actions) => actions.removeInvite(admin, "a@example.invalid"));
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "cancel-team-invite", target: "a@example.invalid", before: teamInvites[0] }]);
+		});
+
+		it("refuses an email that signed in already", async () => {
+			const { state, refusal } = world();
+			const error = await refusal((actions) => actions.removeInvite(admin, "ana@example.invalid"));
+			assert.instanceOf(error, AdminActions.SignedInAlready);
+			assert.strictEqual(error.message, "They have signed in already. Ban them instead.");
+			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("refuses an email with no invite of any kind", async () => {
+			const { refusal } = world();
+			assert.strictEqual((await refusal((actions) => actions.removeInvite(admin, "ghost@example.invalid")))._tag, "NoOne");
+		});
+	});
+
+	describe("settings", () => {
+		it("shows the settings with the admins, the key's state and the private models", async () => {
+			const { run } = world({ admins: ["admin-1", "admin-2"], privateModels: ["m/one"] });
+			const page = await run((actions) => actions.settings);
+			assert.strictEqual(page.defaultDailyCredits, 100);
+			assert.deepStrictEqual(page.admins.map((one) => one.id), ["admin-1", "admin-2"]);
+			assert.deepStrictEqual(page.openRouterKey, { source: "environment", unreadable: false, updatedAt: null, updatedBy: null });
+			assert.deepStrictEqual(page.models, [{ id: "m/one", name: "Name of m/one" }]);
+		});
+
+		it("updates the credits and logs them before and after", async () => {
+			const { state, run } = world();
+			const after = await run((actions) => actions.updateSettings(admin, { defaultDailyCredits: 500, creditsPerUsd: 2000 }));
+			assert.deepInclude(after, { defaultDailyCredits: 500, creditsPerUsd: 2000 });
+			assert.deepStrictEqual(state.events, [
+				{ actor: admin, action: "update-settings", before: { defaultDailyCredits: 100, creditsPerUsd: 1000 }, after: { defaultDailyCredits: 500, creditsPerUsd: 2000 } },
+			]);
+		});
+
+		it("turns PDF reading on the server off", async () => {
+			const { state, run } = world();
+			assert.isFalse((await run((actions) => actions.setPdfReading(admin, false))).pdfTextOnServer);
+			assert.deepInclude(state.events[0], { action: "set-pdf-reading", before: { pdfTextOnServer: true }, after: { pdfTextOnServer: false } });
+		});
+
+		it("sets a compaction model with a private endpoint", async () => {
+			const { state, run } = world();
+			assert.strictEqual((await run((actions) => actions.setCompactionModel(admin, "openai/gpt-zdr"))).compactionModel, "openai/gpt-zdr");
+			assert.deepInclude(state.events[0], { action: "set-compaction-model", before: { compactionModel: Settings.DEFAULT_COMPACTION_MODEL }, after: { compactionModel: "openai/gpt-zdr" } });
+		});
+
+		it("refuses a compaction model with no private endpoint", async () => {
+			const { state, refusal } = world();
+			const error = await refusal((actions) => actions.setCompactionModel(admin, "open/leaky"));
+			assert.instanceOf(error, AdminActions.NoPrivateEndpoint);
+			assert.strictEqual(error.message, "That model has no private endpoint now. Choose another.");
+			assert.strictEqual(state.settings.compactionModel, Settings.DEFAULT_COMPACTION_MODEL);
+			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("sets Auto's cost tier", async () => {
+			const { state, run } = world();
+			assert.strictEqual((await run((actions) => actions.setAutoCostTier(admin, "high"))).autoCostTier, "high");
+			assert.deepInclude(state.events[0], { action: "set-auto-cost-tier", before: { autoCostTier: "medium" }, after: { autoCostTier: "high" } });
+		});
+
+		it("turns Schedules off and sets the most per person", async () => {
+			const { state, run } = world();
+			assert.isFalse((await run((actions) => actions.setSchedulesEnabled(admin, false))).schedulesEnabled);
+			assert.strictEqual((await run((actions) => actions.setMaxSchedulesPerUser(admin, 3))).maxSchedulesPerUser, 3);
+			assert.deepStrictEqual(
+				state.events.map((event) => [event.action, event.before, event.after]),
+				[
+					["set-schedules", { schedulesEnabled: true }, { schedulesEnabled: false }],
+					["set-max-schedules", { maxSchedulesPerUser: 10 }, { maxSchedulesPerUser: 3 }],
+				],
+			);
+		});
+	});
+
+	describe("setOpenRouterKey", () => {
+		it("saves a key OpenRouter accepts, and logs that it changed, never the key", async () => {
+			const { state, run } = world();
+			const status = await run((actions) => actions.setOpenRouterKey(admin, "sk-or-v1-secret-key-1234"));
+			assert.deepStrictEqual(state.savedKeys, ["sk-or-v1-secret-key-1234"]);
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "set-openrouter-key" }]);
+			assert.notInclude(JSON.stringify(state.events), "secret");
+			assert.strictEqual(status.unreadable, false);
+		});
+
+		it("refuses a key OpenRouter does not accept, with its reason", async () => {
+			const { state, refusal } = world({ keyProblem: "OpenRouter did not accept this key." });
+			const error = await refusal((actions) => actions.setOpenRouterKey(admin, "sk-or-v1-wrong-key-12345"));
+			assert.instanceOf(error, AdminActions.KeyRefused);
+			assert.strictEqual(error.message, "OpenRouter did not accept this key.");
+			assert.deepStrictEqual([state.savedKeys, state.events], [[], []]);
+		});
+	});
+
+	describe("logos", () => {
+		it("saves a logo, logs its type and size, not the image, and answers the versions", async () => {
+			const { state, run } = world();
+			const versions = await run((actions) => actions.setLogo(admin, "dark", Buffer.from("png-bytes")));
+			assert.deepStrictEqual(versions, { light: null, dark: 7 });
+			assert.deepStrictEqual(state.savedLogos, [{ theme: "dark", bytes: 9, by: "admin-1" }]);
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "set-logo", after: { theme: "dark", mediaType: "image/png", bytes: 9 } }]);
+		});
+
+		it("passes on a refused upload", async () => {
+			const { state, refusal } = world({ logoRefused: new Branding.LogoRefused({ reason: "not-image" }) });
+			const error = await refusal((actions) => actions.setLogo(admin, "light", Buffer.from("text")));
+			assert.deepInclude(error, { _tag: "LogoRefused", reason: "not-image" });
+			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("removes a logo and logs it; removing none logs nothing", async () => {
+			const { state, run } = world({ logos: { light: 3, dark: null } });
+			assert.deepStrictEqual(await run((actions) => actions.removeLogo(admin, "light")), { light: null, dark: null });
+			assert.deepStrictEqual(await run((actions) => actions.removeLogo(admin, "dark")), { light: null, dark: null });
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "remove-logo", before: { theme: "light" } }]);
+		});
+	});
+
+	describe("sign in with Microsoft", () => {
+		const on: MicrosoftSettings = { enabled: true, tenantId: TENANT_A, clientId: TENANT_B, signUps: "invited", allowedDomains: ["example.org"] };
+
+		it("shows the settings as saved", async () => {
+			const { run } = world({ microsoft: { ...MICROSOFT_OFF, tenantId: TENANT_A } });
+			assert.strictEqual((await run((actions) => actions.microsoftSignIn)).tenantId, TENANT_A);
+		});
+
+		it("saves the settings and logs them, with a changed secret marked but never shown", async () => {
+			const { state, run } = world();
+			const saved = await run((actions) => actions.setMicrosoftSignIn(admin, on, " the-secret "));
+			assert.isTrue(saved.enabled);
+			assert.deepStrictEqual(state.events, [
+				{
+					actor: admin,
+					action: "set-microsoft-sign-in",
+					before: { enabled: false, tenantId: "", clientId: "", signUps: "invited", allowedDomains: [] },
+					after: { enabled: true, tenantId: TENANT_A, clientId: TENANT_B, signUps: "invited", allowedDomains: ["example.org"], secretChanged: true },
+				},
+			]);
+			assert.notInclude(JSON.stringify(state.events), "the-secret");
+		});
+
+		it("logs that a new tenant unlinked everyone, and that Microsoft off turned email on", async () => {
+			const { state, run } = world({ microsoft: { ...MICROSOFT_OFF, enabled: true, tenantId: TENANT_A }, emailOn: false });
+			await run((actions) => actions.setMicrosoftSignIn(admin, { ...on, enabled: false, tenantId: TENANT_B }, undefined));
+			assert.deepInclude(state.events[0]?.after, { tenantId: TENANT_B, unlinkedEveryone: true, emailOn: true });
+			assert.notProperty(state.events[0]?.after, "secretChanged");
+		});
+
+		it("logs no unlink for the same tenant, nor a blank secret as changed", async () => {
+			const { state, run } = world({ microsoft: { ...MICROSOFT_OFF, enabled: true, tenantId: TENANT_A } });
+			await run((actions) => actions.setMicrosoftSignIn(admin, on, "   "));
+			const after = state.events[0]?.after ?? {};
+			assert.notProperty(after, "unlinkedEveryone");
+			assert.notProperty(after, "secretChanged");
+			assert.notProperty(after, "emailOn");
+		});
+
+		it("passes on settings that do not work, and logs nothing", async () => {
+			const { state, refusal } = world({ saveMicrosoft: () => Effect.fail(new InvalidSettings({ problem: "tenant-format" })) });
+			const error = await refusal((actions) => actions.setMicrosoftSignIn(admin, on, undefined));
+			assert.deepInclude(error, { _tag: "InvalidSettings", problem: "tenant-format" });
+			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("forgets a person's linked Microsoft account and logs it", async () => {
+			const { state, run, linked } = world({ linked: ["ana-1"] });
+			await run((actions) => actions.unlinkMicrosoft(admin, "ana-1"));
+			assert.isFalse(linked.has("ana-1"));
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "unlink-microsoft", target: "ana-1" }]);
+		});
+
+		it("refuses to unlink a person with no linked account", async () => {
+			const { state, refusal } = world();
+			assert.strictEqual((await refusal((actions) => actions.unlinkMicrosoft(admin, "ana-1")))._tag, "NoOne");
+			assert.deepStrictEqual(state.events, []);
+		});
+	});
+
+	describe("sign in by email", () => {
+		it("says whether it is on, and whether the admin signed in with Microsoft since", async () => {
+			const { run } = world({ emailOn: true, signedInWithMicrosoft: true });
+			assert.deepStrictEqual(await run((actions) => actions.emailSignIn(admin)), { enabled: true, signedInWithMicrosoft: true });
+		});
+
+		it("turns it off and logs the change", async () => {
+			const { state, run } = world({ signedInWithMicrosoft: true });
+			assert.deepStrictEqual(await run((actions) => actions.setEmailSignIn(admin, false)), { enabled: false, signedInWithMicrosoft: true });
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "set-email-sign-in", before: { enabled: true }, after: { enabled: false } }]);
+		});
+
+		it("logs nothing when nothing changed", async () => {
+			const { state, run } = world();
+			assert.deepStrictEqual(await run((actions) => actions.setEmailSignIn(admin, true)), { enabled: true, signedInWithMicrosoft: false });
+			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("passes on the refusal to turn it off while Microsoft is off", async () => {
+			const { state, refusal } = world({ saveEmail: () => Effect.fail(new SignInProviders.EmailNeeded({ reason: "microsoft-off" })) });
+			const error = await refusal((actions) => actions.setEmailSignIn(admin, false));
+			assert.deepInclude(error, { _tag: "EmailNeeded", reason: "microsoft-off" });
+			assert.deepStrictEqual(state.events, []);
+		});
+	});
+
+	describe("answer", () => {
+		it("approves a request, logs it, and emails the person the credits", async () => {
+			const { state, run } = world();
+			await run((actions) => actions.answer(admin, ORIGIN, 12, { status: "approved", credits: 40 }));
+			assert.deepStrictEqual(state.decisions, [{ id: 12, decision: { status: "approved", credits: 40 }, by: "admin-1" }]);
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "approve-request", target: "ana-1", after: { request: 12, status: "approved", credits: 40 } }]);
+			assert.deepStrictEqual(state.sent.map((email) => [email.to, email.subject]), [["ana@example.invalid", "You have more credits for today"]]);
+			assert.include(state.sent[0]?.text, ORIGIN);
+		});
+
+		it("declines a request and emails the person that it was declined", async () => {
+			const { state, run } = world();
+			await run((actions) => actions.answer(admin, ORIGIN, 13, { status: "declined" }));
+			assert.strictEqual(state.events[0]?.action, "decline-request");
+			assert.strictEqual(state.sent[0]?.subject, "About your request for more credits");
+		});
+
+		it("keeps the answer when the email fails, and logs the failure", async () => {
+			const { state, run } = world({ failEmailTo: ["ana@example.invalid"] });
+			await run((actions) => actions.answer(admin, ORIGIN, 14, { status: "declined" }));
+			assert.strictEqual(state.events.length, 1);
+			assert.deepStrictEqual(state.sent, []);
+			assert.isTrue(state.logs.some((line) => line.includes("The email could not be sent (500).")));
+		});
+
+		it("emails no one when the person's account is gone", async () => {
+			const { state, run } = world({ decide: Option.some("gone-1") });
+			await run((actions) => actions.answer(admin, ORIGIN, 15, { status: "approved", credits: 5 }));
+			assert.strictEqual(state.events[0]?.target, "gone-1");
+			assert.deepStrictEqual(state.sent, []);
+		});
+
+		it("refuses a request answered already", async () => {
+			const { state, refusal } = world({ decide: Option.none() });
+			const error = await refusal((actions) => actions.answer(admin, ORIGIN, 16, { status: "declined" }));
+			assert.instanceOf(error, AdminActions.AnsweredAlready);
+			assert.strictEqual(error.message, "This request was answered already.");
+			assert.deepStrictEqual([state.events, state.sent], [[], []]);
+		});
+	});
+});

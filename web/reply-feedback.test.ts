@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useReplyFeedback, type FeedbackClient, type Rating } from "./reply-feedback";
+import { toast } from "./toasts";
 
 function deferred() {
 	let resolve!: () => void;
@@ -83,5 +84,110 @@ describe("useReplyFeedback", () => {
 
 		expect(fb.byMessage.value.get("msg-1")).toBe("down");
 		expect(errors).toEqual([]);
+	});
+
+	it("ignores a late resolve after a newer toggle", async () => {
+		const first = deferred();
+		const second = deferred();
+		let count = 0;
+		const transport: FeedbackClient = {
+			load: async () => ({}),
+			vote: async () => {
+				count++;
+				return count === 1 ? first.promise : second.promise;
+			},
+			clear: async () => {},
+		};
+		const fb = useReplyFeedback("t1", transport, () => {});
+		const p1 = fb.toggle("msg-1", "up");
+		const p2 = fb.toggle("msg-1", "down");
+		second.resolve();
+		await p2;
+		first.resolve();
+		await p1;
+		expect(fb.byMessage.value.get("msg-1")).toBe("down");
+	});
+
+	it("swallows initial load failures and does not overwrite clicks made during load", async () => {
+		const failing: FeedbackClient = {
+			load: async () => {
+				throw new Error("offline");
+			},
+			vote: async () => {},
+			clear: async () => {},
+		};
+		const fbFail = useReplyFeedback("t1", failing, () => {});
+		await fbFail.load();
+		expect(fbFail.byMessage.value.size).toBe(0);
+
+		const loadWait = deferred();
+		const transport: FeedbackClient = {
+			load: async () => {
+				await loadWait.promise;
+				return { "msg-1": "up", "msg-2": "down" };
+			},
+			vote: async () => {},
+			clear: async () => {},
+		};
+		const fb = useReplyFeedback("t1", transport, () => {});
+		const loading = fb.load();
+		await fb.toggle("msg-1", "down");
+		loadWait.resolve();
+		await loading;
+		expect(fb.byMessage.value.get("msg-1")).toBe("down");
+		expect(fb.byMessage.value.get("msg-2")).toBe("down");
+	});
+
+	describe("default transport and error handler", () => {
+		afterEach(() => {
+			vi.unstubAllGlobals();
+			vi.restoreAllMocks();
+		});
+
+		it("calls the feedback API endpoints for load, vote, and clear, and reports errors via toast", async () => {
+			const calls: { url: string; method: string; body?: string }[] = [];
+			let failNext = false;
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+					const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+					const method = init?.method ?? "GET";
+					calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+					if (failNext) {
+						return new Response(JSON.stringify({ error: "boom" }), { status: 500, headers: { "Content-Type": "application/json" } });
+					}
+					if (method === "GET") {
+						return new Response(JSON.stringify({ feedback: { "msg-1": "up" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+					}
+					return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+				}),
+			);
+			const toastError = vi.spyOn(toast, "error").mockImplementation(() => {});
+
+			const fb = useReplyFeedback("t/1");
+			await fb.load();
+			expect(fb.byMessage.value.get("msg-1")).toBe("up");
+
+			// Vote down -> PUT
+			await fb.toggle("msg-1", "down");
+			expect(fb.byMessage.value.get("msg-1")).toBe("down");
+
+			// Toggle down again -> DELETE (clear)
+			await fb.toggle("msg-1", "down");
+			expect(fb.byMessage.value.get("msg-1")).toBeUndefined();
+
+			// Fail next save -> calls default toast.error
+			failNext = true;
+			await fb.toggle("msg-1", "up");
+			expect(fb.byMessage.value.get("msg-1")).toBeUndefined();
+			expect(toastError).toHaveBeenCalledWith("Feedback could not be saved.");
+
+			expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+				"GET /api/threads/t%2F1/feedback",
+				"PUT /api/threads/t%2F1/feedback/msg-1",
+				"DELETE /api/threads/t%2F1/feedback/msg-1",
+				"PUT /api/threads/t%2F1/feedback/msg-1",
+			]);
+		});
 	});
 });
