@@ -19,8 +19,8 @@ import * as Schedules from "./Schedules.ts";
  *   approves one for them; they approve it in the chat, and the run carries on there;
  * - done: anything else.
  *
- * Three failures in a row pause the schedule (Schedules.MAX_FAILURES). The runs it settled
- * are what the emails need (#109).
+ * Three failures in a row pause the schedule (Schedules.MAX_FAILURES). The emails about
+ * the runs it settled go from notify.ts, which reads them from schedule_runs.
  */
 
 /** Why Ponder paused a schedule after its failures in a row, as Settings shows it. */

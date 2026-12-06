@@ -186,6 +186,20 @@ const FinishedRow = Schema.Struct({
 	end: Schema.Literals(["finished", "failed", "cancelled", "lost"]),
 });
 const SettledRow = Schema.Struct({ schedule_id: Schema.String, owner: Schema.String, thread_id: Schema.String });
+const NoticeRow = Schema.Struct({
+	id: Schema.String,
+	schedule_id: Schema.String,
+	thread_id: Schema.NullOr(Schema.String),
+	status: Schema.Literals(["done", "needs_approval", "failed"]),
+	error: Schema.NullOr(Schema.String),
+	finished_at: Schema.Date,
+	title: Schema.String,
+	timezone: Schema.String,
+	notify: Notify,
+	include_reply_email: Schema.Boolean,
+	paused_reason: Schema.NullOr(Schema.String),
+	email: Schema.NullOr(Schema.String),
+});
 const FailuresRow = Schema.Struct({ enabled: Schema.Boolean, consecutive_failures: Schema.Number });
 type ScheduleRow = typeof ScheduleRow.Type;
 const TimeZoneRow = Schema.Struct({ timezone: Schema.NullOr(Schema.String) });
@@ -261,8 +275,8 @@ export type Outcome =
 	  };
 
 /**
- * A run the report settled: what an email about it needs (#109). `paused` when this run's
- * failure paused its schedule. The emails mark `schedule_runs.notified_at` once sent.
+ * A run the report settled. `paused` when this run's failure paused its schedule. Its email
+ * goes from notify.ts (toNotify), which marks `schedule_runs.notified_at`.
  */
 export type Settled = {
 	runId: string;
@@ -273,6 +287,31 @@ export type Settled = {
 	error: string | null;
 	paused: boolean;
 	pausedReason: string | null;
+};
+
+/** How long after its end a run's email may still go: a run older than that, as at a deploy, gets none. */
+export const NOTIFY_WINDOW_MS = 60 * 60_000;
+
+/**
+ * A settled run whose email is not sent yet (notify.ts): what decides whether it gets one,
+ * and what the email says. Never the prompt.
+ */
+export type RunToNotify = {
+	runId: string;
+	scheduleId: string;
+	threadId: string | null;
+	status: "done" | "needs_approval" | "failed";
+	/** Ponder's words for why it failed (report.ts, run.ts). */
+	error: string | null;
+	finishedAt: Date;
+	title: string;
+	timezone: string;
+	notify: ScheduleNotify;
+	includeReplyEmail: boolean;
+	/** Why Ponder paused the schedule, when this failed run is the schedule's latest and the schedule is paused for it. */
+	pausedReason: string | null;
+	/** The owner's email; null when their account is disabled. */
+	email: string | null;
 };
 
 /** A page of a schedule's runs, newest first; `nextOffset` is null on the last page. */
@@ -371,6 +410,16 @@ export class Schedules extends Context.Service<
 		 * a schedule that runs, saying `pauseReason`. None when the run was settled already.
 		 */
 		readonly settle: (run: FinishedRun, outcome: Outcome) => Effect.Effect<Option.Option<Settled>, SqlError>;
+		/**
+		 * The settled runs (done, needs_approval, failed) whose email is not sent yet, that
+		 * ended in the last NOTIFY_WINDOW_MS, at most REPORT_LIMIT, oldest first (notify.ts).
+		 * A run that failed to start and paused its schedule (run.ts) is among them.
+		 */
+		readonly toNotify: Effect.Effect<RunToNotify[], SqlError>;
+		/** Marks the run's email as sent (or not due); false when it was marked already, so two sweeps send one email. */
+		readonly claimNotice: (runId: string) => Effect.Effect<boolean, SqlError>;
+		/** The email could not be sent: the next sweep tries again, while the run is in NOTIFY_WINDOW_MS. */
+		readonly releaseNotice: (runId: string) => Effect.Effect<void, SqlError>;
 		/** Pauses the schedule because it can't run (its workspace, model or account is gone), saying why. */
 		readonly autoPause: (id: string, reason: string, cause: PauseCause) => Effect.Effect<void, SqlError>;
 		/** The zone the person's browser gave first, for a new schedule's default; none before that. */
@@ -452,6 +501,10 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table schedule_runs add column if not exists reconnect boolean not null default false`;
 		// When the run's email was sent (#109); null until then.
 		yield* sql`alter table schedule_runs add column if not exists notified_at timestamptz`;
+		// The runs whose email is due (toNotify): few, and recent.
+		yield* sql`
+			create index if not exists idx_schedule_runs_unnotified on schedule_runs (finished_at)
+			where notified_at is null and status in ('done', 'needs_approval', 'failed')`;
 	});
 
 	/**
@@ -796,6 +849,48 @@ const make = Effect.gen(function* () {
 		);
 	});
 
+	const toNotify = Effect.gen(function* () {
+		const rows = yield* decodeRows(NoticeRow)(sql`
+			select r.id, r.schedule_id, r.thread_id, r.status, r.error, r.finished_at, s.title, s.timezone, s.notify, s.include_reply_email,
+				-- Paused for this run: it failed, it is the schedule's latest, and Ponder paused the schedule.
+				case when r.status = 'failed' and not s.enabled and not exists (
+					select 1 from schedule_runs n where n.schedule_id = r.schedule_id and n.created_at > r.created_at
+						and n.status in ('done', 'needs_approval', 'failed')
+				) then s.paused_reason end as paused_reason,
+				case when u.banned is not true then u.email end as email
+			from schedule_runs r
+			join schedules s on s.id = r.schedule_id
+			left join users u on u.id = s.owner
+			where r.notified_at is null and r.status in ('done', 'needs_approval', 'failed')
+				and r.finished_at >= now() - make_interval(secs => ${NOTIFY_WINDOW_MS / 1000})
+			order by r.finished_at limit ${REPORT_LIMIT}`);
+		return rows.map(
+			(row): RunToNotify => ({
+				runId: row.id,
+				scheduleId: row.schedule_id,
+				threadId: row.thread_id,
+				status: row.status,
+				error: row.error,
+				finishedAt: row.finished_at,
+				title: row.title,
+				timezone: row.timezone,
+				notify: row.notify,
+				includeReplyEmail: row.include_reply_email,
+				pausedReason: row.paused_reason,
+				email: row.email,
+			}),
+		);
+	}).pipe(Effect.withSpan("Schedules.toNotify"));
+
+	const claimNotice = Effect.fn("Schedules.claimNotice")(function* (runId: string) {
+		const claimed = yield* sql`update schedule_runs set notified_at = now() where id = ${runId} and notified_at is null returning id`;
+		return claimed.length > 0;
+	});
+
+	const releaseNotice = Effect.fn("Schedules.releaseNotice")(function* (runId: string) {
+		yield* sql`update schedule_runs set notified_at = null where id = ${runId}`;
+	});
+
 	const autoPause = Effect.fn("Schedules.autoPause")(function* (id: string, reason: string, cause: PauseCause) {
 		const paused = yield* sql<{ owner: string }>`
 			update schedules set enabled = false, paused_reason = ${reason}, next_run_at = null, updated_at = now() where id = ${id}
@@ -819,6 +914,9 @@ const make = Effect.gen(function* () {
 		markEnded,
 		finishedRuns,
 		settle,
+		toNotify,
+		claimNotice,
+		releaseNotice,
 		autoPause,
 		userTimezone,
 		saveUserTimezone,
