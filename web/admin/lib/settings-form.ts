@@ -6,7 +6,7 @@ import { creditValue, money } from "./format";
 
 /**
  * The General settings: the credit fields with their checks and Save, how PDFs are read,
- * Auto's cost level and the summary model (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
+ * Auto's cost level, the summary model and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
  * each make one, which loads the saved values. Reactive, so a template reads
  * `form.defaultCredits` and binds `v-model` to it.
  */
@@ -22,6 +22,9 @@ export function useSettingsForm() {
 	const savingModel = ref(false);
 	const autoCostTier = ref<AutoCostTier>("medium");
 	const savingTier = ref(false);
+	const schedulesEnabled = ref(true);
+	const maxSchedulesPerUser = ref(10);
+	const savingSchedules = ref(false);
 	const models = ref<{ label: string; value: string }[]>([]);
 	const saving = ref(false);
 	/** Until the saved values load, no control shows: a default there would read as the setting. */
@@ -50,8 +53,12 @@ export function useSettingsForm() {
 			pdfTextOnServer: next.pdfTextOnServer,
 			compactionModel: next.compactionModel,
 			autoCostTier: next.autoCostTier,
+			schedulesEnabled: next.schedulesEnabled,
+			maxSchedulesPerUser: next.maxSchedulesPerUser,
 		};
 		Object.assign(settings, saved.value);
+		schedulesEnabled.value = next.schedulesEnabled;
+		maxSchedulesPerUser.value = next.maxSchedulesPerUser;
 		pdfTextOnServer.value = next.pdfTextOnServer;
 		compactionModel.value = next.compactionModel;
 		autoCostTier.value = next.autoCostTier;
@@ -155,6 +162,35 @@ export function useSettingsForm() {
 		}
 	}
 
+	/** Both save at once; a failure puts them back. */
+	async function saveSchedules(change: { enabled: boolean } | { max: number }) {
+		if (!saved.value) return;
+		const before = { enabled: saved.value.schedulesEnabled, max: saved.value.maxSchedulesPerUser };
+		if ("enabled" in change) schedulesEnabled.value = change.enabled;
+		else maxSchedulesPerUser.value = change.max;
+		savingSchedules.value = true;
+		try {
+			const next = await unwrap("enabled" in change ? admin.settings.schedules.$put({ json: change }) : admin.settings["max-schedules"].$put({ json: change }));
+			if (saved.value) Object.assign(saved.value, { schedulesEnabled: next.schedulesEnabled, maxSchedulesPerUser: next.maxSchedulesPerUser });
+			Object.assign(settings, { schedulesEnabled: next.schedulesEnabled, maxSchedulesPerUser: next.maxSchedulesPerUser });
+			schedulesEnabled.value = next.schedulesEnabled;
+			maxSchedulesPerUser.value = next.maxSchedulesPerUser;
+			toast.success("enabled" in change ? (change.enabled ? "Schedules are on" : "Schedules are off") : "Schedule limit saved");
+		} catch (e) {
+			schedulesEnabled.value = before.enabled;
+			maxSchedulesPerUser.value = before.max;
+			toast.error((e as Error).message);
+		} finally {
+			savingSchedules.value = false;
+		}
+	}
+
+	const setSchedulesEnabled = (enabled: boolean) => saveSchedules({ enabled });
+	function setMaxSchedulesPerUser(max: number) {
+		if (!saved.value || max === saved.value.maxSchedulesPerUser) return;
+		return saveSchedules({ max });
+	}
+
 	void load();
 	return reactive({
 		saved,
@@ -168,6 +204,9 @@ export function useSettingsForm() {
 		savingModel,
 		autoCostTier,
 		savingTier,
+		schedulesEnabled,
+		maxSchedulesPerUser,
+		savingSchedules,
 		models,
 		saving,
 		loading,
@@ -180,6 +219,8 @@ export function useSettingsForm() {
 		setPdfReading,
 		setCompactionModel,
 		setAutoCostTier,
+		setSchedulesEnabled,
+		setMaxSchedulesPerUser,
 	});
 }
 
@@ -191,5 +232,12 @@ export const AUTO_COST_OPTIONS: { label: string; value: AutoCostTier }[] = [
 	{ label: "Medium", value: "medium" },
 	{ label: "High", value: "high" },
 ];
+
+/** The most Schedules a person may have (server/settings/Settings.ts allows 1 to 100); the saved one is added when it is not here. */
+const MAX_SCHEDULES_CHOICES = [1, 3, 5, 10, 20, 50, 100];
+export function maxSchedulesOptions(current: number) {
+	const values = MAX_SCHEDULES_CHOICES.includes(current) ? MAX_SCHEDULES_CHOICES : [...MAX_SCHEDULES_CHOICES, current].sort((a, b) => a - b);
+	return values.map((value) => ({ label: String(value), value: String(value) }));
+}
 
 export type SettingsForm = ReturnType<typeof useSettingsForm>;

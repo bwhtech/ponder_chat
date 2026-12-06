@@ -34,6 +34,7 @@ import type { Continued, ThreadRun } from "./runs.ts";
 import * as WorkflowRuns from "./WorkflowRuns.ts";
 import { atLeast } from "../workspaces/access.ts";
 import * as Workspaces from "../workspaces/Workspaces.ts";
+import { SCHEDULED_FUNCTION_ID } from "../telemetry/Runs.ts";
 
 /**
  * A reply's whole life, for the routes (app.ts): start it, follow it, stop it, and delete
@@ -459,6 +460,8 @@ const make = Effect.gen(function* () {
 						continued: null,
 						...(workspaceId && { workspaceId }),
 						web: input.web,
+						// Its model calls are charged as replies, and shown apart from chats on /admin (telemetry/Runs.ts).
+						functionId: SCHEDULED_FUNCTION_ID,
 					});
 					yield* runs.setActive(threadId, runId, model.id, null);
 					return { runId };

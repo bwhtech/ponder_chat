@@ -26,6 +26,14 @@ export const SYSTEM_FUNCTION_IDS = [
 	"workspace-search",
 ] as const;
 export type SystemFunctionId = (typeof SYSTEM_FUNCTION_IDS)[number];
+/**
+ * The `function_id` of a Schedule's model calls (schedules/run.ts), where a person's own
+ * reply has "chat". Each is charged as a reply: `charged_runs` counts both, and /admin
+ * shows the two apart.
+ */
+export const SCHEDULED_FUNCTION_ID = "scheduled-chat";
+/** The calls that write a reply: the person's own, and a Schedule's. */
+export const REPLY_FUNCTION_IDS = ["chat", SCHEDULED_FUNCTION_ID] as const;
 /** The calls that summarize a long chat (compaction/summarize.ts). The person's reply needs them, so they cost credits. */
 export const COMPACTION_FUNCTION_ID = "compaction";
 
@@ -121,7 +129,7 @@ const make = Effect.gen(function* () {
 	 * ended a reply. The one place for these two rules: credits.ts, the /admin usage and
 	 * deploy/sentinel.sh all read this view.
 	 *
-	 * A reply writes one "chat" run per model call; the calls before the last end in
+	 * A reply writes one "chat" run per model call ("scheduled-chat" for a Schedule's); the calls before the last end in
 	 * "tool-calls", so only the last one is the reply; a call cut by Stop is charged but is
 	 * not a finished reply. Web searches, memory and titles have their own function_id; the
 	 * app's own calls (SYSTEM_FUNCTION_IDS) cost no credits. Model calls that a crash or an
@@ -134,7 +142,7 @@ const make = Effect.gen(function* () {
 			// A view's query can't take parameters, so the constant goes in as text.
 			yield* sql.unsafe(`
 				create view charged_runs as
-				select runs.*, (function_id = 'chat' and parent_id is null and finish_reason not in ('tool-calls', 'stopped')) as is_reply
+				select runs.*, (function_id in (${quoted(REPLY_FUNCTION_IDS)}) and parent_id is null and finish_reason not in ('tool-calls', 'stopped')) as is_reply
 				from runs where coalesce(function_id, '') not in (${quoted(SYSTEM_FUNCTION_IDS)})
 					and finish_reason not in (${quoted(UNCHARGED_CALLS)})`);
 		}),

@@ -42,6 +42,8 @@ export type Overview = {
 	yesterday: { active: number; replies: number };
 	days: (Day & { active: number })[];
 	byModel: ModelShare[];
+	/** Chats and Schedules' runs, apart (server/admin/usage.ts). */
+	bySource: { chats: SourceUsage; schedules: SourceUsage };
 	/** The app's own calls, in US dollars: no one's credits (server/admin/usage.ts). */
 	system: SystemSpend;
 	people: { id: string; name: string; today: { used: number; limit: number }; credits: number; replies: number; activeDays: number }[];
@@ -49,6 +51,7 @@ export type Overview = {
 	creditsPerUsd: number;
 };
 
+export type SourceUsage = { credits: number; replies: number };
 export type SystemSpend = { usd: number; calls: number; byFunction: { functionId: string; usd: number; calls: number }[] };
 
 /** GET /api/admin/workspaces (server/workspaces/admin.ts): workspaces open to everyone in full, private ones as totals. */

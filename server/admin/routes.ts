@@ -281,6 +281,15 @@ export const adminApi = new Hono<Env>()
 		route(c, Effect.map(actions((service) => service.setAutoCostTier(actorOf(c), c.req.valid("json").tier)), (settings) => c.json(settings))),
 	)
 
+	// Schedules (server/schedules/): on or off for everyone, and the most one person may have. Saved at once.
+	.put("/settings/schedules", body(z.object({ enabled: z.boolean() })), (c) =>
+		route(c, Effect.map(actions((service) => service.setSchedulesEnabled(actorOf(c), c.req.valid("json").enabled)), (settings) => c.json(settings))),
+	)
+
+	.put("/settings/max-schedules", body(z.object({ max: z.number().int().min(Settings.MAX_SCHEDULES_RANGE.min).max(Settings.MAX_SCHEDULES_RANGE.max) })), (c) =>
+		route(c, Effect.map(actions((service) => service.setMaxSchedulesPerUser(actorOf(c), c.req.valid("json").max)), (settings) => c.json(settings))),
+	)
+
 	// Saved encrypted (secrets/Secrets.ts), and only after OpenRouter accepts it: a wrong key would stop every reply.
 	.put("/settings/openrouter-key", validate("json", z.object({ key: z.string().trim().min(20).max(500) }), { error: "Paste the whole key." }), (c) =>
 		route(c, Effect.map(actions((service) => service.setOpenRouterKey(actorOf(c), c.req.valid("json").key)), (status) => c.json(status)), {

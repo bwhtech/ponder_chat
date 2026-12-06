@@ -7,6 +7,7 @@ import * as PonderConfig from "../config.ts";
 import { reportFinishedSchedules } from "../schedules/report.ts";
 import { startDueSchedules } from "../schedules/run.ts";
 import * as Schedules from "../schedules/Schedules.ts";
+import type * as Settings from "../settings/Settings.ts";
 import * as ModelCalls from "../telemetry/ModelCalls.ts";
 import type * as Threads from "../threads/Threads.ts";
 import * as Documents from "../workspaces/documents/Documents.ts";
@@ -30,7 +31,7 @@ import * as Replies from "./replies.ts";
  */
 export const sweeps = Effect.gen(function* () {
 	const { sweepSeconds } = yield* PonderConfig.PonderConfig;
-	const jobs: ReadonlyArray<{ name: string; run: Effect.Effect<unknown, SqlError, Replies.Replies | ModelCalls.ModelCalls | Documents.Documents | Schedules.Schedules | Threads.Threads> }> = [
+	const jobs: ReadonlyArray<{ name: string; run: Effect.Effect<unknown, SqlError, Replies.Replies | ModelCalls.ModelCalls | Documents.Documents | Schedules.Schedules | Settings.Settings | Threads.Threads> }> = [
 		{ name: "finish ended runs", run: Replies.Replies.use((replies) => replies.finishEndedRuns) },
 		{ name: "get the cost of model calls", run: ModelCalls.ModelCalls.use((calls) => calls.fillCosts) },
 		{ name: "restart stalled document indexing", run: Documents.Documents.use((documents) => documents.restartStalled) },

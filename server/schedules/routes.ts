@@ -59,7 +59,9 @@ const previewBody = z.object({ rule, timezone: z.string().max(100).refine(isTime
 const body = <Schema extends z.ZodType>(schema: Schema) => validate("json", schema, { error: "Check the values and try again." });
 
 const notFound = (_: Schedules.ScheduleNotFound, c: Context) => c.json({ error: "Not found" }, 404);
-const invalid = (error: Schedules.InvalidSchedule | Workspaces.WorkspaceNotFound, c: Context) => c.json({ error: error.message }, 400);
+const invalid = (error: Schedules.InvalidSchedule | Schedules.ScheduleLimitReached | Workspaces.WorkspaceNotFound, c: Context) => c.json({ error: error.message }, 400);
+/** An admin turned Schedules off. */
+const disabled = (error: Schedules.SchedulesDisabled, c: Context) => c.json({ error: error.message }, 403);
 
 /** Keeps the browser's zone as the person's, when they have none yet. */
 const rememberZone = (owner: string, zone: string | undefined) => (zone ? schedules((service) => service.saveUserTimezone(owner, zone)) : Effect.void);
@@ -87,7 +89,7 @@ export const schedulesApi = new Hono<Env>()
 				Effect.tap(() => rememberZone(ownerOf(c), browserTimezone)),
 				Effect.map((schedule) => c.json({ schedule }, 201)),
 			),
-			{ InvalidSchedule: invalid, WorkspaceNotFound: invalid },
+			{ SchedulesDisabled: disabled, ScheduleLimitReached: invalid, InvalidSchedule: invalid, WorkspaceNotFound: invalid },
 		);
 	})
 
@@ -118,7 +120,7 @@ export const schedulesApi = new Hono<Env>()
 		);
 	})
 
-	// Run now: the run starts at once, in a new chat. One that can't start says why:
+	// Run now: the run starts at once, in a new chat. Refused (403) while an admin has Schedules off. One that can't start says why:
 	// out of credits (402), too many replies going (429), or what is gone, and the schedule paused (400).
 	.post("/:id/run", (c) =>
 		route(
@@ -135,7 +137,7 @@ export const schedulesApi = new Hono<Env>()
 						return c.json({ error: `Paused: ${outcome.error}` }, 400);
 				}
 			}),
-			{ ScheduleNotFound: notFound },
+			{ ScheduleNotFound: notFound, SchedulesDisabled: disabled },
 		),
 	)
 

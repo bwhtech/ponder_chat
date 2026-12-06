@@ -41,6 +41,8 @@ describe.skipIf(!url)("Settings", () => {
 				yield* settings.update({ defaultDailyCredits: 321, creditsPerUsd: 1234 }, "test-admin");
 				yield* settings.setPdfTextOnServer(false, "test-admin");
 				yield* settings.setAutoCostTier("high", "test-admin");
+				yield* settings.setSchedulesEnabled(false, "test-admin");
+				yield* settings.setMaxSchedulesPerUser(25, "test-admin");
 				yield* sql`update settings set compaction_model = null where id = 1`;
 				yield* settings.setCompactionModel("z-ai/glm-5.3", "test-admin");
 				assert.deepStrictEqual(yield* settings.get, {
@@ -49,6 +51,8 @@ describe.skipIf(!url)("Settings", () => {
 					pdfTextOnServer: false,
 					compactionModel: "z-ai/glm-5.3",
 					autoCostTier: "high",
+					schedulesEnabled: false,
+					maxSchedulesPerUser: 25,
 				});
 				// A change made elsewhere shows after the cache's 5 seconds; one made here, at once.
 				yield* sql`update settings set compaction_model = null where id = 1`;
@@ -66,6 +70,8 @@ describe.skipIf(!url)("Settings", () => {
 				yield* settings.update(before, "test-admin");
 				yield* settings.setPdfTextOnServer(before.pdfTextOnServer, "test-admin");
 				yield* settings.setAutoCostTier(before.autoCostTier, "test-admin");
+				yield* settings.setSchedulesEnabled(before.schedulesEnabled, "test-admin");
+				yield* settings.setMaxSchedulesPerUser(before.maxSchedulesPerUser, "test-admin");
 				yield* sql`update settings set compaction_model = ${before.compactionModel === Settings.DEFAULT_COMPACTION_MODEL ? null : before.compactionModel} where id = 1`;
 			}),
 		);

@@ -23,6 +23,7 @@ useTestSchema(schema);
 
 const { runPromise, dispose } = await import("../runtime/runtime.ts");
 const Threads = await import("../threads/Threads.ts");
+const AdminEvents = await import("../admin/AdminEvents.ts");
 const Runs = await import("../telemetry/Runs.ts");
 const Settings = await import("../settings/Settings.ts");
 const Workspaces = await import("../workspaces/Workspaces.ts");
@@ -136,6 +137,7 @@ describe.skipIf(!base)("schedule run reports", () => {
 		await runPromise(
 			Effect.gen(function* () {
 				yield* Threads.Threads.use((threads) => threads.migrate);
+				yield* AdminEvents.AdminEvents.use((events) => events.migrate);
 				yield* Runs.Runs.use((runs) => runs.migrate);
 				yield* Settings.Settings.use((settings) => settings.migrate);
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
@@ -246,6 +248,9 @@ describe.skipIf(!base)("schedule run reports", () => {
 
 		assert.deepInclude(await scheduleOf(id), { consecutive_failures: 3, enabled: false, paused_reason: PAUSED_FAILURES, next_run_at: null });
 		assert.deepInclude(third, { status: "failed", paused: true, pausedReason: PAUSED_FAILURES });
+		// In the activity log, as Ponder's pause: the id and the kind only.
+		const [event] = await database((sql) => sql<{ action: string; after: unknown }>`select action, after from admin_events where action = 'schedule.paused' order by id desc limit 1`);
+		assert.deepStrictEqual(event, { action: "schedule.paused", after: { schedule: id, by: "ponder", reason: "failures" } });
 	});
 
 	it("pauses with a reconnect reason when the third failure in a row is a connector's sign-in", async () => {

@@ -26,6 +26,12 @@ export type ChatTurn = {
 	workspaceId?: string;
 	/** What the reply may reach on the web: the choice of the person's latest message (shared/web-mode.ts). */
 	web: WebMode;
+	/**
+	 * The `runs.function_id` of the reply's model calls: "scheduled-chat" for a Schedule's run
+	 * (replies.ts, startUnattended). Left out, as for every run a person starts, they are "chat".
+	 * Only ever added: a run started before it replays its steps with the same input.
+	 */
+	functionId?: string;
 };
 
 /**
@@ -69,7 +75,15 @@ export async function chatTurn(turn: ChatTurn) {
 		const guard = new ContextGuard(base, context, tools.tokens, writable, model.name);
 		// Each model call records its cost in `runs`, which credits are charged from (model-attempt.ts).
 		await runReply({
-			call: { runId: workflowRunId, threadId: turn.threadId, owner: turn.owner, modelId: research ? model.id : (turn.answeredBy ?? model.id), instructions: system, ...(research && { research }) },
+			call: {
+				runId: workflowRunId,
+				threadId: turn.threadId,
+				owner: turn.owner,
+				modelId: research ? model.id : (turn.answeredBy ?? model.id),
+				instructions: system,
+				...(research && { research }),
+				...(turn.functionId && { functionId: turn.functionId }),
+			},
 			messages: await guard.initialMessages(system),
 			tools: { ...tools, turn: toolsTurn },
 			// Keeps each model call inside the model's window, between the reply's steps too.
