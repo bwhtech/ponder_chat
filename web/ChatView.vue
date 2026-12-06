@@ -25,6 +25,7 @@ import { isRecord } from "./json";
 import { preloadChat } from "./preload";
 import { useChatWorkspace, WorkspacePicker } from "./workspaces/chat-workspace";
 import { withCitationLinks } from "./citations";
+import { withScheduleCards } from "./schedules/approval";
 import { askedWith, offersWebSearch, savedWebChoice, useWebTools, webLabel, withWebOnce } from "./web-tools";
 import WebTools from "./WebTools.vue";
 // The replies, their parts and the quotes are their own chunk (transcript.ts): a new chat draws without them.
@@ -614,7 +615,7 @@ function replyModelId(message: UIMessage) {
 		</Transition>
 		<!-- Opened before the transcript's code loaded: the skeleton, not an empty chat. A new chat preloads it as its first message is typed. -->
 		<ThreadSkeleton v-if="!landing && !transcriptReady && initialMessages.length" :composer="false" />
-		<ToolContext v-else-if="!landing" :messages="messages" :send="send">
+		<ToolContext v-else-if="!landing" :messages="messages" :send="send" :answer-approval="answerApproval">
 			<Conversation>
 				<ConversationContent class="mx-auto w-full max-w-[720px] px-4 pb-8 pt-8 sm:px-5">
 					<ConversationItem v-if="firstShown > 0" class="flex justify-center pb-4">
@@ -647,7 +648,7 @@ function replyModelId(message: UIMessage) {
 								<!-- The text a person can quote with Cite: a finished reply's parts (cite/selection.ts). -->
 								<div class="contents" :data-cite-source="message.role === 'assistant' && !isStreaming(message) ? message.id : undefined">
 								<MessageParts
-									:message="withCitationLinks(message)"
+									:message="withScheduleCards(withCitationLinks(message))"
 									:streaming="isStreaming(message)"
 									@approve="answerApproval($event, true)"
 									@deny="answerApproval($event, false)"

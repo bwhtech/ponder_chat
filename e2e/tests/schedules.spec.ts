@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { zonedRunText } from "../../shared/schedules.ts";
+import { MONTH_NAMES } from "../../shared/schedules.ts";
 import type { SentEmail } from "../fake/script.ts";
 import { chat, expect, jsonOf, test, type Fake } from "../fixtures.ts";
 
@@ -16,20 +16,11 @@ const ZONE = "Asia/Kolkata";
 /** A word no other test's message has, so the fake's scripts of each test stay apart. */
 const unique = (prefix: string) => `${prefix}${randomBytes(3).toString("hex")}`;
 
-/** The next 7:30 AM in Kolkata (UTC+5:30, no daylight saving), as the card writes it. */
-function nextKolkataHalfPastSeven() {
-	const now = Date.now();
-	const offset = 330 * 60_000;
-	const local = new Date(now + offset);
-	let at = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 7, 30) - offset;
-	if (at <= now) at += 24 * 60 * 60_000;
-	return zonedRunText(new Date(at).toISOString(), ZONE);
-}
-
 /** "Digest · 6 Dec": a run's chat title, on today's date in the schedule's zone. */
 function runTitle(title: string) {
-	const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: ZONE }).format(new Date());
-	return `${title} · ${day}`;
+	const parts = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "numeric", timeZone: ZONE }).formatToParts(new Date());
+	const part = (type: string) => Number(parts.find((each) => each.type === type)?.value);
+	return `${title} · ${part("day")} ${MONTH_NAMES[part("month") - 1]}`;
 }
 
 test.beforeEach(async ({ person, page }) => {
@@ -57,10 +48,20 @@ async function openSchedules(page: Page) {
 	await expect(settingsDialog(page).getByRole("heading", { name: "Schedules" })).toBeVisible();
 }
 
-/** Run now from the list, then the run's chat in the sidebar: titled, with the clock and the unread dot. */
+/** Opens a schedule's page from its row in the list. */
+async function openSchedule(page: Page, title: string) {
+	await scheduleRow(page, title).click();
+	await expect(settingsDialog(page).getByLabel("Title")).toHaveValue(title);
+}
+
+const moreActions = (page: Page) => settingsDialog(page).getByRole("button", { name: "More actions" });
+const statusLine = (page: Page) => settingsDialog(page).locator('[data-slot="schedule-status"]');
+
+/** Run now on the schedule's page, then the run's chat in the sidebar: titled, with the clock and the unread dot. */
 async function runNow(page: Page, fake: Fake, title: string, prompt: string, reply: string) {
 	await fake.chat({ match: prompt, steps: [{ text: reply, cost: 0.005 }] });
-	await scheduleRow(page, title).getByRole("button", { name: `Run “${title}” now` }).click();
+	await openSchedule(page, title);
+	await settingsDialog(page).getByRole("button", { name: "Run now" }).click();
 	await expect(page.getByText(`Running “${title}”`)).toBeVisible();
 	// Settings is a modal: the sidebar is behind it until it closes.
 	await settingsDialog(page).press("Escape");
@@ -86,21 +87,20 @@ test("a schedule asked for in a chat shows its card, is saved once approved, and
 
 	await chat.send(page, `Every day at 7:30 AM Kolkata time, send me tea facts ${ask}`);
 
-	// The card says in plain English what the person approves: cadence, zone, next run and credits.
+	// The card asks in one line, and says when the schedule runs and in which zone. Nothing else.
 	const card = page.locator("[data-slot=confirmation]");
-	await expect(card).toContainText(`Create this Schedule? Every day at 7:30 AM · Asia/Kolkata · Next run: ${nextKolkataHalfPastSeven()} · Uses your daily credits.`);
-	await expect(card).toContainText(title);
-	// Show details lists the prompt the model wrote, under the card.
-	await card.getByText("Show details").click();
-	const details = card.locator("xpath=..");
-	await expect(details).toContainText(prompt);
-	await expect(details).toContainText("Edit, pause or delete it later in Settings → Schedules.");
+	await expect(card).toContainText(`Create the schedule “${title}”?`);
+	await expect(card.locator('[data-slot="schedule-when"]')).toHaveText("Every day at 7:30 AM · Asia/Kolkata");
+	await expect(card).not.toContainText("credits");
+	// Show prompt has the prompt the model wrote, inside the card.
+	await card.getByRole("button", { name: "Show prompt" }).click();
+	await expect(card.locator('[data-slot="schedule-prompt"]')).toContainText(prompt);
 	let list = await jsonOf<{ schedules: unknown[] }>(await page.request.get("/api/schedules"));
 	expect(list.schedules).toEqual([]);
 
 	await card.getByRole("button", { name: "Approve" }).click();
 	await expect(chat.reply(page)).toContainText("Your Schedule is set up.");
-	await expect(chat.reply(page)).toContainText(`Created the Schedule “${title}”`);
+	await expect(chat.reply(page)).toContainText(`Created the schedule “${title}”`);
 	await chat.idle(page);
 	list = await jsonOf<{ schedules: unknown[] }>(await page.request.get("/api/schedules"));
 	expect(list.schedules).toHaveLength(1);
@@ -108,15 +108,12 @@ test("a schedule asked for in a chat shows its card, is saved once approved, and
 	await openSchedules(page);
 	const row = scheduleRow(page, title);
 	await expect(row).toContainText(title);
-	await expect(row).toContainText("Active");
-	await expect(row).toContainText("Every day at 7:30 AM · Asia/Kolkata");
-	await expect(row).toContainText("Never run");
+	await expect(row.locator('[data-slot="schedule-line"]')).toContainText("Every day at 7:30 AM");
 
 	// Its page has the prompt the model wrote, as it will run.
-	await row.getByRole("button", { name: `Open “${title}”` }).click();
-	await expect(settingsDialog(page).getByRole("heading", { name: title })).toBeVisible();
-	await expect(settingsDialog(page).getByLabel("Prompt")).toHaveValue(prompt);
-	await expect(settingsDialog(page).locator('[data-slot="cadence"]')).toContainText("Every day at 7:30 AM · Asia/Kolkata");
+	await openSchedule(page, title);
+	await expect(settingsDialog(page).getByRole("textbox", { name: "Prompt" })).toContainText(prompt);
+	await expect(statusLine(page)).toContainText("Next run in");
 });
 
 test("Run now opens an unread chat with the answer, logs the run with its cost, and emails without the answer", async ({ page, fake, person }) => {
@@ -152,16 +149,15 @@ test("Run now opens an unread chat with the answer, logs the run with its cost, 
 	await expect(sidebarRow(page, runTitle(title))).toBeVisible();
 	await expect(sidebarRow(page, runTitle(title)).getByRole("img", { name: "Unread" })).toHaveCount(0);
 
-	// The schedule's page: the run is done, with how long it took and its credits ($0.005 is 5 credits).
+	// The schedule's page: the run, with its credits ($0.005 is 5 credits), and the totals of its last 30 days.
 	await openSchedules(page);
-	await expect(scheduleRow(page, title).locator('[data-slot="schedule-runs"]')).toContainText(/^Last run .+: Done · 1 run · 5 credits, last 30 days$/);
-	await scheduleRow(page, title).getByRole("button", { name: `Open “${title}”` }).click();
+	await openSchedule(page, title);
 	const history = settingsDialog(page).locator('ul[data-slot="schedule-runs"]');
 	const run = history.getByRole("button", { name: /^Open the chat of the run/ });
 	await expect(run).toHaveCount(1);
-	await expect(run).toContainText("Done");
-	await expect(run).toContainText(/ · \d+(\.\d+)? (ms|s) · 5 credits$/);
-	await expect(settingsDialog(page).locator('[data-slot="schedule-performance"]')).toContainText("Credits5");
+	await expect(run).toContainText("5 credits");
+	await expect(run.locator('[data-slot="run-note"]')).toHaveCount(0);
+	await expect(settingsDialog(page).locator('[data-slot="schedule-totals"]')).toHaveText("Last 30 days · 1 done · 5 credits");
 
 	// The run opens its chat, and Settings closes.
 	await run.click();
@@ -177,31 +173,31 @@ test("a schedule pauses, resumes and deletes from Settings, and the chat of its 
 	await createSchedule(page, title, prompt);
 	await openSchedules(page);
 
-	// Run now on the schedule's page: its history follows the run to Done while the page stays open.
+	// Run now on the schedule's page: its history follows the run to its end while the page stays open.
 	await fake.chat({ match: prompt, steps: [{ text: reply, cost: 0.005 }] });
 	const row = scheduleRow(page, title);
-	await row.getByRole("button", { name: `Open “${title}”` }).click();
+	await openSchedule(page, title);
 	await settingsDialog(page).getByRole("button", { name: "Run now" }).click();
 	await expect(page.getByText(`Running “${title}”`)).toBeVisible();
 	const run = settingsDialog(page).locator('ul[data-slot="schedule-runs"]').getByRole("button", { name: /^Open the chat of the run/ });
-	await expect(run).toContainText("Done");
 	await expect(run).toContainText("5 credits");
+
+	// Pause and Resume are in the page's menu; the line under the title and the list's row follow.
+	await moreActions(page).click();
+	await page.getByRole("menuitem", { name: "Pause" }).click();
+	await expect(page.getByText("Paused", { exact: true }).first()).toBeVisible();
+	await expect(statusLine(page)).toHaveText("Paused");
 	await settingsDialog(page).getByRole("button", { name: "Schedules" }).click();
-	await expect(row.locator('[data-slot="schedule-runs"]')).toContainText(": Done · 1 run · 5 credits");
+	await expect(row.locator('[data-slot="schedule-line"]')).toContainText("Paused · Every day at 7:30 AM");
 
-	await row.getByRole("button", { name: "Pause" }).click();
-	await expect(page.getByText(`Paused “${title}”`)).toBeVisible();
-	await expect(row).toContainText("Paused");
-	await expect(row.getByRole("button", { name: "Resume" })).toBeVisible();
+	await openSchedule(page, title);
+	await moreActions(page).click();
+	await page.getByRole("menuitem", { name: "Resume" }).click();
+	await expect(statusLine(page)).toContainText("Next run in");
 
-	await row.getByRole("button", { name: "Resume" }).click();
-	await expect(page.getByText(`Resumed “${title}”`)).toBeVisible();
-	await expect(row).toContainText("Active");
-	await expect(row.getByRole("button", { name: "Pause" })).toBeVisible();
-
-	// Delete is on the schedule's page, and asks first.
-	await row.getByRole("button", { name: `Open “${title}”` }).click();
-	await settingsDialog(page).getByRole("button", { name: "Delete" }).click();
+	// Delete is in the menu too, and asks first.
+	await moreActions(page).click();
+	await page.getByRole("menuitem", { name: "Delete" }).click();
 	const confirm = page.getByRole("dialog", { name: `Delete “${title}”?` });
 	await expect(confirm).toContainText("The chats its runs opened stay in your list.");
 	await confirm.getByRole("button", { name: "Delete" }).click();

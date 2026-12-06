@@ -421,7 +421,8 @@ describe.skipIf(!base)("schedule runs", () => {
 
 	it("titles an hourly schedule's chat with its time too", () => {
 		const title = Run.threadTitle({ title: "Prices", scheduledFor: new Date("2026-12-06T03:30:00Z"), timezone: "Asia/Kolkata", rule: { freq: "hourly", minute: 0 } });
-		assert.strictEqual(title, "Prices · 6 Dec, 09:00");
+		assert.strictEqual(title, "Prices · 6 Dec, 9:00 AM");
+		assert.strictEqual(Run.threadTitle({ title: "Prices", scheduledFor: new Date("2026-09-06T03:30:00Z"), timezone: "Asia/Kolkata", rule: { freq: "daily", hour: 9, minute: 0 } }), "Prices · 6 Sep");
 		assert.strictEqual(Run.threadTitle({ title: "Digest", scheduledFor: new Date("2026-12-06T20:00:00Z"), timezone: "Asia/Kolkata", rule: { freq: "daily", hour: 1, minute: 30 } }), "Digest · 7 Dec");
 	});
 });

@@ -1,4 +1,4 @@
-import { reactive } from "vue";
+import { reactive, shallowRef } from "vue";
 
 /**
  * Where Settings is: open or not, which tab, and which connector's or schedule's page. Kept here so
@@ -32,7 +32,7 @@ export const MEMORY_TABS = [
 ];
 
 /** The Schedules tab's first line, in the tab (schedules/SchedulesPanel.vue) and in its stand-in. */
-export const SCHEDULES_INTRO = "Prompts that Ponder runs for you, each in a new chat.";
+export const SCHEDULES_INTRO = "Prompts that Ponder runs at set times.";
 
 /** `schedule` is a schedule's id, or "new" for the form of a new one (schedules/SchedulePage.vue). */
 export const settings = reactive({ open: false, tab: "account" as SettingsTab, connector: null as string | null, schedule: null as string | null });
@@ -41,3 +41,11 @@ export const settings = reactive({ open: false, tab: "account" as SettingsTab, c
 export function openSettings(tab: SettingsTab = "account", item: string | null = null) {
 	Object.assign(settings, { open: true, tab, connector: tab === "connectors" ? item : null, schedule: tab === "schedules" ? item : null });
 }
+
+/**
+ * A page with unsaved edits (schedules/SchedulePage.vue) sets this. Settings asks it before
+ * it leaves the page: another tab, a run's chat, or closing. It calls `leave` at once, or
+ * after the person agrees to drop the edits.
+ */
+export const leaveGuard = shallowRef<((leave: () => void) => void) | null>(null);
+export const leaving = (leave: () => void) => (leaveGuard.value ? leaveGuard.value(leave) : leave());

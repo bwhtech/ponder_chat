@@ -107,7 +107,7 @@ function pick(tab: SettingsTab) {
 				<template v-else-if="settings.tab === 'schedules'">
 					<PanelHeader title="Schedules" :description="SCHEDULES_INTRO" />
 					<div class="min-h-0 flex-1 overflow-hidden px-4 pb-16 sm:px-12">
-						<ScheduleRowsSkeleton />
+						<ScheduleRowsSkeleton class="pt-2" />
 					</div>
 				</template>
 				<template v-else>

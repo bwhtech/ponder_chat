@@ -170,7 +170,7 @@ All routes require a signed-in user and scope strictly to `owner = session.user.
 - **`create_schedule`** (`needsApproval: () => true`):
   - Input: `{ title, prompt, rule, timezone?, model?, web?, workspaceId?, notify? }`.
   - Prompt guidance instructs the model to write a fully self-contained `prompt` (no *"check the file above"*), default `timezone` to the user's saved zone, and confirm cadence/credit impact.
-  - Approval card renders plain-English summary: e.g., *"Every Monday at 7:00 PM · Asia/Kolkata · Next run: Mon 8 Dec, 7:00 PM · Uses your daily credits"*.
+  - Approval card asks in one line and says when it runs: *"Create the schedule “Digest”?"* over *"Every Monday at 7:00 PM · Asia/Kolkata"*, with the prompt on request.
 - **`list_schedules`** (`needsApproval: () => false`, read-only):
   - Returns the user's schedules (title, cadence, timezone, enabled/paused status, next run, last run status) so they can inspect them conversationally.
 - Edits, pauses, and deletes happen in **Settings → Schedules** in v1.

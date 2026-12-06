@@ -301,6 +301,17 @@ function onSaved() {
 								<BreadcrumbsStandIn v-else class="-ml-0.5 [&_a>span]:truncate [&_a]:min-w-0 [&_a]:max-w-[50%]" :parent="crumbs.parent" :current="crumbs.current" />
 							</nav>
 							<h1 v-else class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9" :class="{ 'md:sr-only': !currentThread }">{{ currentThread?.title ?? "New chat" }}</h1>
+							<!-- A schedule's run: the way back to the schedule that made this chat. -->
+							<Button
+								v-if="currentThread?.scheduleId"
+								class="touch-target shrink-0 !text-ink-gray-6 md:-mr-1.5 max-md:[@media(pointer:coarse)]:mr-2"
+								variant="ghost"
+								icon="lucide-calendar-clock"
+								aria-label="Open this chat's schedule"
+								title="Open schedule"
+								data-slot="chat-schedule"
+								@click="openSettings('schedules', currentThread.scheduleId)"
+							/>
 							<Button class="-mr-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-square-pen" aria-label="New chat" @click="newThread" />
 						</div>
 					</header>

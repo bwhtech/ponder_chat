@@ -80,8 +80,8 @@ const system = computed(() => systemLines(data.value?.system));
 const sources = computed(() => {
 	const by = data.value?.bySource;
 	return [
-		{ key: "chats", label: "Chats", what: "Replies people asked for", ...(by?.chats ?? { credits: null, replies: null }) },
-		{ key: "schedules", label: "Schedules", what: "Replies that Schedules ran on their own", ...(by?.schedules ?? { credits: null, replies: null }) },
+		{ key: "chats", label: "Chats", ...(by?.chats ?? { credits: null, replies: null }) },
+		{ key: "schedules", label: "Schedules", ...(by?.schedules ?? { credits: null, replies: null }) },
 	];
 });
 const feedback = computed(() => data.value?.feedback ?? { up: 0, down: 0, byModel: [] });
@@ -250,12 +250,12 @@ function openRequests() {
 			</section>
 
 			<!-- Chats and Schedules' runs, apart (server/admin/usage.ts): totals only, never a prompt. -->
-			<section aria-label="Chats and Schedules" class="space-y-3" data-slot="source-spend">
+			<section aria-label="Usage by source" class="space-y-3" data-slot="source-spend">
 				<div class="flex items-baseline justify-between gap-3">
-					<h2 class="text-base-semibold text-ink-gray-9">Chats and Schedules</h2>
+					<h2 class="text-base-semibold text-ink-gray-9">Usage by source</h2>
 					<span class="text-sm text-ink-gray-6">Last {{ range }} days</span>
 				</div>
-				<List :columns="isMobile ? ['minmax(0,1fr)', '4rem', '5rem'] : ['minmax(0,1fr)', '6rem', '6rem']" :row-height="52" class="-mx-3 list-row-px-3">
+				<List :columns="isMobile ? ['minmax(0,1fr)', '4rem', '5rem'] : ['minmax(0,1fr)', '6rem', '6rem']" :row-height="44" class="-mx-3 list-row-px-3">
 					<ListHeader>
 						<ListHeaderCell>Source</ListHeaderCell>
 						<ListHeaderCell class="justify-end">Replies</ListHeaderCell>
@@ -264,10 +264,7 @@ function openRequests() {
 					<ListRows :items="sources" row-key="key" v-slot="{ item }">
 						<ListRow :data-source="item.key">
 							<ListCell>
-								<div class="min-w-0">
-									<div class="truncate text-base text-ink-gray-8">{{ item.label }}</div>
-									<div class="truncate text-sm text-ink-gray-6">{{ item.what }}</div>
-								</div>
+								<div class="truncate text-base text-ink-gray-8">{{ item.label }}</div>
 							</ListCell>
 							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">
 								<Skeleton v-if="item.replies === null" class="h-3 w-8 rounded-4" />

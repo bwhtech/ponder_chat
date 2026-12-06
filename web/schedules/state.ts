@@ -1,50 +1,49 @@
-import { describeRule, scheduleState, type ScheduleRunStatus, type ScheduleState, type ScheduleView } from "../../shared/schedules";
+import { describeRule, scheduleState, zoneName, type ScheduleRunStatus, type ScheduleView } from "../../shared/schedules";
 import { clockTime, fromNow, fullDate, when } from "../dates";
-import { credits, plural } from "../numbers";
 
-/** What the list and the page show of a schedule's state: a badge and its words. */
-export const STATE_BADGES: Record<ScheduleState, { label: string; theme: "green" | "gray" | "amber" }> = {
-	active: { label: "Active", theme: "green" },
-	paused: { label: "Paused", theme: "gray" },
-	"needs-approval": { label: "Needs approval", theme: "amber" },
-	done: { label: "Done", theme: "gray" },
+/** A run's status in words, where its row needs them: a run that is done says nothing. */
+export const RUN_STATUS: Record<ScheduleRunStatus, { label: string; tone: string }> = {
+	claimed: { label: "Starting", tone: "text-ink-gray-6" },
+	started: { label: "Running", tone: "text-ink-gray-6" },
+	done: { label: "", tone: "text-ink-gray-6" },
+	failed: { label: "Failed", tone: "text-ink-red-6" },
+	needs_approval: { label: "Waiting for you", tone: "text-ink-amber-6" },
+	skipped_credits: { label: "Skipped", tone: "text-ink-gray-6" },
+	skipped_busy: { label: "Skipped", tone: "text-ink-gray-6" },
+	missed: { label: "Missed", tone: "text-ink-gray-6" },
 };
 
-export const badgeOf = (schedule: ScheduleView) => STATE_BADGES[scheduleState(schedule)];
-
-/** A run's status, as its badge in the history shows it. */
-export const RUN_BADGES: Record<ScheduleRunStatus, { label: string; theme: "green" | "gray" | "amber" | "red" | "blue" }> = {
-	claimed: { label: "Starting", theme: "blue" },
-	started: { label: "Running", theme: "blue" },
-	done: { label: "Done", theme: "green" },
-	failed: { label: "Failed", theme: "red" },
-	needs_approval: { label: "Needs approval", theme: "amber" },
-	skipped_credits: { label: "Skipped", theme: "gray" },
-	skipped_busy: { label: "Skipped", theme: "gray" },
-	missed: { label: "Missed", theme: "gray" },
-};
-
-/** "Last run 3 hours ago: Failed", or "Never run". */
-export function lastRunText(schedule: Pick<ScheduleView, "lastRunAt" | "lastRunStatus">) {
-	if (!schedule.lastRunAt) return "Never run";
-	const status = schedule.lastRunStatus && RUN_BADGES[schedule.lastRunStatus].label;
-	return status ? `Last run ${when(schedule.lastRunAt)}: ${status}` : `Last run ${when(schedule.lastRunAt)}`;
+/** "Every day at 7:00 PM", with the zone only when it is not the person's own: "… · Europe/London". */
+export function cadenceLine(schedule: Pick<ScheduleView, "rule" | "timezone">, ownZone: string) {
+	const cadence = describeRule(schedule.rule);
+	return schedule.timezone === ownZone ? cadence : `${cadence} · ${zoneName(schedule.timezone)}`;
 }
 
-/** "12 runs · 4.2 credits, last 30 days", or none before its first run. */
-export function rollupText(schedule: Pick<ScheduleView, "stats">) {
-	const { runCount, totalCredits } = schedule.stats;
-	return runCount ? `${plural(runCount, "run")} · ${credits(totalCredits)} credits, last 30 days` : "";
+/**
+ * The one line under a schedule's title in the list: when it runs. One that does not run
+ * says why first, in amber when it waits for the person; the cadence stays gray.
+ */
+export function statusLine(schedule: ScheduleView, ownZone: string): { state: string; tone: string; rest: string } {
+	const cadence = cadenceLine(schedule, ownZone);
+	const state = scheduleState(schedule);
+	if (state === "needs-approval") return { state: "Waiting for you", tone: "text-ink-amber-6", rest: cadence };
+	if (state === "active") return { state: "", tone: "", rest: cadence };
+	if (state === "done") return { state: "", tone: "", rest: schedule.lastRunAt ? `Ran ${when(schedule.lastRunAt)}` : "Done" };
+	if (schedule.pausedReason) return { state: "Paused by Ponder", tone: "text-ink-amber-6", rest: cadence };
+	return { state: "Paused", tone: "text-ink-gray-6", rest: cadence };
 }
 
-/** "Next run in 3 hours · 7 Dec 2026, 7:00 PM", in this browser's time. */
-export function nextRunText(schedule: ScheduleView) {
-	if (!schedule.nextRunAt) return schedule.enabled ? "No next run" : "No next run while paused";
-	return `Next run ${fromNow(schedule.nextRunAt)} · ${fullDate(schedule.nextRunAt)}, ${clockTime(schedule.nextRunAt)}`;
+/** Schedules that run first, by their next run; then the paused ones; then the ones that are done. */
+export function inListOrder(schedules: ScheduleView[]) {
+	const rank = (schedule: ScheduleView) => ({ "needs-approval": 0, active: 0, paused: 1, done: 2 })[scheduleState(schedule)];
+	return [...schedules].sort((a, b) => rank(a) - rank(b) || (a.nextRunAt ?? "").localeCompare(b.nextRunAt ?? "") || a.title.localeCompare(b.title));
 }
 
-/** "Every day at 7:00 PM · Asia/Kolkata". */
-export const cadenceText = (schedule: Pick<ScheduleView, "rule" | "timezone">) => `${describeRule(schedule.rule)} · ${schedule.timezone.replaceAll("_", " ")}`;
+/** "Next run in 3 hours", or nothing for a schedule that has none. */
+export const nextRunText = (schedule: Pick<ScheduleView, "nextRunAt">) => (schedule.nextRunAt ? `Next run ${fromNow(schedule.nextRunAt)}` : "");
+
+/** A moment in full, for a tooltip: "7 Dec 2026, 7:00 PM". */
+export const fullTime = (iso: string) => `${fullDate(iso)}, ${clockTime(iso)}`;
 
 /** Tomorrow's date here, "2026-12-07": a new one-time schedule's default day. */
 export function tomorrow() {

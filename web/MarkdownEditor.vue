@@ -10,16 +10,19 @@ import { nextTick, onMounted, useTemplateRef } from "vue";
  * (SkillEdit.vue), and a workspace's in the chat (WorkspaceInstructionsDialog.vue), which
  * loads it with its dialog, as CodeMirror is too large for the first page.
  *
+ * A schedule's prompt uses it too (schedules/SchedulePage.vue), `plain`: without line numbers,
+ * as a prompt is a short message, not a document, and styled as a form field (red-edged when `invalid`).
+ *
  * `label` names the field for screen readers. With `autofocus`, the editor takes the focus
  * when it mounts, with the caret at the end, so the first key adds to the text.
  */
-const props = withDefaults(defineProps<{ placeholder: string; label?: string; autofocus?: boolean }>(), { label: "Instructions", autofocus: false });
+const props = withDefaults(defineProps<{ placeholder: string; label?: string; autofocus?: boolean; plain?: boolean; invalid?: boolean }>(), { label: "Instructions", autofocus: false, plain: false, invalid: false });
 const body = defineModel<string>({ required: true });
 const code = useTemplateRef<CodeEditorExposed>("code");
 
 const extensions = [
 	CodeKit.configure({
-		lineNumbers: {},
+		lineNumbers: props.plain ? false : {},
 		foldGutter: false,
 		autocompletion: false,
 		placeholder: props.placeholder,
@@ -52,7 +55,7 @@ onMounted(() => {
 
 <template>
 	<CodeEditor ref="code" v-model="body" :extensions="extensions">
-		<CodeEditorContent class="markdown-editor" />
+		<CodeEditorContent class="markdown-editor" :class="{ plain, invalid }" />
 	</CodeEditor>
 </template>
 
@@ -65,10 +68,39 @@ onMounted(() => {
 	--code-padding-x: 14px;
 	height: 100%;
 }
+/* A prompt reads as a message: the page's own type, and no band on the line the caret is in. */
+.markdown-editor.plain :deep(.cm-editor .cm-scroller),
+.markdown-editor.plain :deep(.cm-editor .cm-content) {
+	font-family: inherit;
+}
+/* In a form it is a field like the others beside it: frappe-ui's subtle surface, no edge at rest, and their 14px. */
+.markdown-editor.plain {
+	--code-bg: var(--surface-gray-2);
+	--code-border: transparent;
+	--code-font-size: 14px;
+}
+.markdown-editor.plain.invalid {
+	--code-border: var(--outline-red-3);
+}
+/* It grows with the prompt, from a few lines to about twenty, then scrolls. */
+.markdown-editor.plain {
+	height: auto;
+}
+.markdown-editor.plain :deep(.cm-editor) {
+	height: auto;
+}
+.markdown-editor.plain :deep(.cm-editor .cm-scroller) {
+	min-height: 7rem;
+	max-height: 24rem;
+}
+.markdown-editor.plain :deep(.cm-editor .cm-activeLine) {
+	background-color: transparent;
+}
 /* Safari on iOS zooms into a field written smaller than 16px, and the editor is one (contenteditable),
    which the 16px rule for inputs on touch screens does not reach. */
 @media (pointer: coarse) {
-	.markdown-editor {
+	.markdown-editor,
+	.markdown-editor.plain {
 		--code-font-size: 16px;
 	}
 }

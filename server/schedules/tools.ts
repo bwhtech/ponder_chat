@@ -21,7 +21,7 @@ export { CREATE_SCHEDULE, LIST_SCHEDULES };
 /** The section for the reply's instructions (reply-tools.ts). */
 export const SCHEDULE_GUIDANCE = `You can set up a Schedule: a prompt that Ponder runs for the person at a set time or on a cadence, each run in a new chat of its own. Create one with ${CREATE_SCHEDULE} when the person asks for something to happen later or again, such as "every Monday at 9 AM, summarise…". Use ${LIST_SCHEDULES} to see their Schedules. Always call them Schedules.
 
-A Schedule's prompt runs later in a new, empty chat, with none of this conversation: write it fully self-contained. Put in it everything the run needs (the topic, names, links, the format of the answer), and never refer to "the file above", "what we just discussed" or earlier messages. Leave out timezone to use the person's saved time zone; give one only when the person names a place or zone, and ask when you are not sure. Before you create it, say in one sentence when it will run, and that each run uses their daily credits: an hourly Schedule runs 24 times a day. The person approves it on a card before it is saved. To edit, pause or delete a Schedule, the person goes to Settings → Schedules.`;
+A Schedule's prompt runs later in a new, empty chat, with none of this conversation: write it fully self-contained. Put in it everything the run needs (the topic, names, links, the format of the answer), and never refer to "the file above", "what we just discussed" or earlier messages. Leave out timezone to use the person's saved time zone; give one only when the person names a place or zone, and ask when you are not sure. Before you create it, say in one sentence when it will run. The person approves it on a card before it is saved. To edit, pause or delete a Schedule, the person goes to Settings → Schedules.`;
 
 const hour = z.number().int().min(0).max(23).describe("Hour, 0-23, in the Schedule's time zone.");
 const minute = z.number().int().min(0).max(59).describe("Minute, 0-59.");
@@ -69,7 +69,7 @@ export function scheduleTools(): ToolSet {
 		}),
 		[CREATE_SCHEDULE]: tool({
 			description:
-				"Create a Schedule: a self-contained prompt that Ponder runs for the person at a time or on a cadence, each run in a new chat, using their daily credits. The person approves it on a card first. Editing, pausing and deleting happen in Settings → Schedules.",
+				"Create a Schedule: a self-contained prompt that Ponder runs for the person at a time or on a cadence, each run in a new chat. The person approves it on a card first. Editing, pausing and deleting happen in Settings → Schedules.",
 			inputSchema: createScheduleInput,
 			needsApproval: () => true,
 			execute: async (input) => inItsStep({ tool: "create_schedule", input }),

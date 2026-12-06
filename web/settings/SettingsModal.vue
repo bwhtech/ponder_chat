@@ -10,7 +10,7 @@ import SchedulesPanel from "../schedules/SchedulesPanel.vue";
 import AccountPanel from "./AccountPanel.vue";
 import MemoryPanel from "./MemoryPanel.vue";
 import TeamsPanel from "./TeamsPanel.vue";
-import { SETTINGS_TABS, settings, type SettingsTab } from "./state";
+import { leaving, SETTINGS_TABS, settings, type SettingsTab } from "./state";
 import UsagePanel from "./UsagePanel.vue";
 
 /**
@@ -21,19 +21,28 @@ import UsagePanel from "./UsagePanel.vue";
 const emit = defineEmits<{ openThread: [id: string] }>();
 const tab = computed({
 	get: () => settings.tab,
-	set: (value: string | number | undefined) => {
-		settings.tab = value as SettingsTab;
-		settings.connector = null;
-		settings.schedule = null;
-	},
+	set: (value: string | number | undefined) =>
+		leaving(() => {
+			settings.tab = value as SettingsTab;
+			settings.connector = null;
+			settings.schedule = null;
+		}),
 });
 const connector = computed(() => connectors.value?.find((each) => each.id === settings.connector));
 const attention = computed(() => connectors.value?.filter((each) => each.status !== "connected").length ?? 0);
 const scheduleAttention = computed(() => schedules.value?.filter(needsAttention).length ?? 0);
 
 function openThread(id: string) {
-	settings.open = false;
-	emit("openThread", id);
+	leaving(() => {
+		settings.open = false;
+		emit("openThread", id);
+	});
+}
+
+/** Closing asks a page with unsaved edits first (state.ts, leaveGuard). */
+function setOpen(open: boolean) {
+	if (open) settings.open = true;
+	else leaving(() => (settings.open = false));
 }
 
 // The list loads when Settings opens, so a sign-in that ended elsewhere shows. When it
@@ -63,7 +72,7 @@ onBeforeUnmount(() => clearTimeout(poll));
 </script>
 
 <template>
-	<SettingsDialog v-model:open="settings.open" v-model:tab="tab">
+	<SettingsDialog :open="settings.open" v-model:tab="tab" @update:open="setOpen">
 		<SettingsSidebar>
 			<SettingsNavGroup label="Settings" class="[&>div:first-child]:text-xs-medium">
 				<SettingsNavItem v-for="each in SETTINGS_TABS" :key="each.value" :value="each.value" class="!text-sm [@media(pointer:coarse)]:!h-11">
@@ -93,6 +102,6 @@ onBeforeUnmount(() => clearTimeout(poll));
 			</SettingsPanel>
 		</SettingsContent>
 		<!-- Close. A phone has no backdrop to tap, since the dialog fills the screen (style.css). After the content, so the dialog does not open with focus on it. -->
-		<Button data-slot="settings-close" class="absolute right-2 top-2 z-10 after:absolute after:inset-0 after:content-[''] sm:right-8 sm:top-9 [@media(pointer:coarse)]:after:-inset-2" variant="ghost" icon="lucide-x" aria-label="Close settings" @click="settings.open = false" />
+		<Button data-slot="settings-close" class="absolute right-2 top-2 z-10 after:absolute after:inset-0 after:content-[''] sm:right-8 sm:top-9 [@media(pointer:coarse)]:after:-inset-2" variant="ghost" icon="lucide-x" aria-label="Close settings" @click="setOpen(false)" />
 	</SettingsDialog>
 </template>

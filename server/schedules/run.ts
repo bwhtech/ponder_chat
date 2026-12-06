@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
+import { clockText, MONTH_NAMES } from "../../shared/schedules.ts";
 import { problem } from "../runtime/Database.ts";
 import * as Settings from "../settings/Settings.ts";
 import * as Replies from "../workflow/replies.ts";
@@ -29,15 +30,16 @@ export const PAUSED = {
 	account: "Your account is disabled.",
 } as const;
 
-/** "Morning digest · 6 Dec", in the schedule's zone; an hourly one adds the time. */
+/**
+ * "Morning digest · 6 Dec", in the schedule's zone; an hourly one adds the time, as the app
+ * writes times: "… · 6 Dec, 9:00 AM". The month is one of the app's own three letters: Intl's
+ * short September is "Sept".
+ */
 export function threadTitle(claim: Pick<Schedules.Claim, "title" | "scheduledFor" | "timezone" | "rule">) {
-	const day = new Intl.DateTimeFormat("en-GB", {
-		day: "numeric",
-		month: "short",
-		timeZone: claim.timezone,
-		...(claim.rule.freq === "hourly" && { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
-	}).format(claim.scheduledFor);
-	return `${claim.title} · ${day}`;
+	const parts = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZone: claim.timezone }).formatToParts(claim.scheduledFor);
+	const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((each) => each.type === type)?.value ?? 0);
+	const day = `${part("day")} ${MONTH_NAMES[part("month") - 1]}`;
+	return claim.rule.freq === "hourly" ? `${claim.title} · ${day}, ${clockText(part("hour") % 24, part("minute"))}` : `${claim.title} · ${day}`;
 }
 
 /** Starts the claimed run, and records how it went. Fails only on the database: the run then stays claimed, for claimStale. */

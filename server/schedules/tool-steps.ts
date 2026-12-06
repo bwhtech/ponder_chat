@@ -2,7 +2,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AUTO_MODEL_ID } from "../../shared/auto-model.ts";
-import { creditText, describeRule, type ScheduleRule, type ScheduleRunStatus, type SchedulePreview } from "../../shared/schedules.ts";
+import { describeRule, type ScheduleRule, type ScheduleRunStatus, type SchedulePreview } from "../../shared/schedules.ts";
 import { nextRunFromNow } from "./rule.ts";
 import { Schedules } from "./Schedules.ts";
 import type { CreateScheduleInput } from "./tools.ts";
@@ -87,7 +87,6 @@ export const createScheduleFromChat = Effect.fn("Schedules.createFromChat")(func
 		cadence: describeRule(schedule.rule),
 		timezone: schedule.timezone,
 		nextRunAt: schedule.nextRunAt,
-		credits: creditText(schedule.rule),
 		manage: MANAGE,
 	};
 });

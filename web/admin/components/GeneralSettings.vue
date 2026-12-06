@@ -11,6 +11,13 @@ import EmptyState from "../../EmptyState.vue";
  * The General settings: credits, how PDFs are read, Auto, long chats, Schedules, the OpenRouter key and the admins. Save is the parent's,
  * from `form`. Skeletons stand in for the values until they load; if they can't, an alert offers Retry.
  */
+/**
+ * A 44px area on touch for a Switch, on the control itself. The `touch-target` class would
+ * land on frappe-ui's wrapper, whose area then covers the control and takes its taps.
+ */
+const SWITCH_TOUCH =
+	"[&_[data-slot=control]]:relative [@media(pointer:coarse)]:[&_[data-slot=control]]:after:absolute [@media(pointer:coarse)]:[&_[data-slot=control]]:after:left-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:top-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:size-11 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:-translate-x-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:-translate-y-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:content-['']";
+
 const props = defineProps<{ form: SettingsForm }>();
 
 /** Keeps a description's line while there is no text for it, so nothing moves when it comes. */
@@ -114,17 +121,18 @@ const keyText = computed(() => {
 			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">Schedules</h2>
 				<div class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2 px-4">
-					<SettingsRow title="Let people make Schedules" description="Off stops every run. Schedules stay saved.">
+					<SettingsRow title="Allow schedules" description="When off, no schedule runs. Saved ones are kept.">
 						<Skeleton v-if="form.loading" class="h-5 w-8 rounded-full" />
 						<Switch
 							v-else
 							:model-value="form.schedulesEnabled"
 							:disabled="form.savingSchedules"
-							aria-label="Let people make Schedules"
+							aria-label="Allow schedules"
+							:class="SWITCH_TOUCH"
 							@update:model-value="form.setSchedulesEnabled"
 						/>
 					</SettingsRow>
-					<SettingsRow title="Schedules per person" description="Paused ones count too">
+					<SettingsRow title="Schedules per person" description="Including paused ones">
 						<Skeleton v-if="form.loading" class="h-7 w-28 rounded-4" />
 						<Select
 							v-else

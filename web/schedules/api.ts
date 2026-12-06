@@ -31,12 +31,27 @@ export const savedTimezone = ref<string | null>(null);
 const api = client.api.schedules;
 const one = (id: string) => ({ param: { id } });
 
+/**
+ * Zones that browsers still call by an old name (ICU's list), under the name people know:
+ * a person in India reads "Asia/Kolkata", not "Asia/Calcutta". Both are the same zone, and
+ * the server takes either (shared/schedules.ts, isTimeZone).
+ */
+const RENAMED: Record<string, string> = {
+	"Asia/Calcutta": "Asia/Kolkata",
+	"Asia/Katmandu": "Asia/Kathmandu",
+	"Asia/Rangoon": "Asia/Yangon",
+	"Asia/Saigon": "Asia/Ho_Chi_Minh",
+	"Europe/Kiev": "Europe/Kyiv",
+	"America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+};
+const known = (zone: string) => RENAMED[zone] ?? zone;
+
 /** This browser's IANA zone, such as "Asia/Kolkata". */
-export const browserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+export const browserTimezone = () => known(Intl.DateTimeFormat().resolvedOptions().timeZone);
 
 /** The zones to pick from: this runtime's own list, with the ones already in use added. */
 export function timezoneOptions(...inUse: (string | null | undefined)[]) {
-	const zones = new Set<string>(Intl.supportedValuesOf("timeZone"));
+	const zones = new Set<string>(Intl.supportedValuesOf("timeZone").map(known));
 	for (const zone of inUse) if (zone) zones.add(zone);
 	return [...zones].sort().map((zone) => ({ label: zone.replaceAll("_", " "), value: zone }));
 }

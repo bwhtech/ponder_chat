@@ -8,7 +8,7 @@ import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
 import type { ModelMessage } from "ai";
-import { approvalSummary, zonedRunText, type ScheduleRule } from "../../shared/schedules.ts";
+import { cadenceText, zonedRunText, type ScheduleRule } from "../../shared/schedules.ts";
 import { base, USERS_TABLE, useTestSchema } from "../workspaces/test-env.ts";
 import { ToolCalls } from "../workflow/tool-calls.ts";
 import type { ModelToolCall } from "../workflow/model-call.ts";
@@ -65,9 +65,10 @@ describe("create_schedule and list_schedules", () => {
 		}
 	});
 
-	it("tells the model to write a prompt that stands alone, about credits and zones, and where to change one", () => {
-		for (const words of ["self-contained", "credits", "time zone", "Settings → Schedules", "Schedule"]) assert.include(SCHEDULE_GUIDANCE, words);
+	it("tells the model to write a prompt that stands alone, about zones, and where to change one, and not to talk about credits", () => {
+		for (const words of ["self-contained", "time zone", "Settings → Schedules", "Schedule"]) assert.include(SCHEDULE_GUIDANCE, words);
 		assert.notInclude(SCHEDULE_GUIDANCE.toLowerCase(), "trigger");
+		assert.notInclude(SCHEDULE_GUIDANCE.toLowerCase(), "credits");
 	});
 });
 
@@ -81,34 +82,12 @@ describe("the approval card's summary", () => {
 		assert.strictEqual(zonedRunText(next, "UTC"), "Mon 7 Dec, 1:30 PM");
 	});
 
-	it("says when, where, the next run and the credits", () => {
-		assert.strictEqual(
-			approvalSummary(weekly, { timezone: "Asia/Kolkata", timezoneSource: "given", nextRunAt: next }),
-			"Every Monday at 7:00 PM · Asia/Kolkata · Next run: Mon 7 Dec, 7:00 PM · Uses your daily credits",
-		);
-		assert.strictEqual(
-			approvalSummary({ freq: "daily", hour: 7, minute: 0 }, { timezone: "America/New_York", timezoneSource: "saved", nextRunAt: "2026-12-07T12:00:00.000Z" }),
-			"Every day at 7:00 AM · America/New York (your time zone) · Next run: Mon 7 Dec, 7:00 AM · Uses your daily credits",
-		);
-		assert.strictEqual(
-			approvalSummary({ freq: "monthly", bymonthday: 31, hour: 9, minute: 30 }, { timezone: "UTC", timezoneSource: "fallback", nextRunAt: "2026-12-31T09:30:00.000Z" }),
-			"Every month on the 31st (or the month's last day) at 9:30 AM · UTC (you have no saved time zone) · Next run: Thu 31 Dec, 9:30 AM · Uses your daily credits",
-		);
-		assert.strictEqual(
-			approvalSummary({ freq: "once", runAt: "2026-12-24T18:00" }, { timezone: "Europe/London", timezoneSource: "given", nextRunAt: "2026-12-24T18:00:00.000Z" }),
-			"Once, on 24 Dec 2026 at 6:00 PM · Europe/London · Next run: Thu 24 Dec, 6:00 PM · Uses your daily credits",
-		);
-	});
-
-	it("warns that an hourly schedule runs 24 times a day", () => {
-		assert.strictEqual(
-			approvalSummary({ freq: "hourly", minute: 15 }, { timezone: "UTC", timezoneSource: "given", nextRunAt: "2026-12-07T13:15:00.000Z" }),
-			"Every hour at 15 past · UTC · Next run: Mon 7 Dec, 1:15 PM · Runs 24 times a day, and each run uses your daily credits",
-		);
-	});
-
-	it("says when a one-time schedule's time has passed", () => {
-		assert.include(approvalSummary({ freq: "once", runAt: "2020-01-01T09:00" }, { timezone: "UTC", timezoneSource: "given", nextRunAt: null }), "That time has passed");
+	it("says when and where, and nothing else", () => {
+		assert.strictEqual(cadenceText(weekly, "Asia/Kolkata"), "Every Monday at 7:00 PM · Asia/Kolkata");
+		assert.strictEqual(cadenceText({ freq: "daily", hour: 7, minute: 0 }, "America/New_York"), "Every day at 7:00 AM · America/New York");
+		assert.strictEqual(cadenceText({ freq: "monthly", bymonthday: 31, hour: 9, minute: 30 }, "UTC"), "Every month on the 31st (or the month's last day) at 9:30 AM · UTC");
+		assert.strictEqual(cadenceText({ freq: "once", runAt: "2026-12-24T18:00" }, "Europe/London"), "Once, on 24 Dec 2026 at 6:00 PM · Europe/London");
+		assert.strictEqual(cadenceText({ freq: "hourly", minute: 15 }, "UTC"), "Every hour at 15 past · UTC");
 	});
 });
 

@@ -8,7 +8,7 @@ import { useThreads, type ThreadSummary } from "./threads";
 
 /**
  * The person's threads, grouped by when they were last active, with a search box above.
- * Each row has rename, export and delete. A schedule's chat shows a clock, and a dot while it is unread. While the box has text, the list shows the
+ * Each row has rename, export and delete. A schedule's chat shows a calendar clock, and a dot while it is unread. While the box has text, the list shows the
  * chats that match, each with an excerpt.
  */
 const props = withDefaults(
@@ -75,6 +75,11 @@ function askRename(thread: ThreadSummary) {
 		onConfirm: ({ values }) => rename(thread.id, String(values.title)),
 	});
 }
+
+/** A schedule's run is titled "Name · 6 Dec", or "Name · 6 Dec, 9:00 AM" for an hourly one (server/schedules/run.ts): its name, and " · 6 Dec" apart. Any other chat is its title. */
+const RUN_DATE = / · \d{1,2} [A-Z][a-z]{2,3}(?:, \d{1,2}:\d{2} [AP]M)?$/;
+const runDate = (thread: ThreadSummary) => (thread.scheduleId ? (RUN_DATE.exec(thread.title)?.[0] ?? "") : "");
+const runName = (thread: ThreadSummary) => thread.title.slice(0, thread.title.length - runDate(thread).length);
 
 function askDelete(thread: ThreadSummary) {
 	dialog.danger({
@@ -157,8 +162,12 @@ function askDelete(thread: ThreadSummary) {
 							     and starts on the sidebar's 16px edge with the search icon, the group label and the credits. -->
 							<!-- A schedule's chat has a clock after its title, and a dot until it is opened (threads.ts marks it read). -->
 							<span class="-ml-2 flex min-w-0 items-center gap-1.5">
-								<span class="truncate text-sm leading-tighter" :class="{ 'font-medium text-ink-gray-9': thread.unread }">{{ thread.title }}</span>
-								<span v-if="thread.scheduleId" class="lucide-clock size-3.5 shrink-0 text-ink-gray-4" role="img" aria-label="Scheduled" />
+								<!-- A run's date is what tells it from the other runs: it stays whole while the name truncates. -->
+								<span class="flex min-w-0 text-sm leading-tighter" :class="{ 'font-medium text-ink-gray-9': thread.unread }">
+									<span class="truncate">{{ runName(thread) }}</span>
+									<span v-if="runDate(thread)" class="shrink-0 whitespace-pre">{{ runDate(thread) }}</span>
+								</span>
+								<span v-if="thread.scheduleId" class="lucide-calendar-clock size-3.5 shrink-0 text-ink-gray-4" role="img" aria-label="Scheduled" title="Scheduled" />
 								<span v-if="thread.unread" class="size-1.5 shrink-0 rounded-full bg-surface-blue-7" role="img" aria-label="Unread" />
 							</span>
 							<template #suffix>

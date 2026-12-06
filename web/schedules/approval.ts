@@ -1,28 +1,26 @@
+import type { UIMessage } from "ai";
 import type { ToolLabel, ToolLabeler } from "frappe-ui-ai-elements";
-import { reactive } from "vue";
-import { approvalSummary, CREATE_SCHEDULE, creditText, describeRule, LIST_SCHEDULES, type ScheduleRule, type SchedulePreview } from "../../shared/schedules";
+import { inject, provide, reactive, type InjectionKey } from "vue";
+import { CREATE_SCHEDULE, LIST_SCHEDULES, type ScheduleRule, type SchedulePreview } from "../../shared/schedules";
 import { client, unwrap } from "../api";
 
 /**
  * The chat's schedule tools in a reply (server/schedules/tools.ts). list_schedules is a
- * line: "Checked your schedules". create_schedule waits on an approval card that says,
- * in plain English, what the person approves: the cadence, the zone, the next run and
- * the credits it uses, with the title and the prompt under Show details.
+ * line: "Checked your schedules". create_schedule waits on a card of its own
+ * (CreateSchedulePart.vue), which asks in one line and says when the schedule runs.
  *
- * The zone the model left out and the next run come from the server
- * (POST /api/schedules/preview), as create_schedule would work them out: the person's
- * saved zone, else UTC. Until it answers, the card says "your saved time zone".
+ * The zone the model left out comes from the server (POST /api/schedules/preview), as
+ * create_schedule would work it out: the person's saved zone, else UTC.
  */
 type Part = Parameters<ToolLabeler>[1];
-type CreateInput = { title?: unknown; prompt?: unknown; rule?: unknown; timezone?: unknown; web?: unknown; notify?: unknown; model?: unknown; workspaceId?: unknown };
 
-const ICON = "lucide-calendar-clock";
+export const SCHEDULE_ICON = "lucide-calendar-clock";
 const running = (part: Part) => part?.state === "input-streaming" || part?.state === "input-available";
 
 /** Previews by rule and zone; undefined while one loads, null when it failed. Reactive, so the card redraws when one arrives. */
 const previews = reactive(new Map<string, SchedulePreview | null | undefined>());
 
-function previewOf(rule: ScheduleRule, timezone: string | undefined): SchedulePreview | null | undefined {
+export function previewOf(rule: ScheduleRule, timezone: string | undefined): SchedulePreview | null | undefined {
 	const key = JSON.stringify([rule, timezone ?? null]);
 	if (!previews.has(key)) {
 		previews.set(key, undefined);
@@ -35,51 +33,48 @@ function previewOf(rule: ScheduleRule, timezone: string | undefined): SchedulePr
 }
 
 /** A rule as the model gave it: only its shape is looked at here; the server checked it before it asked. */
-function ruleOf(value: unknown): ScheduleRule | undefined {
+export function ruleOf(value: unknown): ScheduleRule | undefined {
 	if (typeof value !== "object" || value === null || !("freq" in value)) return undefined;
 	const freq = (value as { freq: unknown }).freq;
 	return ["once", "hourly", "daily", "weekly", "monthly"].includes(freq as string) ? (value as ScheduleRule) : undefined;
 }
 
-const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+export const textOf = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
-/** The card's words before the preview arrives, or when it could not load. */
-function roughSummary(rule: ScheduleRule, timezone: string | undefined) {
-	return [describeRule(rule), timezone ? timezone.replaceAll("_", " ") : "Your saved time zone", creditText(rule)].join(" · ");
+/** The step line of create_schedule, by where the call stands: "Created the schedule “Tea facts”". */
+export function createTitle(part: Part): string {
+	const title = textOf((part?.input as { title?: unknown } | undefined)?.title);
+	const named = title ? `the schedule “${title}”` : "a schedule";
+	if (part?.state === "output-available") return `Created ${named}`;
+	if (part?.state === "output-denied" || (part?.state === "approval-responded" && part.approval.approved === false)) return `Did not create ${named}`;
+	if (part?.state === "output-error") return `Could not create ${named}`;
+	return `Creating ${named}`;
 }
 
-function createLabel(part: Part): ToolLabel {
-	const input = (part?.input ?? {}) as CreateInput;
-	const title = text(input.title)?.trim();
-	if (part?.state === "output-available") return { title: title ? `Created the Schedule “${title}”` : "Created a Schedule", action: "write", icon: ICON };
-	if (part?.state !== "approval-requested") return { title: running(part) ? "Creating a Schedule" : "Create a Schedule", action: "write", icon: ICON };
-	const rule = ruleOf(input.rule);
-	if (!rule) return { title: "Create a Schedule", question: "Create this Schedule? It uses your daily credits.", action: "write", icon: ICON };
-	const timezone = text(input.timezone);
-	const preview = previewOf(rule, timezone);
-	const summary = preview ? approvalSummary(rule, preview) : roughSummary(rule, timezone);
+/** The label of a schedule tool's step; undefined for any other tool. */
+export function scheduleLabel(name: string, part: Part): ToolLabel | undefined {
+	if (name === LIST_SCHEDULES) return { title: running(part) ? "Checking your schedules" : "Checked your schedules", action: "read", icon: SCHEDULE_ICON };
+	if (name === CREATE_SCHEDULE) return { title: createTitle(part), action: "write", icon: SCHEDULE_ICON };
+	return undefined;
+}
+
+/**
+ * frappe-ui-ai-elements draws every waiting approval as its own card, with a standing
+ * line and the call's JSON, before it asks the app's renderers. A part marked as answered
+ * automatically goes to the renderer, so create_schedule's card is CreateSchedulePart.vue.
+ * Only the copy that is drawn is marked: the chat's own messages keep the approval as it is.
+ */
+export function withScheduleCards(message: UIMessage): UIMessage {
+	const waits = (part: UIMessage["parts"][number]) => part.type === `tool-${CREATE_SCHEDULE}` && part.state === "approval-requested";
+	if (!message.parts.some(waits)) return message;
 	return {
-		title: "Create a Schedule",
-		question: `Create this Schedule? ${summary}.`,
-		action: "write",
-		icon: ICON,
-		// What Show details lists, and the line under the question (the title).
-		input: {
-			title,
-			prompt: text(input.prompt),
-			runs: summary,
-			web: text(input.web) === "search" ? "Searches the web" : "No web search",
-			email: text(input.notify) ?? "every_run",
-			...(text(input.model) && { model: input.model }),
-			...(text(input.workspaceId) && { workspaceId: input.workspaceId }),
-			change: "Edit, pause or delete it later in Settings → Schedules.",
-		},
+		...message,
+		parts: message.parts.map((part) => (part.type === `tool-${CREATE_SCHEDULE}` && part.state === "approval-requested" ? { ...part, approval: { ...part.approval, isAutomatic: true } } : part)),
 	};
 }
 
-/** The label of a schedule tool's step or approval card; undefined for any other tool. */
-export function scheduleLabel(name: string, part: Part): ToolLabel | undefined {
-	if (name === LIST_SCHEDULES) return { title: running(part) ? "Checking your schedules" : "Checked your schedules", action: "read", icon: ICON };
-	if (name === CREATE_SCHEDULE) return createLabel(part);
-	return undefined;
-}
+/** Answers an approval from a card the app draws itself (ChatView.vue gives it, through ToolContext.vue). */
+export type AnswerApproval = (approvalId: string, approved: boolean) => void;
+const ANSWER: InjectionKey<AnswerApproval> = Symbol("answer-approval");
+export const provideAnswerApproval = (answer: AnswerApproval) => provide(ANSWER, answer);
+export const useAnswerApproval = () => inject(ANSWER, () => undefined);
