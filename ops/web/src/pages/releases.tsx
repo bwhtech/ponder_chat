@@ -27,7 +27,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useConsole } from "@/hooks/use-console"
 import { useNow, useResource } from "@/hooks/use-resource"
 import { api, type DeployRun, type GitHubRelease, type InstalledRelease, type Releases } from "@/lib/api"
-import { formatAge, formatDateTime, formatElapsed } from "@/lib/format"
+import { activeRepliesLabel, formatAge, formatDateTime, formatElapsed } from "@/lib/format"
 import { Alert02Icon, ArrowTurnBackwardIcon, LinkSquare02Icon, RefreshIcon, Rocket01Icon } from "@/lib/icons"
 
 export function ReleasesPage() {
@@ -109,7 +109,7 @@ export function ReleasesPage() {
       <DeployDialog
         release={deployTarget}
         currentVersion={data?.currentVersion ?? ""}
-        activeRuns={data?.activeRuns ?? 0}
+        activeRuns={data ? data.activeRuns : null}
         draining={data?.draining ?? false}
         onClose={() => setDeployTarget(null)}
         onStarted={(run) => {
@@ -137,9 +137,12 @@ function CurrentRelease({ data }: { data: Releases }) {
         <CardDescription className="truncate font-mono text-xs">{data.currentReleaseDir || "No current symlink"}</CardDescription>
         <CardAction className="flex items-center gap-2">
           {data.draining ? <Badge variant="warning">Draining</Badge> : null}
-          <Badge variant={data.activeRuns > 0 ? "secondary" : "outline"} className="tabular-nums">
-            <LiveDot on={data.activeRuns > 0} pulse={data.activeRuns > 0} />
-            {data.activeRuns} active {data.activeRuns === 1 ? "reply" : "replies"}
+          <Badge
+            variant={data.activeRuns === null ? "warning" : data.activeRuns > 0 ? "secondary" : "outline"}
+            className="tabular-nums"
+          >
+            <LiveDot on={(data.activeRuns ?? 0) > 0} pulse={(data.activeRuns ?? 0) > 0} />
+            {activeRepliesLabel(data.activeRuns)}
           </Badge>
         </CardAction>
       </CardHeader>

@@ -51,8 +51,9 @@ type Collector struct {
 
 // PonderStatus is Ponder Chat's GET /_internal/status, plus whether it answered.
 type PonderStatus struct {
-	Reachable       bool    `json:"reachable"`
-	ActiveRuns      int     `json:"activeRuns"`
+	Reachable bool `json:"reachable"`
+	// ActiveRuns is nil when Ponder Chat could not count its runs, or did not answer.
+	ActiveRuns      *int    `json:"activeRuns"`
 	Draining        bool    `json:"draining"`
 	Version         string  `json:"version"`
 	UptimeSeconds   float64 `json:"uptimeSeconds"`

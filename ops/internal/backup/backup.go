@@ -119,7 +119,31 @@ func (m *Manager) Run(ctx context.Context, trigger, releaseVersion string) (*sto
 	if err != nil {
 		return nil, err
 	}
-	return m.finish(ctx, run, m.execute(ctx, run))
+	return m.finish(ctx, run, m.execute(ctx, run, nil))
+}
+
+// runKeepingPlain is Run for the scheduled backup on the restore-test
+// weekday. With backup.encrypt_local only the .age file stays, and the age
+// private key is not on this server, so the plain dump of this run is kept
+// under a hidden name for the restore test. It returns that path ("" when no
+// copy was kept); the caller removes it.
+func (m *Manager) runKeepingPlain(ctx context.Context, trigger string) (*store.BackupRun, string, error) {
+	if err := validTrigger(trigger); err != nil {
+		return nil, "", err
+	}
+	select {
+	case m.backupMu <- struct{}{}:
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	}
+	defer func() { <-m.backupMu }()
+	run, err := m.begin(ctx, trigger, "")
+	if err != nil {
+		return nil, "", err
+	}
+	plain := ""
+	run, err = m.finish(ctx, run, m.execute(ctx, run, &plain))
+	return run, plain, err
 }
 
 // StartRun records a running backup and finishes it in the background. It
@@ -142,7 +166,7 @@ func (m *Manager) StartRun(ctx context.Context, trigger, releaseVersion string) 
 	go func() {
 		defer func() { <-m.backupMu }()
 		bg := context.WithoutCancel(ctx)
-		_, _ = m.finish(bg, run, m.execute(bg, run))
+		_, _ = m.finish(bg, run, m.execute(bg, run, nil))
 	}()
 	return &snapshot, nil
 }
@@ -177,8 +201,10 @@ func (m *Manager) finish(ctx context.Context, run *store.BackupRun, runErr error
 	return run, runErr
 }
 
-// execute does the work and fills run as it goes.
-func (m *Manager) execute(ctx context.Context, run *store.BackupRun) error {
+// execute does the work and fills run as it goes. With keepPlain set and
+// backup.encrypt_local on, a backup that succeeds leaves its plain dump at a
+// hidden path, written to *keepPlain.
+func (m *Manager) execute(ctx context.Context, run *store.BackupRun, keepPlain *string) error {
 	cfg := m.opts.Backup
 	if cfg.EncryptLocal && len(cfg.AgeRecipients) == 0 {
 		return errors.New("backup.encrypt_local is on but backup.age_recipients is empty: refusing to keep a plain dump")
@@ -209,13 +235,20 @@ func (m *Manager) execute(ctx context.Context, run *store.BackupRun) error {
 	}
 	m.pruneLocal()
 
-	if m.opts.S3 == nil {
-		return nil
+	if m.opts.S3 != nil {
+		if enc == nil {
+			return errors.New("backup.age_recipients is empty: refusing to upload an unencrypted backup off-site")
+		}
+		if err := m.upload(ctx, run, name, files.encryptedPath(), enc); err != nil {
+			return err
+		}
 	}
-	if enc == nil {
-		return errors.New("backup.age_recipients is empty: refusing to upload an unencrypted backup off-site")
+	if keepPlain != nil && cfg.EncryptLocal {
+		if *keepPlain, err = files.keepPlainForRestoreTest(); err != nil {
+			return err
+		}
 	}
-	return m.upload(ctx, run, name, files.encryptedPath(), enc)
+	return nil
 }
 
 func (m *Manager) dump(ctx context.Context, path string) (int64, error) {

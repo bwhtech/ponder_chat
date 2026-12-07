@@ -19,11 +19,37 @@ var ErrRestoreBusy = errors.New("backup: a restore test is already running")
 // dump (bad name, missing, or encrypted). Nothing is recorded for it.
 var ErrInvalidSource = errors.New("backup: invalid restore-test source")
 
-// RestoreCounts are core table counts from the scratch database.
+// RestoreCounts are the row counts of the four core tables in the scratch
+// database (docs/ops-console-plan.md, "Restore test"). The helper prints null
+// for a table that is missing.
 type RestoreCounts struct {
 	ThreadsCount    *int64 `json:"threadsCount"`
 	UsersCount      *int64 `json:"usersCount"`
 	WorkspacesCount *int64 `json:"workspacesCount"`
+	MemoriesCount   *int64 `json:"memoriesCount"`
+}
+
+// check fails unless all four tables were counted: a dump that lacks one is
+// not a backup the app can start from.
+func (c RestoreCounts) check() error {
+	var missing []string
+	for _, field := range []struct {
+		name  string
+		count *int64
+	}{
+		{"threadsCount", c.ThreadsCount},
+		{"usersCount", c.UsersCount},
+		{"workspacesCount", c.WorkspacesCount},
+		{"memoriesCount", c.MemoriesCount},
+	} {
+		if field.count == nil {
+			missing = append(missing, field.name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("backup: the restored database has no %s (a core table is missing)", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // RestoreHelper restores a dump into the scratch database and counts rows.
@@ -64,8 +90,8 @@ func parseRestoreCounts(out []byte) (*RestoreCounts, error) {
 		if err := json.Unmarshal([]byte(line), &counts); err != nil {
 			return nil, fmt.Errorf("backup: restore-test helper output: %w", err)
 		}
-		if counts.ThreadsCount == nil {
-			return nil, errors.New("backup: restore-test helper gave no threadsCount")
+		if err := counts.check(); err != nil {
+			return nil, err
 		}
 		return &counts, nil
 	}
@@ -86,6 +112,22 @@ func (m *Manager) RunRestoreTest(ctx context.Context, source string) (*store.Res
 		return nil, err
 	}
 	return m.executeRestore(ctx, test, path, pickErr)
+}
+
+// restoreTestFile tests a plain dump that this process made (the scheduled
+// backup's copy kept under backup.encrypt_local), recorded under name.
+func (m *Manager) restoreTestFile(ctx context.Context, path, name string) (*store.RestoreTest, error) {
+	select {
+	case m.restoreMu <- struct{}{}:
+	default:
+		return nil, ErrRestoreBusy
+	}
+	defer func() { <-m.restoreMu }()
+	test := &store.RestoreTest{BackupSource: name, StartedAt: m.opts.Now().UTC()}
+	if err := m.opts.Store.CreateRestoreTest(ctx, test); err != nil {
+		return nil, err
+	}
+	return m.executeRestore(ctx, test, path, nil)
 }
 
 // StartRestoreTest records a running restore test and finishes it in the
@@ -134,6 +176,8 @@ func (m *Manager) executeRestore(ctx context.Context, test *store.RestoreTest, p
 		var counts *RestoreCounts
 		if counts, runErr = m.opts.Restorer.RunRestoreTest(ctx, path); runErr == nil {
 			test.ThreadsCount, test.UsersCount, test.WorkspacesCount = counts.ThreadsCount, counts.UsersCount, counts.WorkspacesCount
+			test.MemoriesCount = counts.MemoriesCount
+			runErr = counts.check()
 		}
 	}
 	return m.finishRestore(ctx, test, runErr)
@@ -157,7 +201,8 @@ func (m *Manager) finishRestore(ctx context.Context, test *store.RestoreTest, ru
 func (m *Manager) restoreSource(source string) (path, name string, err error) {
 	if source != "" {
 		if strings.HasSuffix(source, ".age") {
-			return "", source, errors.New("backup: cannot restore-test an encrypted dump here: the age private key is kept off this server")
+			return "", source, errors.New("backup: cannot restore-test an encrypted dump here: the age private key is kept off this server " +
+				"(with backup.encrypt_local, the scheduled backup on backup.restore_test_weekday tests its plain dump before it is encrypted)")
 		}
 		path, err = m.LocalDumpPath(source)
 		return path, source, err
@@ -172,7 +217,8 @@ func (m *Manager) restoreSource(source string) (path, name string, err error) {
 		}
 	}
 	if len(dumps) > 0 {
-		return "", "", errors.New("backup: local dumps are all encrypted (backup.encrypt_local) and the age private key is kept off this server; restore-test needs a plain dump")
+		return "", "", errors.New("backup: local dumps are all encrypted (backup.encrypt_local) and the age private key is kept off this server; restore-test needs a plain dump " +
+			"(the scheduled backup on backup.restore_test_weekday tests its plain dump before it is encrypted)")
 	}
 	return "", "", errors.New("backup: no local dumps to restore-test")
 }

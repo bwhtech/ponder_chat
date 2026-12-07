@@ -253,6 +253,12 @@ func (c *Config) Validate() error {
 	}
 
 	errs = append(errs, c.Auth.validate()...)
+	// With ops_domain, Caddy serves the console to the internet. Tailscale mode
+	// trusts the Tailscale-User-Login header, which only Tailscale Serve may set:
+	// Serve terminates HTTPS itself and must not sit behind a public Caddy site.
+	if c.Auth.Mode == AuthModeTailscale && c.Instance.OpsDomain != "" {
+		add("auth.mode \"tailscale\" cannot be used with instance.ops_domain %q: Tailscale Serve handles HTTPS for the console itself, so leave ops_domain empty (or use cloudflare_access or token behind Caddy)", c.Instance.OpsDomain)
+	}
 
 	if !clockPattern.MatchString(c.Backup.Schedule) {
 		add("backup.schedule must be HH:MM (UTC), got %q", c.Backup.Schedule)

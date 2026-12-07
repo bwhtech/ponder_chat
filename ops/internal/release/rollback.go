@@ -70,6 +70,14 @@ func (m *Manager) Rollback(ctx context.Context, actor, releaseName string) (*sto
 
 func (m *Manager) runRollback(ctx context.Context, t *tracker, from, to, warning string) {
 	t.start(StepRollbackSwap, "")
+	// The target release's systemd unit and Caddyfile, so the server config
+	// matches the code. The helper validates them before it replaces
+	// anything, so on failure nothing has changed.
+	if err := m.opts.System.ApplyConfig(ctx, to); err != nil {
+		t.fail(StepRollbackSwap, "apply "+to+"'s server config: "+err.Error())
+		t.finish(store.StatusFailed, "apply server config: "+err.Error())
+		return
+	}
 	if err := swapSymlink(filepath.Join(m.releasesDir(), to), m.currentLink()); err != nil {
 		t.fail(StepRollbackSwap, err.Error())
 		t.finish(store.StatusFailed, "switch current: "+err.Error())

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bwhtech/ponder_chat/ops/internal/config"
 	"github.com/bwhtech/ponder_chat/ops/internal/store"
 )
 
@@ -26,7 +27,7 @@ func TestRunEncryptsUploadsAndDecryptsBack(t *testing.T) {
 		t.Fatalf("run = %+v", run)
 	}
 	key := "manual/acme/ponder_chat-20261208-021507-manual.dump.age"
-	if !reflect.DeepEqual(run.S3Keys, []string{key}) || !reflect.DeepEqual(run.Tiers, []string{TierManual}) {
+	if !reflect.DeepEqual(run.S3Keys, []string{key}) || !reflect.DeepEqual(run.Tiers, []string{config.TierManual}) {
 		t.Fatalf("keys %v tiers %v", run.S3Keys, run.Tiers)
 	}
 	obj := h.s3.objects[key]

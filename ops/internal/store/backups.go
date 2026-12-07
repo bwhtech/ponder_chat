@@ -43,6 +43,7 @@ type RestoreTest struct {
 	ThreadsCount    *int64     `json:"threadsCount,omitempty"`
 	UsersCount      *int64     `json:"usersCount,omitempty"`
 	WorkspacesCount *int64     `json:"workspacesCount,omitempty"`
+	MemoriesCount   *int64     `json:"memoriesCount,omitempty"`
 	Error           string     `json:"error,omitempty"`
 }
 
@@ -195,10 +196,10 @@ func (s *Store) CreateRestoreTest(ctx context.Context, test *RestoreTest) error 
 		test.Status = StatusRunning
 	}
 	_, err := s.db.ExecContext(ctx, `
-insert into restore_tests (id, started_at, finished_at, backup_source, status, threads_count, users_count, workspaces_count, error)
-values (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+insert into restore_tests (id, started_at, finished_at, backup_source, status, threads_count, users_count, workspaces_count, memories_count, error)
+values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		test.ID, formatTime(test.StartedAt), nullTime(test.FinishedAt), test.BackupSource, test.Status,
-		nullInt(test.ThreadsCount), nullInt(test.UsersCount), nullInt(test.WorkspacesCount), nullString(test.Error))
+		nullInt(test.ThreadsCount), nullInt(test.UsersCount), nullInt(test.WorkspacesCount), nullInt(test.MemoriesCount), nullString(test.Error))
 	if err != nil {
 		return fmt.Errorf("store: create restore test: %w", err)
 	}
@@ -208,17 +209,17 @@ values (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // UpdateRestoreTest overwrites every mutable field of the test with test.ID.
 func (s *Store) UpdateRestoreTest(ctx context.Context, test RestoreTest) error {
 	res, err := s.db.ExecContext(ctx, `
-update restore_tests set finished_at = ?, status = ?, threads_count = ?, users_count = ?, workspaces_count = ?, error = ?
+update restore_tests set finished_at = ?, status = ?, threads_count = ?, users_count = ?, workspaces_count = ?, memories_count = ?, error = ?
 where id = ?`,
 		nullTime(test.FinishedAt), test.Status, nullInt(test.ThreadsCount), nullInt(test.UsersCount),
-		nullInt(test.WorkspacesCount), nullString(test.Error), test.ID)
+		nullInt(test.WorkspacesCount), nullInt(test.MemoriesCount), nullString(test.Error), test.ID)
 	if err != nil {
 		return fmt.Errorf("store: update restore test: %w", err)
 	}
 	return requireOneRow(res)
 }
 
-const restoreColumns = `id, started_at, finished_at, backup_source, status, threads_count, users_count, workspaces_count, error`
+const restoreColumns = `id, started_at, finished_at, backup_source, status, threads_count, users_count, workspaces_count, memories_count, error`
 
 // ListRestoreTests returns the newest tests first.
 func (s *Store) ListRestoreTests(ctx context.Context, limit int) ([]RestoreTest, error) {
@@ -252,8 +253,9 @@ func scanRestoreTest(row scanner) (RestoreTest, error) {
 		startedAt                  string
 		finishedAt, errText        sql.NullString
 		threads, users, workspaces sql.NullInt64
+		memories                   sql.NullInt64
 	)
-	err := row.Scan(&test.ID, &startedAt, &finishedAt, &test.BackupSource, &test.Status, &threads, &users, &workspaces, &errText)
+	err := row.Scan(&test.ID, &startedAt, &finishedAt, &test.BackupSource, &test.Status, &threads, &users, &workspaces, &memories, &errText)
 	if errors.Is(err, sql.ErrNoRows) {
 		return test, ErrNotFound
 	}
@@ -267,6 +269,7 @@ func scanRestoreTest(row scanner) (RestoreTest, error) {
 		return test, err
 	}
 	test.ThreadsCount, test.UsersCount, test.WorkspacesCount = intPtr(threads), intPtr(users), intPtr(workspaces)
+	test.MemoriesCount = intPtr(memories)
 	test.Error = errText.String
 	return test, nil
 }

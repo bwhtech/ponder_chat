@@ -223,6 +223,17 @@ func TestValidate(t *testing.T) {
 		{"bad keep", func(c *Config) { c.Backup.LocalKeep = 0 }, "local_keep"},
 		{"bad recipient", func(c *Config) { c.Backup.AgeRecipients = []string{"AGE-SECRET-KEY-1ABC"} }, "age public keys"},
 		{"bad tz", func(c *Config) { c.Sentinel.DailySummaryTZ = "Mars/Olympus" }, "daily_summary_tz"},
+		// Caddy would serve the console publicly, and a caller could send its own
+		// Tailscale-User-Login: tailscale mode trusts only Tailscale Serve.
+		{"tailscale behind a public ops_domain", func(c *Config) { c.Instance.OpsDomain = "ops.acme.org" }, "auth.mode \"tailscale\" cannot be used with instance.ops_domain"},
+		{"cf with ops_domain", func(c *Config) {
+			c.Instance.OpsDomain = "ops.acme.org"
+			c.Auth = AuthConfig{Mode: AuthModeCloudflareAccess, CFTeamDomain: "acme.cloudflareaccess.com", CFAudience: "aud"}
+		}, ""},
+		{"token with ops_domain", func(c *Config) {
+			c.Instance.OpsDomain = "ops.acme.org"
+			c.Auth = AuthConfig{Mode: AuthModeToken, PasswordHash: hash}
+		}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -383,5 +394,25 @@ func TestHashAPITokenIsSHA256Hex(t *testing.T) {
 	// sha256("abc") from FIPS 180-2.
 	if got := HashAPIToken("abc"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
 		t.Errorf("HashAPIToken(abc) = %s", got)
+	}
+}
+
+// One tier list for the console's summary (public.go) and the backups
+// themselves (internal/backup).
+func TestBackupTiers(t *testing.T) {
+	if got := strings.Join(AllBackupTiers(), ","); got != "daily,weekly,monthly,yearly,manual" {
+		t.Errorf("AllBackupTiers = %s", got)
+	}
+	if got := strings.Join(BackupTiers(true), ","); got != strings.Join(AllBackupTiers(), ",") {
+		t.Errorf("BackupTiers(true) = %s", got)
+	}
+	if got := strings.Join(BackupTiers(false), ","); got != "daily,weekly,monthly,manual" {
+		t.Errorf("BackupTiers(false) = %s", got)
+	}
+	// Callers get their own copy.
+	tiers := AllBackupTiers()
+	tiers[0] = "changed"
+	if AllBackupTiers()[0] != TierDaily {
+		t.Error("AllBackupTiers shares its slice")
 	}
 }

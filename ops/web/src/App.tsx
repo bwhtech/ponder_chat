@@ -39,7 +39,7 @@ function Page({ route }: { route: Route }) {
 function Shell() {
   const route = useRoute()
   const { overview } = useConsole()
-  const instance = overview.data?.instance
+  const instance = overview.data?.instance.id
 
   useEffect(() => {
     document.title = `${TITLES[route]} · ${instance || "ponder-ops"}`

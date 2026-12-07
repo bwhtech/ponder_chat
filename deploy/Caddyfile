@@ -87,6 +87,14 @@
 		# Logs and deploy progress stream as server-sent events: pass each chunk on at once.
 		flush_interval -1
 		header_up CF-Connecting-IP {client_ip}
+		# Only Tailscale Serve may say who a caller is (auth.mode = "tailscale", which
+		# ponder-ops refuses with ops_domain). A request through this public site never
+		# brings its own identity headers in.
+		header_up -Tailscale-User-Login
+		header_up -Tailscale-User-Name
+		header_up -Tailscale-User-Profile-Pic
+		header_up -Tailscale-Headers-Info
+		header_up -Tailscale-Cap
 	}
 
 	log {

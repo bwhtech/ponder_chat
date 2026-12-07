@@ -150,13 +150,7 @@ func (c *Config) PublicSummary() PublicConfig {
 }
 
 // Tiers lists the S3 prefixes this instance writes to.
-func (b BackupConfig) Tiers() []string {
-	tiers := []string{"daily", "weekly", "monthly"}
-	if b.YearlyEnabled {
-		tiers = append(tiers, "yearly")
-	}
-	return append(tiers, "manual")
-}
+func (b BackupConfig) Tiers() []string { return BackupTiers(b.YearlyEnabled) }
 
 // shortKey keeps the start and end of a public key so operators can tell
 // keys apart: "age1qyqszqgpqyqszqgp…x7kd".

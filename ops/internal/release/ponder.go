@@ -14,7 +14,9 @@ import (
 // PonderStatus is what Ponder Chat's GET /_internal/status answers
 // (server/internal-control.ts, Status).
 type PonderStatus struct {
-	ActiveRuns      int     `json:"activeRuns"`
+	// ActiveRuns is nil when Ponder Chat could not count its runs (the
+	// database did not answer): an unknown count, never 0.
+	ActiveRuns      *int    `json:"activeRuns"`
 	Draining        bool    `json:"draining"`
 	Version         string  `json:"version"`
 	UptimeSeconds   float64 `json:"uptimeSeconds"`

@@ -106,8 +106,12 @@ jobs:
           done
           dir=$(mktemp -d)
           tar -xzf "ponder-ops-$VERSION-linux-amd64.tar.gz" -C "$dir"
+          # --version prints "ponder-ops <version> (commit <sha>, built <time>)".
           got=$("$dir/ponder-ops" --version)
-          [ "$got" = "$VERSION" ] || { echo "ponder-ops --version says $got, expected $VERSION"; exit 1; }
+          case $got in
+          "ponder-ops $VERSION "*) echo "$got" ;;
+          *) echo "ponder-ops --version says '$got', expected 'ponder-ops $VERSION (commit ..., built ...)'"; exit 1 ;;
+          esac
 
       - name: Keep the dry run's archives
         if: github.event_name == 'workflow_dispatch'

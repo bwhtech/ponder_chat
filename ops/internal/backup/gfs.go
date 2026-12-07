@@ -8,37 +8,28 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/bwhtech/ponder_chat/ops/internal/config"
 	"github.com/bwhtech/ponder_chat/ops/internal/store"
 )
 
-// GFS tiers. Each is a leading key prefix so one bucket lifecycle rule per
-// tier covers every instance.
-const (
-	TierDaily   = "daily"
-	TierWeekly  = "weekly"
-	TierMonthly = "monthly"
-	TierYearly  = "yearly"
-	TierManual  = "manual"
-)
-
-// Tiers lists every tier, in display order.
-var Tiers = []string{TierDaily, TierWeekly, TierMonthly, TierYearly, TierManual}
+// Tiers lists every GFS tier, in display order (config.AllBackupTiers).
+var Tiers = config.AllBackupTiers()
 
 // TiersFor returns the tiers a backup made at t goes to. The first tier is
 // the upload target; the rest are server-side copies of it.
 func TiersFor(trigger string, t time.Time, yearlyEnabled bool) []string {
 	if trigger != store.TriggerScheduled {
-		return []string{TierManual}
+		return []string{config.TierManual}
 	}
 	t = t.UTC()
-	tiers := []string{TierDaily}
+	tiers := []string{config.TierDaily}
 	if t.Weekday() == time.Sunday {
-		tiers = append(tiers, TierWeekly)
+		tiers = append(tiers, config.TierWeekly)
 	}
 	if t.Day() == 1 {
-		tiers = append(tiers, TierMonthly)
+		tiers = append(tiers, config.TierMonthly)
 		if t.Month() == time.January && yearlyEnabled {
-			tiers = append(tiers, TierYearly)
+			tiers = append(tiers, config.TierYearly)
 		}
 	}
 	return tiers

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -199,6 +200,7 @@ func TestRestoreTestLifecycle(t *testing.T) {
 	test.Status = StatusOK
 	test.FinishedAt = ptr(t0.Add(time.Hour + time.Minute))
 	test.ThreadsCount, test.UsersCount, test.WorkspacesCount = ptr(int64(120)), ptr(int64(8)), ptr(int64(3))
+	test.MemoriesCount = ptr(int64(57))
 	if err := s.UpdateRestoreTest(ctx, test); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +213,7 @@ func TestRestoreTestLifecycle(t *testing.T) {
 		t.Errorf("tests = %+v", tests)
 	}
 	latest, err := s.LatestSuccessfulRestoreTest(ctx)
-	if err != nil || latest.ID != test.ID || *latest.WorkspacesCount != 3 {
+	if err != nil || latest.ID != test.ID || *latest.WorkspacesCount != 3 || latest.MemoriesCount == nil || *latest.MemoriesCount != 57 {
 		t.Errorf("latest = %+v, %v", latest, err)
 	}
 	if err := s.UpdateRestoreTest(ctx, RestoreTest{ID: "missing"}); !errors.Is(err, ErrNotFound) {
@@ -282,7 +284,9 @@ func TestDeployRunPreBackupMustExist(t *testing.T) {
 	}
 }
 
-func TestTryStartDeployRunRefusesSecondRunningDeployPerTarget(t *testing.T) {
+// One update at a time across targets: a ponder-ops self-update restarts the
+// console, so it must never overlap a Ponder Chat deploy or rollback.
+func TestTryStartDeployRunRefusesASecondRunningDeployOfAnyTarget(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 
@@ -294,10 +298,9 @@ func TestTryStartDeployRunRefusesSecondRunningDeployPerTarget(t *testing.T) {
 	if err := s.TryStartDeployRun(ctx, &second); !errors.Is(err, ErrDeployInProgress) {
 		t.Fatalf("second deploy = %v, want ErrDeployInProgress", err)
 	}
-	// Another target is independent.
 	self := DeployRun{Actor: "a", Target: TargetPonderOps, ToVersion: "ops/v0.2.0"}
-	if err := s.TryStartDeployRun(ctx, &self); err != nil {
-		t.Fatalf("ponder-ops deploy blocked: %v", err)
+	if err := s.TryStartDeployRun(ctx, &self); !errors.Is(err, ErrDeployInProgress) {
+		t.Fatalf("ponder-ops deploy during a ponder-chat deploy = %v, want ErrDeployInProgress", err)
 	}
 
 	first.Status = StatusOK
@@ -305,8 +308,77 @@ func TestTryStartDeployRunRefusesSecondRunningDeployPerTarget(t *testing.T) {
 	if err := s.UpdateDeployRun(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.TryStartDeployRun(ctx, &second); err != nil {
-		t.Fatalf("deploy after previous finished = %v", err)
+	if err := s.TryStartDeployRun(ctx, &self); err != nil {
+		t.Fatalf("ponder-ops deploy after the ponder-chat deploy finished = %v", err)
+	}
+	if err := s.TryStartDeployRun(ctx, &second); !errors.Is(err, ErrDeployInProgress) {
+		t.Fatalf("ponder-chat deploy during a ponder-ops deploy = %v, want ErrDeployInProgress", err)
+	}
+}
+
+// The database backs the check up: a second running row of another target
+// is refused by the unique index too.
+func TestOneRunningDeployIsEnforcedByTheDatabase(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	insert := func(id, target string) error {
+		_, err := s.db.ExecContext(ctx, `insert into deploy_runs (id, started_at, actor, target, to_version, status) values (?, ?, 'a', ?, 'v1', 'running')`,
+			id, formatTime(t0), target)
+		return err
+	}
+	if err := insert("one", TargetPonderChat); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("two", TargetPonderOps); !isUniqueViolation(err) {
+		t.Fatalf("second running row = %v, want a unique violation", err)
+	}
+}
+
+// An ops.db from before the migrations: the v1 lock was per target, so it may
+// hold a running row of each. Opening it upgrades the schema and fails those
+// rows (the process that ran them is gone).
+func TestMigrateFromV1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, stmt := range []string{
+		migrations[0],
+		"pragma user_version = 1",
+		`insert into deploy_runs (id, started_at, actor, target, to_version, status) values ('chat', '` + formatTime(t0) + `', 'a', 'ponder-chat', 'v1', 'running')`,
+		`insert into deploy_runs (id, started_at, actor, target, to_version, status) values ('ops', '` + formatTime(t0) + `', 'a', 'ponder-ops', 'ops/v1', 'running')`,
+		`insert into restore_tests (id, started_at, backup_source, status, threads_count) values ('old', '` + formatTime(t0) + `', 'x.dump', 'ok', 4)`,
+	} {
+		if _, err := raw.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("open a v1 ops.db: %v", err)
+	}
+	defer s.Close()
+	for _, id := range []string{"chat", "ops"} {
+		run, err := s.GetDeployRun(ctx, id)
+		if err != nil || run.Status != StatusFailed || !strings.Contains(run.Error, "interrupted") {
+			t.Errorf("deploy %s = %+v, %v", id, run, err)
+		}
+	}
+	tests, err := s.ListRestoreTests(ctx, 10)
+	if err != nil || len(tests) != 1 || tests[0].MemoriesCount != nil || *tests[0].ThreadsCount != 4 {
+		t.Errorf("restore tests after migration = %+v, %v", tests, err)
+	}
+	if err := s.TryStartDeployRun(ctx, &DeployRun{Actor: "a", Target: TargetPonderOps, ToVersion: "ops/v2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TryStartDeployRun(ctx, &DeployRun{Actor: "a", Target: TargetPonderChat, ToVersion: "v2"}); !errors.Is(err, ErrDeployInProgress) {
+		t.Errorf("second target after migration = %v, want ErrDeployInProgress", err)
 	}
 }
 
