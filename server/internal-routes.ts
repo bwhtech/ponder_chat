@@ -67,9 +67,18 @@ export const internalRoutes = new Hono()
 		),
 	);
 
-/** Before POST /api/chat: while the server drains, a new message is refused with 503. Streams, threads and sign-in are not touched. */
-export const refuseWhileDraining = createMiddleware<BlankEnv>(async (c, next) => {
-	const draining = await route(c, InternalControl.InternalControl.use((control) => control.draining));
-	if (draining) return c.text(DRAINING_MESSAGE, 503, { "Retry-After": "5" });
-	await next();
+/**
+ * First on POST /api/chat: while the server drains, a new message is refused with 503. Streams,
+ * threads and sign-in are not touched. An admitted chat counts as an active run until its
+ * start ends (its thread_runs row is written, or it was refused), so a drain that begins
+ * while it starts still waits for it (InternalControl.admitChat).
+ */
+export const admitChat = createMiddleware<BlankEnv>(async (c, next) => {
+	const admitted = await route(c, InternalControl.InternalControl.use((control) => control.admitChat));
+	if (!admitted) return c.text(DRAINING_MESSAGE, 503, { "Retry-After": "5" });
+	try {
+		await next();
+	} finally {
+		await route(c, InternalControl.InternalControl.use((control) => control.releaseChat));
+	}
 });

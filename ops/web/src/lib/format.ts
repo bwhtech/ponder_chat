@@ -90,3 +90,12 @@ export function formatNumber(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—"
   return new Intl.NumberFormat().format(value)
 }
+
+/**
+ * "3 active replies". Ponder Chat reports null when it could not count its runs (its
+ * database did not answer): that is unknown, not 0.
+ */
+export function activeRepliesLabel(count: number | null | undefined): string {
+  if (count === null || count === undefined) return "Active replies unknown"
+  return `${count} active ${count === 1 ? "reply" : "replies"}`
+}

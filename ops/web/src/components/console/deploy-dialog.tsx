@@ -34,7 +34,8 @@ export function DeployDialog({
 }: {
   release: GitHubRelease | null
   currentVersion: string
-  activeRuns: number
+  /** null: Ponder Chat could not count its runs, so a safe drain cannot finish until it can. */
+  activeRuns: number | null
   draining: boolean
   onClose: () => void
   onStarted: (run: DeployRun) => void
@@ -77,13 +78,13 @@ export function DeployDialog({
 
         <div className="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
           <span className="flex items-center gap-2">
-            <LiveDot on={activeRuns > 0} pulse={activeRuns > 0} />
+            <LiveDot on={(activeRuns ?? 0) > 0} pulse={(activeRuns ?? 0) > 0} />
             Active replies right now
           </span>
           <span className="flex items-center gap-2">
             {draining ? <Badge variant="warning">Draining</Badge> : null}
-            <Badge variant={activeRuns > 0 ? "warning" : "success"} className="tabular-nums">
-              {activeRuns}
+            <Badge variant={activeRuns === null || activeRuns > 0 ? "warning" : "success"} className="tabular-nums">
+              {activeRuns ?? "Unknown"}
             </Badge>
           </span>
         </div>

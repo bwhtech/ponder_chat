@@ -20,7 +20,13 @@
 # - apply-config installs only ponder-chat.service (after an allowlist check that
 #   keeps it unprivileged) and the rendered Caddyfile (validated as `caddy`).
 # - run-bootstrap runs as ponder-chat, so ponder-ops never reads /etc/ponder-chat/env.
-# - restore-test touches only the ponder_chat_restore_test database.
+# - restore-test touches only the ponder_chat_restore_test database. The dump is
+#   untrusted (ponder-ops writes it), so it is restored, and its tables counted,
+#   only by the ponder_restore_test role: no superuser or other attributes, no
+#   role memberships, no CONNECT on ponder_chat, over 127.0.0.1 with a password
+#   made for this run, from processes of the OS user nobody. SQL in the dump
+#   then cannot reach the superuser (RESET ROLE has nothing to go back to) or
+#   ponder_chat. postgres only sets up the role and the scratch database.
 set -euo pipefail
 umask 077
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -33,6 +39,10 @@ BACKUPS=/var/backups/ponder-chat
 APP=ponder-chat
 OPS_USER=ponder-ops
 SCRATCH_DB=ponder_chat_restore_test
+LIVE_DB=ponder_chat
+RESTORE_ROLE=ponder_restore_test
+RESTORE_OS_USER=nobody
+PG_PORT=5432
 
 die() { printf 'ponder-ops-helper: %s\n' "$*" >&2; exit 2; }
 usage() { die "usage: ponder-ops-helper restart-app|stop-app|start-app|apply-config <release>|run-bootstrap <release>|restore-test <dump-path>"; }
@@ -207,7 +217,82 @@ cmd_run_bootstrap() {
 		bootstrap "$dir"
 }
 
+# As postgres, the superuser, over the local socket: only to set up the role and
+# the scratch database, never on anything the dump holds.
 pg() { runuser -u postgres -- "$@"; }
+
+# As the ponder_restore_test role, from a process of the OS user nobody, over TCP
+# with this run's password. The password is in the environment, not the command
+# line, so other users cannot read it from the process list.
+as_restore() {
+	PGPASSWORD=$RESTORE_PASSWORD PGHOST=127.0.0.1 PGPORT=$PG_PORT PGUSER=$RESTORE_ROLE PGDATABASE=$SCRATCH_DB \
+		runuser -u "$RESTORE_OS_USER" -- "$@"
+}
+
+# 64 hex characters: safe to put in SQL as it is.
+new_password() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+
+# The SQL (for postgres) that makes ponder_restore_test the role that may only
+# fill the scratch database: it can log in with password $1 and do nothing else.
+restore_role_sql() {
+	cat <<SQL
+do \$\$
+begin
+	if not exists (select from pg_roles where rolname = '$RESTORE_ROLE') then
+		create role $RESTORE_ROLE;
+	end if;
+end \$\$;
+alter role $RESTORE_ROLE nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls
+	login connection limit 4 password '$1';
+select format('revoke %I from $RESTORE_ROLE', roleid::regrole) from pg_auth_members where member = '$RESTORE_ROLE'::regrole
+\gexec
+-- ponder_chat: no CONNECT through PUBLIC. Its owner (the app) keeps it; ponder_backup
+-- (pg_dump and the health checks) has its own grant (deploy/provision.sh).
+revoke all on database $LIVE_DB from public;
+revoke all on database $LIVE_DB from $RESTORE_ROLE;
+select format('grant connect on database $LIVE_DB to %I', rolname) from pg_roles where rolname = 'ponder_backup'
+\gexec
+SQL
+}
+
+# Prints t when the role is as restore_role_sql left it.
+restore_role_check_sql() {
+	cat <<SQL
+select (not r.rolsuper and not r.rolcreatedb and not r.rolcreaterole and not r.rolinherit
+	and not r.rolreplication and not r.rolbypassrls
+	and not exists (select from pg_auth_members m where m.member = r.oid)
+	and not has_database_privilege(r.oid, '$LIVE_DB', 'CONNECT'))
+from pg_roles r where r.rolname = '$RESTORE_ROLE';
+SQL
+}
+
+# The four core tables (docs/ops-console-plan.md, "Restore test"), counted as the
+# restore role. A table that is missing, or is not a plain table, counts null.
+COUNT_SQL=$(cat <<'SQL'
+create function pg_temp.core_count(t text) returns bigint language plpgsql as $$
+declare n bigint;
+begin
+	if not exists (select from pg_class c join pg_namespace s on s.oid = c.relnamespace
+		where s.nspname = 'public' and c.relname = t and c.relkind in ('r', 'p')) then
+		return null;
+	end if;
+	execute format('select count(*) from public.%I', t) into n;
+	return n;
+end $$;
+select json_build_object(
+	'threadsCount', pg_temp.core_count('threads'),
+	'usersCount', pg_temp.core_count('users'),
+	'workspacesCount', pg_temp.core_count('workspaces'),
+	'memoriesCount', pg_temp.core_count('memories'))::text;
+SQL
+)
+
+# The scratch database goes, and the role cannot log in again until the next run.
+restore_cleanup() {
+	pg dropdb --if-exists --force "$SCRATCH_DB" >/dev/null 2>&1 || true
+	pg psql -X -q -d postgres -c "alter role $RESTORE_ROLE nologin password null" >/dev/null 2>&1 || true
+	rm -rf "$WORK"
+}
 
 cmd_restore_test() {
 	local arg=$1 base real
@@ -218,38 +303,37 @@ cmd_restore_test() {
 	case $real in *.age) die "restore-test takes a plain dump, not an encrypted .age file" ;; esac
 	if [ ! -f "$real" ] || [ -L "$real" ]; then die "not a regular file: $real"; fi
 
-	pg dropdb --if-exists "$SCRATCH_DB"
-	trap 'pg dropdb --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
-	pg createdb "$SCRATCH_DB"
-	pg psql -q -v ON_ERROR_STOP=1 -d "$SCRATCH_DB" -c "create extension if not exists vector" >/dev/null
+	RESTORE_PASSWORD=$(new_password)
+	[ "${#RESTORE_PASSWORD}" = 64 ] || die "could not make a password for $RESTORE_ROLE"
+	trap restore_cleanup EXIT
+	pg dropdb --if-exists --force "$SCRATCH_DB"
+	restore_role_sql "$RESTORE_PASSWORD" | pg psql -X -q -v ON_ERROR_STOP=1 -d postgres >/dev/null \
+		|| die "could not set up the $RESTORE_ROLE role"
+	[ "$(restore_role_check_sql | pg psql -X -q -At -v ON_ERROR_STOP=1 -d postgres)" = t ] \
+		|| die "$RESTORE_ROLE has more rights than restoring needs; refusing to restore"
+	pg createdb -O "$RESTORE_ROLE" "$SCRATCH_DB"
+	# Extensions need the superuser: postgres makes vector, and the dump's own
+	# extension entries are left out of the restore below.
+	pg psql -X -q -v ON_ERROR_STOP=1 -d "$SCRATCH_DB" -c "create extension if not exists vector" >/dev/null
+
 	# The dump is read as ponder-ops (who owns it) and piped in, so root never
-	# opens a path ponder-ops controls. -Fc restores serially from a pipe.
+	# opens a path ponder-ops controls. -Fc restores serially from a pipe. It is
+	# read twice: for its table of contents, then to restore. The list only
+	# leaves entries out, so a dump changed in between gains nothing.
+	chmod 711 "$WORK"
+	runuser -u "$OPS_USER" -- cat -- "$real" | as_restore pg_restore -l > "$WORK/toc" \
+		|| die "pg_restore cannot read the dump"
+	sed -E '/^[0-9]+; [0-9]+ [0-9]+ (EXTENSION - |COMMENT - EXTENSION )/ s/^/;/' "$WORK/toc" > "$WORK/toc.restore"
+	chmod 644 "$WORK/toc.restore"
 	runuser -u "$OPS_USER" -- cat -- "$real" \
-		| pg pg_restore --no-owner --no-acl -d "$SCRATCH_DB" >&2 \
+		| as_restore pg_restore --no-owner --no-acl -L "$WORK/toc.restore" -d "$SCRATCH_DB" >&2 \
 		|| die "pg_restore failed"
 
-	# null when the table is missing (ponder-ops treats a missing threads count as a failure).
 	local json
-	json=$(pg psql -X -q -At -v ON_ERROR_STOP=1 -d "$SCRATCH_DB" <<'SQL'
-create temp table counts (name text primary key, n bigint);
-do $$
-declare t text;
-begin
-	foreach t in array array['threads', 'users', 'workspaces'] loop
-		if to_regclass('public.' || t) is not null then
-			execute format('insert into counts values (%L, (select count(*) from public.%I))', t, t);
-		else
-			insert into counts values (t, null);
-		end if;
-	end loop;
-end $$;
-select json_build_object(
-	'threadsCount', (select n from counts where name = 'threads'),
-	'usersCount', (select n from counts where name = 'users'),
-	'workspacesCount', (select n from counts where name = 'workspaces'))::text;
-SQL
-	)
-	pg dropdb --if-exists "$SCRATCH_DB"
+	json=$(printf '%s\n' "$COUNT_SQL" | as_restore psql -X -q -At -v ON_ERROR_STOP=1 -d "$SCRATCH_DB") \
+		|| die "could not count the restored tables"
+	restore_cleanup
+	trap - EXIT
 	printf '%s\n' "$json"
 }
 

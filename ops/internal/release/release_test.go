@@ -3,7 +3,9 @@ package release
 import (
 	"archive/tar"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -276,6 +278,69 @@ func TestSafeDrainTimeoutCancelsAndTurnsDrainOff(t *testing.T) {
 	}
 }
 
+// A database that does not answer gives activeRuns null: that is not 0, so
+// the update must not go on, even with force after timeout.
+func TestSafeDrainRefusesAnUnknownRunCount(t *testing.T) {
+	for _, forceAfter := range []bool{false, true} {
+		t.Run(fmt.Sprintf("forceAfter=%t", forceAfter), func(t *testing.T) {
+			e := newTestEnv(t)
+			e.installPrevious("")
+			e.publish(newVersion, ponderTarball(t, tarballOpts{}))
+			e.ponder.active = []int{-1}
+
+			run := e.deploy(DeployRequest{Version: newVersion, TimeoutSeconds: 1, ForceAfterTimeout: forceAfter})
+
+			if run.Status != store.StatusFailed {
+				t.Fatalf("status = %q, want failed", run.Status)
+			}
+			s := stepByName(t, run, StepDrain)
+			if s.Status != store.StepFailed || !strings.Contains(s.Message, "could not verify the active run count") {
+				t.Errorf("drain step = %+v", s)
+			}
+			if got := e.ponder.drains(); !reflect.DeepEqual(got, []bool{true, false}) {
+				t.Errorf("drain calls = %v, want on then off", got)
+			}
+			if sys := e.sys.snapshot(); len(sys.bootstrap) != 0 || sys.restarts != 0 {
+				t.Errorf("went past drain: bootstrap %v, restarts %d", sys.bootstrap, sys.restarts)
+			}
+		})
+	}
+}
+
+// A count read while the database is down is not trusted either, and a later
+// verified 0 ends the drain.
+func TestSafeDrainWaitsThroughAnUnknownRunCount(t *testing.T) {
+	e := newTestEnv(t)
+	e.installPrevious("")
+	e.publish(newVersion, ponderTarball(t, tarballOpts{}))
+	e.ponder.active = []int{-1, -1, 1, 0}
+
+	run := e.deploy(DeployRequest{Version: newVersion, TimeoutSeconds: 5})
+
+	if run.Status != store.StatusOK {
+		t.Fatalf("status = %q: %s", run.Status, run.Error)
+	}
+	if s := stepByName(t, run, StepDrain); s.Message != "no replies running" {
+		t.Errorf("drain step = %+v", s)
+	}
+}
+
+func TestPonderStatusKeepsANullRunCount(t *testing.T) {
+	var status PonderStatus
+	if err := json.Unmarshal([]byte(`{"activeRuns":null,"dbOk":false}`), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.ActiveRuns != nil {
+		t.Errorf("activeRuns null decoded as %d", *status.ActiveRuns)
+	}
+	if err := json.Unmarshal([]byte(`{"activeRuns":0,"dbOk":true}`), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.ActiveRuns == nil || *status.ActiveRuns != 0 {
+		t.Errorf("activeRuns 0 decoded as %v", status.ActiveRuns)
+	}
+}
+
 func TestSafeDrainForceAfterTimeoutGoesOn(t *testing.T) {
 	e := newTestEnv(t)
 	e.installPrevious("")
@@ -345,6 +410,13 @@ func TestHealthFailureRollsBackWithMigrationWarning(t *testing.T) {
 	}
 	if got := e.sys.snapshot().restarts; got != 2 {
 		t.Errorf("restarts = %d, want 2 (new, then old)", got)
+	}
+	// The new release's systemd unit and Caddyfile go too: the previous
+	// release's are applied again before the restart that brings it back.
+	calls := e.sys.snapshot().calls
+	if len(calls) != 4 || !strings.HasPrefix(calls[0], "config ") || calls[1] != "restart" ||
+		calls[2] != "config "+prevName || calls[3] != "restart" {
+		t.Errorf("config and restart calls = %v, want [config <new> restart config %s restart]", calls, prevName)
 	}
 }
 
@@ -532,7 +604,7 @@ func TestListReleases(t *testing.T) {
 	if list.CurrentVersion != "0.3.0" || list.CurrentReleaseDir != filepath.Join(e.releasesDir(), prevName) {
 		t.Errorf("current = %q %q", list.CurrentVersion, list.CurrentReleaseDir)
 	}
-	if !list.PonderReachable || list.ActiveRuns != 3 {
+	if !list.PonderReachable || list.ActiveRuns == nil || *list.ActiveRuns != 3 {
 		t.Errorf("ponder = %+v", list)
 	}
 	if len(list.PonderReleases) != 2 || len(list.OpsReleases) != 1 {
@@ -709,6 +781,11 @@ func TestRollbackToPrevious(t *testing.T) {
 	}
 	if got := e.sys.snapshot().restarts; got != 2 {
 		t.Errorf("restarts = %d", got)
+	}
+	// The rollback applies the target release's systemd unit and Caddyfile
+	// before it restarts.
+	if calls := e.sys.snapshot().calls; !reflect.DeepEqual(calls, []string{"config " + newName, "restart", "config " + prevName, "restart"}) {
+		t.Errorf("config and restart calls = %v", calls)
 	}
 }
 

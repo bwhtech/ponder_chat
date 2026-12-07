@@ -22,7 +22,7 @@ import { bootPage, meOf, skillOptions } from "./boot-page.ts";
 import * as Credits from "./credits/Credits.ts";
 import { creditUsage } from "./credits/CreditUsage.ts";
 import * as Files from "./files.ts";
-import { internalRoutes, refuseWhileDraining } from "./internal-routes.ts";
+import { admitChat, internalRoutes } from "./internal-routes.ts";
 import { fileHeaders, MAX_FILE_BYTES, refusalText } from "./files.ts";
 import * as Memory from "./memory.ts";
 import { memoryApi } from "./memory/routes.ts";
@@ -321,7 +321,8 @@ const api = app
 	// The chat transport shows the response text as the error, so its errors are plain text.
 	// The chat routes answer a stream, so their type is Response, as it always was: the chat transport reads them.
 	// While ponder-ops drains the server for an update, a new message is refused (internal-routes.ts); streams go on.
-	.post("/api/chat", refuseWhileDraining, perPerson("chat", { plain: true }), chatLimit, validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
+	// admitChat is first, so a message admitted before the drain counts as a run until its start ends.
+	.post("/api/chat", admitChat, perPerson("chat", { plain: true }), chatLimit, validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
 		const body = c.req.valid("json");
 		return route(
 			c,

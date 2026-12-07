@@ -160,16 +160,16 @@ A new GitHub Actions workflow `.github/workflows/release.yml` triggers on tags `
 To eliminate the race where new chats start while waiting for `thread_runs where finished_at is null` to reach zero:
 
 - Add an internal loopback-only control endpoint on `ponder-chat` (protected by a shared loopback secret `PONDER_OPS_INTERNAL_SECRET` in `/etc/ponder-chat/env`, blocked by Caddy just like `/.well-known/workflow/*`):
-  - `GET /_internal/status`: returns `{ activeRuns, draining, version, uptimeSeconds, dbOk, workerLockHeld, pythonReady, webBuildPresent, s3Enabled }`.
+  - `GET /_internal/status`: returns `{ activeRuns, draining, version, uptimeSeconds, dbOk, workerLockHeld, pythonReady, webBuildPresent, s3Enabled }`. `activeRuns` is the unfinished `thread_runs` plus the chats admitted whose run has no row yet. It is `null` when the database does not answer: an unknown count is never `0`. `version` is `PONDER_RELEASE_VERSION`, else `release-manifest.json`'s, else `package.json`'s, else `"dev"`.
   - `POST /_internal/drain` (`{ draining: true | false }`): toggles an in-memory drain flag. While draining:
     - Existing in-flight replies continue and stream to completion.
-    - New message-send requests return `503` with a clean user-facing message (`"Ponder Chat is updating — try again in a moment."`).
+    - New message-send requests return `503` with a clean user-facing message (`"Ponder Chat is updating — try again in a moment."`). The check and the admission are one step: a message admitted before drain mode went on counts in `activeRuns` until its start ends, so the drain waits for it.
     - Reading threads, auth, and `/health` continue normally.
 - Because the flag is in-memory, if an update is aborted or the server restarts, draining resets cleanly to `false`.
 
 ### Step-by-step update flow in `ponder-ops`
 
-Triggered from the **Releases** page (or via API) for a chosen GitHub Release tag (only one update job can run at a time, guarded by a lock in `ops.db`):
+Triggered from the **Releases** page (or via API) for a chosen GitHub Release tag (only one update job can run at a time across Ponder Chat deploys, rollbacks and `ponder-ops` self-updates, guarded by a lock in `ops.db`):
 
 1. **Preflight:** Check disk space (at least 2 GB free), verify target arch (`linux-x64`) and Node major version (`v24`), fetch release metadata and `checksums.txt` from GitHub Releases.
 2. **Download & verify:** Download tarball to `/srv/ponder-chat/.staging/<version>.tar.gz`, verify `sha256`, extract to `/srv/ponder-chat/releases/<timestamp>-<version>/`.
@@ -178,7 +178,7 @@ Triggered from the **Releases** page (or via API) for a chosen GitHub Release ta
    - Carry over the last 14 days of hashed assets from the previous release's `dist/assets` (`cp -p`, preserving mtimes so open browser tabs keep loading old lazy chunks).
 4. **Pre-update safety backup:** Take an immediate local `pg_dump` tagged `pre-update-<from>-to-<to>` (and optionally upload to `manual/<instance>/` in S3). Record its path in `ops.db` against the deploy run.
 5. **Drain in-flight replies:**
-   - Default mode ("Safe drain"): call `POST /_internal/drain { draining: true }`, poll `/_internal/status` until `activeRuns == 0` (up to configurable timeout, e.g. 120s), streaming live status to the UI via SSE.
+   - Default mode ("Safe drain"): call `POST /_internal/drain { draining: true }`, poll `/_internal/status` until `dbOk && activeRuns == 0` (up to configurable timeout, e.g. 120s), streaming live status to the UI via SSE. A `null` count is never taken as drained: when the timeout expires without a verified count, the update is cancelled and drain mode turned off, even with "Force after drain timeout".
    - If timeout expires, abort cleanly (`draining: false`) unless the operator chose "Force after drain timeout" or "Force now".
 6. **Migrate & install server config:**
    - Run `npx --no-install bootstrap` (workflow migrations) as the release prepare step.
@@ -188,7 +188,7 @@ Triggered from the **Releases** page (or via API) for a chosen GitHub Release ta
    - Restart `ponder-chat` via `ponder-ops-helper restart`.
    - Poll `http://127.0.0.1:3500/_internal/status` (and `/health`) for up to 60 seconds, verifying `dbOk && webBuildPresent && workerLockHeld`.
 8. **Auto-rollback on failure:**
-   - If health fails, flip `current` back to the previous release and restart `ponder-chat`.
+   - If health fails, flip `current` back to the previous release, apply the previous release's systemd unit and Caddyfile again (`apply-config`, when the new release's were installed), and restart `ponder-chat`. A manual rollback applies the target release's config before it restarts too.
    - **Migration warning:** If the new process already ran forward-only DB migrations before failing, clearly warn the operator in the UI and highlight the exact `pre-update` backup dump path needed for a full DB rollback.
 9. **Prune old releases:** Keep the last 5 releases sorted by **release directory name/timestamp** (never by `mtime`, which tarball extraction can alter), and never delete `current` or `previous`.
 
@@ -398,7 +398,7 @@ Every request (UI and API) passes through `internal/auth`, which attaches an `Ac
     - `ponder-ops-helper stop-app` / `start-app`
     - `ponder-ops-helper apply-config <release-name>` (validates `<release-name>` matches `^[A-Za-z0-9._-]+$`, installs allowlisted `ponder-chat.service` & renders/validates/reloads Caddyfile)
     - `ponder-ops-helper run-bootstrap <release-name>` (validates `<release-name>` and runs `npx --no-install bootstrap` as `ponder-chat` with `/etc/ponder-chat/env` so `ponder-ops` never needs read access to `/etc/ponder-chat/env`)
-    - `ponder-ops-helper restore-test <dump-path>` (validates path is inside `/var/backups/ponder-chat`, creates/restores/drops `ponder_chat_restore_test` only — never touches `ponder_chat`).
+    - `ponder-ops-helper restore-test <dump-path>` (validates path is inside `/var/backups/ponder-chat`, creates/restores/drops `ponder_chat_restore_test` only — never touches `ponder_chat`). The dump is untrusted, so `pg_restore` and the counts run as the `ponder_restore_test` role (no superuser or other attributes, no memberships, no `CONNECT` on `ponder_chat`), over 127.0.0.1 with a password made for the run, from the OS user `nobody`.
   - `pg_dump` runs directly as `ponder-ops` over loopback TCP using the read-only `ponder_backup` Postgres role (no `sudo -u postgres` needed for routine backups).
 
 ## Replacing `sentinel.sh`

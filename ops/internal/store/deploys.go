@@ -48,8 +48,9 @@ type DeployStep struct {
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }
 
-// TryStartDeployRun inserts run as "running" unless a deploy for the same
-// target is already running, in which case it returns ErrDeployInProgress.
+// TryStartDeployRun inserts run as "running" unless a deploy of any target
+// is already running, in which case it returns ErrDeployInProgress: a
+// ponder-ops self-update and a Ponder Chat deploy or rollback never overlap.
 // The check and insert happen in one immediate transaction, and a partial
 // unique index backs it up. Empty ID and StartedAt are filled in.
 func (s *Store) TryStartDeployRun(ctx context.Context, run *DeployRun) error {
@@ -76,7 +77,7 @@ func (s *Store) TryStartDeployRun(ctx context.Context, run *DeployRun) error {
 
 	var running int
 	if err := tx.QueryRowContext(ctx,
-		"select count(*) from deploy_runs where target = ? and status = ?", run.Target, StatusRunning,
+		"select count(*) from deploy_runs where status = ?", StatusRunning,
 	).Scan(&running); err != nil {
 		return fmt.Errorf("store: check running deploys: %w", err)
 	}

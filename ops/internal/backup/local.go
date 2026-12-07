@@ -139,6 +139,17 @@ func (f *workFiles) keepLocal(encryptLocal bool) (string, error) {
 	return dst, nil
 }
 
+// keepPlainForRestoreTest moves the plain dump to a hidden name, which
+// listing and pruning skip, and returns it. Called after keepLocal kept the
+// encrypted one.
+func (f *workFiles) keepPlainForRestoreTest() (string, error) {
+	dst := filepath.Join(f.dir, "."+f.name+".restore-test")
+	if err := os.Rename(f.plainTmp, dst); err != nil {
+		return "", fmt.Errorf("backup: keep the plain dump for the restore test: %w", err)
+	}
+	return dst, nil
+}
+
 // encryptedPath is where the .age file is after keepLocal.
 func (f *workFiles) encryptedPath() string {
 	if f.encFinal != "" {

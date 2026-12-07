@@ -52,6 +52,10 @@ type deployPlan struct {
 	backup    *store.BackupRun
 	draining  bool
 	extracted bool
+	// configTouched is set once apply-config started: the live systemd unit
+	// and Caddyfile may be the new release's, so a failure puts the previous
+	// release's back.
+	configTouched bool
 }
 
 // StartDeploy validates req, takes the deploy lock and runs the update in
@@ -133,6 +137,11 @@ func (m *Manager) runDeploy(ctx context.Context, t *tracker, p *deployPlan) {
 		if p.draining {
 			if derr := m.opts.Ponder.SetDrain(ctx, false); derr != nil {
 				m.log.Error("turn drain mode off after a failed deploy", "err", derr)
+			}
+		}
+		if p.configTouched && p.previousName != "" {
+			if cerr := m.opts.System.ApplyConfig(ctx, p.previousName); cerr != nil {
+				m.log.Error("apply the previous release's server config after a failed deploy", "release", p.previousName, "err", cerr)
 			}
 		}
 		if p.extracted {
@@ -446,15 +455,25 @@ func (m *Manager) drain(ctx context.Context, t *tracker, p *deployPlan) (string,
 	}
 	p.draining = true
 	deadline := m.opts.Now().Add(p.drainTimeout)
-	active := -1
+	// active is the last verified count; nil while Ponder Chat does not
+	// answer or cannot read its runs. Only a verified 0 ends the drain.
+	var active *int
+	unknown := "Ponder Chat has not answered"
 	for {
 		status, err := m.opts.Ponder.Status(ctx)
-		if err == nil {
+		switch {
+		case err != nil:
+			active, unknown = nil, "Ponder Chat did not answer: "+err.Error()
+		case !status.DBOk || status.ActiveRuns == nil:
+			active, unknown = nil, "Ponder Chat could not read its runs from the database"
+		case *status.ActiveRuns == 0:
+			return "no replies running", nil
+		default:
 			active = status.ActiveRuns
-			if active == 0 {
-				return "no replies running", nil
-			}
-			t.progress(StepDrain, fmt.Sprintf("waiting for %d running repl%s", active, plural(active, "y", "ies")))
+			t.progress(StepDrain, fmt.Sprintf("waiting for %d running repl%s", *active, plural(*active, "y", "ies")))
+		}
+		if active == nil {
+			t.progress(StepDrain, "waiting for an active run count ("+unknown+")")
 		}
 		if !m.opts.Now().Before(deadline) {
 			break
@@ -463,17 +482,23 @@ func (m *Manager) drain(ctx context.Context, t *tracker, p *deployPlan) (string,
 			return "", err
 		}
 	}
-	if p.forceAfter {
+	// Force after timeout accepts cutting running replies short, not an
+	// update while nobody knows whether the database is there.
+	if active != nil && p.forceAfter {
 		return fmt.Sprintf("%d repl%s still running after %s; going on (force after timeout)",
-			active, plural(active, "y", "ies"), p.drainTimeout), nil
+			*active, plural(*active, "y", "ies"), p.drainTimeout), nil
 	}
 	if err := m.opts.Ponder.SetDrain(ctx, false); err != nil {
 		m.log.Error("turn drain mode off after the drain timed out", "err", err)
 	} else {
 		p.draining = false
 	}
+	if active == nil {
+		return "", fmt.Errorf("could not verify the active run count after %s (%s); update cancelled and drain mode turned off (choose Force to update anyway)",
+			p.drainTimeout, unknown)
+	}
 	return "", fmt.Errorf("%d repl%s still running after %s; update cancelled and drain mode turned off",
-		active, plural(active, "y", "ies"), p.drainTimeout)
+		*active, plural(*active, "y", "ies"), p.drainTimeout)
 }
 
 // migrateAndConfig: workflow migrations, then systemd units and Caddyfile.
@@ -481,6 +506,7 @@ func (m *Manager) migrateAndConfig(ctx context.Context, _ *tracker, p *deployPla
 	if err := m.opts.System.RunBootstrap(ctx, p.releaseDir); err != nil {
 		return "", fmt.Errorf("workflow migrations: %w", err)
 	}
+	p.configTouched = true
 	if err := m.opts.System.ApplyConfig(ctx, p.releaseName); err != nil {
 		return "", fmt.Errorf("apply server config: %w", err)
 	}
@@ -545,6 +571,16 @@ func (m *Manager) autoRollback(ctx context.Context, t *tracker, p *deployPlan, c
 	t.start(StepAutoRollback, "rolling back to "+p.previousName)
 	prevDir := filepath.Join(m.releasesDir(), p.previousName)
 	err := swapSymlink(prevDir, m.currentLink())
+	configNote := ""
+	if err == nil && p.configTouched {
+		// The new release's systemd unit and Caddyfile are live: put the
+		// previous release's back. A failure here is reported, but the code
+		// rollback goes on.
+		if cerr := m.opts.System.ApplyConfig(ctx, filepath.Base(prevDir)); cerr != nil {
+			m.log.Error("apply the previous release's server config during auto-rollback", "release", p.previousName, "err", cerr)
+			configNote = fmt.Sprintf(" The previous release's server config could not be applied (%v): the systemd unit and Caddyfile may still be %s's.", cerr, p.releaseName)
+		}
+	}
 	if err == nil {
 		err = m.opts.System.RestartApp(ctx)
 	}
@@ -557,9 +593,9 @@ func (m *Manager) autoRollback(ctx context.Context, t *tracker, p *deployPlan, c
 			p.releaseName, cause, p.previousName, err, warning))
 		return
 	}
-	t.ok(StepAutoRollback, "back on "+p.previousName+". "+warning)
-	t.finish(store.StatusRolledBack, fmt.Sprintf("%s did not become healthy (%v); rolled back to %s. %s",
-		p.releaseName, cause, p.previousName, warning))
+	t.ok(StepAutoRollback, "back on "+p.previousName+"."+configNote+" "+warning)
+	t.finish(store.StatusRolledBack, fmt.Sprintf("%s did not become healthy (%v); rolled back to %s.%s %s",
+		p.releaseName, cause, p.previousName, configNote, warning))
 }
 
 func (m *Manager) deployMigrationWarning(p *deployPlan) string {

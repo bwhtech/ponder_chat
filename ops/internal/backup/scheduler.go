@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,13 +35,22 @@ func (m *Manager) StartScheduler(ctx context.Context) error {
 }
 
 // runScheduled makes the scheduled backup and, on the restore-test
-// weekday, tests the dump it just made.
+// weekday, tests the dump it just made: the plain local dump, or with
+// backup.encrypt_local the plain copy kept for this test before it is removed.
 func (m *Manager) runScheduled(ctx context.Context) {
-	run, err := m.Run(ctx, store.TriggerScheduled, "")
+	if !strings.EqualFold(m.opts.Now().UTC().Weekday().String(), m.opts.Backup.RestoreTestWeekday) {
+		_, _ = m.Run(ctx, store.TriggerScheduled, "")
+		return
+	}
+	run, plain, err := m.runKeepingPlain(ctx, store.TriggerScheduled)
+	if plain != "" {
+		defer func() { _ = os.Remove(plain) }()
+	}
 	if err != nil || run == nil {
 		return
 	}
-	if !strings.EqualFold(run.StartedAt.Weekday().String(), m.opts.Backup.RestoreTestWeekday) {
+	if plain != "" {
+		_, _ = m.restoreTestFile(ctx, plain, filepath.Base(run.LocalPath))
 		return
 	}
 	source := ""

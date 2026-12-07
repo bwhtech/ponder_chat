@@ -125,8 +125,7 @@ function tierSummary(data: Backups, tier: Tier): { count: number; latest: string
     if (latest === null || (parseTime(object.lastModified) ?? 0) > (parseTime(latest) ?? 0)) latest = object.lastModified
   }
   const summary = data.tiers[tier]
-  if (typeof summary === "number") return { count: summary, latest }
-  if (summary) return { count: summary.count, latest: summary.latestAt ?? summary.latest ?? latest }
+  if (summary) return { count: summary.count, latest: summary.latest ?? latest }
   return { count: objects.length, latest }
 }
 
@@ -411,6 +410,7 @@ function History({ runs, tests, now }: { runs: BackupRun[]; tests: RestoreTest[]
                     <TableHead className="text-right">Threads</TableHead>
                     <TableHead className="text-right">Users</TableHead>
                     <TableHead className="text-right">Workspaces</TableHead>
+                    <TableHead className="text-right">Memories</TableHead>
                     <TableHead className="pr-4">Took</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -436,6 +436,7 @@ function History({ runs, tests, now }: { runs: BackupRun[]; tests: RestoreTest[]
                       <TableCell className="text-right tabular-nums">{formatNumber(test.threadsCount)}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatNumber(test.usersCount)}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatNumber(test.workspacesCount)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatNumber(test.memoriesCount)}</TableCell>
                       <TableCell className="pr-4 tabular-nums">{formatElapsed(test.startedAt, test.finishedAt, now)}</TableCell>
                     </TableRow>
                   ))}

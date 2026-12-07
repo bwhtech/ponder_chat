@@ -8,7 +8,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useConsole } from "@/hooks/use-console"
 import { useNow } from "@/hooks/use-resource"
-import { ageSeconds, formatAge } from "@/lib/format"
+import { activeRepliesLabel, ageSeconds, formatAge } from "@/lib/format"
 import { AlertCircleIcon } from "@/lib/icons"
 import { navigate } from "@/lib/router"
 
@@ -30,7 +30,7 @@ export function StatusBar({ title }: { title: string }) {
         {data ? (
           <>
             <span className="hidden items-center gap-1.5 md:flex">
-              <LiveDot on={data.ponder.reachable} pulse={data.ponder.activeRuns > 0} />
+              <LiveDot on={data.ponder.reachable} pulse={(data.ponder.activeRuns ?? 0) > 0} />
               <span className="text-muted-foreground">ponder-chat</span>
               <span className="font-medium">{data.versions.ponderChat || "unknown"}</span>
             </span>
@@ -44,8 +44,11 @@ export function StatusBar({ title }: { title: string }) {
               </Badge>
             ) : null}
             {data.ponder.draining ? <Badge variant="warning">Draining</Badge> : null}
-            <Badge variant={data.ponder.activeRuns > 0 ? "secondary" : "outline"} className="tabular-nums">
-              {data.ponder.activeRuns} active {data.ponder.activeRuns === 1 ? "reply" : "replies"}
+            <Badge
+              variant={data.ponder.activeRuns === null ? "warning" : data.ponder.activeRuns > 0 ? "secondary" : "outline"}
+              className="tabular-nums"
+            >
+              {activeRepliesLabel(data.ponder.activeRuns)}
             </Badge>
             <Tooltip>
               <TooltipTrigger

@@ -35,6 +35,7 @@ export type RestoreTest = {
   threadsCount?: number
   usersCount?: number
   workspacesCount?: number
+  memoriesCount?: number
   error?: string
 }
 
@@ -85,8 +86,11 @@ export type SentinelEvent = {
 
 export type ServiceState = { name: string; state: string; active: boolean }
 
+/** config.PublicInstance: GET /api/overview's and GET /api/instance's "instance". */
+export type PublicInstance = { id: string; domain: string; opsDomain: string }
+
 export type Overview = {
-  instance: string
+  instance: PublicInstance
   versions: {
     ponderChat: string
     ponderOps: string
@@ -104,27 +108,41 @@ export type Overview = {
     loadAvg1: number
     uptimeSeconds: number
   }
-  database: { ok: boolean; sizeBytes: number; activeRuns: number }
+  database: {
+    ok: boolean
+    sizeBytes: number
+    activeRuns: number
+    users: number
+    threads: number
+    workspaces: number
+    pgVersion?: string
+    error?: string
+  }
   ponder: {
     reachable: boolean
     draining: boolean
-    activeRuns: number
+    /** null when Ponder Chat could not count its runs (its database did not answer) or did not answer. */
+    activeRuns: number | null
+    version: string
     dbOk: boolean
     workerLockHeld: boolean
     pythonReady: boolean
     webBuildPresent: boolean
     s3Enabled: boolean
     uptimeSeconds: number
+    error?: string
   }
   latestBackup?: BackupRun | null
   latestRestoreTest?: RestoreTest | null
   checks: SentinelCheck[] | null
+  collectedAt: string
 }
 
 export const TIERS = ["daily", "weekly", "monthly", "yearly", "manual"] as const
 export type Tier = (typeof TIERS)[number]
 
-export type TierSummary = { count: number; latest?: string; latestAt?: string } | number
+/** backup.TierSummary. */
+export type TierSummary = { count: number; latest?: string }
 
 export type S3Object = {
   key: string
@@ -146,6 +164,8 @@ export type LocalDump = {
 }
 
 export type Backups = {
+  s3Enabled: boolean
+  s3Error?: string
   tiers: Partial<Record<Tier, TierSummary>>
   s3Objects: S3Object[] | null
   localDumps: LocalDump[] | null
@@ -163,10 +183,12 @@ export type InstalledRelease = {
 
 export type GitHubRelease = {
   tag: string
+  version: string
   name: string
   body: string
   publishedAt: string
   url: string
+  prerelease: boolean
   hasAsset: boolean
   assetName: string
 }
@@ -174,12 +196,16 @@ export type GitHubRelease = {
 export type Releases = {
   currentVersion: string
   currentReleaseDir: string
-  activeRuns: number
+  /** null when Ponder Chat did not answer or could not count its runs. */
+  activeRuns: number | null
   draining: boolean
+  ponderReachable: boolean
+  ponderError?: string
   installed: InstalledRelease[] | null
   ponderReleases: GitHubRelease[] | null
   opsReleases: GitHubRelease[] | null
   githubError?: string
+  githubAuthFailed?: boolean
 }
 
 export type DeployRequest = {
@@ -198,7 +224,7 @@ export type LogLine = {
 }
 
 export type PublicConfig = {
-  instance: { id: string; domain: string; opsDomain: string }
+  instance: PublicInstance
   server: { listen: string; dataDir: string }
   auth: {
     mode: string
@@ -247,13 +273,22 @@ export type PublicConfig = {
   }
 }
 
-export type DrChecklistItem = string | { title: string; detail?: string; command?: string; snippet?: string }
+/** api.DRItem. */
+export type DrChecklistItem = {
+  id: string
+  title: string
+  detail: string
+  critical: boolean
+  paths?: string[]
+  snippet?: string
+}
 
 export type Instance = {
   actor: string
   authMode: string
   config: PublicConfig
   drChecklist?: DrChecklistItem[] | null
+  restoreSql?: string
 }
 
 export type Me = { actor: string; authMode: string }

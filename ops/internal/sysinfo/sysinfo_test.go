@@ -194,8 +194,12 @@ func TestFetchPonderStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got.ActiveRuns == nil || *got.ActiveRuns != 2 {
+		t.Fatalf("activeRuns = %v, want 2", got.ActiveRuns)
+	}
+	got.ActiveRuns = nil
 	want := PonderStatus{
-		Reachable: true, ActiveRuns: 2, Version: "v0.4.0", UptimeSeconds: 120.5,
+		Reachable: true, Version: "v0.4.0", UptimeSeconds: 120.5,
 		DBOk: true, WorkerLockHeld: true, WebBuildPresent: true, S3Enabled: true,
 	}
 	if got != want {
@@ -203,6 +207,23 @@ func TestFetchPonderStatus(t *testing.T) {
 	}
 	if !got.Healthy() || len(got.Problems()) != 0 {
 		t.Errorf("Healthy = %v, Problems = %v", got.Healthy(), got.Problems())
+	}
+}
+
+// Ponder Chat answers activeRuns null when its database does not answer:
+// the overview must show an unknown count, not 0.
+func TestFetchPonderStatusKeepsAnUnknownRunCount(t *testing.T) {
+	srv := statusServer(t, 200, `{"activeRuns":null,"dbOk":false,"version":"v0.4.0"}`)
+	got, err := (&Collector{Config: testConfig(t, srv.URL)}).FetchPonderStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ActiveRuns != nil {
+		t.Errorf("activeRuns = %d, want nil", *got.ActiveRuns)
+	}
+	out, _ := json.Marshal(got)
+	if !strings.Contains(string(out), `"activeRuns":null`) {
+		t.Errorf("JSON %s does not keep activeRuns null", out)
 	}
 }
 
@@ -387,6 +408,13 @@ func TestOverviewJSONShape(t *testing.T) {
 	}
 	if doc["latestRestoreTest"] != nil {
 		t.Errorf("latestRestoreTest = %v, want null", doc["latestRestoreTest"])
+	}
+	// The console (ops/web/src/lib/api.ts, Overview) reads instance as an object, not a string.
+	if instance, ok := doc["instance"].(map[string]any); !ok || instance["id"] != "acme" || instance["domain"] != "chat.acme.org" || instance["opsDomain"] != "ops.acme.org" {
+		t.Errorf("instance = %#v, want {id, domain, opsDomain}", doc["instance"])
+	}
+	if ponder := doc["ponder"].(map[string]any); ponder["activeRuns"] != float64(2) {
+		t.Errorf("ponder.activeRuns = %v", ponder["activeRuns"])
 	}
 	versions := doc["versions"].(map[string]any)
 	if versions["ponderChat"] != "v0.4.0" || versions["ponderOps"] != "ops/v0.1.0" || versions["ponderChatUpdateAvailable"] != "v0.5.0" {

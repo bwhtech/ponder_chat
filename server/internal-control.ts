@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import * as PgClient from "@effect/sql-pg/PgClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -30,10 +31,14 @@ import * as ThreadRuns from "./workflow/runs.ts";
 
 /** What /_internal/status answers. */
 export type Status = {
-	/** The workflow runs not marked finished (ThreadRuns.unfinished). 0 when the database does not answer. */
-	readonly activeRuns: number;
+	/**
+	 * The workflow runs not marked finished (ThreadRuns.unfinished), plus the chats admitted
+	 * whose run has no row yet. null when the database does not answer: an unknown count is
+	 * never 0, or ponder-ops would restart the server under running replies.
+	 */
+	readonly activeRuns: number | null;
 	readonly draining: boolean;
-	/** PONDER_RELEASE_VERSION, else package.json's version, else "dev". */
+	/** PONDER_RELEASE_VERSION, else release-manifest.json's version, else package.json's, else "dev" (runningVersion). */
 	readonly version: string;
 	readonly uptimeSeconds: number;
 	readonly dbOk: boolean;
@@ -58,9 +63,10 @@ export type DeepHealth = {
 /** Whether a request may use /_internal/*: "off" when no secret is set, so nobody may. */
 export type Access = "allowed" | "denied" | "off";
 
-/** The checks of the parts that the process does not own. Each answers, and never fails: a part that is down is `false` or 0. */
+/** The checks of the parts that the process does not own. Each answers, and never fails: a part that is down is `false` or none. */
 export type Probes = {
-	readonly activeRuns: Effect.Effect<number>;
+	/** The runs in the database; none when it does not answer in time. */
+	readonly activeRuns: Effect.Effect<Option.Option<number>>;
 	readonly dbOk: Effect.Effect<boolean>;
 	readonly pythonReady: Effect.Effect<boolean>;
 	readonly webBuildPresent: Effect.Effect<boolean>;
@@ -82,6 +88,16 @@ export class InternalControl extends Context.Service<
 		readonly draining: Effect.Effect<boolean>;
 		/** While on, POST /api/chat refuses new messages (internal-routes.ts); running replies go on. */
 		readonly setDraining: (draining: boolean) => Effect.Effect<void>;
+		/**
+		 * POST /api/chat, before anything else (internal-routes.ts, admitChat): false while
+		 * draining; else the chat counts as an active run until releaseChat. The check and the
+		 * count are one step, so a chat is either refused or counted by the drain.
+		 */
+		readonly admitChat: Effect.Effect<boolean>;
+		/** After the chat's start ended: its thread_runs row is written, or it failed. */
+		readonly releaseChat: Effect.Effect<void>;
+		/** The chats admitted and not yet released. */
+		readonly pendingAdmissions: Effect.Effect<number>;
 		readonly workerLockHeld: Effect.Effect<boolean>;
 		/** startup.ts: true once the worker's lock is held, false when a clean stop lets it go. */
 		readonly markWorkerLockHeld: (held: boolean) => Effect.Effect<void>;
@@ -94,20 +110,26 @@ export class InternalControl extends Context.Service<
 
 /** The service, from its options. The layer below gives it the real probes; the tests give it their own. */
 export const make = Effect.fn("InternalControl.make")(function* (options: Options) {
-	const draining = yield* Ref.make(false);
+	// Drain mode and the admitted chats in one Ref, so that admitChat reads one and changes the other atomically.
+	const admission = yield* Ref.make({ draining: false, pending: 0 });
 	const workerLockHeld = yield* Ref.make(false);
 	const { probes } = options;
+	const draining = Ref.get(admission).pipe(Effect.map((state) => state.draining));
 
 	const status = Effect.gen(function* () {
+		// The admitted chats first, then the database. A chat released in between wrote its
+		// row before its release, so the database read sees it: it may count twice, never zero times.
+		const { pending } = yield* Ref.get(admission);
 		const checks = yield* Effect.all(
 			{ activeRuns: probes.activeRuns, dbOk: probes.dbOk, pythonReady: probes.pythonReady, webBuildPresent: probes.webBuildPresent },
 			{ concurrency: "unbounded" },
 		);
+		const now = yield* Clock.currentTimeMillis;
 		return {
-			activeRuns: checks.activeRuns,
-			draining: yield* Ref.get(draining),
+			activeRuns: Option.match(checks.activeRuns, { onNone: () => null, onSome: (runs) => runs + pending }),
+			draining: yield* draining,
 			version: options.version,
-			uptimeSeconds: Math.max(0, Math.floor((Date.now() - options.startedAt) / 1000)),
+			uptimeSeconds: Math.max(0, Math.floor((now - options.startedAt) / 1000)),
 			dbOk: checks.dbOk,
 			workerLockHeld: yield* Ref.get(workerLockHeld),
 			pythonReady: checks.pythonReady,
@@ -126,7 +148,7 @@ export const make = Effect.fn("InternalControl.make")(function* (options: Option
 			webBuildPresent: checks.webBuildPresent,
 			workerLockHeld: held,
 			pythonReady: checks.pythonReady,
-			draining: yield* Ref.get(draining),
+			draining: yield* draining,
 		} satisfies DeepHealth;
 	});
 
@@ -139,8 +161,11 @@ export const make = Effect.fn("InternalControl.make")(function* (options: Option
 	};
 
 	return InternalControl.of({
-		draining: Ref.get(draining),
-		setDraining: (on) => Ref.set(draining, on),
+		draining,
+		setDraining: (on) => Ref.update(admission, (state) => ({ ...state, draining: on })),
+		admitChat: Ref.modify(admission, (state) => (state.draining ? [false, state] : [true, { ...state, pending: state.pending + 1 }])),
+		releaseChat: Ref.update(admission, (state) => ({ ...state, pending: Math.max(0, state.pending - 1) })),
+		pendingAdmissions: Ref.get(admission).pipe(Effect.map((state) => state.pending)),
 		workerLockHeld: Ref.get(workerLockHeld),
 		markWorkerLockHeld: (held) => Ref.set(workerLockHeld, held),
 		status,
@@ -164,27 +189,41 @@ function digest(value: string) {
 const PROBE_LIMIT = Duration.seconds(3);
 
 /**
- * `effect`, answered within PROBE_LIMIT, else `fallback`. As Database.pingWithin: the work runs
- * in a fiber of its own, so a query on a hung connection never holds the answer up while it is cancelled.
+ * `effect`'s value within PROBE_LIMIT, else none. As Database.pingWithin: the work runs in
+ * a fiber of its own, so a query on a hung connection never holds the answer up while it is cancelled.
  */
-const within = <A, E>(effect: Effect.Effect<A, E>, fallback: A) =>
-	Effect.gen(function* () {
-		const fiber = yield* Effect.forkDetach(effect);
-		return yield* Fiber.join(fiber).pipe(
-			Effect.timeout(PROBE_LIMIT),
-			Effect.onError(() => Effect.forkDetach(Fiber.interrupt(fiber))),
-			Effect.orElseSucceed(() => fallback),
-		);
-	});
+const within = Effect.fn("InternalControl.within")(function* <A, E>(effect: Effect.Effect<A, E>) {
+	const fiber = yield* Effect.forkDetach(effect);
+	return yield* Fiber.join(fiber).pipe(
+		Effect.timeout(PROBE_LIMIT),
+		Effect.onError(() => Effect.forkDetach(Fiber.interrupt(fiber))),
+		Effect.option,
+	);
+});
 
-const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));
+const VersionFile = Schema.fromJsonString(Schema.Struct({ version: Schema.NonEmptyString }));
 
-/** package.json's version, from the folder the server starts in (the release's folder), else "dev". */
-const packageVersion = Effect.tryPromise(() => readFile(resolve("package.json"), "utf8")).pipe(
-	Effect.flatMap(Schema.decodeUnknownEffect(PackageJson)),
-	Effect.map((pkg) => pkg.version),
-	Effect.orElseSucceed(() => "dev"),
-);
+/** The `version` of a JSON file, none when the file is missing or has no version. */
+const versionIn = (file: string) =>
+	Effect.tryPromise(() => readFile(file, "utf8")).pipe(
+		Effect.flatMap(Schema.decodeUnknownEffect(VersionFile)),
+		Effect.map((parsed) => parsed.version),
+		Effect.option,
+	);
+
+/**
+ * The version /_internal/status reports: PONDER_RELEASE_VERSION, else the version of the
+ * release's release-manifest.json (scripts/package-release.ts), else package.json's, else "dev".
+ * `dir` is the folder the server starts in: the release's folder.
+ */
+export const runningVersion = Effect.fn("InternalControl.runningVersion")(function* (releaseVersion: Option.Option<string>, dir: string) {
+	if (Option.isSome(releaseVersion)) return releaseVersion.value;
+	for (const name of ["release-manifest.json", "package.json"]) {
+		const version = yield* versionIn(join(dir, name));
+		if (Option.isSome(version)) return version.value;
+	}
+	return "dev";
+});
 
 export const layer = Layer.effect(
 	InternalControl,
@@ -193,15 +232,14 @@ export const layer = Layer.effect(
 		const sql = yield* PgClient.PgClient;
 		const runs = yield* ThreadRuns.ThreadRuns;
 		const sandbox = yield* Sandbox.Sandbox;
-		const version = Option.isSome(config.releaseVersion) ? config.releaseVersion.value : yield* packageVersion;
 		return yield* make({
 			secret: config.opsInternalSecret,
-			version,
+			version: yield* runningVersion(config.releaseVersion, resolve(".")),
 			s3Enabled: Option.isSome(config.objectStore),
 			development: config.development,
-			startedAt: Date.now(),
+			startedAt: yield* Clock.currentTimeMillis,
 			probes: {
-				activeRuns: within(Effect.map(runs.unfinished, (unfinished) => unfinished.length), 0),
+				activeRuns: within(Effect.map(runs.unfinished, (unfinished) => unfinished.length)),
 				dbOk: Database.pingWithin(PROBE_LIMIT).pipe(
 					Effect.provideService(PgClient.PgClient, sql),
 					Effect.as(true),

@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -45,7 +46,8 @@ func TestRestoreTestUsesNewestPlainDumpAndRecordsCounts(t *testing.T) {
 	}
 	got := tests[0]
 	if got.ID != test.ID || got.Status != store.StatusOK || got.BackupSource != filepath.Base(want) ||
-		*got.ThreadsCount != 42 || *got.UsersCount != 7 || *got.WorkspacesCount != 3 || got.FinishedAt == nil {
+		*got.ThreadsCount != 42 || *got.UsersCount != 7 || *got.WorkspacesCount != 3 || got.MemoriesCount == nil ||
+		*got.MemoriesCount != 11 || got.FinishedAt == nil {
 		t.Fatalf("stored %+v", got)
 	}
 }
@@ -164,14 +166,43 @@ func TestListBackupsWithoutS3(t *testing.T) {
 }
 
 func TestParseRestoreCounts(t *testing.T) {
-	counts, err := parseRestoreCounts([]byte("restoring...\n{\"threadsCount\":5,\"usersCount\":2,\"workspacesCount\":1}\n"))
-	if err != nil || *counts.ThreadsCount != 5 || *counts.UsersCount != 2 || *counts.WorkspacesCount != 1 {
+	counts, err := parseRestoreCounts([]byte("restoring...\n{\"threadsCount\":5,\"usersCount\":2,\"workspacesCount\":1,\"memoriesCount\":0}\n"))
+	if err != nil || *counts.ThreadsCount != 5 || *counts.UsersCount != 2 || *counts.WorkspacesCount != 1 || *counts.MemoriesCount != 0 {
 		t.Fatalf("counts %+v err %v", counts, err)
 	}
 	for _, out := range []string{"", "ok", `{"usersCount":1}`, "{bad"} {
 		if _, err := parseRestoreCounts([]byte(out)); err == nil {
 			t.Errorf("parsed %q", out)
 		}
+	}
+}
+
+// A dump without one of the four core tables (docs/ops-console-plan.md,
+// "Restore test") is not a usable backup: the helper prints null for it.
+func TestParseRestoreCountsNeedsAllFourTables(t *testing.T) {
+	all := map[string]string{"threadsCount": "5", "usersCount": "2", "workspacesCount": "1", "memoriesCount": "9"}
+	for missing := range all {
+		var parts []string
+		for key, value := range all {
+			if key == missing {
+				value = "null"
+			}
+			parts = append(parts, fmt.Sprintf("%q:%s", key, value))
+		}
+		out := "{" + strings.Join(parts, ",") + "}"
+		if _, err := parseRestoreCounts([]byte(out)); err == nil || !strings.Contains(err.Error(), missing) {
+			t.Errorf("%s: err = %v, want one naming %s", out, err, missing)
+		}
+	}
+}
+
+func TestRestoreTestFailsWithoutMemoriesTable(t *testing.T) {
+	h := newHarness(t, utc("2026-12-06T03:00:00Z"), nil)
+	writeDumps(t, h.dir, "ponder_chat-20261205-021500-scheduled.dump")
+	h.restorer.counts.MemoriesCount = nil
+	test, err := h.m.RunRestoreTest(context.Background(), "")
+	if err == nil || test.Status != store.StatusFailed || !strings.Contains(test.Error, "memoriesCount") {
+		t.Fatalf("test %+v err %v", test, err)
 	}
 }
 

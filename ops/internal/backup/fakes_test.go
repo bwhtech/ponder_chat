@@ -137,9 +137,11 @@ func (d *fakeDumper) Verify(_ context.Context, path string) error {
 }
 
 type fakeRestorer struct {
-	paths  []string
-	counts RestoreCounts
-	err    error
+	paths []string
+	// contents is what each restored file held when the restore ran.
+	contents [][]byte
+	counts   RestoreCounts
+	err      error
 	// started and release, when set, hold the restore until release closes.
 	started chan struct{}
 	release chan struct{}
@@ -148,6 +150,8 @@ type fakeRestorer struct {
 
 func (r *fakeRestorer) RunRestoreTest(_ context.Context, path string) (*RestoreCounts, error) {
 	r.paths = append(r.paths, path)
+	data, _ := os.ReadFile(path)
+	r.contents = append(r.contents, data)
 	if r.started != nil {
 		first := false
 		r.once.Do(func() { close(r.started); first = true })
@@ -193,7 +197,7 @@ func newHarness(t *testing.T, now time.Time, mutate func(*Options)) *harness {
 		st:       st,
 		s3:       newFakeS3(),
 		dumper:   &fakeDumper{data: dumpBytes},
-		restorer: &fakeRestorer{counts: RestoreCounts{ThreadsCount: i64(42), UsersCount: i64(7), WorkspacesCount: i64(3)}},
+		restorer: &fakeRestorer{counts: RestoreCounts{ThreadsCount: i64(42), UsersCount: i64(7), WorkspacesCount: i64(3), MemoriesCount: i64(11)}},
 		dir:      filepath.Join(t.TempDir(), "backups"),
 		identity: id,
 		now:      now,

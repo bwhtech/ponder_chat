@@ -126,7 +126,7 @@ create table if not exists deploy_runs (
 	error text
 );
 create index if not exists deploy_runs_started_at on deploy_runs (started_at);
--- At most one running deploy per target, enforced by the database too.
+-- At most one running deploy per target, enforced by the database too (v3 makes it one across targets).
 create unique index if not exists deploy_runs_one_running on deploy_runs (target) where status = 'running';
 
 create table if not exists sentinel_checks (
@@ -146,6 +146,20 @@ create table if not exists sentinel_events (
 	message text not null
 );
 create index if not exists sentinel_events_created_at on sentinel_events (created_at);
+`,
+	// v2: restore tests also count memories (docs/ops-console-plan.md, "Restore test").
+	`alter table restore_tests add column memories_count integer;`,
+	// v3: one running deploy across all targets. A ponder-ops self-update
+	// restarts the console, so it must never overlap a Ponder Chat deploy.
+	// Migrations run when ops.db opens, before any job starts, so a row still
+	// "running" belongs to a process that is gone (as FailInterruptedRuns);
+	// under the v1 per-target lock there may be one per target.
+	`
+update deploy_runs set status = 'failed', finished_at = coalesce(finished_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+	error = coalesce(nullif(error, ''), 'interrupted: ponder-ops restarted before this finished')
+where status = 'running';
+drop index if exists deploy_runs_one_running;
+create unique index deploy_runs_one_running on deploy_runs ((1)) where status = 'running';
 `,
 }
 

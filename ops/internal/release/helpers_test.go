@@ -237,7 +237,7 @@ type fakePonder struct {
 	mu         sync.Mutex
 	drainCalls []bool
 	draining   bool
-	active     []int // popped per Status call; the last value stays
+	active     []int // popped per Status call; the last value stays. -1: the count is unknown (activeRuns null, dbOk false)
 	down       bool
 	// healthy decides dbOk/webBuildPresent/workerLockHeld; nil means true.
 	healthy func() bool
@@ -257,10 +257,14 @@ func (p *fakePonder) Status(context.Context) (PonderStatus, error) {
 		}
 	}
 	ok := p.healthy == nil || p.healthy()
-	return PonderStatus{
-		ActiveRuns: active, Draining: p.draining, Version: "fake",
+	status := PonderStatus{
+		ActiveRuns: &active, Draining: p.draining, Version: "fake",
 		DBOk: ok, WebBuildPresent: ok, WorkerLockHeld: ok,
-	}, nil
+	}
+	if active < 0 {
+		status.ActiveRuns, status.DBOk = nil, false
+	}
+	return status, nil
 }
 
 func (p *fakePonder) SetDrain(_ context.Context, draining bool) error {
@@ -283,9 +287,11 @@ func (p *fakePonder) drains() []bool {
 // --- fake system ------------------------------------------------------------
 
 type fakeSystem struct {
-	mu        sync.Mutex
-	restarts  int
-	configs   []string
+	mu       sync.Mutex
+	restarts int
+	configs  []string
+	// calls is every RestartApp ("restart") and ApplyConfig ("config <name>"), in order.
+	calls     []string
 	bootstrap []string
 	pyodide   []string
 	abi       string
@@ -297,6 +303,7 @@ func (s *fakeSystem) RestartApp(context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.restarts++
+	s.calls = append(s.calls, "restart")
 	return nil
 }
 
@@ -304,6 +311,7 @@ func (s *fakeSystem) ApplyConfig(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.configs = append(s.configs, name)
+	s.calls = append(s.calls, "config "+name)
 	return nil
 }
 
@@ -341,7 +349,7 @@ func (s *fakeSystem) snapshot() fakeSystem {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return fakeSystem{
-		restarts: s.restarts, configs: append([]string(nil), s.configs...),
+		restarts: s.restarts, configs: append([]string(nil), s.configs...), calls: append([]string(nil), s.calls...),
 		bootstrap: append([]string(nil), s.bootstrap...), pyodide: append([]string(nil), s.pyodide...),
 		exits: s.exits,
 	}

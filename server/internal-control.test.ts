@@ -4,12 +4,16 @@
  *
  * The service is tested with probes that the test sets. The routes run on the app's runtime
  * with a database that does not answer (nothing listens on port 9), so they also show that
- * a database that is down gives `dbOk: false` and 0 active runs, not a 500.
+ * a database that is down gives `dbOk: false` and an unknown (null) run count, not 0 or a 500.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 import { Hono } from "hono";
 import { parseJson } from "./test-json.ts";
 import * as InternalControl from "./internal-control.ts";
@@ -18,7 +22,7 @@ import type { DeepHealth, Probes, Status } from "./internal-control.ts";
 const SECRET = "loopback-secret-0123456789";
 
 const probes = (overrides: Partial<Probes> = {}): Probes => ({
-	activeRuns: Effect.succeed(2),
+	activeRuns: Effect.succeed(Option.some(2)),
 	dbOk: Effect.succeed(true),
 	pythonReady: Effect.succeed(true),
 	webBuildPresent: Effect.succeed(true),
@@ -31,7 +35,8 @@ const control = (options: Partial<InternalControl.Options> = {}) =>
 		version: "v1.2.3",
 		s3Enabled: true,
 		development: false,
-		startedAt: Date.now() - 90_000,
+		// it.effect's clock starts at 0, and the tests move it with TestClock.
+		startedAt: 0,
 		probes: probes(),
 		...options,
 	});
@@ -66,6 +71,7 @@ describe("InternalControl", () => {
 			const service = yield* control();
 			yield* service.markWorkerLockHeld(true);
 			yield* service.setDraining(true);
+			yield* TestClock.adjust("90500 millis");
 			const status: Status = yield* service.status;
 			assert.deepStrictEqual({ ...status, uptimeSeconds: 0 }, {
 				activeRuns: 2,
@@ -78,11 +84,94 @@ describe("InternalControl", () => {
 				webBuildPresent: true,
 				s3Enabled: true,
 			});
-			assert.isAtLeast(status.uptimeSeconds, 90);
-			assert.isBelow(status.uptimeSeconds, 100);
-			assert.isTrue(Number.isInteger(status.uptimeSeconds));
+			// From the Clock, in whole seconds.
+			assert.strictEqual(status.uptimeSeconds, 90);
 		}),
 	);
+
+	it.effect("reports an unknown run count as null, never as 0", () =>
+		Effect.gen(function* () {
+			const service = yield* control({ probes: probes({ activeRuns: Effect.succeed(Option.none()), dbOk: Effect.succeed(false) }) });
+			assert.isNull((yield* service.status).activeRuns);
+			// An admitted chat does not make an unknown count known.
+			assert.isTrue(yield* service.admitChat);
+			assert.isNull((yield* service.status).activeRuns);
+		}),
+	);
+
+	describe("chat admission", () => {
+		it.effect("counts a chat from its admission until it is released, on top of the runs in the database", () =>
+			Effect.gen(function* () {
+				const service = yield* control();
+				assert.isTrue(yield* service.admitChat);
+				assert.isTrue(yield* service.admitChat);
+				assert.strictEqual(yield* service.pendingAdmissions, 2);
+				assert.strictEqual((yield* service.status).activeRuns, 4);
+				yield* service.releaseChat;
+				assert.strictEqual((yield* service.status).activeRuns, 3);
+				yield* service.releaseChat;
+				assert.strictEqual((yield* service.status).activeRuns, 2);
+			}),
+		);
+
+		// The race: a chat that passed the drain check before drain mode went on has no
+		// thread_runs row yet. The drain must still see it, or ponder-ops restarts mid-start.
+		it.effect("still counts a chat admitted before drain mode went on", () =>
+			Effect.gen(function* () {
+				const service = yield* control({ probes: probes({ activeRuns: Effect.succeed(Option.some(0)) }) });
+				assert.isTrue(yield* service.admitChat);
+				yield* service.setDraining(true);
+				assert.strictEqual((yield* service.status).activeRuns, 1);
+				assert.isFalse(yield* service.admitChat);
+				assert.strictEqual(yield* service.pendingAdmissions, 1);
+				yield* service.releaseChat;
+				assert.strictEqual((yield* service.status).activeRuns, 0);
+			}),
+		);
+
+		it.effect("never goes below 0", () =>
+			Effect.gen(function* () {
+				const service = yield* control();
+				yield* service.releaseChat;
+				assert.strictEqual(yield* service.pendingAdmissions, 0);
+			}),
+		);
+	});
+
+	describe("runningVersion", () => {
+		const folder = (files: Record<string, string>) => {
+			const dir = mkdtempSync(join(tmpdir(), "ponder-version-"));
+			for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
+			return dir;
+		};
+		const dirs: string[] = [];
+		afterAll(() => {
+			for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+		});
+		const versionOf = (releaseVersion: Option.Option<string>, files: Record<string, string>) => {
+			const dir = folder(files);
+			dirs.push(dir);
+			return InternalControl.runningVersion(releaseVersion, dir);
+		};
+		const manifest = JSON.stringify({ version: "0.4.0", platform: "linux" });
+		const pkg = JSON.stringify({ name: "ponder", version: "0.0.1" });
+
+		it.effect("is PONDER_RELEASE_VERSION, then release-manifest.json, then package.json, then dev", () =>
+			Effect.gen(function* () {
+				assert.strictEqual(yield* versionOf(Option.some("v9.0.0"), { "release-manifest.json": manifest, "package.json": pkg }), "v9.0.0");
+				assert.strictEqual(yield* versionOf(Option.none(), { "release-manifest.json": manifest, "package.json": pkg }), "0.4.0");
+				assert.strictEqual(yield* versionOf(Option.none(), { "package.json": pkg }), "0.0.1");
+				assert.strictEqual(yield* versionOf(Option.none(), {}), "dev");
+			}),
+		);
+
+		it.effect("skips a release-manifest.json that cannot be read", () =>
+			Effect.gen(function* () {
+				assert.strictEqual(yield* versionOf(Option.none(), { "release-manifest.json": "{", "package.json": pkg }), "0.0.1");
+				assert.strictEqual(yield* versionOf(Option.none(), { "release-manifest.json": JSON.stringify({ version: "" }) }), "dev");
+			}),
+		);
+	});
 
 	describe("deepHealth", () => {
 		const healthOf = (options: Partial<InternalControl.Options>, lockHeld = true) =>
@@ -161,13 +250,24 @@ describe("the internal routes", async () => {
 		PONDER_PYTHON: "off",
 		PONDER_MEMORY: "off",
 	});
-	const { dispose } = await import("./runtime/runtime.ts");
-	const { internalRoutes, refuseWhileDraining } = await import("./internal-routes.ts");
+	const { dispose, runPromise } = await import("./runtime/runtime.ts");
+	const { internalRoutes, admitChat } = await import("./internal-routes.ts");
 	afterAll(() => dispose());
+
+	// A chat's start can be held open, to see the admission counted while the workflow starts.
+	let startGate: Promise<void> | undefined;
+	let onStart: (() => void) | undefined;
+	let failStart = false;
+	const pending = () => runPromise(InternalControl.InternalControl.use((control) => control.pendingAdmissions));
 
 	const app = new Hono()
 		.route("/", internalRoutes)
-		.post("/api/chat", refuseWhileDraining, (c) => c.text("sent"))
+		.post("/api/chat", admitChat, async (c) => {
+			onStart?.();
+			if (startGate) await startGate;
+			if (failStart) throw new Error("the start failed");
+			return c.text("sent");
+		})
 		.get("/api/chat/:id/stream", (c) => c.text("streaming"))
 		.get("/api/threads", (c) => c.json({ threads: [] }));
 
@@ -182,12 +282,12 @@ describe("the internal routes", async () => {
 		assert.strictEqual((await drain("yes please", {})).status, 401);
 	});
 
-	it("reports the status, with a database that is down as dbOk false and 0 runs", async () => {
+	it("reports the status, with a database that is down as dbOk false and an unknown (null) run count", async () => {
 		const response = await app.request("/_internal/status", { headers: { "X-Ponder-Ops-Secret": SECRET } });
 		assert.strictEqual(response.status, 200);
 		const status = parseJson<Status>(await response.text());
 		assert.strictEqual(status.version, "v9.9.9-test");
-		assert.strictEqual(status.activeRuns, 0);
+		assert.isNull(status.activeRuns);
 		assert.isFalse(status.dbOk);
 		assert.isFalse(status.draining);
 		assert.isFalse(status.pythonReady);
@@ -207,7 +307,7 @@ describe("the internal routes", async () => {
 	it("refuses new chats while draining, and keeps streams and threads open", async () => {
 		const on = await drain(true);
 		assert.strictEqual(on.status, 200);
-		assert.deepStrictEqual(parseJson<unknown>(await on.text()), { draining: true, activeRuns: 0 });
+		assert.deepStrictEqual(parseJson<unknown>(await on.text()), { draining: true, activeRuns: null });
 
 		const refused = await app.request("/api/chat", { method: "POST" });
 		assert.strictEqual(refused.status, 503);
@@ -220,8 +320,38 @@ describe("the internal routes", async () => {
 		assert.isTrue(status.draining);
 
 		const off = await drain(false);
-		assert.deepStrictEqual(parseJson<unknown>(await off.text()), { draining: false, activeRuns: 0 });
+		assert.deepStrictEqual(parseJson<unknown>(await off.text()), { draining: false, activeRuns: null });
 		assert.strictEqual(await (await app.request("/api/chat", { method: "POST" })).text(), "sent");
+	});
+
+	it("counts a chat while it starts, even after drain mode goes on, and lets it go when the start ends", async () => {
+		let open!: () => void;
+		startGate = new Promise((resolve) => {
+			open = resolve;
+		});
+		const entered = new Promise<void>((resolve) => {
+			onStart = resolve;
+		});
+		const started = app.request("/api/chat", { method: "POST" });
+		await entered;
+		assert.strictEqual(await pending(), 1);
+		assert.strictEqual((await drain(true)).status, 200);
+		assert.strictEqual((await app.request("/api/chat", { method: "POST" })).status, 503);
+		assert.strictEqual(await pending(), 1);
+		open();
+		assert.strictEqual(await (await started).text(), "sent");
+		assert.strictEqual(await pending(), 0);
+		startGate = undefined;
+		onStart = undefined;
+		await drain(false);
+	});
+
+	it("lets a chat go when its start fails", async () => {
+		failStart = true;
+		const failed = await app.request("/api/chat", { method: "POST" });
+		failStart = false;
+		assert.strictEqual(failed.status, 500);
+		assert.strictEqual(await pending(), 0);
 	});
 
 	it("answers /health/deep with 503 and what failed when the database is down", async () => {

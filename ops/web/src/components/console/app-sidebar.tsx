@@ -64,7 +64,7 @@ export function AppSidebar() {
               </div>
               <div className="grid flex-1 text-left text-sm leading-tight">
                 {overview.data ? (
-                  <span className="truncate font-medium">{overview.data.instance || "ponder-ops"}</span>
+                  <span className="truncate font-medium">{overview.data.instance.id || "ponder-ops"}</span>
                 ) : (
                   <Skeleton className="h-4 w-24" />
                 )}

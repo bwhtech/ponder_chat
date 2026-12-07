@@ -16,6 +16,7 @@ INSTANCE_ID=${INSTANCE_ID:-$(printf '%s' "${DOMAIN%%.sslip.io}" | tr 'A-Z.' 'a-z
 OPS_AUTH=${OPS_AUTH:-$([ -n "$OPS_DOMAIN" ] && echo cloudflare_access || echo token)}
 AGE_RECIPIENT=${AGE_RECIPIENT:-}
 APP=ponder-chat
+APP_ENV=/etc/$APP/env
 DB=ponder_chat
 OPS=ponder-ops
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -26,6 +27,13 @@ HOST_RE='^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Z
 [ -z "$OPS_DOMAIN" ] || [[ $OPS_DOMAIN =~ $HOST_RE ]] || { echo "OPS_DOMAIN is not a host name: $OPS_DOMAIN" >&2; exit 1; }
 [[ $INSTANCE_ID =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "INSTANCE_ID must be a lowercase slug: $INSTANCE_ID" >&2; exit 1; }
 case $OPS_AUTH in cloudflare_access | tailscale | token) ;; *) echo "OPS_AUTH must be cloudflare_access, tailscale or token" >&2; exit 1 ;; esac
+# Tailscale Serve handles HTTPS for the console itself. Behind Caddy's public OPS_DOMAIN
+# site, tailscale mode would trust identity headers from the internet (ponder-ops
+# refuses that config too).
+if [ "$OPS_AUTH" = tailscale ] && [ -n "$OPS_DOMAIN" ]; then
+	echo "OPS_AUTH=tailscale cannot be used with OPS_DOMAIN: Tailscale Serve serves the console, not Caddy. Leave OPS_DOMAIN empty, or use cloudflare_access or token." >&2
+	exit 1
+fi
 [ -z "$AGE_RECIPIENT" ] || [[ $AGE_RECIPIENT =~ ^age1[a-z0-9]+$ ]] || { echo "AGE_RECIPIENT is not an age public key" >&2; exit 1; }
 for f in ponder-ops-helper ponder-ops.service sudoers-ponder-ops config.toml.example; do
 	[ -f "$HERE/$f" ] || { echo "$HERE/$f is missing: copy the whole deploy/ folder, not provision.sh alone." >&2; exit 1; }
@@ -62,7 +70,9 @@ install -d -m 750 -o root -g $OPS /etc/$OPS
 # The loopback secret for Ponder Chat's /_internal/* routes. The same value goes in
 # /etc/ponder-chat/env as PONDER_OPS_INTERNAL_SECRET (below).
 if [ ! -s /etc/$OPS/internal-secret ]; then
-	EXISTING=$(sed -n 's/^PONDER_OPS_INTERNAL_SECRET=//p' /etc/$APP/env 2>/dev/null | tail -1)
+	# A fresh server has no env file yet (it is written below).
+	EXISTING=""
+	[ ! -f "$APP_ENV" ] || EXISTING=$(sed -n 's/^PONDER_OPS_INTERNAL_SECRET=//p' "$APP_ENV" | tail -1)
 	( umask 077; printf '%s\n' "${EXISTING:-$(openssl rand -hex 32)}" > /etc/$OPS/internal-secret )
 fi
 chown root:$OPS /etc/$OPS/internal-secret && chmod 640 /etc/$OPS/internal-secret
@@ -194,6 +204,9 @@ elif [ ! -f /etc/$OPS/config.toml ]; then
 	sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "alter role ponder_backup login password '$BACKUP_PASSWORD'"
 fi
 sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "grant pg_read_all_data to ponder_backup" -c "grant connect on database $DB to ponder_backup"
+# Only the app (the owner) and ponder_backup may connect to $DB: not other roles, such as
+# the one that restore tests run as (ponder-ops-helper restore-test).
+sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "revoke all on database $DB from public"
 
 step "Caddy (HTTPS from Let's Encrypt)"
 if ! command -v caddy >/dev/null; then

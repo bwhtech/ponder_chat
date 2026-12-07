@@ -219,11 +219,6 @@ select id, task_identifier, attempts, run_at
   from graphile_worker._private_jobs
  order by run_at;`
 
-function checklistText(item: DrChecklistItem): { title: string; detail?: string; command?: string } {
-  if (typeof item === "string") return { title: item }
-  return { title: item.title, detail: item.detail, command: item.command ?? item.snippet }
-}
-
 function DisasterRecovery({ items, bucket }: { items: DrChecklistItem[]; bucket: string }) {
   return (
     <Card size="sm">
@@ -246,16 +241,13 @@ function DisasterRecovery({ items, bucket }: { items: DrChecklistItem[]; bucket:
 
         {items.length > 0 ? (
           <ul className="flex flex-col gap-2 text-sm">
-            {items.map((raw, index) => {
-              const item = checklistText(raw)
-              return (
-                <li key={index} className="flex flex-col gap-1 rounded-lg border px-3 py-2">
-                  <span className="font-medium">{item.title}</span>
-                  {item.detail ? <span className="text-muted-foreground">{item.detail}</span> : null}
-                  {item.command ? <CodeBlock code={item.command} /> : null}
-                </li>
-              )
-            })}
+            {items.map((item) => (
+              <li key={item.id} className="flex flex-col gap-1 rounded-lg border px-3 py-2">
+                <span className="font-medium">{item.title}</span>
+                {item.detail ? <span className="text-muted-foreground">{item.detail}</span> : null}
+                {item.snippet ? <CodeBlock code={item.snippet} /> : null}
+              </li>
+            ))}
           </ul>
         ) : null}
 

@@ -34,15 +34,16 @@ type ReleaseInfo struct {
 
 // ReleaseList is GET /api/releases.
 type ReleaseList struct {
-	CurrentVersion    string             `json:"currentVersion"`
-	CurrentReleaseDir string             `json:"currentReleaseDir"`
-	ActiveRuns        int                `json:"activeRuns"`
-	Draining          bool               `json:"draining"`
-	PonderReachable   bool               `json:"ponderReachable"`
-	PonderError       string             `json:"ponderError,omitempty"`
-	Installed         []InstalledRelease `json:"installed"`
-	PonderReleases    []ReleaseInfo      `json:"ponderReleases"`
-	OpsReleases       []ReleaseInfo      `json:"opsReleases"`
+	CurrentVersion    string `json:"currentVersion"`
+	CurrentReleaseDir string `json:"currentReleaseDir"`
+	// ActiveRuns is nil when Ponder Chat is down or could not count its runs.
+	ActiveRuns      *int               `json:"activeRuns"`
+	Draining        bool               `json:"draining"`
+	PonderReachable bool               `json:"ponderReachable"`
+	PonderError     string             `json:"ponderError,omitempty"`
+	Installed       []InstalledRelease `json:"installed"`
+	PonderReleases  []ReleaseInfo      `json:"ponderReleases"`
+	OpsReleases     []ReleaseInfo      `json:"opsReleases"`
 	// GitHubError is set when GitHub could not be read; installed releases
 	// are still listed.
 	GitHubError string `json:"githubError,omitempty"`

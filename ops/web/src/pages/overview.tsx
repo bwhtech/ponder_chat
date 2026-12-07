@@ -62,7 +62,7 @@ function SummaryStrip({ data, now }: { data: Overview; now: number }) {
   return (
     <Card size="sm">
       <CardContent className="grid grid-cols-2 gap-4 md:grid-cols-5">
-        <Stat label="Instance" value={data.instance || "—"} hint={`ponder-ops ${data.versions.ponderOps || "dev"}`} />
+        <Stat label="Instance" value={data.instance.id || "—"} hint={`ponder-ops ${data.versions.ponderOps || "dev"}`} />
         <Stat
           label="Ponder Chat"
           value={
@@ -81,11 +81,11 @@ function SummaryStrip({ data, now }: { data: Overview; now: number }) {
           label="Active replies"
           value={
             <span className="flex items-center gap-2">
-              {data.ponder.activeRuns}
+              {data.ponder.activeRuns ?? "Unknown"}
               {data.ponder.draining ? <Badge variant="warning">Draining</Badge> : null}
             </span>
           }
-          hint="Unfinished thread_runs"
+          hint={data.ponder.activeRuns === null ? "Ponder Chat could not count its runs" : "Unfinished thread_runs"}
         />
         <Stat
           label="Last backup"
