@@ -93,6 +93,17 @@ describe("PonderConfig", () => {
 		}),
 	);
 
+	it.effect("reads the ops console's internal secret and the release version, empty = missing", () =>
+		Effect.gen(function* () {
+			const unset = yield* read({ PONDER_OPS_INTERNAL_SECRET: "", PONDER_RELEASE_VERSION: "" });
+			assert.isTrue(Option.isNone(unset.opsInternalSecret) && Option.isNone(unset.releaseVersion));
+			const set = yield* read({ PONDER_OPS_INTERNAL_SECRET: "loopback-secret", PONDER_RELEASE_VERSION: "v1.4.0" });
+			assert.strictEqual(Redacted.value(Option.getOrThrow(set.opsInternalSecret)), "loopback-secret");
+			assert.notInclude(JSON.stringify(set), "loopback-secret");
+			assert.strictEqual(Option.getOrThrow(set.releaseVersion), "v1.4.0");
+		}),
+	);
+
 	it.effect("keeps secrets out of what it prints", () =>
 		Effect.gen(function* () {
 			const config = yield* read({ DATABASE_URL: "postgres://ponder:hunter2@db/ponder", BETTER_AUTH_SECRET: "s3cret" });

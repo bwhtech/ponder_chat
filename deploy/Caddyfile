@@ -22,6 +22,11 @@
 	@workflow path /.well-known/workflow/*
 	respond @workflow 404
 
+	# ponder-ops's control (/_internal/*, with its own secret) and its deep health check
+	# are for 127.0.0.1 too.
+	@internal path /_internal/* /health/deep
+	respond @internal 404
+
 	request_body {
 		max_size 12MB
 	}
