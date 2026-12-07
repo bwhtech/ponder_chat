@@ -1,0 +1,138 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+
+	"github.com/bwhtech/ponder_chat/ops/internal/store"
+)
+
+// ErrRestoreBusy is returned when a restore test is already running.
+var ErrRestoreBusy = errors.New("backup: a restore test is already running")
+
+// RestoreCounts are core table counts from the scratch database.
+type RestoreCounts struct {
+	ThreadsCount    *int64 `json:"threadsCount"`
+	UsersCount      *int64 `json:"usersCount"`
+	WorkspacesCount *int64 `json:"workspacesCount"`
+}
+
+// RestoreHelper restores a dump into the scratch database and counts rows.
+type RestoreHelper interface {
+	RunRestoreTest(ctx context.Context, dumpPath string) (*RestoreCounts, error)
+}
+
+// DefaultHelperPath is the root-owned helper allowed in sudoers.
+const DefaultHelperPath = "/usr/local/libexec/ponder-ops-helper"
+
+// SudoRestoreHelper runs `sudo -n ponder-ops-helper restore-test <dump>`.
+// The helper only touches ponder_chat_restore_test, never ponder_chat.
+type SudoRestoreHelper struct {
+	SudoPath   string
+	HelperPath string
+}
+
+// RunRestoreTest runs the helper and reads the counts from its last JSON line.
+func (h SudoRestoreHelper) RunRestoreTest(ctx context.Context, dumpPath string) (*RestoreCounts, error) {
+	cmd := exec.CommandContext(ctx, orDefault(h.SudoPath, "sudo"), "-n",
+		orDefault(h.HelperPath, DefaultHelperPath), "restore-test", dumpPath)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("backup: restore-test helper: %w: %s", err, truncate(strings.TrimSpace(stderr.String()), 500))
+	}
+	return parseRestoreCounts(stdout.Bytes())
+}
+
+func parseRestoreCounts(out []byte) (*RestoreCounts, error) {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var counts RestoreCounts
+		if err := json.Unmarshal([]byte(line), &counts); err != nil {
+			return nil, fmt.Errorf("backup: restore-test helper output: %w", err)
+		}
+		if counts.ThreadsCount == nil {
+			return nil, errors.New("backup: restore-test helper gave no threadsCount")
+		}
+		return &counts, nil
+	}
+	return nil, fmt.Errorf("backup: restore-test helper printed no JSON: %q", truncate(string(out), 200))
+}
+
+// RunRestoreTest restores a local dump into the scratch database and
+// records the result. An empty source means the newest plain local dump.
+func (m *Manager) RunRestoreTest(ctx context.Context, source string) (*store.RestoreTest, error) {
+	select {
+	case m.restoreMu <- struct{}{}:
+	default:
+		return nil, ErrRestoreBusy
+	}
+	defer func() { <-m.restoreMu }()
+
+	path, name, pickErr := m.restoreSource(source)
+	if pickErr != nil && source != "" {
+		return nil, pickErr // a bad request, not a failed test
+	}
+	if name == "" {
+		name = "latest"
+	}
+	test := &store.RestoreTest{BackupSource: name, StartedAt: m.opts.Now().UTC()}
+	if err := m.opts.Store.CreateRestoreTest(ctx, test); err != nil {
+		return nil, err
+	}
+	runErr := pickErr
+	if runErr == nil {
+		var counts *RestoreCounts
+		if counts, runErr = m.opts.Restorer.RunRestoreTest(ctx, path); runErr == nil {
+			test.ThreadsCount, test.UsersCount, test.WorkspacesCount = counts.ThreadsCount, counts.UsersCount, counts.WorkspacesCount
+		}
+	}
+	return m.finishRestore(ctx, test, runErr)
+}
+
+func (m *Manager) finishRestore(ctx context.Context, test *store.RestoreTest, runErr error) (*store.RestoreTest, error) {
+	finished := m.opts.Now().UTC()
+	test.FinishedAt = &finished
+	test.Status = store.StatusOK
+	if runErr != nil {
+		test.Status, test.Error = store.StatusFailed, runErr.Error()
+		m.opts.Logger.Error("restore test failed", "source", test.BackupSource, "err", runErr)
+	}
+	if err := m.opts.Store.UpdateRestoreTest(context.WithoutCancel(ctx), *test); err != nil {
+		return test, errors.Join(runErr, err)
+	}
+	return test, runErr
+}
+
+// restoreSource resolves source to a plain local dump.
+func (m *Manager) restoreSource(source string) (path, name string, err error) {
+	if source != "" {
+		if strings.HasSuffix(source, ".age") {
+			return "", source, errors.New("backup: cannot restore-test an encrypted dump here: the age private key is kept off this server")
+		}
+		path, err = m.LocalDumpPath(source)
+		return path, source, err
+	}
+	dumps, err := m.localDumps()
+	if err != nil {
+		return "", "", err
+	}
+	for _, d := range dumps {
+		if !d.Encrypted {
+			return d.Path, d.Filename, nil
+		}
+	}
+	if len(dumps) > 0 {
+		return "", "", errors.New("backup: local dumps are all encrypted (backup.encrypt_local) and the age private key is kept off this server; restore-test needs a plain dump")
+	}
+	return "", "", errors.New("backup: no local dumps to restore-test")
+}
