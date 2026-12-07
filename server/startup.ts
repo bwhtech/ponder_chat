@@ -10,6 +10,7 @@ import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
 import * as Credits from "./credits/Credits.ts";
 import * as Files from "./files.ts";
+import * as InternalControl from "./internal-control.ts";
 import * as Invites from "./people/Invites.ts";
 import * as Memory from "./memory.ts";
 import * as Sandbox from "./python/pyodide.ts";
@@ -53,6 +54,8 @@ export async function startup() {
 	// The worker's lock is held on a connection of its own, until the stop below releases it.
 	const lock = await runPromise(Scope.make());
 	await runPromise(becomeTheOnlyWorker.pipe(Scope.provide(lock)));
+	// For /health/deep and ponder-ops (internal-control.ts): this process runs the worker now.
+	await runPromise(markWorkerLock(true));
 	await runPromise(releaseDeadWorkers);
 	const { getWorld } = await import("workflow/runtime");
 	const world = await getWorld();
@@ -62,13 +65,15 @@ export async function startup() {
 	const sweeping = runtime().runFork(sweeps);
 	stopCleanly(world, {
 		stopSweeps: () => runPromise(Fiber.interrupt(sweeping)),
-		releaseLock: () => runPromise(Scope.close(lock, Exit.void)),
+		releaseLock: () => runPromise(markWorkerLock(false).pipe(Effect.andThen(Scope.close(lock, Exit.void)))),
 	});
 	await runPromise(Effect.gen(function* () {
 		const python = yield* Sandbox.Sandbox.use((sandbox) => sandbox.ready);
 		yield* Effect.log(`Ponder Chat is ready. Python is ${python ? "on" : "off"}.`);
 	}));
 }
+
+const markWorkerLock = (held: boolean) => InternalControl.InternalControl.use((control) => control.markWorkerLockHeld(held));
 
 /**
  * The tables, one after another, in this order. It is the first effect the runtime runs,

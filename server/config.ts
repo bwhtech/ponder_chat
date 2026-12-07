@@ -146,6 +146,15 @@ export class PonderConfig extends Context.Service<
 		readonly otelServiceName: string;
 		/** OTEL_BSP_SCHEDULE_DELAY in milliseconds, default 2000. A bad value or 0 is the default. */
 		readonly otelBatchDelayMs: number;
+
+		// --- The ops console (ponder-ops)
+		/**
+		 * PONDER_OPS_INTERNAL_SECRET: the secret that ponder-ops sends to /_internal/* on 127.0.0.1
+		 * (internal-control.ts). Without it those routes refuse everyone. Empty = missing.
+		 */
+		readonly opsInternalSecret: Option.Option<Redacted.Redacted>;
+		/** PONDER_RELEASE_VERSION: the release's tag. Without it /_internal/status says package.json's version. Empty = missing. */
+		readonly releaseVersion: Option.Option<string>;
 	}
 >()("ponder/config/PonderConfig") {}
 
@@ -219,6 +228,8 @@ const make = Effect.gen(function* () {
 		OTEL_EXPORTER_OTLP_ENDPOINT: raw("OTEL_EXPORTER_OTLP_ENDPOINT"),
 		OTEL_SERVICE_NAME: raw("OTEL_SERVICE_NAME"),
 		OTEL_BSP_SCHEDULE_DELAY: raw("OTEL_BSP_SCHEDULE_DELAY"),
+		PONDER_OPS_INTERNAL_SECRET: raw("PONDER_OPS_INTERNAL_SECRET"),
+		PONDER_RELEASE_VERSION: raw("PONDER_RELEASE_VERSION"),
 	});
 
 	const port = env.PORT ?? "3500";
@@ -286,6 +297,9 @@ const make = Effect.gen(function* () {
 		otlpEndpoint: nonEmpty(env.OTEL_EXPORTER_OTLP_ENDPOINT),
 		otelServiceName: env.OTEL_SERVICE_NAME || "ponder-chat",
 		otelBatchDelayMs: Number(env.OTEL_BSP_SCHEDULE_DELAY) || 2_000,
+
+		opsInternalSecret: secret(env.PONDER_OPS_INTERNAL_SECRET),
+		releaseVersion: nonEmpty(env.PONDER_RELEASE_VERSION),
 	});
 });
 
