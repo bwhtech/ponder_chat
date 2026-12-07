@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import { CopyText } from "@/components/console/copy"
-import { LiveDot, StatusBadge, StepIcon } from "@/components/console/status"
+import { Dot, RunStatus, StepIcon } from "@/components/console/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -27,9 +26,9 @@ export const DEPLOY_STEPS = [
 
 const STEP_LABEL: Record<string, string> = {
   preflight: "Preflight checks",
-  download: "Download & verify sha256",
+  download: "Download & verify SHA-256",
   prepare: "Prepare release",
-  "pre-backup": "Pre-update pg_dump",
+  "pre-backup": "Pre-update backup",
   drain: "Drain in-flight replies",
   "migrate-and-config": "Migrate & install config",
   "swap-and-verify": "Swap symlink & health-check",
@@ -113,16 +112,18 @@ export function DeployProgressSheet({
             {run?.target === "ponder-ops" ? "Console self-update" : "Deploy"} {run?.toVersion ?? ""}
           </SheetTitle>
           <SheetDescription className="flex flex-wrap items-center gap-2">
-            {run ? <StatusBadge status={run.status} /> : null}
+            {run ? <RunStatus status={rolledBack ? "rolled_back" : run.status} /> : null}
             {run?.fromVersion ? (
-              <span>
+              <span className="font-mono">
                 {run.fromVersion} → {run.toVersion}
               </span>
             ) : null}
-            <span className="flex items-center gap-1.5">
-              <LiveDot on={stream === "open"} pulse={stream === "open" && !done} />
-              {done ? "finished" : stream === "open" ? "live" : stream}
-            </span>
+            {done ? null : (
+              <span className="inline-flex items-center gap-1.5">
+                <Dot tone={stream === "open" ? "success" : "muted"} pulse={stream === "open"} />
+                {stream === "open" ? "Live" : stream === "connecting" ? "Connecting" : "Reconnecting"}
+              </span>
+            )}
           </SheetDescription>
         </SheetHeader>
         <ScrollArea className="min-h-0 flex-1">
@@ -167,11 +168,11 @@ export function DeployProgressSheet({
                         {STEP_LABEL[step.name] ?? step.name}
                       </span>
                       {step.startedAt ? (
-                        <span className="text-xs text-muted-foreground tabular-nums">{formatElapsed(step.startedAt, step.finishedAt, now)}</span>
+                        <span className="text-xs text-muted-foreground tabular-nums">{formatElapsed(step.startedAt, step.finishedAt, now, true)}</span>
                       ) : null}
                     </div>
                     {step.name === "pre-backup" && step.status === "pending" ? (
-                      <span className="text-xs text-muted-foreground">An automatic pg_dump runs before anything changes.</span>
+                      <span className="text-xs text-muted-foreground">An automatic database backup runs before anything changes.</span>
                     ) : null}
                     {step.message ? <span className="text-xs break-words whitespace-pre-wrap text-muted-foreground">{step.message}</span> : null}
                   </div>
@@ -179,11 +180,11 @@ export function DeployProgressSheet({
               ))}
             </ol>
             {run ? (
-              <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                <Badge variant="outline">by {run.actor || "unknown"}</Badge>
-                <Badge variant="outline">started {formatDateTime(run.startedAt)}</Badge>
-                {run.finishedAt ? <Badge variant="outline">took {formatElapsed(run.startedAt, run.finishedAt)}</Badge> : null}
-              </div>
+              <p className="text-[13px] text-muted-foreground">
+                {[`By ${run.actor || "unknown"}`, `Started ${formatDateTime(run.startedAt)}`, run.finishedAt ? `Took ${formatElapsed(run.startedAt, run.finishedAt, now, true)}` : null]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
             ) : null}
           </div>
         </ScrollArea>

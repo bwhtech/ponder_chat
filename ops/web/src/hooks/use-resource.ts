@@ -4,6 +4,8 @@ export type Resource<T> = {
   data: T | null
   error: Error | null
   loading: boolean
+  /** When the last good data arrived (ms since epoch). */
+  updatedAt: number | null
   /** Fetches again now; resolves when the new data is in. */
   refresh: () => Promise<void>
   /** Replaces the cached value (for optimistic updates). */
@@ -21,6 +23,7 @@ export function useResource<T>(fetcher: () => Promise<T>, interval?: number | ((
   const intervalMs = typeof interval === "function" ? interval(data) : interval
   const [error, setError] = useState<Error | null>(null)
   const [loading, setLoading] = useState(true)
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null)
   const fetcherRef = useRef(fetcher)
   const mounted = useRef(true)
 
@@ -33,6 +36,7 @@ export function useResource<T>(fetcher: () => Promise<T>, interval?: number | ((
       const next = await fetcherRef.current()
       if (!mounted.current) return
       setData(next)
+      setUpdatedAt(Date.now())
       setError(null)
     } catch (caught) {
       if (!mounted.current) return
@@ -58,7 +62,7 @@ export function useResource<T>(fetcher: () => Promise<T>, interval?: number | ((
     return () => window.clearInterval(timer)
   }, [refresh, intervalMs])
 
-  return { data, error, loading, refresh, setData }
+  return { data, error, loading, updatedAt, refresh, setData }
 }
 
 /** Re-renders every `intervalMs` so relative times ("5m ago") stay fresh. */

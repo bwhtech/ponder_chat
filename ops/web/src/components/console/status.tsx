@@ -1,41 +1,117 @@
+import type { ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { cn } from "cn"
 
-import { Badge } from "@/components/ui/badge"
 import { Spinner } from "@/components/ui/spinner"
 import {
   AlertCircleIcon,
-  CheckmarkCircle02Icon,
+  ArrowTurnBackwardIcon,
   CancelCircleIcon,
+  CheckmarkCircle02Icon,
   Clock01Icon,
   MinusSignCircleIcon,
-  ArrowTurnBackwardIcon,
 } from "@/lib/icons"
 
-type Tone = "success" | "destructive" | "warning" | "secondary" | "outline"
+export type Tone = "success" | "destructive" | "warning" | "muted"
 
-const STATUS: Record<string, { tone: Tone; label: string }> = {
+const DOT: Record<Tone, string> = {
+  success: "bg-success",
+  destructive: "bg-destructive",
+  warning: "bg-warning",
+  muted: "bg-muted-foreground/45",
+}
+
+/** Text colour per tone: colour only where it carries meaning (failure, caution). */
+const TEXT: Record<Tone, string> = {
+  success: "text-foreground",
+  destructive: "text-destructive",
+  warning: "text-warning",
+  muted: "text-muted-foreground",
+}
+
+/** A 6px status dot. */
+export function Dot({ tone, pulse = false, className }: { tone: Tone; pulse?: boolean; className?: string }) {
+  return (
+    <span aria-hidden className={cn("relative inline-flex size-1.5 shrink-0", className)}>
+      {pulse ? (
+        <span className={cn("absolute inline-flex size-full animate-ping rounded-full opacity-60 motion-reduce:hidden", DOT[tone])} />
+      ) : null}
+      <span className={cn("relative inline-flex size-1.5 rounded-full", DOT[tone])} />
+    </span>
+  )
+}
+
+/**
+ * The normal way to show a state: a small dot and plain text, with no
+ * capsule. "Running", "Stopped", "OK", "Failing", "Configured", "Off".
+ */
+export function StatusText({
+  tone,
+  children,
+  pulse = false,
+  spinning = false,
+  className,
+}: {
+  tone: Tone
+  children: ReactNode
+  pulse?: boolean
+  /** A running job: a small spinner replaces the dot. */
+  spinning?: boolean
+  className?: string
+}) {
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap", TEXT[tone], className)}>
+      {spinning ? <Spinner className="size-3 text-muted-foreground" /> : <Dot tone={tone} pulse={pulse} />}
+      {children}
+    </span>
+  )
+}
+
+const RUN_STATUS: Record<string, { tone: Tone; label: string }> = {
   ok: { tone: "success", label: "OK" },
   success: { tone: "success", label: "OK" },
-  active: { tone: "success", label: "Active" },
-  failing: { tone: "destructive", label: "Failing" },
   failed: { tone: "destructive", label: "Failed" },
+  failing: { tone: "destructive", label: "Failing" },
   error: { tone: "destructive", label: "Error" },
-  inactive: { tone: "destructive", label: "Inactive" },
-  running: { tone: "warning", label: "Running" },
-  pending: { tone: "outline", label: "Pending" },
-  skipped: { tone: "secondary", label: "Skipped" },
+  running: { tone: "muted", label: "Running" },
+  pending: { tone: "muted", label: "Pending" },
+  skipped: { tone: "muted", label: "Skipped" },
   rolled_back: { tone: "warning", label: "Rolled back" },
 }
 
-/** A status pill: green for ok/active, red for failures, amber while running. */
-export function StatusBadge({ status, label }: { status: string; label?: string }) {
-  const known = STATUS[status]
-  const tone = known?.tone ?? "outline"
+/** A run's status (backups, restore tests, deploys) as StatusText. */
+export function RunStatus({ status, className }: { status: string; className?: string }) {
+  const known = RUN_STATUS[status]
   return (
-    <Badge variant={tone}>
-      {tone === "warning" && status === "running" ? <Spinner data-icon="inline-start" /> : null}
-      {label ?? known?.label ?? status}
-    </Badge>
+    <StatusText tone={known?.tone ?? "muted"} spinning={status === "running"} className={className}>
+      {known?.label ?? status}
+    </StatusText>
+  )
+}
+
+/** A rare emphasis tag ("Current", "Live", "Critical"): a quiet bordered chip, not a pill. */
+export function Chip({
+  children,
+  tone = "neutral",
+  className,
+}: {
+  children: ReactNode
+  tone?: "neutral" | "success" | "warning" | "destructive"
+  className?: string
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-5 shrink-0 items-center rounded-md border px-1.5 text-xs font-medium whitespace-nowrap",
+        tone === "neutral" && "border-border bg-muted/60 text-foreground",
+        tone === "success" && "border-success/30 bg-success/8 text-success",
+        tone === "warning" && "border-warning/30 bg-warning/8 text-warning",
+        tone === "destructive" && "border-destructive/30 bg-destructive/8 text-destructive",
+        className,
+      )}
+    >
+      {children}
+    </span>
   )
 }
 
@@ -43,7 +119,7 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
 export function StepIcon({ status }: { status: string }) {
   switch (status) {
     case "running":
-      return <Spinner className="text-warning" />
+      return <Spinner className="text-muted-foreground" />
     case "ok":
       return <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-4 text-success" />
     case "failed":
@@ -57,14 +133,4 @@ export function StepIcon({ status }: { status: string }) {
     default:
       return <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} className="size-4 text-muted-foreground" />
   }
-}
-
-/** A small dot for "live" indicators (green when on, muted when off). */
-export function LiveDot({ on, pulse = false }: { on: boolean; pulse?: boolean }) {
-  return (
-    <span className="relative flex size-2">
-      {on && pulse ? <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" /> : null}
-      <span className={on ? "relative inline-flex size-2 rounded-full bg-success" : "relative inline-flex size-2 rounded-full bg-muted-foreground/40"} />
-    </span>
-  )
 }

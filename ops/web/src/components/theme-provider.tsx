@@ -27,7 +27,25 @@ function isTheme(value: string | null): value is Theme {
     return false
   }
 
-  return THEME_VALUES.includes(value as Theme)
+  return THEME_VALUES.some((theme) => theme === value)
+}
+
+/** The browser chrome colour per theme: the page background (index.css --background). */
+const THEME_COLOR: Record<ResolvedTheme, string> = {
+  light: "#ffffff",
+  dark: "#121212",
+}
+
+/** Keeps native controls, scrollbars and the mobile browser bar in the theme. */
+function syncBrowserChrome(resolved: ResolvedTheme) {
+  document.documentElement.style.colorScheme = resolved
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (!meta) {
+    meta = document.createElement("meta")
+    meta.name = "theme-color"
+    document.head.appendChild(meta)
+  }
+  meta.content = THEME_COLOR[resolved]
 }
 
 function getSystemTheme(): ResolvedTheme {
@@ -111,6 +129,7 @@ export function ThemeProvider({
 
       root.classList.remove("light", "dark")
       root.classList.add(resolvedTheme)
+      syncBrowserChrome(resolvedTheme)
 
       if (restoreTransitions) {
         restoreTransitions()

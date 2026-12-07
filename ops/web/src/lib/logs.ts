@@ -29,3 +29,16 @@ export function extractTraceId(message: string): string | null {
   const match = LABELLED.exec(message) ?? TRACE.exec(message) ?? BARE.exec(message)
   return match?.[1]?.toLowerCase() ?? null
 }
+
+/** The journal units the Logs page can stream, in menu order. */
+export const LOG_UNITS = ["ponder-chat", "ponder-ops", "caddy", "postgresql"] as const
+export type LogUnit = (typeof LOG_UNITS)[number]
+
+export function isLogUnit(value: string | null | undefined): value is LogUnit {
+  return LOG_UNITS.some((unit) => unit === value)
+}
+
+/** The in-app URL of one unit's logs. */
+export function logsHref(unit: LogUnit): string {
+  return `/logs?unit=${encodeURIComponent(unit)}`
+}

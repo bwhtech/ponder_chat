@@ -1,81 +1,122 @@
-import { HugeiconsIcon } from "@hugeicons/react"
+import type { ReactNode } from "react"
+import { cn } from "cn"
 
-import { LiveDot } from "@/components/console/status"
+import { AppLink } from "@/components/console/app-link"
+import { Dot } from "@/components/console/status"
 import { ThemeToggle } from "@/components/console/theme-toggle"
-import { Badge } from "@/components/ui/badge"
+import { buttonVariants } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useConsole } from "@/hooks/use-console"
-import { useNow } from "@/hooks/use-resource"
-import { activeRepliesLabel, ageSeconds, formatAge } from "@/lib/format"
-import { AlertCircleIcon } from "@/lib/icons"
-import { navigate } from "@/lib/router"
+import { healthOf } from "@/lib/health"
+import { useRoute } from "@/lib/router"
 
-/** The top bar on every page: instance, live version, active replies, last backup. */
+/**
+ * The quiet top bar: where you are on the left and, only when something needs
+ * the operator, one contextual link on the right. A healthy instance shows
+ * nothing but the theme toggle. On phones the page H1 sits right below, so
+ * the bar names the instance instead of repeating the page title.
+ */
 export function StatusBar({ title }: { title: string }) {
   const { overview } = useConsole()
-  const now = useNow()
-  const data = overview.data
-  const failing = (data?.checks ?? []).filter((check) => check.status === "failing").length
-  const backupAge = ageSeconds(data?.latestBackup?.finishedAt ?? data?.latestBackup?.startedAt, now)
-  const backupStale = backupAge === null || backupAge > 26 * 3600
+  const instance = overview.data?.instance.id
 
   return (
-    <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-backdrop-filter:bg-background/80">
-      <SidebarTrigger />
-      <Separator orientation="vertical" className="mx-1 h-4" />
-      <span className="hidden truncate text-sm font-medium sm:inline">{title}</span>
-      <div className="ml-auto flex min-w-0 items-center gap-2 overflow-x-auto text-xs">
-        {data ? (
+    <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md md:px-4">
+      <SidebarTrigger className="-ml-1" />
+      <Separator orientation="vertical" className="mx-1 data-vertical:h-4 data-vertical:self-center" />
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+        {instance ? (
           <>
-            <span className="hidden items-center gap-1.5 md:flex">
-              <LiveDot on={data.ponder.reachable} pulse={(data.ponder.activeRuns ?? 0) > 0} />
-              <span className="text-muted-foreground">ponder-chat</span>
-              <span className="font-medium">{data.versions.ponderChat || "unknown"}</span>
+            <span className="truncate font-medium text-foreground sm:font-normal sm:text-muted-foreground">{instance}</span>
+            <span className="hidden text-muted-foreground/60 sm:inline" aria-hidden>
+              /
             </span>
-            {data.versions.ponderChatUpdateAvailable ? (
-              <Badge
-                variant="warning"
-                render={<button type="button" onClick={() => navigate("/releases")} />}
-                className="cursor-pointer"
-              >
-                Update {data.versions.ponderChatUpdateAvailable}
-              </Badge>
-            ) : null}
-            {data.ponder.draining ? <Badge variant="warning">Draining</Badge> : null}
-            <Badge
-              variant={data.ponder.activeRuns === null ? "warning" : data.ponder.activeRuns > 0 ? "secondary" : "outline"}
-              className="tabular-nums"
-            >
-              {activeRepliesLabel(data.ponder.activeRuns)}
-            </Badge>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Badge variant={backupStale ? "destructive" : "outline"} className="hidden sm:inline-flex">
-                    Backup {formatAge(data.latestBackup?.finishedAt ?? data.latestBackup?.startedAt, now)}
-                  </Badge>
-                }
-              />
-              <TooltipContent>Last successful backup</TooltipContent>
-            </Tooltip>
-            {failing > 0 ? (
-              <Badge
-                variant="destructive"
-                render={<button type="button" onClick={() => navigate("/")} />}
-                className="cursor-pointer"
-              >
-                <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} data-icon="inline-start" />
-                {failing} failing
-              </Badge>
-            ) : null}
           </>
-        ) : overview.error ? (
-          <Badge variant="destructive">API unreachable</Badge>
         ) : null}
+        <span className={cn("truncate font-medium text-foreground", instance && "hidden sm:inline")} aria-current="page">
+          {title}
+        </span>
+      </nav>
+      <div className="ml-auto flex items-center gap-1">
+        <ContextLink />
+        <ThemeToggle />
       </div>
-      <ThemeToggle />
     </header>
+  )
+}
+
+const CONTEXT_LINK = cn(buttonVariants({ variant: "ghost", size: "sm" }), "gap-1.5 text-[13px] font-medium")
+
+/** At most one link, in priority order: lost connection, failing checks, draining, update. */
+function ContextLink() {
+  const { overview } = useConsole()
+  const route = useRoute()
+  const data = overview.data
+
+  if (overview.error && !overview.loading) {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2 text-[13px] text-muted-foreground" role="status">
+        <Dot tone="destructive" />
+        Connection lost
+      </span>
+    )
+  }
+  if (!data) return null
+  const health = healthOf(data)
+  const failing = health.failing.length
+
+  if (failing > 0) {
+    return (
+      <Link
+        href="/#health-checks"
+        onSamePage={
+          route === "/"
+            ? () => {
+                const target = document.getElementById("health-checks")
+                if (!target) return
+                const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" })
+              }
+            : undefined
+        }
+      >
+        <Dot tone="destructive" />
+        {failing === 1 ? "1 issue" : `${failing} issues`}
+      </Link>
+    )
+  }
+  if (health.draining) {
+    return (
+      <Link href="/releases">
+        <Dot tone="warning" pulse />
+        Draining
+      </Link>
+    )
+  }
+  if (health.chatUpdate || health.opsUpdate) {
+    return (
+      <Link href="/releases">
+        <Dot tone="warning" />
+        Update available
+      </Link>
+    )
+  }
+  return null
+}
+
+function Link({ href, onSamePage, children }: { href: string; onSamePage?: () => void; children: ReactNode }) {
+  return (
+    <AppLink
+      href={href}
+      className={CONTEXT_LINK}
+      onClick={(event) => {
+        if (!onSamePage || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return
+        event.preventDefault()
+        onSamePage()
+      }}
+    >
+      {children}
+    </AppLink>
   )
 }
