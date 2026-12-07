@@ -220,7 +220,8 @@ select id, task_identifier, attempts, run_at
  order by run_at;`
 
 function checklistText(item: DrChecklistItem): { title: string; detail?: string; command?: string } {
-  return typeof item === "string" ? { title: item } : item
+  if (typeof item === "string") return { title: item }
+  return { title: item.title, detail: item.detail, command: item.command ?? item.snippet }
 }
 
 function DisasterRecovery({ items, bucket }: { items: DrChecklistItem[]; bucket: string }) {

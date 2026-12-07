@@ -247,7 +247,7 @@ export type PublicConfig = {
   }
 }
 
-export type DrChecklistItem = string | { title: string; detail?: string; command?: string }
+export type DrChecklistItem = string | { title: string; detail?: string; command?: string; snippet?: string }
 
 export type Instance = {
   actor: string

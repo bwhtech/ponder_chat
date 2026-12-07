@@ -396,7 +396,8 @@ Every request (UI and API) passes through `internal/auth`, which attaches an `Ac
   - **No `NOPASSWD:ALL`:** Instead, one small, root-owned, immutable shell helper `/usr/local/libexec/ponder-ops-helper` (mode `0755`, owned `root:root`) is allowed in `/etc/sudoers.d/90-ponder-ops` with exact subcommands only:
     - `ponder-ops-helper restart-app` (`systemctl restart ponder-chat`)
     - `ponder-ops-helper stop-app` / `start-app`
-    - `ponder-ops-helper apply-config <release-name>` (validates `<release-name>` matches `^[A-Za-z0-9._-]+$`, installs systemd units & renders/validates/reloads Caddyfile)
+    - `ponder-ops-helper apply-config <release-name>` (validates `<release-name>` matches `^[A-Za-z0-9._-]+$`, installs allowlisted `ponder-chat.service` & renders/validates/reloads Caddyfile)
+    - `ponder-ops-helper run-bootstrap <release-name>` (validates `<release-name>` and runs `npx --no-install bootstrap` as `ponder-chat` with `/etc/ponder-chat/env` so `ponder-ops` never needs read access to `/etc/ponder-chat/env`)
     - `ponder-ops-helper restore-test <dump-path>` (validates path is inside `/var/backups/ponder-chat`, creates/restores/drops `ponder_chat_restore_test` only — never touches `ponder_chat`).
   - `pg_dump` runs directly as `ponder-ops` over loopback TCP using the read-only `ponder_backup` Postgres role (no `sudo -u postgres` needed for routine backups).
 
