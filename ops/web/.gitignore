@@ -1,0 +1,7 @@
+node_modules
+*.local
+*.log
+# Vite output. dist/index.html is a committed placeholder so `go build`
+# works in a clean checkout without Node; do not commit a built copy.
+dist/*
+!dist/index.html
