@@ -285,3 +285,35 @@ func TestRunRecordsDumpFailure(t *testing.T) {
 		t.Fatalf("left files %v", names)
 	}
 }
+
+func TestOnResultReportsEveryRun(t *testing.T) {
+	type result struct {
+		status string
+		err    error
+	}
+	var got []result
+	h := newHarness(t, utc("2026-12-08T02:15:00Z"), func(o *Options) {
+		o.OnResult = func(_ context.Context, run store.BackupRun, err error) {
+			got = append(got, result{run.Status, err})
+		}
+	})
+	ctx := context.Background()
+	if _, err := h.m.Run(ctx, store.TriggerManual, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.dumper.dumpErr = errors.New("pg_dump: connection refused")
+	if _, err := h.m.Run(ctx, store.TriggerManual, ""); err == nil {
+		t.Fatal("failed dump reported ok")
+	}
+	if len(got) != 2 || got[0].status != store.StatusOK || got[0].err != nil ||
+		got[1].status != store.StatusFailed || got[1].err == nil {
+		t.Fatalf("OnResult calls = %+v", got)
+	}
+}
+
+func TestPresignDownloadRefusesForeignKeys(t *testing.T) {
+	h := newHarness(t, utc("2026-12-08T02:15:00Z"), nil)
+	if _, _, err := h.m.PresignDownload(context.Background(), "daily/other/ponder_chat-20261206-021500-scheduled.dump.age"); !errors.Is(err, ErrForeignKey) {
+		t.Fatalf("err = %v", err)
+	}
+}

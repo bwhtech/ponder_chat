@@ -825,18 +825,3 @@ func TestParseChecksums(t *testing.T) {
 		t.Errorf("accepted a bad line")
 	}
 }
-
-func TestReadEnvFile(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "env")
-	if err := os.WriteFile(p, []byte("# comment\nDATABASE_URL=postgres://x\nexport A=\"quoted value\"\nB='single'\n\nbad line\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	got, err := readEnvFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"DATABASE_URL=postgres://x", "A=quoted value", "B=single"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
-	}
-}

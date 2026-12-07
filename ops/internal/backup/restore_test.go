@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bwhtech/ponder_chat/ops/internal/store"
 )
@@ -171,5 +172,47 @@ func TestParseRestoreCounts(t *testing.T) {
 		if _, err := parseRestoreCounts([]byte(out)); err == nil {
 			t.Errorf("parsed %q", out)
 		}
+	}
+}
+
+func TestStartRestoreTestRunsInBackground(t *testing.T) {
+	h := newHarness(t, utc("2026-12-06T03:00:00Z"), nil)
+	writeDumps(t, h.dir, "ponder_chat-20261206-021500-manual.dump")
+	h.restorer.started, h.restorer.release = make(chan struct{}), make(chan struct{})
+	ctx := context.Background()
+
+	test, err := h.m.StartRestoreTest(ctx, "")
+	if err != nil || test.Status != store.StatusRunning || test.BackupSource != "ponder_chat-20261206-021500-manual.dump" {
+		t.Fatalf("test %+v err %v", test, err)
+	}
+	<-h.restorer.started
+	if _, err := h.m.StartRestoreTest(ctx, ""); !errors.Is(err, ErrRestoreBusy) {
+		t.Fatalf("second start err = %v", err)
+	}
+	close(h.restorer.release)
+	// RunRestoreTest is refused until the background test is done.
+	for {
+		if _, err := h.m.RunRestoreTest(ctx, ""); !errors.Is(err, ErrRestoreBusy) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	tests, _ := h.st.ListRestoreTests(ctx, 10)
+	if len(tests) != 2 || tests[1].ID != test.ID || tests[1].Status != store.StatusOK || *tests[1].ThreadsCount != 42 {
+		t.Fatalf("stored %+v", tests)
+	}
+}
+
+func TestStartRestoreTestRefusesBadSource(t *testing.T) {
+	h := newHarness(t, utc("2026-12-06T03:00:00Z"), nil)
+	for _, source := range []string{"../../etc/passwd", "ponder_chat-20261201-021500-scheduled.dump", "ponder_chat-20261201-021500-scheduled.dump.age"} {
+		if _, err := h.m.StartRestoreTest(context.Background(), source); !errors.Is(err, ErrInvalidSource) {
+			t.Errorf("%q err = %v", source, err)
+		}
+	}
+	// The lock was released after each refusal.
+	writeDumps(t, h.dir, "ponder_chat-20261206-021500-manual.dump")
+	if _, err := h.m.RunRestoreTest(context.Background(), ""); err != nil {
+		t.Fatal(err)
 	}
 }

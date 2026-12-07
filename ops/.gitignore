@@ -1,2 +1,5 @@
 # Built binary (go build ./cmd/ponder-ops)
 /ponder-ops
+
+# GoReleaser output (local runs)
+/dist/

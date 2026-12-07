@@ -1,7 +1,6 @@
 package release
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -21,7 +20,8 @@ type SystemHelper interface {
 	RestartApp(ctx context.Context) error
 	// ApplyConfig installs the release's systemd units and Caddyfile.
 	ApplyConfig(ctx context.Context, releaseName string) error
-	// RunBootstrap runs the workflow migrations (`npx --no-install bootstrap`).
+	// RunBootstrap runs the release's workflow migrations
+	// (`npx --no-install bootstrap`) with Ponder Chat's env.
 	RunBootstrap(ctx context.Context, releaseDir string) error
 	// RunPyodideSetup builds sandbox/pyodide's node_modules and vendor.
 	RunPyodideSetup(ctx context.Context, releaseDir string) error
@@ -36,48 +36,61 @@ type SystemHelper interface {
 // DefaultHelperPath is the root-owned helper that sudoers allows.
 const DefaultHelperPath = "/usr/local/libexec/ponder-ops-helper"
 
-// DefaultAppEnvFile holds DATABASE_URL and the rest of Ponder Chat's env,
-// which bootstrap needs.
-const DefaultAppEnvFile = "/etc/ponder-chat/env"
-
 // ExecSystem is the production SystemHelper.
 type ExecSystem struct {
 	// HelperPath defaults to DefaultHelperPath.
 	HelperPath string
-	// AppEnvFile defaults to DefaultAppEnvFile. It is read for bootstrap.
-	AppEnvFile string
+	// SudoPath defaults to "sudo" (tests point it at a fake).
+	SudoPath string
 	// CommandTimeout bounds each command; default 15 minutes.
 	CommandTimeout time.Duration
 }
 
 // NewExecSystem returns the production SystemHelper with default paths.
 func NewExecSystem() *ExecSystem {
-	return &ExecSystem{HelperPath: DefaultHelperPath, AppEnvFile: DefaultAppEnvFile}
+	return &ExecSystem{HelperPath: DefaultHelperPath}
 }
 
 // RestartApp implements SystemHelper.
 func (s *ExecSystem) RestartApp(ctx context.Context) error {
-	_, err := s.run(ctx, "", nil, "sudo", "-n", s.helper(), "restart-app")
+	_, err := s.helperCmd(ctx, "restart-app")
 	return err
 }
 
 // ApplyConfig implements SystemHelper.
 func (s *ExecSystem) ApplyConfig(ctx context.Context, releaseName string) error {
-	if !releaseNamePattern.MatchString(releaseName) {
+	if !validReleaseName(releaseName) {
 		return fmt.Errorf("invalid release name %q", releaseName)
 	}
-	_, err := s.run(ctx, "", nil, "sudo", "-n", s.helper(), "apply-config", releaseName)
+	_, err := s.helperCmd(ctx, "apply-config", releaseName)
 	return err
 }
 
-// RunBootstrap implements SystemHelper.
+// RunBootstrap implements SystemHelper through
+// `ponder-ops-helper run-bootstrap <release-name>`. The helper (root) runs
+// bootstrap in <root_dir>/releases/<release-name> as the ponder-chat user with
+// /etc/ponder-chat/env, so the ponder-ops user never reads that file: it holds
+// BETTER_AUTH_SECRET and PONDER_ENCRYPTION_KEY.
 func (s *ExecSystem) RunBootstrap(ctx context.Context, releaseDir string) error {
-	env, err := readEnvFile(s.envFile())
-	if err != nil {
-		return fmt.Errorf("bootstrap needs the app's env: %w", err)
+	name := filepath.Base(filepath.Clean(releaseDir))
+	if !validReleaseName(name) {
+		return fmt.Errorf("invalid release name %q", name)
 	}
-	_, err = s.run(ctx, releaseDir, append(os.Environ(), env...), "npx", "--no-install", "bootstrap")
+	_, err := s.helperCmd(ctx, "run-bootstrap", name)
 	return err
+}
+
+func validReleaseName(name string) bool {
+	return releaseNamePattern.MatchString(name) && name != "." && name != ".."
+}
+
+// helperCmd runs `sudo -n <helper> args...`.
+func (s *ExecSystem) helperCmd(ctx context.Context, args ...string) (string, error) {
+	sudo := s.SudoPath
+	if sudo == "" {
+		sudo = "sudo"
+	}
+	return s.run(ctx, "", nil, sudo, append([]string{"-n", s.helper()}, args...)...)
 }
 
 // RunPyodideSetup implements SystemHelper.
@@ -118,13 +131,6 @@ func (s *ExecSystem) helper() string {
 	return s.HelperPath
 }
 
-func (s *ExecSystem) envFile() string {
-	if s.AppEnvFile == "" {
-		return DefaultAppEnvFile
-	}
-	return s.AppEnvFile
-}
-
 // commandOutputTail keeps the end of a failed command's output for the
 // deploy step's message.
 const commandOutputTail = 2000
@@ -150,36 +156,4 @@ func (s *ExecSystem) run(ctx context.Context, dir string, env []string, name str
 		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, text)
 	}
 	return out.String(), nil
-}
-
-// readEnvFile reads KEY=VALUE lines (systemd EnvironmentFile / shell style):
-// blank lines and # comments are skipped, "export " and matching quotes are
-// stripped.
-func readEnvFile(path string) ([]string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var env []string
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		value = strings.TrimSpace(value)
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
-			value = value[1 : len(value)-1]
-		}
-		env = append(env, key+"="+value)
-	}
-	return env, sc.Err()
 }

@@ -19,6 +19,10 @@ const PresignTTL = 5 * time.Minute
 // ErrOffsiteDisabled is returned when S3 is not configured.
 var ErrOffsiteDisabled = errors.New("backup: offsite backups are not configured (backup.s3.bucket is empty)")
 
+// ErrForeignKey is returned by PresignDownload for a key that is not a
+// backup of this instance.
+var ErrForeignKey = errors.New("backup: not a backup of this instance")
+
 // BackupInventory is the GET /api/backups payload.
 type BackupInventory struct {
 	S3Enabled    bool                   `json:"s3Enabled"`
@@ -131,7 +135,7 @@ func (m *Manager) PresignDownload(ctx context.Context, key string) (string, time
 		return "", time.Time{}, ErrOffsiteDisabled
 	}
 	if !m.ownsKey(key) {
-		return "", time.Time{}, fmt.Errorf("backup: %q is not a backup of instance %q", key, m.opts.InstanceID)
+		return "", time.Time{}, fmt.Errorf("%w: %q is not a backup of instance %q", ErrForeignKey, key, m.opts.InstanceID)
 	}
 	expires := m.opts.Now().UTC().Add(PresignTTL)
 	url, err := m.opts.S3.PresignGetObject(ctx, key, PresignTTL)
