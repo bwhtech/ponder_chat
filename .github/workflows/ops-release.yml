@@ -1,0 +1,137 @@
+# Builds ponder-ops on every `ops/v*` tag and publishes ponder-ops-<version>-linux-<arch>.tar.gz
+# and checksums.txt to the tag's GitHub Release, where `ponder-ops` self-update finds them
+# (docs/ops-console-plan.md, "`ponder-ops` self-update"). Ponder Chat's own `v*` tags run
+# release.yml instead.
+#
+# Run it by hand (Actions → Ops release → Run workflow) for a dry run: it builds and checks
+# the archives, and keeps them as the run's artifact, without a release.
+name: Ops release
+
+on:
+  push:
+    tags:
+      - "ops/v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for the dry run's archives, such as 0.0.0-dryrun"
+        required: true
+        default: 0.0.0-dryrun
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # `ops/v0.2.0` → 0.2.0. GoReleaser's open-source edition cannot parse the `ops/` prefix,
+      # so .goreleaser.yml takes the version from OPS_VERSION.
+      - name: Work out the version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then v="${TAG#ops/v}"; else v="$INPUT_VERSION"; fi
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Not a release version: \"$v\". Use a tag such as ops/v1.2.3."
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The console is embedded with //go:embed all:dist. Until ops/web/ has its Vite app,
+      # the committed placeholder dist/index.html is embedded.
+      - name: Build the console
+        working-directory: ops/web
+        run: |
+          if [ -f package.json ]; then
+            npm ci --no-audit --no-fund
+            npm run build
+          else
+            echo "No ops/web/package.json yet: embedding the placeholder dist/."
+          fi
+          test -f dist/index.html
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ops/go.mod
+          cache-dependency-path: ops/go.sum
+
+      - name: Test
+        working-directory: ops
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build the archives
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+          workdir: ops
+        env:
+          OPS_VERSION: ${{ steps.version.outputs.version }}
+
+      - name: Check the archives
+        working-directory: ops/dist
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sha256sum -c checksums.txt
+          for arch in amd64 arm64; do
+            archive="ponder-ops-$VERSION-linux-$arch.tar.gz"
+            [ -f "$archive" ] || { echo "Missing: $archive"; exit 1; }
+            tar -tzf "$archive" | grep -qx ponder-ops || { echo "No ponder-ops binary at the root of $archive"; exit 1; }
+          done
+          dir=$(mktemp -d)
+          tar -xzf "ponder-ops-$VERSION-linux-amd64.tar.gz" -C "$dir"
+          got=$("$dir/ponder-ops" --version)
+          [ "$got" = "$VERSION" ] || { echo "ponder-ops --version says $got, expected $VERSION"; exit 1; }
+
+      - name: Keep the dry run's archives
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ponder-ops-${{ steps.version.outputs.version }}
+          path: |
+            ops/dist/*.tar.gz
+            ops/dist/checksums.txt
+          retention-days: 7
+
+      # A rerun of the same tag replaces the files of the release it made. `--latest=false`
+      # keeps the repo's "Latest" badge on Ponder Chat's own releases.
+      - name: Publish the GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          files=(ops/dist/*.tar.gz ops/dist/checksums.txt)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            prerelease=()
+            [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
+            gh release create "$TAG" "${files[@]}" --verify-tag --latest=false --generate-notes --title "ponder-ops ${TAG#ops/}" "${prerelease[@]}" --repo "$GITHUB_REPOSITORY"
+          fi

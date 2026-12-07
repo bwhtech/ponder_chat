@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# Builds ponder-ops for .github/workflows/ops-release.yml (docs/ops-console-plan.md,
+# "`ponder-ops` self-update"). Run from ops/, after ops/web/dist/ is built:
+#
+#   OPS_VERSION=0.2.0 goreleaser release --snapshot --clean
+#
+# Tags are `ops/v*`, which GoReleaser's open-source edition cannot parse, so it runs
+# in snapshot mode with the version from OPS_VERSION and never publishes: the
+# workflow uploads dist/*.tar.gz and dist/checksums.txt to the tag's GitHub Release.
+# internal/release (SelfUpdate) downloads ponder-ops-<version>-linux-<arch>.tar.gz
+# and checks it against checksums.txt.
+version: 2
+
+project_name: ponder-ops
+
+snapshot:
+  version_template: "{{ .Env.OPS_VERSION }}"
+
+builds:
+  - id: ponder-ops
+    main: ./cmd/ponder-ops
+    binary: ponder-ops
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }} -X main.builtAt={{ .Date }}
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    # Reproducible: the binary's mtime is the commit's, not the build's.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: ponder-ops
+    formats:
+      - tar.gz
+    name_template: "ponder-ops-{{ .Version }}-{{ .Os }}-{{ .Arch }}"
+    # Only the binary, at the archive's root.
+    files:
+      - none*
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  disable: true
+
+release:
+  disable: true
