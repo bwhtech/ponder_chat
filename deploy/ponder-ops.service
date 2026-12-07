@@ -1,0 +1,46 @@
+# ponder-ops: the ops console and its backups, health checks and releases
+# (docs/ops-console-plan.md). Installed by deploy/provision.sh only, never by a
+# release: ponder-ops can write the releases, so a release must not change its
+# own unit.
+#
+# Not PartOf=ponder-chat.service: a restart, crash or rollback of the app does
+# not touch the console.
+[Unit]
+Description=Ponder Chat ops console (ponder-ops)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ponder-ops
+Group=ponder-ops
+# Reads the journal of ponder-chat, caddy and postgresql for the Logs page and the
+# "reply degraded" check.
+SupplementaryGroups=systemd-journal
+ExecStart=/opt/ponder-ops/ponder-ops --config /etc/ponder-ops/config.toml
+# A crash, or a self-update (the new binary is in place, the old process exits),
+# restarts it in 2 seconds.
+Restart=always
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=30
+MemoryMax=512M
+TasksMax=256
+LimitNOFILE=65536
+
+# Hardening. NoNewPrivileges stays off: the service runs
+# `sudo -n /usr/local/libexec/ponder-ops-helper ...`, which sudoers allows and
+# nothing else. For the same reason, only mount-namespace options are here:
+# systemd turns NoNewPrivileges on for a non-root unit with any seccomp-based
+# option (ProtectKernel*, ProtectClock, LockPersonality, RestrictRealtime,
+# SystemCallFilter, PrivateDevices and others), and then sudo cannot work.
+# The helper leaves this sandbox through systemd-run, so the read-only paths
+# below do not limit what it may do.
+NoNewPrivileges=false
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ponder-ops /opt/ponder-ops /var/backups/ponder-chat /srv/ponder-chat
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,98 @@
+# /etc/ponder-ops/config.toml: the ponder-ops configuration (ops/internal/config).
+# root:ponder-ops, mode 0640: ponder-chat cannot read it. deploy/provision.sh writes a
+# starter copy with the instance, the database role and the defaults filled in.
+#
+# Every key can also come from the environment: PONDER_OPS_ and the key path, with
+# "__" between levels, such as PONDER_OPS_BACKUP__S3__BUCKET=ponder-chat-backups.
+# Lists are comma-separated there. ponder-ops refuses to start when the config is
+# not valid, and names each problem.
+
+[instance]
+# A unique slug (a-z, 0-9, -). It is in every S3 key and alert title. Do not change
+# it after the first backup: the backups of the old id stay under the old prefix.
+id = "acme"
+domain = "chat.acme.org"
+# The console's own site, when Caddy serves it (/srv/ponder-chat/ops-domain). Empty
+# with Tailscale Serve or an SSH tunnel.
+ops_domain = "ops.acme.org"
+
+[server]
+# Loopback only. Caddy, Tailscale Serve or an SSH tunnel is in front.
+listen = "127.0.0.1:3501"
+data_dir = "/var/lib/ponder-ops"
+
+[auth]
+# Pick one: cloudflare_access, tailscale or token. There is no "none".
+mode = "cloudflare_access"
+
+# cloudflare_access: Cloudflare Access protects ops_domain, and ponder-ops checks the
+# Cf-Access-Jwt-Assertion of each request. Both values are in the Zero Trust
+# dashboard, Access, Applications, <the app>: the team domain, and the
+# "Application Audience (AUD) Tag". Service tokens work too.
+cf_team_domain = "https://acme.cloudflareaccess.com"
+cf_audience = "FILL_IN"
+
+# tailscale: `tailscale serve --bg --https=443 http://127.0.0.1:3501` on the VM.
+# ponder-ops asks tailscaled who each caller is. Empty: any user of the tailnet.
+tailscale_allowed_users = []        # such as ["someone@acme.org"]
+
+# token: for self-hosters and SSH tunnels.
+#   sudo -u ponder-ops /opt/ponder-ops/ponder-ops hash-password   -> password_hash
+#   /opt/ponder-ops/ponder-ops hash-token                         -> a token and its sha256
+password_hash = ""                  # argon2id, from hash-password
+api_token_hashes = []               # sha256 hex of each API client's bearer token
+
+[ponder]
+root_dir = "/srv/ponder-chat"
+internal_url = "http://127.0.0.1:3500"
+# The same value as PONDER_OPS_INTERNAL_SECRET in /etc/ponder-chat/env.
+internal_secret_file = "/etc/ponder-ops/internal-secret"
+# The read-only ponder_backup role (pg_read_all_data), over loopback TCP. It runs
+# pg_dump and the health queries. provision.sh fills in the password.
+db_dsn = "postgres://ponder_backup:FILL_IN@127.0.0.1:5432/ponder_chat?sslmode=disable"
+
+[github]
+repo = "bwhtech/ponder_chat"
+# A fine-grained token with Contents: read on the repo, when the repo is private.
+# Empty for a public repo. An expired token fails the release checks.
+token = ""
+
+[backup]
+schedule = "02:15"                  # UTC, every day
+restore_test_weekday = "sunday"
+local_dir = "/var/backups/ponder-chat"
+local_keep = 14
+# age public keys. The private key stays off this server (deploy/README.md,
+# "Restore"). Empty: no off-site copy, because ponder-ops never uploads a plain dump.
+age_recipients = ["age1FILL_IN"]
+# January 1 copies, kept 10 years by the yearly/ lifecycle rule. Off unless your
+# data retention policy wants them.
+yearly_enabled = false
+encrypt_local = false               # true: local dumps are .age files too
+
+[backup.s3]
+# Any S3-compatible store. Endpoints:
+#   AWS S3          https://s3.<region>.amazonaws.com   region = "<region>", path_style = false
+#   Cloudflare R2   https://<account-id>.r2.cloudflarestorage.com   region = "auto"
+#   Hetzner         https://<location>.your-objectstorage.com   region = "<location>"
+#   MinIO           https://minio.example.org   path_style = true
+# The key may put, list and get, and must not delete (deploy/README.md, "Off-site backups").
+endpoint = "https://s3.ap-south-1.amazonaws.com"
+region = "ap-south-1"
+bucket = "ponder-chat-backups"
+path_style = false
+access_key_id = ""
+secret_access_key = ""
+
+[sentinel]
+interval_seconds = 300
+repeat_alert_hours = 6
+daily_summary_time = "09:00"
+daily_summary_tz = "Asia/Kolkata"
+# An ntfy topic URL, such as https://ntfy.sh/<long random name>. Empty: alerts go to
+# the journal and the console only.
+notify_url = ""
+spend_alert_usd = 10.0
+disk_alert_percent = 85
+memory_min_free_percent = 10
+backup_max_age_hours = 26

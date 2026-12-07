@@ -1,5 +1,6 @@
 # Ponder Chat behind Caddy, which gets and renews the HTTPS certificate.
-# Installed by deploy/release.sh, with DOMAIN from /srv/ponder-chat/domain and
+# Installed by deploy/release.sh or `ponder-ops-helper apply-config`, with DOMAIN from
+# /srv/ponder-chat/domain, OPS_DOMAIN from /srv/ponder-chat/ops-domain and
 # CLOUDFLARE_IPS from deploy/cloudflare-ips.
 {
 	servers {
@@ -58,3 +59,41 @@
 		}
 	}
 }
+
+# ops-domain: the ponder-ops console (deploy/README.md, "Ops console"), when
+# /srv/ponder-chat/ops-domain exists. Otherwise the renderer drops these lines, and the
+# console is reached through Tailscale Serve or an SSH tunnel to 127.0.0.1:3501.
+{$OPS_DOMAIN} {
+	# cloudflare-only: with Cloudflare Access in front, only Cloudflare may connect, so
+	# nobody can reach the console without passing Access first.
+	@direct_ops not remote_ip {$CLOUDFLARE_IPS}
+	abort @direct_ops
+	# end cloudflare-only
+
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Content-Security-Policy "frame-ancestors 'none'"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:3501 {
+		# Logs and deploy progress stream as server-sent events: pass each chunk on at once.
+		flush_interval -1
+		header_up CF-Connecting-IP {client_ip}
+	}
+
+	log {
+		output file /var/log/caddy/ponder-ops.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+	}
+}
+# end ops-domain
