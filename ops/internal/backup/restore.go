@@ -15,6 +15,10 @@ import (
 // ErrRestoreBusy is returned when a restore test is already running.
 var ErrRestoreBusy = errors.New("backup: a restore test is already running")
 
+// ErrInvalidSource wraps a restore-test source that is not a plain local
+// dump (bad name, missing, or encrypted). Nothing is recorded for it.
+var ErrInvalidSource = errors.New("backup: invalid restore-test source")
+
 // RestoreCounts are core table counts from the scratch database.
 type RestoreCounts struct {
 	ThreadsCount    *int64 `json:"threadsCount"`
@@ -77,18 +81,54 @@ func (m *Manager) RunRestoreTest(ctx context.Context, source string) (*store.Res
 		return nil, ErrRestoreBusy
 	}
 	defer func() { <-m.restoreMu }()
+	test, path, pickErr, err := m.beginRestore(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	return m.executeRestore(ctx, test, path, pickErr)
+}
 
+// StartRestoreTest records a running restore test and finishes it in the
+// background, like StartRun. A bad source is refused (ErrInvalidSource)
+// before anything is recorded; ErrRestoreBusy when one is running.
+func (m *Manager) StartRestoreTest(ctx context.Context, source string) (*store.RestoreTest, error) {
+	select {
+	case m.restoreMu <- struct{}{}:
+	default:
+		return nil, ErrRestoreBusy
+	}
+	test, path, pickErr, err := m.beginRestore(ctx, source)
+	if err != nil {
+		<-m.restoreMu
+		return nil, err
+	}
+	snapshot := *test
+	go func() {
+		defer func() { <-m.restoreMu }()
+		_, _ = m.executeRestore(context.WithoutCancel(ctx), test, path, pickErr)
+	}()
+	return &snapshot, nil
+}
+
+// beginRestore picks the dump and records a running test. pickErr is a
+// failure to find a dump for an empty source: it is recorded as a failed
+// test, so the sentinel sees it. Any returned err means nothing was recorded.
+func (m *Manager) beginRestore(ctx context.Context, source string) (test *store.RestoreTest, path string, pickErr, err error) {
 	path, name, pickErr := m.restoreSource(source)
 	if pickErr != nil && source != "" {
-		return nil, pickErr // a bad request, not a failed test
+		return nil, "", nil, fmt.Errorf("%w: %w", ErrInvalidSource, pickErr) // a bad request, not a failed test
 	}
 	if name == "" {
 		name = "latest"
 	}
-	test := &store.RestoreTest{BackupSource: name, StartedAt: m.opts.Now().UTC()}
+	test = &store.RestoreTest{BackupSource: name, StartedAt: m.opts.Now().UTC()}
 	if err := m.opts.Store.CreateRestoreTest(ctx, test); err != nil {
-		return nil, err
+		return nil, "", nil, err
 	}
+	return test, path, pickErr, nil
+}
+
+func (m *Manager) executeRestore(ctx context.Context, test *store.RestoreTest, path string, pickErr error) (*store.RestoreTest, error) {
 	runErr := pickErr
 	if runErr == nil {
 		var counts *RestoreCounts

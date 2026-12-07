@@ -39,6 +39,9 @@ type Options struct {
 	Dumper   Dumper
 	Restorer RestoreHelper
 	Metadata MetadataProvider
+	// OnResult, when set, is called after every backup run finishes, ok or
+	// failed (main wires it to the sentinel's backup-run alert).
+	OnResult func(ctx context.Context, run store.BackupRun, err error)
 	Now      func() time.Time
 	Logger   *slog.Logger
 }
@@ -164,7 +167,11 @@ func (m *Manager) finish(ctx context.Context, run *store.BackupRun, runErr error
 	} else {
 		m.opts.Logger.Info("backup ok", "id", run.ID, "trigger", run.Trigger, "tiers", run.Tiers)
 	}
-	if err := m.opts.Store.UpdateBackupRun(context.WithoutCancel(ctx), *run); err != nil {
+	err := m.opts.Store.UpdateBackupRun(context.WithoutCancel(ctx), *run)
+	if m.opts.OnResult != nil {
+		m.opts.OnResult(context.WithoutCancel(ctx), *run, runErr)
+	}
+	if err != nil {
 		return run, errors.Join(runErr, err)
 	}
 	return run, runErr

@@ -3,138 +3,25 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
-	"io/fs"
+	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
-	"testing/fstest"
 	"time"
 
-	"github.com/bwhtech/ponder_chat/ops/internal/auth"
 	"github.com/bwhtech/ponder_chat/ops/internal/config"
 )
 
-type fakePinger struct{ err error }
-
-func (p fakePinger) Ping(context.Context) error { return p.err }
-
 const apiToken = "pops_main-test"
-
-func testHandler(t *testing.T, files fs.FS, ping error) http.Handler {
-	t.Helper()
-	prev := webFS
-	webFS = func() fs.FS { return files }
-	t.Cleanup(func() { webFS = prev })
-
-	a, err := auth.New(config.AuthConfig{Mode: config.AuthModeToken, APITokenHashes: []string{config.HashAPIToken(apiToken)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := newHandler(handlerDeps{auth: a, store: fakePinger{ping}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return h
-}
-
-func get(h http.Handler, path string, authed bool) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, path, nil)
-	if authed {
-		req.Header.Set("Authorization", "Bearer "+apiToken)
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	return rec
-}
-
-var consoleFiles = fstest.MapFS{
-	"index.html":           {Data: []byte("<!doctype html><title>console</title>")},
-	"assets/index-abc.js":  {Data: []byte("console.log(1)")},
-	"favicon.svg":          {Data: []byte("<svg/>")},
-	"assets/_chunk-def.js": {Data: []byte("x")},
-}
-
-func TestHandlerHealthzIsPublic(t *testing.T) {
-	h := testHandler(t, consoleFiles, nil)
-	rec := get(h, "/healthz", false)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
-		t.Fatalf("healthz = %d %s", rec.Code, rec.Body)
-	}
-	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
-		t.Error("security headers missing")
-	}
-
-	h = testHandler(t, consoleFiles, errors.New("disk I/O error"))
-	if rec := get(h, "/healthz", false); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("healthz with broken db = %d", rec.Code)
-	}
-}
-
-func TestHandlerRequiresAuth(t *testing.T) {
-	h := testHandler(t, consoleFiles, nil)
-	for _, path := range []string{"/", "/api/me", "/api/overview", "/assets/index-abc.js"} {
-		if rec := get(h, path, false); rec.Code != http.StatusUnauthorized {
-			t.Errorf("%s unauthenticated = %d", path, rec.Code)
-		}
-	}
-	if rec := get(h, "/api/me", true); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"authMode":"token"`) {
-		t.Errorf("/api/me = %d %s", rec.Code, rec.Body)
-	}
-}
-
-func TestHandlerAPIMissIsJSON404(t *testing.T) {
-	h := testHandler(t, consoleFiles, nil)
-	rec := get(h, "/api/nope", true)
-	if rec.Code != http.StatusNotFound || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
-		t.Errorf("/api/nope = %d %q", rec.Code, rec.Header().Get("Content-Type"))
-	}
-}
-
-func TestHandlerServesSPA(t *testing.T) {
-	h := testHandler(t, consoleFiles, nil)
-
-	for _, path := range []string{"/", "/backups", "/releases/v1.2.0"} {
-		rec := get(h, path, true)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<title>console</title>") || rec.Header().Get("Cache-Control") != "no-cache" {
-			t.Errorf("%s = %d %q %q", path, rec.Code, rec.Header().Get("Cache-Control"), rec.Body)
-		}
-	}
-	for _, path := range []string{"/assets/index-abc.js", "/assets/_chunk-def.js"} {
-		rec := get(h, path, true)
-		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
-			t.Errorf("%s = %d %q", path, rec.Code, rec.Header().Get("Cache-Control"))
-		}
-	}
-	if rec := get(h, "/favicon.svg", true); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-cache" {
-		t.Errorf("favicon = %d %q", rec.Code, rec.Header().Get("Cache-Control"))
-	}
-	if rec := get(h, "/assets/missing.js", true); rec.Code != http.StatusNotFound {
-		t.Errorf("missing asset = %d", rec.Code)
-	}
-}
-
-func TestEmbeddedPlaceholderIsServed(t *testing.T) {
-	h := testHandler(t, webFS(), nil)
-	if rec := get(h, "/", true); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ponder-ops") {
-		t.Errorf("embedded index = %d %s", rec.Code, rec.Body)
-	}
-}
-
-func TestHandlerRejectsBadDevWebURL(t *testing.T) {
-	a, _ := auth.New(config.AuthConfig{Mode: config.AuthModeToken, APITokenHashes: []string{config.HashAPIToken(apiToken)}})
-	if _, err := newHandler(handlerDeps{auth: a, store: fakePinger{}, devWeb: "not a url"}); err == nil {
-		t.Error("bad --dev-web accepted")
-	}
-}
 
 func TestRunVersionAndSubcommands(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := run(context.Background(), []string{"--version"}, nil, &out, &errOut); code != 0 || strings.TrimSpace(out.String()) != version {
+	want := "ponder-ops " + version + " (commit " + commit + ", built " + builtAt + ")"
+	if code := run(context.Background(), []string{"--version"}, nil, &out, &errOut); code != 0 || strings.TrimSpace(out.String()) != want {
 		t.Errorf("--version = %d %q", code, out.String())
 	}
 
@@ -183,28 +70,61 @@ func TestRunRefusesInvalidConfig(t *testing.T) {
 	}
 }
 
-func TestRunServesAndShutsDownOnSignal(t *testing.T) {
-	dir := t.TempDir()
+func freeAddr(t *testing.T) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	addr := ln.Addr().String()
 	_ = ln.Close()
+	return addr
+}
 
+func writeConfig(t *testing.T, dir string) string {
+	t.Helper()
 	cfg := "[instance]\nid = \"acme\"\n[server]\ndata_dir = \"" + filepath.Join(dir, "data") + "\"\n" +
-		"[auth]\nmode = \"token\"\napi_token_hashes = [\"" + config.HashAPIToken(apiToken) + "\"]\n"
+		"[auth]\nmode = \"token\"\napi_token_hashes = [\"" + config.HashAPIToken(apiToken) + "\"]\n" +
+		"[ponder]\nroot_dir = \"" + filepath.Join(dir, "srv") + "\"\ninternal_url = \"http://127.0.0.1:1\"\ninternal_secret = \"s\"\n" +
+		"[backup]\nlocal_dir = \"" + filepath.Join(dir, "backups") + "\"\n"
 	path := filepath.Join(dir, "config.toml")
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+func authedGet(t *testing.T, url string) (*http.Response, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	req.Header.Set("Authorization", "Bearer "+apiToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp, string(body)
+}
+
+func TestRunServesTheWiredAPIAndShutsDownOnSignal(t *testing.T) {
+	dir := t.TempDir()
+	addr := freeAddr(t)
+	path := writeConfig(t, dir)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
 	var errOut bytes.Buffer
-	go func() { done <- run(ctx, []string{"--config", path, "--listen", addr}, nil, &bytes.Buffer{}, &errOut) }()
+	var mu sync.Mutex
+	go func() {
+		code := run(ctx, []string{"--config", path, "--listen", addr}, nil, &bytes.Buffer{}, &lockedWriter{mu: &mu, w: &errOut})
+		done <- code
+	}()
 
-	var resp *http.Response
+	var (
+		resp *http.Response
+		err  error
+	)
 	for i := 0; i < 100; i++ {
 		resp, err = http.Get("http://" + addr + "/healthz")
 		if err == nil {
@@ -214,7 +134,7 @@ func TestRunServesAndShutsDownOnSignal(t *testing.T) {
 	}
 	if err != nil {
 		cancel()
-		t.Fatalf("server never came up: %v\n%s", err, errOut.String())
+		t.Fatalf("server never came up: %v", err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -226,13 +146,58 @@ func TestRunServesAndShutsDownOnSignal(t *testing.T) {
 		}
 	}
 
+	base := "http://" + addr
+	for path, want := range map[string]string{
+		"/api/me":                       `"authMode":"token"`,
+		"/api/instance":                 `"drChecklist"`,
+		"/api/backups":                  `"localDumps":[]`,
+		"/api/deploys":                  `"deploys":[]`,
+		"/api/sentinel/events":          `"events":[]`,
+		"/api/does-not-exist":           `"error":"not found"`,
+		"/api/deploys/nope/stream":      `"error":"no such deploy"`,
+		"/api/logs/stream?unit=sshd":    `unit not allowed`,
+		"/api/backups/local/..%2Fx.txt": `not a dump file name`,
+		"/":                             "ponder-ops",
+	} {
+		resp, body := authedGet(t, base+path)
+		if !strings.Contains(body, want) {
+			t.Errorf("GET %s = %d %q, want %q", path, resp.StatusCode, body, want)
+		}
+	}
+
 	cancel()
 	select {
 	case code := <-done:
+		mu.Lock()
+		defer mu.Unlock()
 		if code != 0 {
 			t.Errorf("exit = %d\n%s", code, errOut.String())
+		}
+		if !strings.Contains(errOut.String(), "waiting for running deploys") {
+			t.Errorf("no graceful shutdown in log:\n%s", errOut.String())
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("server did not shut down")
 	}
+}
+
+func TestRunRefusesBadDevWeb(t *testing.T) {
+	dir := t.TempDir()
+	path := writeConfig(t, dir)
+	var errOut bytes.Buffer
+	code := run(context.Background(), []string{"--config", path, "--listen", freeAddr(t), "--dev-web", filepath.Join(dir, "missing")}, nil, &bytes.Buffer{}, &errOut)
+	if code != 1 || !strings.Contains(errOut.String(), "--dev-web") {
+		t.Errorf("exit = %d\n%s", code, errOut.String())
+	}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

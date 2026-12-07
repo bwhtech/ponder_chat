@@ -140,10 +140,21 @@ type fakeRestorer struct {
 	paths  []string
 	counts RestoreCounts
 	err    error
+	// started and release, when set, hold the restore until release closes.
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
 }
 
 func (r *fakeRestorer) RunRestoreTest(_ context.Context, path string) (*RestoreCounts, error) {
 	r.paths = append(r.paths, path)
+	if r.started != nil {
+		first := false
+		r.once.Do(func() { close(r.started); first = true })
+		if first {
+			<-r.release
+		}
+	}
 	if r.err != nil {
 		return nil, r.err
 	}
