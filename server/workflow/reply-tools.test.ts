@@ -3,8 +3,10 @@
  * what their `execute` hands the loop, what the workflow keeps of them, and the prompt's
  * parts by mode. No database, no network.
  */
+import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import { EMPTY_CATALOG, type CatalogData } from "../mcp/catalog.ts";
+import { SEARCH_LIMIT_REACHED } from "../search/schema.ts";
 import type { ChatTurn } from "./chat.ts";
 import { planToolCalls, replyTools, systemPrompt, toolSetup, type ToolsTurn } from "./reply-tools.ts";
 
@@ -94,6 +96,14 @@ describe("toolSetup and planToolCalls", () => {
 		);
 		expect(planned[0]).toMatchObject({ ask: false, step: { tool: "web_search" } });
 		expect(planned[1]).toMatchObject({ ask: true });
+	});
+
+	it("runs no search past the most a reply may make", async () => {
+		const calls = Array.from({ length: 6 }, (_, index) => ({ type: "tool-call" as const, toolCallId: `c${index}`, toolName: "web_search", input: { query: "weather" } }));
+		const messages: ModelMessage[] = [{ role: "user", content: "Weather?" }, { role: "assistant", content: calls }];
+		const planned = await planToolCalls(turn({ web: "search" }), calls, messages, false);
+		expect(planned[4]).toMatchObject({ step: { tool: "web_search" } });
+		expect(planned[5]).toMatchObject({ outcome: { output: { results: [], error: SEARCH_LIMIT_REACHED } } });
 	});
 });
 

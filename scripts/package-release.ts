@@ -17,8 +17,11 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 
-/** What a release holds, from the checkout's root. */
-const ENTRIES = [".output", "dist", "deploy", "sandbox/pyodide", "scripts", "package.json", "package-lock.json", "node_modules"];
+/**
+ * What a release holds, from the checkout's root. The app runs from .output, but scripts/
+ * (invite.ts, admin.ts, credits.ts) run with tsx and import server/ and shared/ as source.
+ */
+const ENTRIES = [".output", "dist", "deploy", "sandbox/pyodide", "scripts", "server", "shared", "package.json", "package-lock.json", "node_modules"];
 
 /** Files that must be there, or the checkout was not built or pruned right. */
 const REQUIRED = [".output/server/index.mjs", "dist/index.html", "node_modules/.bin/bootstrap", ...ENTRIES];
@@ -36,6 +39,11 @@ const EXCLUDED = [
 	"node_modules/.nitro",
 	"node_modules/.vite",
 	"node_modules/.vite-temp",
+	// The source's tests: tar's patterns match across slashes, so these reach every folder.
+	"server/*.test.ts",
+	"server/*.check.ts",
+	"shared/*.test.ts",
+	"scripts/*.test.ts",
 ];
 
 /** The files deploy/release.sh hashes, in its order. */

@@ -503,8 +503,10 @@ app.notFound((c) => (c.req.path.startsWith("/api/") ? c.json({ error: "Not found
 
 // The sub-apps (admin, connectors, memory) have no handler of their own, so their errors end here too.
 app.onError((error, c) => {
-	// A refusal that a route or middleware threw carries its own answer.
-	if (error instanceof HTTPException) return error.getResponse();
+	// A refusal that a route or middleware threw carries its own answer. A 5xx one is a fault,
+	// such as an answer that does not fit its schema (defineHandler in hono/handler): logged and
+	// answered as any other.
+	if (error instanceof HTTPException && error.status < 500) return error.getResponse();
 	// The console, as Effect's logger writes it: Hono calls this without waiting, and the
 	// error may be the runtime's own, such as one that could not be built.
 	console.error(`request failed: ${c.req.method} ${c.req.path}:`, error);

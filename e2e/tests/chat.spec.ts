@@ -60,8 +60,10 @@ test("a new chat starts on Auto, which picks from Ponder's models", async ({ pag
 	await chat.send(page, "Who answers this, auto test?");
 	await expect(chat.reply(page)).toContainText("You said:");
 	await chat.idle(page);
-	// Under Auto the reply names no model.
-	await expect(chat.reply(page).locator('[data-slot="reply-model"]')).toHaveCount(0);
+	// Under Auto the reply names the model Auto picked.
+	await expect(chat.reply(page).locator('[data-slot="reply-model"]')).toHaveText("Claude Haiku 5.5");
+	await page.reload();
+	await expect(chat.reply(page).locator('[data-slot="reply-model"]')).toHaveText("Claude Haiku 5.5");
 
 	const [call] = await fake.calls("auto test");
 	expect(call.model).toBe("openrouter/auto");

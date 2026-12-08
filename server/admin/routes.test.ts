@@ -62,6 +62,7 @@ const SETTINGS: Settings.AppSettings = {
 	autoCostTier: "medium",
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
+	orgDailyCredits: null,
 };
 const MICROSOFT: MicrosoftStatus = { enabled: false, tenantId: "", clientId: "", signUps: "invited", allowedDomains: [], hasSecret: false, secretUnreadable: false, updatedAt: null };
 const SKILL: Skills.SkillDetail = { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false, updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: null, body: "Be brief.", source: "---" };
@@ -94,6 +95,7 @@ function install(stubs: Stubs = {}) {
 			removeInvite: (_, email) => called("removeInvite", email),
 			settings: Effect.succeed(expected<Effect.Success<AdminActions.AdminActions["Service"]["settings"]>>({ ...SETTINGS, admins: [] })),
 			updateSettings: (_, input) => Effect.as(called("updateSettings", input), { ...SETTINGS, ...input }),
+			setOrgDailyCredits: (_, credits) => Effect.as(called("setOrgDailyCredits", credits), { ...SETTINGS, orgDailyCredits: credits }),
 			setPdfReading: (_, onServer) => Effect.as(called("setPdfReading", onServer), { ...SETTINGS, pdfTextOnServer: onServer }),
 			setCompactionModel: (_, model) => Effect.as(called("setCompactionModel", model), { ...SETTINGS, compactionModel: model }),
 			setAutoCostTier: (_, tier) => Effect.as(called("setAutoCostTier", tier), { ...SETTINGS, autoCostTier: tier }),
@@ -379,9 +381,10 @@ describe("the admin API", () => {
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/auto-cost-tier", { tier: "low" })).body.autoCostTier, "low");
 			assert.isFalse((await call<Settings.AppSettings>("PUT", "/settings/schedules", { enabled: false })).body.schedulesEnabled);
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/max-schedules", { max: 5 })).body.maxSchedulesPerUser, 5);
+			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/org-daily-credits", { credits: 50_000 })).body.orgDailyCredits, 50_000);
 			assert.deepStrictEqual(
 				calls.map(([name]) => name),
-				["setPdfReading", "setCompactionModel", "setAutoCostTier", "setSchedulesEnabled", "setMaxSchedulesPerUser"],
+				["setPdfReading", "setCompactionModel", "setAutoCostTier", "setSchedulesEnabled", "setMaxSchedulesPerUser", "setOrgDailyCredits"],
 			);
 		});
 
@@ -646,6 +649,44 @@ describe("the admin API", () => {
 			assert.deepStrictEqual(tested, { status: 200, body: { ok: true, to: "admin@example.org", via: "smtp", provider: "outlook", host: "smtp.office365.com" } });
 			assert.strictEqual((await call("DELETE", "/email/smtp")).status, 200);
 			assert.strictEqual(callsTo("removeSmtp").length, 1);
+		});
+
+		it("sends only the fields in the answer's schema, so a secret the service returns does not leave", async () => {
+			const smtp: EmailSettings.SmtpStatus = {
+				provider: "custom",
+				host: "smtp.company.org",
+				port: 587,
+				tls: "starttls",
+				fromEmail: "bot@company.org",
+				username: "bot",
+				senderName: "",
+				hasPassword: true,
+				passwordUnreadable: false,
+				updatedAt: null,
+				updatedBy: null,
+			};
+			const status: EmailSettings.EmailStatus = { source: "smtp", smtp, cloudflareFrom: null, defaultSenderName: "Ponder Chat" };
+			const leaky = Effect.succeed({ ...status, smtp: { ...smtp, password: "hunter2" }, key: "sealed" });
+			install({ actions: { emailSettings: leaky, setSmtp: () => leaky, removeSmtp: () => leaky } });
+			assert.deepStrictEqual(await call("GET", "/email"), { status: 200, body: status });
+			assert.deepStrictEqual(await call("PUT", "/email/smtp", { provider: "custom", fromEmail: "bot@company.org" }), { status: 200, body: status });
+			assert.deepStrictEqual(await call("DELETE", "/email/smtp"), { status: 200, body: status });
+		});
+
+		it("answers 500 when the service's answer does not fit the schema", async () => {
+			install({ actions: { emailSettings: Effect.succeed(expected<EmailSettings.EmailStatus>({ source: "pigeon" })) } });
+			assert.strictEqual((await call("GET", "/email")).status, 500);
+		});
+
+		it("refuses SMTP settings sent as anything but JSON, and values that do not fit", async () => {
+			install();
+			const headers = { "x-test-user": "boss", "Content-Type": "text/plain" };
+			const text = await app.request("/api/admin/email/smtp", { method: "PUT", headers, body: JSON.stringify({ provider: "outlook", fromEmail: "bot@company.org" }) });
+			assert.deepStrictEqual({ status: text.status, body: await jsonBody(text) }, { status: 400, body: { error: "Send the request body as JSON." } });
+			const broken = await app.request("/api/admin/email/smtp", { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: "{" });
+			assert.deepStrictEqual({ status: broken.status, body: await jsonBody(broken) }, { status: 400, body: { error: "The request body is not valid JSON." } });
+			assert.deepStrictEqual(await call("PUT", "/email/smtp", { provider: "pigeon", fromEmail: "bot@company.org" }), { status: 400, body: { error: "Check the values and try again." } });
+			assert.deepStrictEqual(callsTo("setSmtp"), []);
 		});
 
 		it("answers 400 with the problem name on invalid SMTP settings, and 502 on EmailNotSent", async () => {

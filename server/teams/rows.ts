@@ -60,7 +60,7 @@ export type Rows = {
 	/** Active teams whose name has this LIKE pattern, without case, by name: at most 20. */
 	matches: (pattern: string) => Effect.Effect<ReadonlyArray<typeof MatchRow.Type>, SqlError>;
 	team: (teamId: string) => Effect.Effect<Option.Option<typeof TeamRow.Type>, SqlError>;
-	/** By name, or by email for a person with no name, as the page names them. */
+	/** Team admins first, then by name, or by email for a person with no name, as the page names them. */
 	members: (teamId: string) => Effect.Effect<ReadonlyArray<typeof MemberRow.Type>, SqlError>;
 	/** The person's active teams, by name, with their role. */
 	mine: (userId: string) => Effect.Effect<ReadonlyArray<typeof MyTeamRow.Type>, SqlError>;
@@ -136,7 +136,7 @@ export function rowsOf(sql: PgClient.PgClient): Rows {
 			select m.team_id, u.id, coalesce(u.name, '') as name, u.email, m.role
 			from team_members m join users u on u.id = m.user_id
 			where m.team_id in ${sql.in(teamIds)}
-			order by lower(coalesce(nullif(u.name, ''), u.email)), lower(u.email)`,
+			order by m.role = 'admin' desc, lower(coalesce(nullif(u.name, ''), u.email)), lower(u.email)`,
 	});
 	const members = SqlSchema.findAll({
 		Request: Schema.String,
@@ -145,7 +145,7 @@ export function rowsOf(sql: PgClient.PgClient): Rows {
 			select u.id, coalesce(u.name, '') as name, u.email, m.role, m.added_at
 			from team_members m join users u on u.id = m.user_id
 			where m.team_id = ${teamId}
-			order by lower(coalesce(nullif(u.name, ''), u.email)), lower(u.email)`,
+			order by m.role = 'admin' desc, lower(coalesce(nullif(u.name, ''), u.email)), lower(u.email)`,
 	});
 	const invites = SqlSchema.findAll({
 		Request: Schema.String,
