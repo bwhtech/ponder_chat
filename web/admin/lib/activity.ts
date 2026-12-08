@@ -84,6 +84,10 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	}),
 	"schedule.deleted": () => ({ text: "Deleted a Schedule", details: [] }),
 	"set-openrouter-key": () => ({ text: "Changed the OpenRouter key", details: [] }),
+	"set-app-name": (before, after) => ({
+		text: "Changed the app name",
+		details: before.appName && after.appName ? [`${before.appName} → ${after.appName}`] : [],
+	}),
 	"set-logo": (_, after) => ({ text: `Changed the logo for ${themeName(after.theme)}`, details: [] }),
 	"remove-logo": (before) => ({ text: `Removed the logo for ${themeName(before.theme)}`, details: [] }),
 	// Sign in with Microsoft (server/auth/microsoft.ts). The server says that the secret changed, never the secret.
@@ -101,6 +105,21 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	}),
 	"set-email-sign-in": (_, after) => ({ text: `Turned ${after.enabled ? "on" : "off"} sign-in by email`, details: [] }),
 	"unlink-microsoft": () => ({ text: "Unlinked their Microsoft account", details: [] }),
+	// Outgoing SMTP (server/email/EmailSettings.ts). The server never logs the password.
+	"set-email-smtp": (before, after) => ({
+		text: before.fromEmail ? `Changed the ${emailProviderName(after.provider)} email sender` : `Set up ${emailProviderName(after.provider)} to send email`,
+		details: [
+			changed("Provider", emailProviderName(before.provider), emailProviderName(after.provider)),
+			changed("Server", before.host, after.host),
+			changed("Email", before.fromEmail, after.fromEmail),
+			changed("Sender name", before.senderName || null, after.senderName || null),
+			after.passwordChanged ? "New password" : "",
+		].filter(Boolean),
+	}),
+	"remove-email-smtp": (before) => ({
+		text: "Removed the SMTP email sender",
+		details: [emailProviderName(before.provider), typeof before.fromEmail === "string" ? before.fromEmail : ""].filter(Boolean),
+	}),
 	"create-skill": (_, after) => ({ text: `Created the skill ${skillName(after)}`, details: [] }),
 	"update-skill": (before, after) => ({ text: `Edited the skill ${skillName(after)}`, details: skillChanges(before, after) }),
 	"enable-skill": (_, after) => ({ text: `Turned on the skill ${skillName(after)}`, details: [] }),
@@ -223,6 +242,13 @@ function signUpsName(signUps: unknown) {
 
 function themeName(theme: unknown) {
 	return theme === "dark" ? "dark mode" : "light mode";
+}
+
+function emailProviderName(provider: unknown) {
+	if (provider === "outlook") return "Outlook";
+	if (provider === "gmail") return "Gmail";
+	if (provider === "custom") return "Custom SMTP";
+	return "";
 }
 
 function updateText(before: Fields, after: Fields) {

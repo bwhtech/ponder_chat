@@ -20,6 +20,12 @@ export type Admin = SettingsData["admins"][number];
 export type SignInData = Answer<(typeof admin)["sign-in"]["$get"]>;
 export type MicrosoftSignIn = SignInData["microsoft"];
 
+/** Outgoing email settings, without the SMTP password (server/email/EmailSettings.ts). */
+export type EmailData = Answer<typeof admin.email.$get>;
+export type SmtpSettings = NonNullable<EmailData["smtp"]>;
+export type EmailProvider = SmtpSettings["provider"];
+export type SmtpSecurity = SmtpSettings["tls"];
+
 export type Person = Answer<typeof admin.people.$get>["people"][number];
 
 /** Teams (server/teams/Teams.ts). */

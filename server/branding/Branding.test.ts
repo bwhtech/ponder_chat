@@ -19,6 +19,14 @@ const bigPng = () => Effect.promise(() => sharp({ create: { width: 2000, height:
 /** The reason an upload was refused, or "other" for another failure. */
 const refusal = <A, E>(effect: Effect.Effect<A, E>) => Effect.flip(effect).pipe(Effect.map((error) => (error instanceof Branding.LogoRefused ? error.reason : "other")));
 
+describe("normalizeAppName", () => {
+	it("trims whitespace, collapses line breaks, and caps at MAX_APP_NAME_LENGTH", () => {
+		assert.strictEqual(Branding.normalizeAppName("  Acme\r\nAI  "), "Acme AI");
+		assert.strictEqual(Branding.normalizeAppName("   "), "");
+		assert.strictEqual(Branding.normalizeAppName("a".repeat(120)).length, Branding.MAX_APP_NAME_LENGTH);
+	});
+});
+
 describe("prepareLogo", () => {
 	it.effect("keeps an SVG as it is", () =>
 		Effect.gen(function* () {
