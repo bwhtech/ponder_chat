@@ -221,7 +221,7 @@ describe.skipIf(!base)("workspaces and system spend on /admin", () => {
 
 		const overview = await json<Overview>("admin", "/api/admin/overview?days=7");
 		const cost = Object.fromEntries(overview.system.byFunction.map((line) => [line.functionId, line.usd]));
-		assert.deepStrictEqual(cost, { "thread-title": 0.0005, "memory-embed": 0.00002, "workspace-index": 0.005, "workspace-pdf": 0.004, "workspace-search": 0 });
+		assert.deepStrictEqual(cost, { "thread-title": 0.0005, "reply-suggestions": 0, "memory-embed": 0.00002, "workspace-index": 0.005, "workspace-pdf": 0.004, "workspace-search": 0 });
 		assert.strictEqual(overview.system.usd, 0.00952);
 		assert.strictEqual(overview.system.calls, 5, "two index runs, a title, a page and a memory embedding: not the reply");
 		assert.deepStrictEqual(await people(), before);
