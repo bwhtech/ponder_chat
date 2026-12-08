@@ -15,7 +15,7 @@ const notice = computed(() => outOfCreditsNotice(me.value?.credits, me.value ? c
 <template>
 	<Alert
 		theme="amber"
-		title="You've used today's credits"
+		:title="notice.title"
 		:description="notice.description"
 		:primary-action="notice.canAsk ? { label: 'Request more credits', onClick: askForMoreCredits } : undefined"
 		data-slot="out-of-credits"

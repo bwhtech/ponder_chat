@@ -83,6 +83,7 @@ const SETTINGS: Settings.AppSettings = {
 	autoCostTier: "medium",
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
+	orgDailyCredits: null,
 };
 const MODELS: Models.Pickable = { models: [{ id: "m/one", name: "One", provider: "p", description: "d", readsPdf: true }], defaultModel: "m/one" };
 const LOGO = { data: Buffer.from("<svg/>"), mediaType: "image/svg+xml", version: 4 };

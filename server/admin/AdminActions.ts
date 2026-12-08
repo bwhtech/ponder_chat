@@ -103,6 +103,8 @@ export class AdminActions extends Context.Service<
 		readonly settings: Effect.Effect<SettingsPage, SqlError>;
 		/** These return the settings after the change. */
 		readonly updateSettings: (actor: Actor, input: Settings.CreditSettings) => Effect.Effect<Settings.AppSettings, SqlError>;
+		/** Credits a day for everyone together, or null for no limit (credits/Credits.ts). */
+		readonly setOrgDailyCredits: (actor: Actor, credits: number | null) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setPdfReading: (actor: Actor, onServer: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setCompactionModel: (actor: Actor, model: string) => Effect.Effect<Settings.AppSettings, NoPrivateEndpoint | SqlError>;
 		readonly setAutoCostTier: (actor: Actor, tier: Settings.AutoCostTier) => Effect.Effect<Settings.AppSettings, SqlError>;
@@ -282,6 +284,13 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
+	const setOrgDailyCredits = Effect.fn("AdminActions.setOrgDailyCredits")(function* (actor: Actor, credits: number | null) {
+		const before = { orgDailyCredits: (yield* settings.get).orgDailyCredits };
+		yield* settings.setOrgDailyCredits(credits, actor.id);
+		yield* record(actor, "set-org-daily-credits", { before, after: { orgDailyCredits: credits } });
+		return yield* settings.get;
+	});
+
 	const setPdfReading = Effect.fn("AdminActions.setPdfReading")(function* (actor: Actor, onServer: boolean) {
 		const before = { pdfTextOnServer: (yield* settings.get).pdfTextOnServer };
 		yield* settings.setPdfTextOnServer(onServer, actor.id);
@@ -443,6 +452,7 @@ const make = Effect.gen(function* () {
 		removeInvite,
 		settings: settingsPage,
 		updateSettings,
+		setOrgDailyCredits,
 		setPdfReading,
 		setCompactionModel,
 		setAutoCostTier,

@@ -23,6 +23,8 @@ export type AppSettings = {
 	defaultDailyCredits: number;
 	/** Credits per US dollar of OpenRouter cost. With 1000, one credit is $0.001. */
 	creditsPerUsd: number;
+	/** Credits a day for everyone together; null for no limit. Reached, no reply runs until midnight UTC (credits/Credits.ts). */
+	orgDailyCredits: number | null;
 	/**
 	 * A model that can't read PDFs gets the text this server read from them (file-context.ts).
 	 * Off: every PDF goes to the model, and OpenRouter parses it for those that can't.
@@ -55,6 +57,7 @@ const CACHE_MS = 5_000;
 const SettingsRow = Schema.Struct({
 	default_daily_credits: Schema.Number,
 	credits_per_usd: Schema.Number,
+	org_daily_credits: Schema.NullOr(Schema.Number),
 	pdf_text_on_server: Schema.Boolean,
 	compaction_model: Schema.NullOr(Schema.String),
 	auto_cost_tier: Schema.Literals(AUTO_COST_TIERS),
@@ -70,6 +73,7 @@ export class Settings extends Context.Service<
 		/** The settings, kept for 5 seconds. */
 		readonly get: Effect.Effect<AppSettings, SqlError>;
 		readonly update: (settings: CreditSettings, by: string) => Effect.Effect<void, SqlError>;
+		readonly setOrgDailyCredits: (credits: number | null, by: string) => Effect.Effect<void, SqlError>;
 		readonly setPdfTextOnServer: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
 		readonly setCompactionModel: (model: string, by: string) => Effect.Effect<void, SqlError>;
 		readonly setAutoCostTier: (tier: AutoCostTier, by: string) => Effect.Effect<void, SqlError>;
@@ -102,13 +106,14 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table settings add column if not exists compaction_model text`;
 		yield* sql`alter table settings add column if not exists auto_cost_tier text not null default 'medium'`;
 		yield* sql`alter table settings add column if not exists schedules_enabled boolean not null default true`;
+		yield* sql`alter table settings add column if not exists org_daily_credits integer`;
 		yield* sql`alter table settings add column if not exists max_schedules_per_user integer not null default ${sql.literal(String(DEFAULT_MAX_SCHEDULES_PER_USER))}`;
 	});
 
 	const findSettings = SqlSchema.findOneOption({
 		Request: Schema.Void,
 		Result: SettingsRow,
-		execute: () => sql`select default_daily_credits, credits_per_usd, pdf_text_on_server, compaction_model, auto_cost_tier,
+		execute: () => sql`select default_daily_credits, credits_per_usd, org_daily_credits, pdf_text_on_server, compaction_model, auto_cost_tier,
 			schedules_enabled, max_schedules_per_user from settings where id = 1`,
 	});
 
@@ -123,6 +128,7 @@ const make = Effect.gen(function* () {
 		const settings: AppSettings = {
 			defaultDailyCredits: row.default_daily_credits,
 			creditsPerUsd: row.credits_per_usd,
+			orgDailyCredits: row.org_daily_credits,
 			pdfTextOnServer: row.pdf_text_on_server,
 			compactionModel: row.compaction_model ?? DEFAULT_COMPACTION_MODEL,
 			autoCostTier: row.auto_cost_tier,
@@ -140,6 +146,11 @@ const make = Effect.gen(function* () {
 			update settings set default_daily_credits = ${settings.defaultDailyCredits}, credits_per_usd = ${settings.creditsPerUsd},
 				updated_by = ${by}, updated_at = now()
 			where id = 1`;
+		yield* forget;
+	});
+
+	const setOrgDailyCredits = Effect.fn("Settings.setOrgDailyCredits")(function* (credits: number | null, by: string) {
+		yield* sql`update settings set org_daily_credits = ${credits}, updated_by = ${by}, updated_at = now() where id = 1`;
 		yield* forget;
 	});
 
@@ -168,7 +179,7 @@ const make = Effect.gen(function* () {
 		yield* forget;
 	});
 
-	return Settings.of({ migrate, get, update, setPdfTextOnServer, setCompactionModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser });
+	return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser });
 });
 
 export const layer = Layer.effect(Settings, make);

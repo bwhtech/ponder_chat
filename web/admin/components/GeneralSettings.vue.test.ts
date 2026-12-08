@@ -83,11 +83,12 @@ vi.mock("./OpenRouterKeyDialog.vue", async () => {
 
 function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 	const form: SettingsForm = {
-		saved: { defaultDailyCredits: 50, creditsPerUsd: 1000, pdfTextOnServer: true, compactionModel: "m1", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10 },
+		saved: { defaultDailyCredits: 50, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10 },
 		admins: [{ id: "u/1", name: "Ana", email: "ana@example.org" }],
 		openRouterKey: { source: "settings", unreadable: false, updatedAt: "2026-12-01T10:00:00.000Z", updatedBy: "Ana" },
 		defaultCredits: "50",
 		perUsd: "1000",
+		orgCredits: "",
 		pdfTextOnServer: true,
 		savingPdf: false,
 		compactionModel: "m1",
@@ -104,6 +105,7 @@ function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 		load: vi.fn(() => Promise.resolve()),
 		defaultError: "",
 		perUsdError: "",
+		orgError: "",
 		canSave: false,
 		save: vi.fn(() => undefined),
 		setPdfReading: vi.fn((_onServer: boolean) => Promise.resolve()),
