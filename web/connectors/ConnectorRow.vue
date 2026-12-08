@@ -52,7 +52,7 @@ const menu = computed(() => [
 <template>
 	<div class="flex items-center gap-3 py-3">
 		<button type="button" class="flex min-w-0 flex-1 items-center gap-3 rounded-4 text-left" :aria-label="`Open ${c.name}`" @click="open">
-			<ConnectorAvatar :name="c.name" />
+			<ConnectorAvatar :name="c.name" :icon="c.icon" />
 			<div class="min-w-0 flex-1">
 				<p class="truncate text-base-medium text-ink-gray-8">{{ c.name }}</p>
 				<p class="truncate text-sm" :class="meta.tone" :title="meta.text">{{ meta.text }}</p>
