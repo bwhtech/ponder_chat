@@ -416,6 +416,7 @@ const {
 			acceptedFiles: vue.ref("*/*"),
 			defaultModel: vue.ref("auto"),
 			features: vue.ref({ python: true }),
+			overUploadLimit: async () => false,
 			models: vue.ref([
 				{ id: "auto", name: "Auto" },
 				{ id: "claude-sonnet", name: "Claude Sonnet" },

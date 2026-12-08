@@ -15,6 +15,7 @@ import * as Files from "./files.ts";
 import * as PdfText from "./pdf-text.ts";
 import * as Database from "./runtime/Database.ts";
 import * as Settings from "./settings/Settings.ts";
+import { DEFAULT_FILE_MB, fileBytes } from "../shared/file-size.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 const layer = Files.layer.pipe(
@@ -73,12 +74,23 @@ describe.skipIf(!url)("Files", () => {
 				const files = yield* Files.Files;
 				const person = owner();
 				assert.strictEqual(yield* refusal(files.save(person, new File(["x"], "sheet.xlsx"))), "spreadsheet");
-				assert.strictEqual(yield* refusal(files.save(person, new File([new Uint8Array(Files.MAX_FILE_BYTES + 1)], "big.txt"))), "too-large");
 				assert.strictEqual(yield* refusal(files.save(person, new File(["x"], "program.exe"))), "unknown-type");
 				assert.strictEqual(yield* refusal(files.save(person, new File(["not a pdf"], "paper.pdf", { type: "application/pdf" }))), "not-pdf");
 				assert.strictEqual(yield* refusal(files.save(person, new File(["not an image"], "photo.png", { type: "image/png" }))), "not-image");
-				assert.strictEqual(Files.refusalText("big.txt", new Files.FileRefused({ reason: "too-large" })), `"big.txt" is larger than 10 MB.`);
 			}),
+		);
+
+		it.effect("takes a file at the limit the admin set, and refuses one over it", () =>
+			Effect.gen(function* () {
+				const files = yield* Files.Files;
+				const settings = yield* Settings.Settings;
+				const person = owner();
+				yield* settings.setMaxFileMb(1, "test-admin");
+				assert.strictEqual((yield* files.save(person, new File([new Uint8Array(fileBytes(1))], "fits.txt"))).size, fileBytes(1));
+				const refused = yield* Effect.flip(files.save(person, new File([new Uint8Array(fileBytes(1) + 1)], "big.txt")));
+				assert.instanceOf(refused, Files.FileRefused);
+				assert.strictEqual(Files.refusalText("big.txt", refused), `"big.txt" is larger than 1 MB.`);
+			}).pipe(Effect.ensuring(Settings.Settings.use((settings) => Effect.orDie(settings.setMaxFileMb(DEFAULT_FILE_MB, "test-admin"))))),
 		);
 
 		it.effect("keeps a PDF's text once read", () =>

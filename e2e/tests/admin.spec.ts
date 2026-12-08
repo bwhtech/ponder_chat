@@ -1,5 +1,6 @@
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, randomIp, signIn, test, uniqueEmail, type Thread } from "../fixtures.ts";
+import { createWorkspace } from "../workspaces.ts";
 
 test("an admin sees the people page", async ({ page, admin }) => {
 	await page.goto("/admin/people");
@@ -31,6 +32,45 @@ test("an admin sets how much Auto may spend, and the next reply asks for it", as
 		await expect(page.getByText("Medium → High").first()).toBeVisible();
 	} finally {
 		await page.request.put("/api/admin/settings/auto-cost-tier", { data: { tier: "medium" }, headers: { Origin: e2e.baseUrl } });
+	}
+});
+
+test("an admin sets the largest upload, and chat and Sources refuse a file over it", async ({ page, admin, playwright }) => {
+	void admin;
+	const megabyte = 1024 * 1024;
+	const headers = { Origin: e2e.baseUrl };
+	const csv = (name: string, size: number) => ({ name, mimeType: "text/csv", buffer: Buffer.alloc(size, "a") });
+	const pdf = (name: string, size: number) => ({ name, mimeType: "application/pdf", buffer: Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(size - 9, " ")]) });
+	try {
+		await page.goto("/admin/settings");
+		const settings = page.getByRole("dialog");
+		await settings.getByLabel("Largest file, in MB").fill("1");
+		await settings.getByRole("button", { name: "Save" }).click();
+		await expect(page.getByText("Settings saved")).toBeVisible();
+
+		await page.goto("/");
+		await page.locator('[data-slot="prompt-input"] input[type="file"]').setInputFiles(csv("ward-rota.csv", megabyte + 1));
+		await chat.field(page).fill("Who is on nights?");
+		await chat.field(page).press("Enter");
+		await expect(page.getByText(`"ward-rota.csv" is larger than 1 MB.`)).toBeVisible();
+		expect((await page.request.post("/api/files", { multipart: { file: csv("ward-rota.csv", megabyte) }, headers })).ok()).toBe(true);
+		expect(await jsonOf(await page.request.post("/api/files", { multipart: { file: csv("ward-rota.csv", megabyte + 1) }, headers }))).toEqual({
+			error: `"ward-rota.csv" is larger than 1 MB.`,
+		});
+		// Refused before it is read, so the server closes the connection: a request context of its own.
+		const unread = await playwright.request.newContext({ baseURL: e2e.baseUrl, storageState: await page.context().storageState() });
+		const tooLong = await unread.post("/api/files", { multipart: { file: csv("ward-rota.csv", 2 * megabyte) }, headers });
+		expect([tooLong.status(), await jsonOf(tooLong)]).toEqual([413, { error: "That file is larger than 1 MB." }]);
+		await unread.dispose();
+
+		const { id, slug } = await createWorkspace(page, `Ward manuals ${admin.id.slice(0, 6)}`);
+		await page.goto(`/?w=${slug}`);
+		await page.locator('[data-slot="document-picker"]').first().setInputFiles(pdf("dialysis-manual.pdf", megabyte + 1));
+		await expect(page.getByRole("alert").filter({ hasText: "“dialysis-manual.pdf” is larger than 1 MB." })).toBeVisible();
+		const refused = await page.request.post(`/api/workspaces/${id}/documents`, { multipart: { file: pdf("dialysis-manual.pdf", megabyte + 1) }, headers });
+		expect(await jsonOf(refused)).toEqual({ error: "“dialysis-manual.pdf” is larger than 1 MB." });
+	} finally {
+		await page.request.put("/api/admin/settings/max-file-size", { data: { mb: 10 }, headers });
 	}
 });
 

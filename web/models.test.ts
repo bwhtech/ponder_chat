@@ -54,7 +54,7 @@ describe("loadModels", () => {
 		await flush();
 		expect(models.models.value).toEqual([]);
 		expect(models.defaultModel.value).toBe("");
-		expect(models.features.value).toEqual({ python: false });
+		expect(models.features.value).toEqual({ python: false, maxFileMb: null });
 	});
 });
 
@@ -69,7 +69,7 @@ describe("modelName", () => {
 describe("acceptedFiles", () => {
 	it("adds spreadsheets only with Python", () => {
 		expect(models.acceptedFiles.value).not.toContain(".xlsx");
-		models.features.value = { python: true };
+		models.features.value = { python: true, maxFileMb: null };
 		expect(models.acceptedFiles.value).toContain(".csv");
 		expect(models.acceptedFiles.value.endsWith(",.xlsx,.xls,.ods")).toBe(true);
 	});

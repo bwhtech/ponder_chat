@@ -22,6 +22,7 @@ import * as Models from "./models/Models.ts";
 import * as Accounts from "./people/Accounts.ts";
 import * as Sandbox from "./python/pyodide.ts";
 import type { runtime } from "./runtime/runtime.ts";
+import * as Settings from "./settings/Settings.ts";
 import * as Skills from "./skills.ts";
 import * as Teams from "./teams/Teams.ts";
 import { expected, parseJson } from "./test-json.ts";
@@ -76,6 +77,7 @@ function install({ build = true, person = { id: "ana", role: "user" }, microsoft
 		}),
 		stub(Workspaces.Workspaces, { list: () => Effect.succeed(expected<Workspaces.WorkspaceSummary[]>([{ id: "w1", name: "Research" }])) }),
 		stub(Skills.Skills, { active: Effect.succeed([{ name: "tone", description: "Write plainly.", automatic: true, body: "Secret instructions." }]) }),
+		stub(Settings.Settings, { get: Effect.succeed(expected<Settings.AppSettings>({ maxFileMb: 10 })) }),
 		stub(Sandbox.Sandbox, { readyNow: Effect.succeed(Option.fromNullishOr(python)) }),
 		stub(Models.Models, { cached: Effect.succeed(models ? Option.some(MODELS) : Option.none()) }),
 		Logger.layer([logger]),
@@ -144,7 +146,7 @@ describe("the chat page", () => {
 		install({ person: { id: "boss", role: "admin", scope: "org" }, python: false, models: true });
 		const { data } = await page();
 		assert.deepStrictEqual(data?.models, MODELS);
-		assert.deepStrictEqual(data?.features, { python: false });
+		assert.deepStrictEqual(data?.features, { python: false, maxFileMb: 10 });
 		assert.strictEqual(data?.me?.user.role, "admin");
 		assert.strictEqual(data?.me?.user.adminScope, "org");
 		assert.deepStrictEqual(data?.prefetch, ["/assets/later.js", "/assets/admin.js"]);

@@ -84,6 +84,7 @@ function world(options: {
 			autoCostTier: "medium",
 			schedulesEnabled: true,
 			maxSchedulesPerUser: 10,
+			maxFileMb: 10,
 		} satisfies Settings.AppSettings as Settings.AppSettings,
 		emailOn: options.emailOn ?? true,
 		microsoft: options.microsoft ?? MICROSOFT_OFF,
