@@ -526,7 +526,7 @@ function offersWeb(message: UIMessage) {
 
 /** Retry under the newest reply: the same message again, for a new reply in its place. */
 function canRetry(message: UIMessage) {
-	return message.id === lastReplyId.value && message === lastMessage.value && !busy.value && !outOfCredits.value && !workspace.lostAccess.value;
+	return message.id === lastReplyId.value && message === lastMessage.value && !busy.value && !error.value && !failedBefore.value && !outOfCredits.value && !workspace.lostAccess.value;
 }
 
 /** Edit under the person's newest message: new text in its place, and a new reply. */
