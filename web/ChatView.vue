@@ -594,7 +594,7 @@ function replyText(message: UIMessage) {
 function replyModel(message: UIMessage) {
 	const { model: id, answeredBy } = (message.metadata ?? {}) as { model?: string; answeredBy?: string };
 	if (askedWith(messages.value, message)?.web === "research") return undefined;
-	if (id && isAuto(id)) return answeredBy ? `Auto · ${modelName(answeredBy) ?? answeredBy}` : undefined;
+	if (id && isAuto(id)) return answeredBy ? (modelName(answeredBy) ?? answeredBy) : undefined;
 	return id ? (modelName(id) ?? id) : undefined;
 }
 

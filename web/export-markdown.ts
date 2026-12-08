@@ -67,7 +67,7 @@ function pythonMarkdown(tool: ToolPart) {
 
 function replyModel(message: UIMessage) {
 	const { model: id, answeredBy } = (message.metadata ?? {}) as { model?: string; answeredBy?: string };
-	if (id && isAuto(id)) return answeredBy ? ` (Auto · ${modelName(answeredBy) ?? answeredBy})` : "";
+	if (id && isAuto(id)) return answeredBy ? ` (${modelName(answeredBy) ?? answeredBy})` : "";
 	return id ? ` (${modelName(id) ?? id})` : "";
 }
 
