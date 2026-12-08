@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { AUTO_FAIL, AUTO_FAIL_ERROR, AUTO_NOT_FOUND, AUTO_SLOW } from "../../server/rag/fake-rag-max.ts";
+import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
 import { textPdf } from "../pdfs.ts";
 import { addChats, createWorkspace, documentOf, newPerson, pdfFile, share, uploadReady, type Upload } from "../workspaces.ts";
@@ -167,8 +168,8 @@ test("8. an editor sees a document's steps in Details; a person who can only ask
 
 		const document = (await documentOf(page, id, "manual.pdf"))!;
 		expect((await asker.page.request.get(`/api/workspaces/${id}/documents/${document.id}/log`)).status()).toBe(403);
-		expect((await asker.page.request.delete(`/api/workspaces/${id}/documents/${document.id}`)).status()).toBe(403);
-		const upload = await asker.page.request.post(`/api/workspaces/${id}/documents`, { multipart: { file: pdfFile("more.pdf", "More notes.") } });
+		expect((await asker.page.request.delete(`/api/workspaces/${id}/documents/${document.id}`, { headers: { Origin: e2e.baseUrl } })).status()).toBe(403);
+		const upload = await asker.page.request.post(`/api/workspaces/${id}/documents`, { multipart: { file: pdfFile("more.pdf", "More notes.") }, headers: { Origin: e2e.baseUrl } });
 		expect(upload.status()).toBe(403);
 		expect((await documentOf(page, id, "manual.pdf"))?.status).toBe("ready");
 	});
@@ -316,7 +317,7 @@ test("10. the page stops reading an Indexing document again once Details close, 
 		await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
 		await expect(details.locator('[data-slot="document-progress"]')).toHaveText("Indexing…");
 		const gone = page.waitForResponse((response) => new URL(response.url()).pathname === logPath && response.status() === 404, { timeout: 10_000 });
-		expect((await page.request.delete(`/api/workspaces/${id}/documents/${documentId}`)).ok()).toBe(true);
+		expect((await page.request.delete(`/api/workspaces/${id}/documents/${documentId}`, { headers: { Origin: e2e.baseUrl } })).ok()).toBe(true);
 		await gone;
 		await quiet("log", 5000);
 	});
@@ -359,7 +360,7 @@ test("10c. a person removed while a document is Indexing: the next read of the w
 
 	const refusals: number[] = [];
 	editor.page.on("response", (response) => new URL(response.url()).pathname === `/api/workspaces/${id}` && response.status() >= 400 && refusals.push(response.status()));
-	expect((await page.request.delete(`/api/workspaces/${id}/members/${editor.person.id}`)).ok()).toBe(true);
+	expect((await page.request.delete(`/api/workspaces/${id}/members/${editor.person.id}`, { headers: { Origin: e2e.baseUrl } })).ok()).toBe(true);
 	// The next poll, at most a few seconds on.
 	await expect.poll(() => refusals.length, { timeout: 15_000 }).toBeGreaterThan(0);
 	await expect(editor.page.getByText("No workspace here")).toBeVisible();

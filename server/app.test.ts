@@ -182,15 +182,18 @@ afterAll(async () => {
 
 type Answer<Body> = { status: number; headers: Headers; body: Body };
 
+/** Ponder's own pages send their origin on every change (server/app.ts refuses changes from other sites). */
+const ORIGIN = "https://chat.example.org";
+
 async function call<Body = unknown>(method: string, path: string, json?: unknown): Promise<Answer<Body>> {
-	const headers: Record<string, string> = { host: "chat.example.org" };
+	const headers: Record<string, string> = { host: "chat.example.org", Origin: ORIGIN };
 	if (json !== undefined) headers["Content-Type"] = "application/json";
 	const response = await app.request(path, { method, headers, body: json === undefined ? undefined : JSON.stringify(json) });
 	return { status: response.status, headers: response.headers, body: await jsonBody<Body>(response) };
 }
 
 async function text(method: string, path: string, init: RequestInit = {}) {
-	const response = await app.request(path, { method, ...init });
+	const response = await app.request(path, { method, ...init, headers: { Origin: ORIGIN, ...init.headers } });
 	return { status: response.status, headers: response.headers, body: await response.text() };
 }
 
@@ -486,7 +489,7 @@ describe("the app", () => {
 	});
 
 	describe("files", () => {
-		const upload = async (form: FormData) => app.request("/api/files", { method: "POST", body: form });
+		const upload = async (form: FormData) => app.request("/api/files", { method: "POST", body: form, headers: { Origin: ORIGIN } });
 		const withFile = (bytes: BlobPart, name = "notes.txt") => {
 			const form = new FormData();
 			form.set("file", new File([bytes], name, { type: "text/plain" }));
