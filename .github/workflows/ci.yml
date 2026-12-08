@@ -1,4 +1,4 @@
-# Checks every pull request and every push to main: the types, the build, and the
+# Checks every pull request and every push to develop and main: the types, the build, and the
 # end-to-end tests (e2e/README.md) on a real Postgres with a fake OpenRouter.
 name: CI
 
@@ -6,6 +6,7 @@ on:
   pull_request:
   push:
     branches:
+      - develop
       - main
 
 permissions:
