@@ -25,7 +25,20 @@ import * as Tracing from "../tracing/Tracing.ts";
  * A thread in the person's list (GET /api/threads, the boot page). The web app reads this
  * type. `workspaceId` only for a chat in a workspace (workspaces/Workspaces.ts).
  */
-export type ThreadSummary = { id: string; title: string; updatedAt: string; messages: number; workspaceId?: string };
+export type ThreadSummary = {
+	id: string;
+	title: string;
+	updatedAt: string;
+	messages: number;
+	workspaceId?: string;
+	/** Only for a chat that a schedule's run opened (schedules/). */
+	scheduleId?: string;
+	/** Only when true: a schedule's chat that the person has not opened since its run. */
+	unread?: true;
+};
+
+/** A chat that a schedule's run opens: its title is set, and it stays unread until the person opens it. */
+export type ScheduledThread = { id: string; owner: string; title: string; scheduleId: string; workspaceId: string | null; messages: UIMessage[] };
 
 /** A saved thread's version, for the cache of GET /api/threads/:id: when it was saved, and its workspace. */
 export type ThreadVersion = { updatedAt: Date; workspaceId: string | null };
@@ -44,7 +57,10 @@ const SummaryRow = Schema.Struct({
 	messages: Schema.Number,
 	first: Schema.NullOr(Schema.String),
 	workspace_id: Schema.NullOr(Schema.String),
+	schedule_id: Schema.NullOr(Schema.String),
+	unread: Schema.Boolean,
 });
+const ScheduleRow = Schema.Struct({ schedule_id: Schema.NullOr(Schema.String) });
 const ThreadOfOwner = Schema.Struct({ id: Schema.String, owner: Schema.String });
 
 export class Threads extends Context.Service<
@@ -79,6 +95,15 @@ export class Threads extends Context.Service<
 		 * workspace's older chats are not crowded out by newer chats elsewhere.
 		 */
 		readonly list: (owner: string, workspaceId?: string) => Effect.Effect<ThreadSummary[], SqlError>;
+		/**
+		 * Saves a schedule's new chat, unread, unless a chat with its id is saved already (a run
+		 * started again after a crash): then nothing changes. True when this saved it.
+		 */
+		readonly createScheduled: (thread: ScheduledThread) => Effect.Effect<boolean, SqlError>;
+		/** The schedule whose run opened the thread; none for a chat the person started. */
+		readonly scheduleOf: (id: string) => Effect.Effect<Option.Option<string>, SqlError>;
+		/** Marks the person's thread read. False when it is not theirs. */
+		readonly markRead: (id: string, owner: string) => Effect.Effect<boolean, SqlError>;
 		/** Renames the person's thread; an empty title goes back to the first message. False when it is not theirs. */
 		readonly rename: (id: string, owner: string, title: string) => Effect.Effect<boolean, SqlError>;
 		/** Deletes the person's thread. False when it is not theirs. */
@@ -120,6 +145,11 @@ const make = Effect.gen(function* () {
 		// The chat's workspace, set by its first message. Its foreign key is Workspaces.migrate's, which runs after.
 		yield* sql`alter table threads add column if not exists workspace_id text`;
 		yield* sql`create index if not exists threads_workspace on threads (workspace_id) where workspace_id is not null`;
+		// A chat that a schedule's run opened (schedules/): its schedule, kept after the schedule
+		// is deleted, and unread until the person opens it.
+		yield* sql`alter table threads add column if not exists schedule_id text`;
+		yield* sql`alter table threads add column if not exists unread boolean not null default false`;
+		yield* sql`create index if not exists idx_threads_schedule on threads (schedule_id) where schedule_id is not null`;
 		yield* migrateSearch;
 		yield* migrateSummaryColumns;
 	});
@@ -172,7 +202,7 @@ const make = Effect.gen(function* () {
 		Request: Schema.Struct({ owner: Schema.String, workspaceId: Schema.NullOr(Schema.String) }),
 		Result: SummaryRow,
 		execute: ({ owner, workspaceId }) => sql`
-			select id, title, updated_at, message_count as messages, first_text as first, workspace_id
+			select id, title, updated_at, message_count as messages, first_text as first, workspace_id, schedule_id, unread
 			from threads where owner = ${owner} ${workspaceId === null ? sql`` : sql`and workspace_id = ${workspaceId}`}
 			order by updated_at desc limit 200`,
 	});
@@ -227,8 +257,36 @@ const make = Effect.gen(function* () {
 				updatedAt: row.updated_at.toISOString(),
 				messages: row.messages,
 				...(row.workspace_id && { workspaceId: row.workspace_id }),
+				...(row.schedule_id && { scheduleId: row.schedule_id }),
+				...(row.unread && { unread: true as const }),
 			}),
 		);
+	});
+
+	const createScheduled = Effect.fn("Threads.createScheduled")(function* (thread: ScheduledThread) {
+		const rows = yield* sql`
+			insert into threads (id, owner, messages, workspace_id, title, schedule_id, unread)
+			values (${thread.id}, ${thread.owner}, ${sql.json(thread.messages)}, ${thread.workspaceId}, ${thread.title}, ${thread.scheduleId}, true)
+			on conflict (id) do nothing
+			returning id`;
+		return rows.length > 0;
+	});
+
+	const findSchedule = SqlSchema.findOneOption({
+		Request: Schema.String,
+		Result: ScheduleRow,
+		execute: (id) => sql`select schedule_id from threads where id = ${id}`,
+	});
+
+	const scheduleOf = Effect.fn("Threads.scheduleOf")(function* (id: string) {
+		const row = yield* findSchedule(id).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		return Option.flatMap(row, (found) => Option.fromNullishOr(found.schedule_id));
+	});
+
+	const markRead = Effect.fn("Threads.markRead")(function* (id: string, owner: string) {
+		// Not updated_at: reading a chat does not move it up the list.
+		const rows = yield* sql`update threads set unread = false where id = ${id} and owner = ${owner} returning id`;
+		return rows.length > 0;
 	});
 
 	const rename = Effect.fn("Threads.rename")(function* (id: string, owner: string, title: string) {
@@ -241,7 +299,7 @@ const make = Effect.gen(function* () {
 		return rows.length > 0;
 	});
 
-	return Threads.of({ migrate, load, loadJson, version, owner, workspaceOf, save, update, list, rename, remove });
+	return Threads.of({ migrate, load, loadJson, version, owner, workspaceOf, save, update, list, createScheduled, scheduleOf, markRead, rename, remove });
 });
 
 export const layer = Layer.effect(Threads, make);

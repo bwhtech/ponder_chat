@@ -19,6 +19,7 @@ import * as ConnectorStore from "./mcp/ConnectorStore.ts";
 import * as CompactionStore from "./compaction/store.ts";
 import { pgCode, sqlMessage } from "./runtime/Database.ts";
 import { dispose, runPromise, runtime } from "./runtime/runtime.ts";
+import * as Schedules from "./schedules/Schedules.ts";
 import * as Secrets from "./secrets/Secrets.ts";
 import * as Skills from "./skills.ts";
 import { seedStandardSkills } from "./standard-skills.ts";
@@ -112,6 +113,8 @@ const migrateAll = Effect.gen(function* () {
 	yield* PythonState.PythonState.use((states) => states.migrate);
 	yield* ThreadRuns.ThreadRuns.use((runs) => runs.migrate);
 	yield* ApprovalUses.ApprovalUses.use((uses) => uses.migrate);
+	// After Auth, Threads, Workspaces and ThreadRuns: it adds columns to users and threads, and references workspaces.
+	yield* Schedules.Schedules.use((schedules) => schedules.migrate);
 	yield* Memory.Memory.use((memory) => memory.setup);
 	yield* Sandbox.Sandbox.use((sandbox) => sandbox.check);
 });

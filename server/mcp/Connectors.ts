@@ -10,7 +10,7 @@ import * as NetGuard from "../net/NetGuard.ts";
 import type { UnreadableSecret } from "../secrets/Secrets.ts";
 import * as Tracing from "../tracing/Tracing.ts";
 import type { ConnectorView } from "../../shared/connectors.ts";
-import type { CatalogConnector, CatalogData, CatalogTool, OffTool } from "./catalog.ts";
+import { SIGN_IN_AGAIN, type CatalogConnector, type CatalogData, type CatalogTool, type OffTool } from "./catalog.ts";
 import * as ConnectorOAuth from "./ConnectorOAuth.ts";
 import { CALLBACK_PATH } from "./ConnectorOAuth.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
@@ -475,4 +475,4 @@ const MAX_SERVER_TEXT = 200;
 const toolLabel = (tool: string) => (tool.length > 64 ? `${tool.slice(0, 64)}…` : tool);
 
 const needsSignIn = (connection: Connection) =>
-	`${connection.name} needs the person to sign in again, in Settings, Connectors. Tell them, and don't try its tools again in this reply.`;
+	`${connection.name} ${SIGN_IN_AGAIN} Tell them, and don't try its tools again in this reply.`;

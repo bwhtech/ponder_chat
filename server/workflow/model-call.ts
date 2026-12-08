@@ -20,6 +20,8 @@ export type ModelCall = {
 	research?: boolean;
 	/** Read the person's credits before this call: each call of a reply after its first (loop.ts). */
 	checkCredits?: boolean;
+	/** The call's `runs.function_id`, when not "chat": a Schedule's run (chat.ts). */
+	functionId?: string;
 };
 
 /**

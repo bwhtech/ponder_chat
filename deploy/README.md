@@ -69,9 +69,10 @@ A deploy that changes any step under `server/workflow/`, or the order in which a
 
 ```bash
 sudo -u postgres psql -Atd ponder_chat -c "select count(*) from thread_runs where finished_at is null"
+sudo -u postgres psql -Atd ponder_chat -c "select count(*) from schedules where enabled and next_run_at <= now() + interval '2 minutes'"
 ```
 
-Deploy when the count is 0.
+Deploy when both counts are 0. The second count is the Schedules that run in the next 2 minutes: each one starts a reply, and a deploy in that time can fail it. If it is not 0, wait a few minutes and check again.
 
 To roll back by hand: `ln -sfn /srv/ponder-chat/releases/<old> /srv/ponder-chat/current && sudo systemctl restart ponder-chat`. A release whose database migration changed tables may not run against the newer tables.
 

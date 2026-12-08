@@ -52,6 +52,9 @@ export default defineConfig(({ command }) => ({
 		// Each build's chunks by source file: the server reads which files to prefetch (server/web-build.ts).
 		// The admin build writes its own, beside the chat's, so an admin's chat page can prefetch /admin.
 		manifest: adminBuild ? ".vite/admin-manifest.json" : true,
+		// A coverage build (npm run build:coverage) writes a .map beside each chunk, with no link to it in
+		// the chunk: scripts/coverage-merge.ts reads them to map the e2e browser's coverage back to web/.
+		sourcemap: process.env.PONDER_COVERAGE === "1" ? "hidden" : false,
 	},
 }));
 

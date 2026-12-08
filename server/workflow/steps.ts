@@ -1,6 +1,7 @@
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 import type { CompactionState, CompactRequest, CompactResult } from "../compaction/compaction.ts";
 import type { RunPythonInput } from "../python/schema.ts";
+import type { CreateScheduleInput } from "../schedules/tools.ts";
 import type { WebFetchInput, WebSearchInput } from "../search/schema.ts";
 import type { ActiveSkill } from "../skills.ts";
 import type { ModelMessage, UIMessage } from "ai";
@@ -289,3 +290,24 @@ export async function callConnectorToolStep(connectionId: string, toolName: stri
 	return runStep(Connectors.Connectors.use((connectors) => connectors.callConnectorTool(connectionId, toolName, input, owner, approved)));
 }
 callConnectorToolStep.maxRetries = 0;
+
+/** list_schedules: the person's own Schedules (server/schedules/tool-steps.ts). */
+export async function listSchedulesStep(owner: string) {
+	"use step";
+	const { runStep } = await import("../runtime/step.ts");
+	const { listSchedulesForChat } = await import("../schedules/tool-steps.ts");
+	return runStep(listSchedulesForChat(owner));
+}
+
+/**
+ * create_schedule, after the person approved it. Never retried, as a connector call: a
+ * retry after the insert could save the Schedule twice. A failure, such as a time that
+ * has passed or a workspace the person can't use, is what the model reads.
+ */
+export async function createScheduleStep(input: CreateScheduleInput, owner: string) {
+	"use step";
+	const { runStep } = await import("../runtime/step.ts");
+	const { createScheduleFromChat } = await import("../schedules/tool-steps.ts");
+	return runStep(createScheduleFromChat(owner, input));
+}
+createScheduleStep.maxRetries = 0;

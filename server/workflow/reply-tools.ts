@@ -17,6 +17,7 @@ import {
 	webFetchInput,
 	webSearchInput,
 } from "../search/schema.ts";
+import { SCHEDULE_GUIDANCE, scheduleTools } from "../schedules/tools.ts";
 import { needsFetchApproval } from "../search/trusted-pages.ts";
 import type { ActiveSkill } from "../skills.ts";
 import { SOURCE_TOOL_NAMES, sourceToolSpec } from "../workspaces/documents/source-tools.ts";
@@ -104,6 +105,8 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 		...connectorTools(turn.catalog, turn.owner),
 		// Changes only when an admin changes the skills.
 		...skillTools(turn.skills),
+		// list_schedules and create_schedule, which waits for the person's approval (server/schedules/tools.ts).
+		...scheduleTools(),
 		// The source tools, when the workspace has a document that is ready: RAG Max's own names, descriptions and
 		// input schemas (@ragmax/client), with Ponder's text for ask_sources' question (sourceToolSpec). Bound to the
 		// chat's workspace: the model gives the question or the query, never which workspace.
@@ -191,7 +194,9 @@ ${WEB_GUIDANCE[web]}
 
 ${ARTIFACT_GUIDANCE}
 
-${GENUI_GUIDANCE}${
+${GENUI_GUIDANCE}
+
+${SCHEDULE_GUIDANCE}${
 		python
 			? `
 

@@ -2,6 +2,7 @@ import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
 import type { ChatSourceTool, SourceToolScope } from "../workspaces/documents/source-tools.ts";
 import type { RunPythonInput } from "../python/schema.ts";
+import type { CreateScheduleInput } from "../schedules/tools.ts";
 import type { WebFetchInput, WebSearchInput } from "../search/schema.ts";
 
 /**
@@ -44,7 +45,9 @@ export type StepCall =
 	| { tool: "web_fetch"; input: WebFetchInput }
 	| { tool: "run_python"; input: RunPythonInput }
 	| { tool: "sources"; name: ChatSourceTool; input: unknown; scope: SourceToolScope }
-	| { tool: "connector_call"; connectionId: string; toolName: string; input: unknown; approved: boolean };
+	| { tool: "connector_call"; connectionId: string; toolName: string; input: unknown; approved: boolean }
+	| { tool: "list_schedules" }
+	| { tool: "create_schedule"; input: CreateScheduleInput };
 
 /** What a tool's `execute` gives for a call that runs in its own step. */
 export type StepRequest = { stepRequest: StepCall };

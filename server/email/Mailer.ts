@@ -10,7 +10,7 @@ import { teamRoleName } from "../../shared/team-role.ts";
 import * as PonderConfig from "../config.ts";
 
 /**
- * Email from Ponder: sign-in codes, invites (to Ponder and to a team), answers to requests for more credits, and the
+ * Email from Ponder: sign-in codes, schedules' runs, invites (to Ponder and to a team), answers to requests for more credits, and the
  * notice of an email change. Sent with Cloudflare Email Service's REST
  * API when it is set up (PONDER_EMAIL_FROM, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_EMAIL_TOKEN);
  * otherwise, as on a laptop, the message is printed to the server log.
@@ -149,6 +149,63 @@ export function emailChangedEmail(to: string, newEmail: string, admin: string): 
 		subject: "The email of your Ponder Chat account changed",
 		text: `${changed}\n\n${after}\n\n${contact}`,
 		html: `<p>${escapeHtml(changed)}</p><p>${escapeHtml(after)}</p><p style="color:#666">${contact}</p>`,
+	};
+}
+
+/**
+ * What a schedule's email says about one of its runs (schedules/notify.ts): its title, how
+ * it ended, when, and a link back into Ponder Chat. Never the prompt, a tool's input or
+ * output, or the reply, except `reply`: the reply's text, which a finished run's email
+ * carries only when the person asked for it (include_reply_email).
+ */
+export type ScheduleNotice = {
+	title: string;
+	status: "done" | "needs_approval" | "failed" | "paused";
+	/** When the run ended, as the schedule's zone shows it. */
+	at: string;
+	/** The run's chat for done and needs_approval; the schedule's page in Settings otherwise. */
+	url: string;
+	/** Why it failed, or why Ponder paused it: Ponder's own words, never the chat's. */
+	reason?: string;
+	reply?: string;
+};
+
+const SCHEDULE_STATUS = { done: "Finished", needs_approval: "Waiting for approval", failed: "Failed", paused: "Paused" } as const;
+
+/** A scheduled run finished, waits for an approval, failed, or paused its schedule. */
+export function scheduleRunEmail(to: string, notice: ScheduleNotice): Email {
+	const { title, status, at, url, reason, reply } = notice;
+	const subject = {
+		done: `“${title}” finished`,
+		needs_approval: `“${title}” is waiting for your approval`,
+		failed: `“${title}” failed`,
+		paused: `“${title}” is paused`,
+	}[status];
+	const next = {
+		done: ["Open the chat", "Open the chat in Ponder Chat:"],
+		needs_approval: ["Open the chat to approve", "It waits for you to approve a tool. Open the chat to approve it, and the run carries on:"],
+		failed: ["Open the schedule", "Open the schedule in Ponder Chat:"],
+		paused: ["Open the schedule", "Ponder Chat paused it. Open the schedule to resume it:"],
+	}[status];
+	const facts: [string, string][] = [
+		["Schedule", title],
+		["Status", SCHEDULE_STATUS[status]],
+		["When", at],
+		...(reason ? [["Why", reason] satisfies [string, string]] : []),
+	];
+	const body = status === "done" && reply ? reply : undefined;
+	return {
+		to,
+		subject,
+		text:
+			facts.map(([name, value]) => `${name}: ${value}`).join("\n") +
+			(body ? `\n\nThe reply:\n\n${body}` : "") +
+			`\n\n${next[1]}\n\n${url}`,
+		html:
+			`<p>${facts.map(([name, value]) => `<strong>${name}:</strong> ${escapeHtml(value)}`).join("<br>")}</p>` +
+			(body ? `<p>The reply:</p><div style="white-space:pre-wrap;border-left:3px solid #ddd;padding-left:12px;margin:12px 0">${escapeHtml(body)}</div>` : "") +
+			`<p><a href="${escapeHtml(url)}">${next[0]}</a></p>` +
+			`<p style="color:#666">You get this email because of the schedule's notification setting. Change it in Settings, Schedules.</p>`,
 	};
 }
 

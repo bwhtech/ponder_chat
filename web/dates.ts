@@ -66,6 +66,16 @@ export function clockTime(iso: string) {
 	return `${hours % 12 || 12}:${String(time.getMinutes()).padStart(2, "0")} ${hours < 12 ? "AM" : "PM"}`;
 }
 
+/** A day and its time, such as "Today, 5:30 AM", "Yesterday, 5:30 AM" or "5 Nov, 5:30 AM", with the year when it is not this year. */
+export function dayAndTime(iso: string) {
+	const time = parse(iso);
+	const now = new Date();
+	const midnight = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate());
+	const days = wholeDaysBetween(midnight(time), midnight(now));
+	const day = days === 0 ? "Today" : days === 1 ? "Yesterday" : time.getFullYear() === now.getFullYear() ? dayAndMonth(time) : fullDate(iso);
+	return `${day}, ${clockTime(iso)}`;
+}
+
 /** A date alone ("2026-11-05") is that day here, as dayjs reads it; Date would read midnight UTC. */
 function parse(iso: string) {
 	const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);

@@ -1,0 +1,26 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+	mount: vi.fn((_selector: string) => undefined),
+	createApp: vi.fn((_root: unknown) => ({ mount: mocks.mount })),
+	loadLogos: vi.fn(() => Promise.resolve()),
+	App: { name: "App" },
+}));
+vi.mock("vue", async (importOriginal) => ({ ...(await importOriginal<typeof import("vue")>()), createApp: mocks.createApp }));
+vi.mock("./App.vue", () => ({ default: mocks.App }));
+vi.mock("./brand", () => ({ loadLogos: mocks.loadLogos }));
+vi.mock("./option-highlight", () => ({}));
+vi.mock("./style.css", () => ({}));
+
+describe("main", () => {
+	it("measures the scrollbar, loads the logos and mounts the app", async () => {
+		const before = document.body.childElementCount;
+		await import("./main");
+		expect(document.documentElement.style.getPropertyValue("--scroll-gutter")).toMatch(/^\d+px$/);
+		expect(document.body.childElementCount).toBe(before);
+		expect(mocks.loadLogos).toHaveBeenCalled();
+		expect(mocks.createApp).toHaveBeenCalledWith(mocks.App);
+		expect(mocks.mount).toHaveBeenCalledWith("#app");
+	});
+});

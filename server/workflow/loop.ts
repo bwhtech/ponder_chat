@@ -5,7 +5,7 @@ import { answeredApprovals, signApprovalStep, verifyApprovalStep, withoutApprova
 import { CreditsRanOutError, modelCallStep, type ModelCall, type ModelToolCall } from "./model-call.ts";
 import { STEP_BOUNDARY } from "./stream-parts.ts";
 import type { ToolSetup, ToolsTurn } from "./reply-tools.ts";
-import { callConnectorToolStep, planToolCallsStep, runPythonStep, sourceToolStep, webFetchStep, webSearchStep } from "./steps.ts";
+import { callConnectorToolStep, createScheduleStep, listSchedulesStep, planToolCallsStep, runPythonStep, sourceToolStep, webFetchStep, webSearchStep } from "./steps.ts";
 import { errorText, outcomeParts, toolMessage, toolSpans, type PlannedCall, type StepCall, type ToolOutcome, type ToolSpan } from "./tool-outcomes.ts";
 
 export type Reply = {
@@ -201,11 +201,15 @@ function runToolStep(step: Exclude<StepCall, { tool: "sources" }>, { threadId, o
 			return runPythonStep(step.input, threadId, owner);
 		case "connector_call":
 			return callConnectorToolStep(step.connectionId, step.toolName, step.input, owner, step.approved).catch(interruptedOrThrow);
+		case "list_schedules":
+			return listSchedulesStep(owner);
+		case "create_schedule":
+			return createScheduleStep(step.input, owner).catch(interruptedOrThrow);
 	}
 }
 
 /**
- * What the model reads for a connector call that a server stop cut short: it can't tell
+ * What the model reads for a connector call (or a new Schedule) that a server stop cut short: it can't tell
  * whether the call took effect. The runtime fails a started step that has no retries left
  * with "Step … exceeded max retries" instead of running it again. Any other error is the
  * call's own, and the model reads it as it is.

@@ -8,6 +8,8 @@ import { fetchApprovalQuestion } from "./fetch-approval";
 import { provideCardSend } from "./genui/actions";
 import ShowUiPart from "./genui/ShowUiPart.vue";
 import RunPythonPart from "./RunPythonPart.vue";
+import { provideAnswerApproval, scheduleLabel, type AnswerApproval } from "./schedules/approval";
+import CreateSchedulePart from "./schedules/CreateSchedulePart.vue";
 import UseSkillPart from "./skills/UseSkillPart.vue";
 import OfferWebSearchPart from "./OfferWebSearchPart.vue";
 import AskSourcesPart from "./workspaces/AskSourcesPart.vue";
@@ -26,9 +28,10 @@ import WebToolPart from "./WebToolPart.vue";
  * (show_ui) draws in the reply, and its buttons send messages through `send`. A reply that
  * found no answer in the workspace's Sources says so in a line (offer_web_search). An answer
  * from the workspace's Sources (ask_sources) is the reply itself, with its citations; a
- * search or a read of them is one line.
+ * search or a read of them is one line. A new schedule waits on a card of its own, which
+ * says when it runs (schedules/CreateSchedulePart.vue); `answerApproval` takes its answer.
  */
-const props = defineProps<{ messages: UIMessage[]; send?: (text: string) => void }>();
+const props = defineProps<{ messages: UIMessage[]; send?: (text: string) => void; answerApproval?: AnswerApproval }>();
 
 // Only a chat with messages shows connector steps, and this mounts with the first message: the connectors load now.
 if (!connectors.value) void loadConnectors().catch(() => undefined);
@@ -46,13 +49,15 @@ provideToolRenderers(
 		search_sources: SourceToolPart,
 		read_pages: SourceToolPart,
 		list_sources: SourceToolPart,
+		create_schedule: CreateSchedulePart,
 	},
 	{ foldable: ["web_search", "web_fetch", "search_sources", "read_pages", "list_sources"] },
 );
 provideCardSend((text) => props.send?.(text));
+provideAnswerApproval((id, approved) => props.answerApproval?.(id, approved));
 provideToolLabels((name, part) => {
 	if (name === "web_fetch") return { title: "Read a page", question: fetchApprovalQuestion(props.messages) };
-	return connectorLabel(name, part);
+	return scheduleLabel(name, part) ?? connectorLabel(name, part);
 });
 </script>
 

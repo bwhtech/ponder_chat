@@ -106,6 +106,25 @@ export function byModel(rows: ReadonlyArray<{ model: string; usd: number }>, cre
 }
 
 /**
+ * Where the credits went: replies people asked for in their chats, and the runs of their
+ * Schedules (telemetry/Runs.ts, SCHEDULED_FUNCTION_ID). A chat's web searches and
+ * summaries count with chats. Totals only: no prompt, title or chat.
+ */
+export type SourceUsage = { credits: number; replies: number };
+export type BySource = { chats: SourceUsage; schedules: SourceUsage };
+
+export function bySource(rows: ReadonlyArray<{ scheduled: boolean; usd: number; replies: number }>, creditsPerUsd: number): BySource {
+	const of = (scheduled: boolean): SourceUsage => {
+		const found = rows.filter((row) => row.scheduled === scheduled);
+		return {
+			credits: toCredits(found.reduce((sum, row) => sum + row.usd, 0), creditsPerUsd),
+			replies: found.reduce((sum, row) => sum + row.replies, 0),
+		};
+	};
+	return { chats: of(false), schedules: of(true) };
+}
+
+/**
  * What the app's own calls cost (docs/workspaces-plan.md, "System spend"): chat names,
  * memory and workspace embeddings, picture pages. Read from `runs`, not `charged_runs`, in
  * US dollars: they cost no one credits. Every system function id is listed, with 0 when

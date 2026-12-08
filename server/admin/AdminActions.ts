@@ -105,6 +105,10 @@ export class AdminActions extends Context.Service<
 		readonly setPdfReading: (actor: Actor, onServer: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setCompactionModel: (actor: Actor, model: string) => Effect.Effect<Settings.AppSettings, NoPrivateEndpoint | SqlError>;
 		readonly setAutoCostTier: (actor: Actor, tier: Settings.AutoCostTier) => Effect.Effect<Settings.AppSettings, SqlError>;
+		/** Schedules on or off for everyone (schedules/). */
+		readonly setSchedulesEnabled: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
+		/** The most Schedules one person may have, within Settings.MAX_SCHEDULES_RANGE. */
+		readonly setMaxSchedulesPerUser: (actor: Actor, max: number) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** Saves the key once OpenRouter accepts it: a wrong key would stop every reply. The key's state after it. */
 		readonly setOpenRouterKey: (actor: Actor, key: string) => Effect.Effect<OpenRouterKey.KeyStatus, KeyRefused | SqlError>;
 		/** Sets the organisation's logo for a theme (branding/Branding.ts). Which logos are set, after it. */
@@ -286,6 +290,20 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
+	const setSchedulesEnabled = Effect.fn("AdminActions.setSchedulesEnabled")(function* (actor: Actor, on: boolean) {
+		const before = { schedulesEnabled: (yield* settings.get).schedulesEnabled };
+		yield* settings.setSchedulesEnabled(on, actor.id);
+		yield* record(actor, "set-schedules", { before, after: { schedulesEnabled: on } });
+		return yield* settings.get;
+	});
+
+	const setMaxSchedulesPerUser = Effect.fn("AdminActions.setMaxSchedulesPerUser")(function* (actor: Actor, max: number) {
+		const before = { maxSchedulesPerUser: (yield* settings.get).maxSchedulesPerUser };
+		yield* settings.setMaxSchedulesPerUser(max, actor.id);
+		yield* record(actor, "set-max-schedules", { before, after: { maxSchedulesPerUser: max } });
+		return yield* settings.get;
+	});
+
 	const setOpenRouterKey = Effect.fn("AdminActions.setOpenRouterKey")(function* (actor: Actor, key: string) {
 		const problem = yield* openRouterKey.check(key);
 		if (Option.isSome(problem)) return yield* new KeyRefused({ reason: problem.value });
@@ -364,6 +382,8 @@ const make = Effect.gen(function* () {
 		setPdfReading,
 		setCompactionModel,
 		setAutoCostTier,
+		setSchedulesEnabled,
+		setMaxSchedulesPerUser,
 		setOpenRouterKey,
 		setLogo,
 		removeLogo,

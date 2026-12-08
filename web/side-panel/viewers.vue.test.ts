@@ -1,0 +1,233 @@
+// @vitest-environment happy-dom
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// frappe-ui ships its TypeScript sources, which the test runner cannot load: stand-ins render their slots.
+const stubs = await vi.hoisted(async () => {
+	const vue = await import("vue");
+	const Skeleton = vue.defineComponent({ name: "Skeleton", setup: () => () => vue.h("div", { "data-stub": "Skeleton" }) });
+	const Response = vue.defineComponent({
+		name: "Response",
+		props: { content: { type: String, default: "" } },
+		setup: (props) => () => vue.h("article", { "data-stub": "Response" }, props.content),
+	});
+	return { Skeleton, Response };
+});
+
+type Viewport = { width: number; height: number };
+type FakePage = { getViewport: (options: { scale: number }) => Viewport; render: () => { promise: Promise<void> } };
+
+/** pdf.js as the viewer uses it: a document whose pages draw, or fail, as each test says. */
+const pdf = vi.hoisted(() => ({
+	numPages: 2,
+	failLoad: false,
+	failDraws: 0,
+	destroy: vi.fn<() => Promise<void>>(),
+	load: null as Promise<void> | null,
+}));
+
+vi.mock("frappe-ui", () => ({ Skeleton: stubs.Skeleton }));
+vi.mock("frappe-ui-ai-elements", () => ({ Response: stubs.Response }));
+vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
+vi.mock("pdfjs-dist", () => {
+	const page: FakePage = {
+		getViewport: ({ scale }) => ({ width: 600 * scale, height: 800 * scale }),
+		render: () => ({ promise: pdf.failDraws-- > 0 ? Promise.reject(new Error("draw")) : Promise.resolve() }),
+	};
+	const document = { numPages: 0, getPage: () => Promise.resolve(page) };
+	return {
+		GlobalWorkerOptions: { workerSrc: "" },
+		getDocument: () => ({
+			promise: (pdf.load ?? Promise.resolve()).then(() => {
+				if (pdf.failLoad) throw new Error("bad pdf");
+				document.numPages = pdf.numPages;
+				return document;
+			}),
+			destroy: () => pdf.destroy(),
+		}),
+	};
+});
+
+import PdfPages from "./PdfPages.vue";
+import TableView from "./TableView.vue";
+import TextView from "./TextView.vue";
+
+function respond(body: string, ok = true) {
+	vi.stubGlobal("fetch", vi.fn<() => Promise<Response>>().mockResolvedValue(new Response(body, { status: ok ? 200 : 404 })));
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("TextView", () => {
+	it("shows Markdown as a reply, JSON indented, and other text as it is", async () => {
+		respond("# Title");
+		const markdown = mount(TextView, { props: { url: "/a.md", name: "a.md", mediaType: "text/plain" } });
+		expect(markdown.find("[aria-busy=true]").exists()).toBe(true);
+		await flushPromises();
+		expect(markdown.get("[data-stub=Response]").text()).toBe("# Title");
+
+		respond('{"a":1}');
+		const json = mount(TextView, { props: { url: "/a.json", name: "a.json", mediaType: "application/json" } });
+		await flushPromises();
+		expect(json.get("pre").text()).toBe('{\n  "a": 1\n}');
+
+		respond("{not json");
+		const broken = mount(TextView, { props: { url: "/b", name: "b.JSON", mediaType: "text/plain" } });
+		await flushPromises();
+		expect(broken.get("pre").text()).toBe("{not json");
+
+		respond("plain words");
+		const plain = mount(TextView, { props: { url: "/c", name: "c.txt", mediaType: "text/plain" } });
+		await flushPromises();
+		expect(plain.get("pre").text()).toBe("plain words");
+	});
+
+	it("says when a file is empty or could not be fetched", async () => {
+		respond("   ");
+		const empty = mount(TextView, { props: { url: "/e", name: "e.txt", mediaType: "text/plain" } });
+		await flushPromises();
+		expect(empty.text()).toContain("This file is empty.");
+
+		respond("", false);
+		const failed = mount(TextView, { props: { url: "/f", name: "f.txt", mediaType: "text/plain" } });
+		await flushPromises();
+		expect(failed.text()).toContain("This file could not be shown.");
+		expect(failed.get("a").attributes("download")).toBe("f.txt");
+	});
+});
+
+describe("TableView", () => {
+	it("draws the rows under a header, and counts them", async () => {
+		respond("name,count\nTea,3\nCoffee,10\n");
+		const wrapper = mount(TableView, { props: { url: "/t.csv", name: "t.csv", mediaType: "text/csv" } });
+		await flushPromises();
+		expect(wrapper.emitted("rows")).toEqual([[2]]);
+		expect(wrapper.findAll("th").map((cell) => cell.text())).toEqual(["", "name", "count"]);
+		expect(wrapper.findAll("tbody tr")).toHaveLength(2);
+		expect(wrapper.findAll("th")[2]?.classes()).toContain("text-right");
+	});
+
+	it("says how many rows it left out", async () => {
+		respond(["n", ...Array.from({ length: 2100 }, (_, index) => String(index))].join("\n"));
+		const wrapper = mount(TableView, { props: { url: "/t.csv", name: "t.csv", mediaType: "text/csv" } });
+		await flushPromises();
+		expect(wrapper.text()).toContain("Showing the first 2,000 rows of 2,100");
+	});
+
+	it("says when a file is empty or could not be fetched", async () => {
+		respond("");
+		const empty = mount(TableView, { props: { url: "/e.csv", name: "e.csv", mediaType: "text/csv" } });
+		await flushPromises();
+		expect(empty.text()).toContain("This file is empty.");
+
+		respond("", false);
+		const failed = mount(TableView, { props: { url: "/f.csv", name: "f.csv", mediaType: "text/csv" } });
+		await flushPromises();
+		expect(failed.text()).toContain("This file could not be shown.");
+	});
+});
+
+describe("PdfPages", () => {
+	type Watch = (entries: { isIntersecting: boolean; target: Element }[]) => void;
+	let onVisible: Watch | undefined;
+	const observe = vi.fn<(element: Element) => void>();
+
+	beforeEach(() => {
+		Object.assign(pdf, { numPages: 2, failLoad: false, failDraws: 0, load: null });
+		pdf.destroy.mockReset().mockResolvedValue(undefined);
+		observe.mockReset();
+		onVisible = undefined;
+		vi.stubGlobal(
+			"IntersectionObserver",
+			class {
+				constructor(callback: Watch) {
+					onVisible = callback;
+				}
+				observe(element: Element) {
+					observe(element);
+				}
+				unobserve() {}
+				disconnect() {}
+			},
+		);
+	});
+
+	it("lays out every page, and draws one as it comes near the screen", async () => {
+		const wrapper = mount(PdfPages, { props: { url: "/a.pdf", name: "a.pdf" } });
+		expect(wrapper.find("[data-stub=Skeleton]").exists()).toBe(true);
+		await flushPromises();
+		const [first, second] = wrapper.findAll("[data-page]").map((page) => page.element);
+		expect(first && second).toBeTruthy();
+		expect(observe).toHaveBeenCalledTimes(2);
+		if (!first || !second) return;
+
+		onVisible?.([
+			{ isIntersecting: false, target: second },
+			{ isIntersecting: true, target: first },
+			{ isIntersecting: true, target: first },
+		]);
+		await flushPromises();
+		expect(wrapper.findAll("[data-page]")[0]?.find("[data-stub=Skeleton]").exists()).toBe(false);
+		// A drawn page is not drawn again.
+		onVisible?.([{ isIntersecting: true, target: first }]);
+		await flushPromises();
+		wrapper.unmount();
+		expect(pdf.destroy).toHaveBeenCalled();
+	});
+
+	it("tries a page that failed once more, then says it could not be shown", async () => {
+		pdf.failDraws = 2;
+		const wrapper = mount(PdfPages, { props: { url: "/a.pdf", name: "a.pdf" } });
+		await flushPromises();
+		const [first] = wrapper.findAll("[data-page]").map((page) => page.element);
+		if (!first) throw new Error("no page");
+		onVisible?.([{ isIntersecting: true, target: first }]);
+		await flushPromises();
+		expect(observe).toHaveBeenCalledTimes(3);
+		onVisible?.([{ isIntersecting: true, target: first }]);
+		await flushPromises();
+		expect(wrapper.text()).toContain("Page 1 could not be shown.");
+		// A failed page is not tried again.
+		onVisible?.([{ isIntersecting: true, target: first }]);
+		await flushPromises();
+	});
+
+	it("draws nothing for an element with no canvas, or a page it does not know", async () => {
+		const wrapper = mount(PdfPages, { props: { url: "/a.pdf", name: "a.pdf" } });
+		await flushPromises();
+		const stray = document.createElement("div");
+		stray.dataset.page = "1";
+		const unknown = document.createElement("div");
+		unknown.dataset.page = "9";
+		onVisible?.([
+			{ isIntersecting: true, target: stray },
+			{ isIntersecting: true, target: unknown },
+		]);
+		await flushPromises();
+		expect(wrapper.findAll("[data-page]")[0]?.find("[data-stub=Skeleton]").exists()).toBe(true);
+	});
+
+	it("says when the PDF could not be loaded", async () => {
+		pdf.failLoad = true;
+		const wrapper = mount(PdfPages, { props: { url: "/bad.pdf", name: "bad.pdf" } });
+		await flushPromises();
+		expect(wrapper.text()).toContain("This PDF could not be shown.");
+	});
+
+	it("watches nothing when it closed while the PDF loaded", async () => {
+		let finish: () => void = () => undefined;
+		pdf.load = new Promise<void>((resolve) => (finish = resolve));
+		const wrapper = mount(PdfPages, { props: { url: "/slow.pdf", name: "slow.pdf" } });
+		wrapper.unmount();
+		finish();
+		await flushPromises();
+		expect(onVisible).toBeUndefined();
+
+		pdf.failLoad = true;
+		pdf.load = new Promise<void>((resolve) => (finish = resolve));
+		const failing = mount(PdfPages, { props: { url: "/slow.pdf", name: "slow.pdf" } });
+		failing.unmount();
+		finish();
+		await flushPromises();
+	});
+});

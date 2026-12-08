@@ -26,6 +26,7 @@ import { admitChat, internalRoutes } from "./internal-routes.ts";
 import { fileHeaders, MAX_FILE_BYTES, refusalText } from "./files.ts";
 import * as Memory from "./memory.ts";
 import { memoryApi } from "./memory/routes.ts";
+import { schedulesApi } from "./schedules/routes.ts";
 import * as Models from "./models/Models.ts";
 import type { LimitName } from "./limits/RateLimits.ts";
 import { limitPerPerson } from "./rate-limit.ts";
@@ -272,6 +273,17 @@ const api = app
 
 	.get("/api/threads/:id", (c) => route(c, threadResponse(c, c.req.param("id"), userOf(c))))
 
+	// Opened: a schedule's chat is no longer unread. A POST, as GET /api/threads/:id may answer 304 from its cache.
+	.post("/api/threads/:id/read", (c) =>
+		route(
+			c,
+			Effect.map(
+				Threads.Threads.use((threads) => threads.markRead(c.req.param("id"), userOf(c))),
+				(marked) => (marked ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404)),
+			),
+		),
+	)
+
 	// Thumbs up / down on a chat's replies (threads/ReplyFeedback.ts). Separate from /api/threads/:id
 	// so voting never changes the saved thread or invalidates its cache on the person's device.
 	.get("/api/threads/:id/feedback", (c) =>
@@ -368,6 +380,9 @@ const api = app
 			),
 		),
 	)
+
+	// Schedules (server/schedules/): the person's own prompts that run at a time or on a cadence.
+	.route("/api/schedules", schedulesApi)
 
 	// Memory (server/memory/routes.ts): what Ponder remembers about the person, and the decisions behind it.
 	.route("/api/memory", memoryApi)
