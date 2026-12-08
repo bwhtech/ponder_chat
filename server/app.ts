@@ -7,6 +7,7 @@ import { createMiddleware } from "hono/factory";
 import { etag } from "hono/etag";
 import type { hc } from "hono/client";
 import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
 import { createUIMessageStreamResponse, type UIMessage } from "ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -71,9 +72,23 @@ const PAGE_POLICY = [
 	"media-src 'self' data: blob:",
 	"object-src 'none'",
 	"frame-src 'none'",
+	"frame-ancestors 'none'",
 	"form-action 'self'",
 	"base-uri 'self'",
 ].join("; ");
+
+// Cloudflare sends HSTS and Referrer-Policy. An HTML artifact's frame has no origin of its own (web/artifacts/html.ts), so a same-origin CORP would block what it loads from here.
+// A same-origin COOP would cut the connector sign-in popup off once it reaches the provider (web/connectors/sign-in.ts).
+app.use(
+	"*",
+	secureHeaders({
+		xFrameOptions: "DENY",
+		crossOriginOpenerPolicy: "same-origin-allow-popups",
+		strictTransportSecurity: false,
+		referrerPolicy: false,
+		crossOriginResourcePolicy: false,
+	}),
+);
 
 // The API's files set their own policy (/api/files/:id), and JSON needs none.
 app.use("*", async (c, next) => {
