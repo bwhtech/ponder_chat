@@ -1,5 +1,6 @@
 import type { ViewedFile } from "frappe-ui-ai-elements";
 import { ApiError, client, unwrap } from "../api";
+import { features, overUploadLimit } from "../features";
 import { isRecord } from "../json";
 import { count } from "../numbers";
 
@@ -31,8 +32,6 @@ export type LogStep = "uploaded" | "reindexed" | "ready" | "failed";
 export type LogEntry = { generation: number; step: LogStep; at: string; detail: Record<string, string | number | boolean | null>; costUsd: number | null };
 export type DocumentLog = { document: WorkspaceDocument; steps: LogEntry[] };
 
-/** The same limit as a chat attachment (server/files.ts). */
-export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 /** The file picker's types: the server decides, and says why it refuses one. */
 export const DOCUMENT_TYPES = "application/pdf,.pdf";
 
@@ -40,10 +39,10 @@ const param = (workspaceId: string, documentId?: string) => ({ id: encodeURIComp
 
 /**
  * Sends one file. A form, not the typed client: the route reads the form itself. A file over
- * the limit is refused here, in the server's words, so ten megabytes are not sent for nothing.
+ * the limit is refused here, in the server's words, so it is not sent for nothing.
  */
 export async function uploadDocument(workspaceId: string, file: File): Promise<WorkspaceDocument> {
-	if (file.size > MAX_DOCUMENT_BYTES) throw new ApiError(`“${file.name}” is larger than 10 MB.`, 413);
+	if (await overUploadLimit(file)) throw new ApiError(`“${file.name}” is larger than ${features.value.maxFileMb} MB.`, 413);
 	const body = new FormData();
 	body.append("file", file);
 	const response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/documents`, { method: "POST", body });

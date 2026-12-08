@@ -83,6 +83,10 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		details: after.by === "ponder" ? [PAUSE_REASONS[String(after.reason)] ?? "It could not run"] : [],
 	}),
 	"schedule.deleted": () => ({ text: "Deleted a Schedule", details: [] }),
+	"set-max-file-size": (before, after) => ({
+		text: "Changed the largest file people can upload",
+		details: [`${before.maxFileMb} MB → ${after.maxFileMb} MB`],
+	}),
 	"set-openrouter-key": () => ({ text: "Changed the OpenRouter key", details: [] }),
 	"set-logo": (_, after) => ({ text: `Changed the logo for ${themeName(after.theme)}`, details: [] }),
 	"remove-logo": (before) => ({ text: `Removed the logo for ${themeName(before.theme)}`, details: [] }),

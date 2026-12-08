@@ -13,6 +13,7 @@ import * as ExtraCredits from "../credits/ExtraCredits.ts";
 import * as Accounts from "../people/Accounts.ts";
 import { route } from "../runtime/route.ts";
 import * as Settings from "../settings/Settings.ts";
+import { MAX_FILE_MB, MIN_FILE_MB } from "../../shared/file-size.ts";
 import { MAX_BODY } from "../../shared/skill-file.ts";
 import * as Skills from "../skills.ts";
 import type { SaveResult, SkillDetail } from "../skills.ts";
@@ -288,6 +289,11 @@ export const adminApi = new Hono<Env>()
 
 	.put("/settings/max-schedules", body(z.object({ max: z.number().int().min(Settings.MAX_SCHEDULES_RANGE.min).max(Settings.MAX_SCHEDULES_RANGE.max) })), (c) =>
 		route(c, Effect.map(actions((service) => service.setMaxSchedulesPerUser(actorOf(c), c.req.valid("json").max)), (settings) => c.json(settings))),
+	)
+
+	// The largest upload, in MB (shared/file-size.ts).
+	.put("/settings/max-file-size", body(z.object({ mb: z.number().int().min(MIN_FILE_MB).max(MAX_FILE_MB) })), (c) =>
+		route(c, Effect.map(actions((service) => service.setMaxFileMb(actorOf(c), c.req.valid("json").mb)), (settings) => c.json(settings))),
 	)
 
 	// Saved encrypted (secrets/Secrets.ts), and only after OpenRouter accepts it: a wrong key would stop every reply.

@@ -1,11 +1,12 @@
 import { dialog, toast } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
+import { MAX_FILE_MB, MIN_FILE_MB } from "../../../shared/file-size";
 import { admin, unwrap, type Admin, type KeyStatus, type Settings } from "../api";
 import { settings } from "../store";
 import { creditValue, money } from "./format";
 
 /**
- * The General settings: the credit fields with their checks and Save, how PDFs are read,
+ * The General settings: the credit and file size fields with their checks and Save, how PDFs are read,
  * Auto's cost level, the summary model and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
  * each make one, which loads the saved values. Reactive, so a template reads
  * `form.defaultCredits` and binds `v-model` to it.
@@ -16,6 +17,7 @@ export function useSettingsForm() {
 	const openRouterKey = ref<KeyStatus | null>(null);
 	const defaultCredits = ref("");
 	const perUsd = ref("");
+	const maxFileMb = ref("");
 	const pdfTextOnServer = ref(true);
 	const savingPdf = ref(false);
 	const compactionModel = ref("");
@@ -55,6 +57,7 @@ export function useSettingsForm() {
 			autoCostTier: next.autoCostTier,
 			schedulesEnabled: next.schedulesEnabled,
 			maxSchedulesPerUser: next.maxSchedulesPerUser,
+			maxFileMb: next.maxFileMb,
 		};
 		Object.assign(settings, saved.value);
 		schedulesEnabled.value = next.schedulesEnabled;
@@ -64,6 +67,7 @@ export function useSettingsForm() {
 		autoCostTier.value = next.autoCostTier;
 		defaultCredits.value = String(next.defaultDailyCredits);
 		perUsd.value = String(next.creditsPerUsd);
+		maxFileMb.value = String(next.maxFileMb);
 	}
 
 	const wholeNumber = (value: string, min: number) => {
@@ -73,15 +77,29 @@ export function useSettingsForm() {
 	const defaultError = computed(() => (wholeNumber(defaultCredits.value, 0) ? "" : "Enter a whole number, 0 or more."));
 	const perUsdError = computed(() => (wholeNumber(perUsd.value, 1) ? "" : "Enter a whole number, 1 or more."));
 
+	const maxFileMbError = computed(() =>
+		wholeNumber(maxFileMb.value, MIN_FILE_MB) && Number(maxFileMb.value) <= MAX_FILE_MB ? "" : `Enter a whole number from ${MIN_FILE_MB} to ${MAX_FILE_MB}.`,
+	);
+
 	const valueChanged = computed(() => perUsd.value !== String(saved.value?.creditsPerUsd));
-	const changed = computed(() => defaultCredits.value !== String(saved.value?.defaultDailyCredits) || valueChanged.value);
-	const canSave = computed(() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value);
+	const creditsChanged = computed(() => defaultCredits.value !== String(saved.value?.defaultDailyCredits) || valueChanged.value);
+	const maxFileMbChanged = computed(() => maxFileMb.value !== String(saved.value?.maxFileMb));
+	const canSave = computed(
+		() => Boolean(saved.value) && (creditsChanged.value || maxFileMbChanged.value) && !defaultError.value && !perUsdError.value && !maxFileMbError.value,
+	);
 
 	async function apply() {
 		saving.value = true;
 		try {
-			const body = { defaultDailyCredits: Number(defaultCredits.value), creditsPerUsd: Number(perUsd.value) };
-			show(await unwrap(admin.settings.$put({ json: body })));
+			if (maxFileMbChanged.value) {
+				const next = await unwrap(admin.settings["max-file-size"].$put({ json: { mb: Number(maxFileMb.value) } }));
+				if (saved.value) saved.value.maxFileMb = next.maxFileMb;
+				settings.maxFileMb = next.maxFileMb;
+			}
+			if (creditsChanged.value) {
+				const body = { defaultDailyCredits: Number(defaultCredits.value), creditsPerUsd: Number(perUsd.value) };
+				show(await unwrap(admin.settings.$put({ json: body })));
+			}
 			toast.success("Settings saved");
 		} finally {
 			saving.value = false;
@@ -198,6 +216,7 @@ export function useSettingsForm() {
 		openRouterKey,
 		defaultCredits,
 		perUsd,
+		maxFileMb,
 		pdfTextOnServer,
 		savingPdf,
 		compactionModel,
@@ -214,6 +233,7 @@ export function useSettingsForm() {
 		load,
 		defaultError,
 		perUsdError,
+		maxFileMbError,
 		canSave,
 		save,
 		setPdfReading,

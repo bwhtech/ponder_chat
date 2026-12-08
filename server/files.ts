@@ -13,6 +13,7 @@ import { prepareImage, type PreparedImage } from "./image-resize.ts";
 import * as PdfText from "./pdf-text.ts";
 import { sqlMessage } from "./runtime/Database.ts";
 import * as Settings from "./settings/Settings.ts";
+import { fileBytes } from "../shared/file-size.ts";
 
 /**
  * Files people attach in the chat. Postgres holds what each file is; the bytes go to
@@ -20,7 +21,6 @@ import * as Settings from "./settings/Settings.ts";
  * too. Messages carry only `/api/files/<id>`, so threads stay small. Before a model call,
  * file-context.ts swaps each link for what the model can read.
  */
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const URL_PREFIX = "/api/files/";
 
 /** What the model can read, by media type. Everything else is refused at upload. */
@@ -60,6 +60,8 @@ export type LoadedFile = { name: string; media_type: string; data: Buffer; text:
  */
 export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused", {
 	reason: Schema.Literals(["spreadsheet", "too-large", "unknown-type", "not-pdf", "not-image"]),
+	/** The upload limit a "too-large" file went over. */
+	maxFileMb: Schema.optional(Schema.Number),
 }) {
 	override get message() {
 		return `The file was refused: ${this.reason}.`;
@@ -67,9 +69,9 @@ export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused"
 }
 
 /** Why the file can't be used, in plain words, for the person who attached it. */
-export function refusalText(name: string, { reason }: FileRefused) {
+export function refusalText(name: string, { reason, maxFileMb }: FileRefused) {
 	if (reason === "spreadsheet") return `"${name}" is a spreadsheet. Save it as CSV and attach that instead.`;
-	if (reason === "too-large") return `"${name}" is larger than 10 MB.`;
+	if (reason === "too-large") return `"${name}" is larger than ${maxFileMb} MB.`;
 	if (reason === "unknown-type") return `"${name}" can't be read. Attach an image, a PDF, or a CSV, text, Markdown or JSON file.`;
 	return `"${name}" can't be read. It does not look like ${reason === "not-pdf" ? "a PDF" : "an image"}.`;
 }
@@ -182,7 +184,8 @@ const make = Effect.gen(function* () {
 
 	const save = Effect.fn("Files.save")(function* (owner: string, file: File) {
 		if (SPREADSHEET.test(file.name) && !config.pythonEnabled) return yield* new FileRefused({ reason: "spreadsheet" });
-		if (file.size > MAX_FILE_BYTES) return yield* new FileRefused({ reason: "too-large" });
+		const { maxFileMb } = yield* settings.get;
+		if (file.size > fileBytes(maxFileMb)) return yield* new FileRefused({ reason: "too-large", maxFileMb });
 
 		const mediaType = mediaTypeOf(file);
 		if (!mediaType) return yield* new FileRefused({ reason: "unknown-type" });
