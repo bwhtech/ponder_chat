@@ -9,7 +9,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import * as PgClient from "@effect/sql-pg/PgClient";
-import { afterAll, afterEach, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, afterEach, assert, beforeAll, describe, it, vi } from "@effect/vitest";
 import type { UIMessageChunk } from "ai";
 import type * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -19,12 +19,14 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { Client } from "pg";
+import * as AdminActions from "./admin/AdminActions.ts";
 import app from "./app.ts";
 import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
 import * as PonderConfig from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
+import type * as EmailSettings from "./email/EmailSettings.ts";
 import * as Files from "./files.ts";
 import * as InternalControl from "./internal-control.ts";
 import * as RateLimits from "./limits/RateLimits.ts";
@@ -62,6 +64,7 @@ type Stubs = {
 	feedback?: Partial<ReplyFeedback.ReplyFeedback["Service"]>;
 	files?: Partial<Files.Files["Service"]>;
 	webBuild?: Partial<WebBuild.WebBuild["Service"]>;
+	adminActions?: Partial<AdminActions.AdminActions["Service"]>;
 };
 
 const RUNTIME = Symbol.for("ponder.runtime");
@@ -115,7 +118,8 @@ function install(stubs: Stubs = {}) {
 			logo: (theme) => Effect.succeed(theme === "light" ? Option.some(LOGO) : Option.none()),
 		}),
 		stub(SignInProviders.SignInProviders, { active: Effect.succeed({ version: 1, microsoft: Option.none(), email: true }) }),
-		stub(Accounts.Accounts, { roleOf: () => Effect.succeed("user" as const) }),
+		stub(Accounts.Accounts, { roleOf: () => Effect.succeed("user" as const), isAdmin: () => Effect.succeed(true) }),
+		stub(AdminActions.AdminActions, { ...stubs.adminActions }),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.none()) }),
 		stub(Credits.Credits, {
 			status: () => Effect.succeed(CREDITS),
@@ -583,6 +587,17 @@ describe("the app", () => {
 			assert.deepStrictEqual(await text("POST", "/api/chat/t1/stop").then(({ status, body }) => [status, body]), [500, "Something went wrong. Try again."]);
 			install({ replies: { start: () => Effect.die(new Error("the workflow is gone")) } });
 			assert.deepStrictEqual(await chat({ id: "t1", messages: [message] }).then(({ status, body }) => [status, body]), [500, "Something went wrong. Try again."]);
+		});
+
+		it("logs an answer that does not fit its schema, and answers 500 in the API's shape", async () => {
+			install({ adminActions: { emailSettings: Effect.succeed(expected<EmailSettings.EmailStatus>({ source: "pigeon" })) } });
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+			try {
+				assert.deepStrictEqual(await call("GET", "/api/admin/email").then(({ status, body }) => [status, body]), [500, { error: "Something went wrong. Try again." }]);
+				assert.deepStrictEqual(logged.mock.calls.map((args: unknown[]) => args[0]), ["request failed: GET /api/admin/email:"]);
+			} finally {
+				logged.mockRestore();
+			}
 		});
 
 		it("answers 500 with Hono's text on a page", async () => {
