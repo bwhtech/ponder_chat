@@ -87,7 +87,9 @@ CONF
 sshd -t && systemctl reload ssh
 
 step "Firewall: SSH, HTTP, HTTPS only"
-ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable
+if ! (ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable); then
+	echo "Warning: ufw could not start on this VM kernel; configure your provider's firewall instead." >&2
+fi
 systemctl enable --now fail2ban
 
 step "Security updates, with a reboot at 04:30 when one needs it (replies survive restarts)"

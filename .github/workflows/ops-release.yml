@@ -92,6 +92,9 @@ jobs:
           workdir: ops
         env:
           OPS_VERSION: ${{ steps.version.outputs.version }}
+          # GoReleaser validates the detected git tag even in snapshot mode and rejects the
+          # `/` in `ops/v*`. Override it with a plain semver tag.
+          GORELEASER_CURRENT_TAG: v${{ steps.version.outputs.version }}
 
       - name: Check the archives
         working-directory: ops/dist
