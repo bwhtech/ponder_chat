@@ -41,6 +41,9 @@ jobs:
       - name: Check the tests' types
         run: npm run typecheck:e2e
 
+      - name: Check the ops console's types
+        run: npm --prefix ops/web run typecheck
+
       # No `any` in our TypeScript, and no comments that turn a check off (README.md, "No `any`").
       - name: Lint
         run: npm run lint -- --format github

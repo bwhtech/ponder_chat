@@ -196,7 +196,7 @@ Three settings point Ponder at other servers, for the tests: `OPENROUTER_BASE_UR
 
 Tests: `npm run e2e` builds Ponder and runs the end-to-end tests in a browser, with a fake OpenRouter in place of the real one, and test MCP servers for connectors. They need Docker for Postgres. See [`e2e/README.md`](e2e/README.md). CI runs them, the type checks, the lint, `server/trusted-pages.check.ts`, `server/connector-catalog.check.ts`, `server/tracing.check.ts`, `server/workflow/loop.check.ts` and `server/mcp.check.ts` on every pull request.
 
-Checks: `npm run typecheck` (web), `npm run typecheck:server`, `npm run typecheck:e2e`, `npm run lint` (no `any`, see "Develop"), `npm run test` (the server's unit tests; set `TEST_DATABASE_URL` to a throwaway Postgres to include the database tests, [`docs/effect.md`](docs/effect.md)), `npx tsx server/context.check.ts`, `npx tsx server/connector-catalog.check.ts`, `npx tsx server/memory.check.ts`, `npx tsx server/search.check.ts [--live]`, `npx tsx server/trusted-pages.check.ts`, `npx tsx server/fetch-page.check.ts`, `npx tsx server/pdf-text.check.ts`, `npx tsx server/tracing.check.ts`, `npx tsx server/workflow/loop.check.ts`, and `npx tsx server/mcp.check.ts [--live]` (with the app's environment; it writes two test people to the database and deletes them).
+Checks: `npm run typecheck` (web), `npm run typecheck:server`, `npm run typecheck:e2e`, `npm run lint` (no `any`, see "Develop"; also checks `ops/web/`, so run `npm --prefix ops/web ci` once before linting locally), `npm run test` (the server's unit tests; set `TEST_DATABASE_URL` to a throwaway Postgres to include the database tests, [`docs/effect.md`](docs/effect.md)), `npx tsx server/context.check.ts`, `npx tsx server/connector-catalog.check.ts`, `npx tsx server/memory.check.ts`, `npx tsx server/search.check.ts [--live]`, `npx tsx server/trusted-pages.check.ts`, `npx tsx server/fetch-page.check.ts`, `npx tsx server/pdf-text.check.ts`, `npx tsx server/tracing.check.ts`, `npx tsx server/workflow/loop.check.ts`, and `npx tsx server/mcp.check.ts [--live]` (with the app's environment; it writes two test people to the database and deletes them).
 
 To try connectors locally, run `npx tsx server/mcp.check.ts --serve` (test MCP servers with no sign-in, an API key, and OAuth that signs in at once), and start Ponder with `MCP_ALLOW_PRIVATE_NETWORKS=1`.
 
@@ -229,6 +229,8 @@ To start:
 4. Invite yourself: `set -a; . ./.env; set +a; npx tsx scripts/invite.ts add you@example.org`. The sign-in email is in the log of `npm run dev`.
 
 `scripts/dev.ts` sets the rest, as `start.sh` does. Workflow runs are in the development database, with the Postgres World. Each start runs `npx bootstrap`, which creates or updates the workflow's tables. The server listens on 127.0.0.1:3501, and Vite on 127.0.0.1:5173. To change the ports, set `PORT` and `WEB_PORT` in `.env`. Sign-in links use the Vite port. To open the pages through another host, such as a tunnel, set `PONDER_HOSTS` to all the hosts, such as `localhost:5173,dev.example.org`.
+
+The operator console (`ops/`, `ponder-ops`) is **optional and only for production VMs**. Local development does not need Go, `ponder-ops`, S3, or `age`: `npm run dev` runs Ponder Chat on its own with `/_internal/*` disabled. If you edit the console, check it with `npm --prefix ops/web run typecheck` and `cd ops && CGO_ENABLED=0 go test ./...` (see [`deploy/README.md`](deploy/README.md)).
 
 To spend nothing on OpenRouter, use the fake from the end-to-end tests:
 
@@ -681,3 +683,4 @@ A chat can grow longer than its model can read. `server/compaction/` and `server
 | Chat page | `web/ChatView.vue`, `web/Shell.vue` |
 | Components | The [frappe-ui-ai-elements](https://github.com/bwhtech/frappe-ui-ai-elements) package. `web/side-panel/panel.ts` is its file viewer (`provideFileViewer` in `web/Shell.vue`). |
 | End-to-end tests, the fake OpenRouter and the test MCP servers | `e2e/`, `playwright.config.ts` |
+| Ops console & VM deployment (optional, production only) | `ops/`, `ops/web/`, `deploy/`, [`deploy/README.md`](deploy/README.md) |

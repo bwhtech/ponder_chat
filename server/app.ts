@@ -22,6 +22,7 @@ import { bootPage, meOf, skillOptions } from "./boot-page.ts";
 import * as Credits from "./credits/Credits.ts";
 import { creditUsage } from "./credits/CreditUsage.ts";
 import * as Files from "./files.ts";
+import { admitChat, internalRoutes } from "./internal-routes.ts";
 import { fileHeaders, MAX_FILE_BYTES, refusalText } from "./files.ts";
 import * as Memory from "./memory.ts";
 import { memoryApi } from "./memory/routes.ts";
@@ -89,6 +90,10 @@ app.get("/health", (c) =>
 		TimeoutError: databaseUnavailable,
 	}),
 );
+
+// ponder-ops's control on 127.0.0.1: /_internal/status, /_internal/drain and /health/deep (internal-routes.ts).
+// Outside /api: they take the ops secret, not a session. Caddy keeps them from the internet.
+app.route("/", internalRoutes);
 
 // The end of a connector's OAuth sign-in (mcp/routes.ts). It reads the session itself.
 app.get("/oauth/mcp/callback", oauthCallback);
@@ -327,7 +332,9 @@ const api = app
 	// A run with no messages fails before it writes, and its stream would never close, so chatBody refuses it.
 	// The chat transport shows the response text as the error, so its errors are plain text.
 	// The chat routes answer a stream, so their type is Response, as it always was: the chat transport reads them.
-	.post("/api/chat", perPerson("chat", { plain: true }), chatLimit, validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
+	// While ponder-ops drains the server for an update, a new message is refused (internal-routes.ts); streams go on.
+	// admitChat is first, so a message admitted before the drain counts as a run until its start ends.
+	.post("/api/chat", admitChat, perPerson("chat", { plain: true }), chatLimit, validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
 		const body = c.req.valid("json");
 		return route(
 			c,

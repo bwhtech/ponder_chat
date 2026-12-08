@@ -22,3 +22,15 @@ runs:
       if: steps.modules.outputs.cache-hit != 'true'
       shell: bash
       run: npm ci --no-audit --no-fund
+
+    - name: Restore ops/web node_modules
+      id: ops-web-modules
+      uses: actions/cache@v6
+      with:
+        path: ops/web/node_modules
+        key: ops-web-node-modules-${{ runner.os }}-node24-${{ hashFiles('ops/web/package.json', 'ops/web/package-lock.json') }}
+
+    - name: Install ops/web dependencies
+      if: steps.ops-web-modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm --prefix ops/web ci --no-audit --no-fund

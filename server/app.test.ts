@@ -26,6 +26,7 @@ import * as Branding from "./branding/Branding.ts";
 import * as PonderConfig from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
 import * as Files from "./files.ts";
+import * as InternalControl from "./internal-control.ts";
 import * as RateLimits from "./limits/RateLimits.ts";
 import * as Memory from "./memory.ts";
 import * as Models from "./models/Models.ts";
@@ -156,6 +157,8 @@ function install(stubs: Stubs = {}) {
 		stub(Runs.Runs, { usageReport: (query) => Effect.as(called("usageReport", query), expected<Runs.UsageReport>({ runs: 0 })) }),
 		stub(WebBuild.WebBuild, { template: Effect.fail(new WebBuild.NoWebBuild({ cause: new Error("no build") })), ...stubs.webBuild }),
 		stub(Workspaces.Workspaces, { list: () => Effect.succeed([]) }),
+		// The server is not draining: every chat is admitted (internal-routes.ts, admitChat).
+		stub(InternalControl.InternalControl, { admitChat: Effect.succeed(true), releaseChat: Effect.void }),
 	] as const;
 	const services = Layer.mergeAll(...layers);
 	const pg =

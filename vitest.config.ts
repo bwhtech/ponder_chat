@@ -14,7 +14,8 @@ compiler.registerTS(() => {
 
 /**
  * The unit tests (npm run test): the server's, server/**\/*.test.ts, with @effect/vitest,
- * and a few of plain web code that needs no browser, web/**\/*.test.ts. e2e/ is Playwright's.
+ * a few of plain web code that needs no browser, web/**\/*.test.ts, and the release packaging's,
+ * scripts/**\/*.test.ts. e2e/ is Playwright's.
  * The Vue plugin lets a test mount a .vue component, and lets coverage read the components.
  *
  * Tests that need Postgres run only when TEST_DATABASE_URL is set, and skip otherwise.
@@ -29,7 +30,7 @@ compiler.registerTS(() => {
 export default defineConfig({
 	plugins: [vue({ compiler })],
 	test: {
-		include: ["server/**/*.test.ts", "shared/**/*.test.ts", "web/**/*.test.ts"],
+		include: ["server/**/*.test.ts", "shared/**/*.test.ts", "web/**/*.test.ts", "scripts/**/*.test.ts"],
 		environment: "node",
 		globalSetup: ["server/test-database.ts"],
 		coverage: {
