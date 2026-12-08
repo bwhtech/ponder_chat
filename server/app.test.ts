@@ -109,6 +109,7 @@ function install(stubs: Stubs = {}) {
 		stub(PonderConfig.PonderConfig, { hosts: ["chat.example.org"] }),
 		stub(RateLimits.RateLimits, { take: (limit) => Effect.succeed(limits[limit] ?? 0) }),
 		stub(Branding.Branding, {
+			appName: Effect.succeed("Ponder Chat"),
 			versions: Effect.succeed({ light: 4, dark: null }),
 			logo: (theme) => Effect.succeed(theme === "light" ? Option.some(LOGO) : Option.none()),
 		}),
@@ -214,7 +215,7 @@ describe("the app", () => {
 
 		it("answers the logos that are set", async () => {
 			install({ signedIn: false });
-			assert.deepStrictEqual((await call("GET", "/api/brand")).body, { logos: { light: 4, dark: null } });
+			assert.deepStrictEqual((await call("GET", "/api/brand")).body, { logos: { light: 4, dark: null }, appName: "Ponder Chat" });
 		});
 
 		it("serves a logo for good at its version, and checks again without it", async () => {

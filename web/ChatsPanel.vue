@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button, Sidebar, SidebarHeader, type DropdownOptions } from "frappe-ui";
 import { me } from "./account";
+import { appName } from "./brand";
 import BrandLogo from "./BrandLogo.vue";
 import CreditMeter from "./CreditMeter.vue";
 import ThreadList from "./ThreadList.vue";
@@ -19,7 +20,7 @@ const emit = defineEmits<{ select: [id: string]; newChat: []; selectWorkspace: [
 
 <template>
 	<Sidebar v-if="!sheet" class="hidden border-r border-outline-gray-1 md:flex" width="16rem" :collapsible="false" aria-label="Chats">
-		<SidebarHeader title="Ponder Chat" :subtitle="name" :logo="BrandLogo" :menu-items="menu" />
+		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" />
 		<div class="flex min-h-0 flex-1 flex-col px-2">
 			<ThreadList scroll :highlight="highlight" @select="emit('select', $event)">
 				<WorkspaceRows :highlight="highlightWorkspace" @select="emit('selectWorkspace', $event)" @create="emit('newWorkspace')" />
@@ -37,7 +38,7 @@ const emit = defineEmits<{ select: [id: string]; newChat: []; selectWorkspace: [
 		</div>
 	</Sidebar>
 	<div v-else class="flex flex-col gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
-		<SidebarHeader title="Ponder Chat" :subtitle="name" :logo="BrandLogo" :menu-items="menu" class="-mx-1 -mt-2" />
+		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" class="-mx-1 -mt-2" />
 		<Button variant="outline" size="md" icon-left="lucide-square-pen" class="w-full !justify-start !px-2 bg-surface-base" @click="emit('newChat')">New chat</Button>
 		<ThreadList :highlight="highlight" @select="emit('select', $event)">
 			<WorkspaceRows :highlight="highlightWorkspace" @select="emit('selectWorkspace', $event)" @create="emit('newWorkspace')" />

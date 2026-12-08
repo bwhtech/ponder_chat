@@ -3,17 +3,20 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reactive } from "vue";
 import BrandingPanel from "./BrandingPanel.vue";
+import EmailPanel from "./EmailPanel.vue";
 import GeneralPanel from "./GeneralPanel.vue";
 import SignInPanel from "./SignInPanel.vue";
 
 const mocks = vi.hoisted(() => ({
 	form: { loadError: "", saving: false, canSave: false, save: (): void => undefined },
+	emailForm: { loadError: "", saving: false, canSave: false, isDirty: false, busy: false, save: (): void => undefined, discard: (): void => undefined },
 	save: vi.fn(() => undefined),
 }));
 
 vi.mock("frappe-ui", async () => {
 	const { defineComponent, h } = await import("vue");
 	return {
+		Badge: defineComponent({ props: { label: String }, setup: (props) => () => h("span", props.label) }),
 		ScrollArea: defineComponent({ setup: (_, { slots }) => () => h("div", { "data-scroll": "" }, slots.default?.()) }),
 		Button: defineComponent({
 			props: { label: String, disabled: Boolean, loading: Boolean },
@@ -24,12 +27,17 @@ vi.mock("frappe-ui", async () => {
 	};
 });
 vi.mock("../lib/settings-form", () => ({ useSettingsForm: () => mocks.form }));
+vi.mock("../lib/email-form", () => ({ useEmailForm: () => mocks.emailForm }));
 vi.mock("./GeneralSettings.vue", async () => {
 	const { defineComponent, h } = await import("vue");
 	return { default: defineComponent({ props: { form: Object }, setup: (props) => () => h("p", { "data-general": "" }, String(props.form === mocks.form)) }) };
 });
 vi.mock("./BrandingSettings.vue", () => ({ default: { render: () => "Branding settings" } }));
 vi.mock("./SignInSettings.vue", () => ({ default: { render: () => "Sign-in settings" } }));
+vi.mock("./EmailSettings.vue", async () => {
+	const { defineComponent, h } = await import("vue");
+	return { default: defineComponent({ props: { form: Object }, setup: () => () => h("span", "Email settings") }) };
+});
 
 afterEach(() => {
 	mocks.form = { loadError: "", saving: false, canSave: false, save: (): void => undefined };
@@ -60,7 +68,7 @@ describe("GeneralPanel", () => {
 	});
 });
 
-describe("BrandingPanel and SignInPanel", () => {
+describe("BrandingPanel, SignInPanel and EmailPanel", () => {
 	it("each have their title and settings, with no Save", () => {
 		const branding = mount(BrandingPanel);
 		expect(branding.get("h2").text()).toBe("Branding");
@@ -70,5 +78,9 @@ describe("BrandingPanel and SignInPanel", () => {
 		const signIn = mount(SignInPanel);
 		expect(signIn.get("h2").text()).toBe("Sign-in");
 		expect(signIn.get("[data-scroll]").text()).toBe("Sign-in settings");
+
+		const email = mount(EmailPanel);
+		expect(email.get("h2").text()).toBe("Outgoing email");
+		expect(email.get("[data-scroll]").text()).toBe("Email settings");
 	});
 });
