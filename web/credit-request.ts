@@ -18,7 +18,7 @@ const POLL_MS = 30_000;
  */
 export function outOfCreditsNotice(credits: Credits | undefined, refillTime: string) {
 	if (credits?.orgLimitReached) {
-		return { title: "Your organisation has used today's credits", description: `They refill at ${refillTime}. Your chats are saved, and you can keep reading them.`, canAsk: false };
+		return { title: "Your organisation has crossed its daily credit limit", description: `They refill at ${refillTime}. Please contact your administrator.`, canAsk: false };
 	}
 	const title = "You've used today's credits";
 	const status = credits?.request?.status;
