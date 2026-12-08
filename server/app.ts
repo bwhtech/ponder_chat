@@ -6,6 +6,7 @@ import { compress } from "hono/compress";
 import { createMiddleware } from "hono/factory";
 import { etag } from "hono/etag";
 import type { hc } from "hono/client";
+import type { RequestIdVariables } from "hono/request-id";
 import { HTTPException } from "hono/http-exception";
 import { createUIMessageStreamResponse, type UIMessage } from "ai";
 import * as Effect from "effect/Effect";
@@ -49,8 +50,18 @@ import { peopleApi, workspacesApi } from "./workspaces/routes.ts";
  * ("use workflow", "use step") and serves the workflow's internal flow route. Start-up
  * work (migrations, the Postgres World's worker) is in server/plugins/startup.ts.
  */
-type Env = SignedInEnv;
+type Env = { Variables: SignedInEnv["Variables"] & RequestIdVariables };
 const app = new Hono<Env>();
+
+// Only our own ID, never the visitor's X-Request-Id, so an ID in a bug report names one request
+// we served. Cloudflare's cf-ray finds it in Cloudflare's logs too; without Cloudflare in front,
+// anyone can send that header, so it must look like one.
+app.use("*", async (c, next) => {
+	const ray = c.req.header("cf-ray");
+	c.set("requestId", ray && /^[\w-]{1,64}$/.test(ray) ? ray : crypto.randomUUID());
+	await next();
+	c.res.headers.set("X-Request-Id", c.var.requestId);
+});
 
 /**
  * What the app's pages may load. A reply is Markdown, and a Markdown image loads by
@@ -473,10 +484,11 @@ app.onError((error, c) => {
 	if (error instanceof HTTPException) return error.getResponse();
 	// The console, as Effect's logger writes it: Hono calls this without waiting, and the
 	// error may be the runtime's own, such as one that could not be built.
-	console.error(`request failed: ${c.req.method} ${c.req.path}:`, error);
+	const id = c.var.requestId;
+	console.error(`request failed: ${c.req.method} ${c.req.path} [${id}]:`, error);
 	const message = "Something went wrong. Try again.";
-	if (isChat(c.req.path)) return c.text(message, 500);
-	return c.req.path.startsWith("/api/") ? c.json({ error: message }, 500) : c.text("Internal Server Error", 500);
+	if (isChat(c.req.path)) return c.text(`${message} (${id})`, 500);
+	return c.req.path.startsWith("/api/") ? c.json({ error: message, requestId: id }, 500) : c.text("Internal Server Error", 500);
 });
 
 export default app;
