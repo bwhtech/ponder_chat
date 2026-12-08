@@ -205,7 +205,7 @@ elif [ ! -f /etc/$OPS/config.toml ]; then
 	BACKUP_PASSWORD=$(openssl rand -hex 24)
 	sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "alter role ponder_backup login password '$BACKUP_PASSWORD'"
 fi
-sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "grant pg_read_all_data to ponder_backup" -c "grant connect on database $DB to ponder_backup"
+sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "alter role ponder_backup bypassrls" -c "grant pg_read_all_data to ponder_backup" -c "grant connect on database $DB to ponder_backup"
 # Only the app (the owner) and ponder_backup may connect to $DB: not other roles, such as
 # the one that restore tests run as (ponder-ops-helper restore-test).
 sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "revoke all on database $DB from public"
