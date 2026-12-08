@@ -573,14 +573,17 @@ describe("the app", () => {
 	describe("errors no route expected", () => {
 		it("answers 500 in the API's shape on an /api route", async () => {
 			install({ threads: { markRead: () => Effect.die(new Error("the database is gone")) } });
-			assert.deepStrictEqual(await call("POST", "/api/threads/t1/read").then(({ status, body }) => [status, body]), [500, { error: "Something went wrong. Try again." }]);
+			const { status, headers, body } = await call("POST", "/api/threads/t1/read");
+			assert.deepStrictEqual([status, body], [500, { error: "Something went wrong. Try again.", requestId: headers.get("X-Request-Id") }]);
 		});
 
 		it("answers 500 in plain text on a chat route, for the chat transport", async () => {
 			install({ replies: { stop: () => Effect.die(new Error("the workflow is gone")) } });
-			assert.deepStrictEqual(await text("POST", "/api/chat/t1/stop").then(({ status, body }) => [status, body]), [500, "Something went wrong. Try again."]);
+			const stopped = await text("POST", "/api/chat/t1/stop");
+			assert.deepStrictEqual([stopped.status, stopped.body], [500, `Something went wrong. Try again. (${stopped.headers.get("X-Request-Id")})`]);
 			install({ replies: { start: () => Effect.die(new Error("the workflow is gone")) } });
-			assert.deepStrictEqual(await chat({ id: "t1", messages: [message] }).then(({ status, body }) => [status, body]), [500, "Something went wrong. Try again."]);
+			const started = await chat({ id: "t1", messages: [message] });
+			assert.deepStrictEqual([started.status, started.body], [500, `Something went wrong. Try again. (${started.headers.get("X-Request-Id")})`]);
 		});
 
 		it("answers 500 with Hono's text on a page", async () => {
