@@ -729,11 +729,11 @@ function replyModelId(message: UIMessage) {
 									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
 									data-reply-actions
 								>
-									<!-- The newest reply keeps its buttons in view; older ones show them on hover or focus, and always on touch. -->
+									<!-- The newest reply keeps its buttons in view; older ones fold them away (the model name moves up) and show them on hover or focus, and always on touch. -->
 									<span
 										data-slot="reply-buttons"
 										class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2"
-										:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
+										:class="{ 'max-w-0 overflow-hidden opacity-0 transition-opacity duration-150 ease-out-strong focus-within:max-w-none focus-within:opacity-100 group-hover/message:max-w-none group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:max-w-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
 									>
 										<MessageCopyAction :value="replyText(message)" />
 										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
