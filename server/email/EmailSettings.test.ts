@@ -129,6 +129,7 @@ describe.skipIf(!base)("EmailSettings", () => {
 				yield* sql`create table users (id text primary key, name text, email text not null)`;
 				yield* sql`insert into users (id, name, email) values ('admin-1', 'Ada Lovelace', 'ada@example.org')`;
 				yield* Secrets.Secrets.use((secrets) => secrets.migrate);
+				yield* Branding.Branding.use((branding) => branding.migrate);
 				yield* EmailSettings.EmailSettings.use((settings) => settings.migrate);
 				yield* EmailSettings.EmailSettings.use((settings) => settings.migrate);
 			}),
@@ -137,10 +138,15 @@ describe.skipIf(!base)("EmailSettings", () => {
 		it.effect("saves verified Outlook SMTP settings sealed in Postgres, brands OTPs, and removes them", () =>
 			Effect.gen(function* () {
 				const settings = yield* EmailSettings.EmailSettings;
+				const branding = yield* Branding.Branding;
 				const mailer = yield* Mailer.Mailer;
 				const sql = yield* PgClient.PgClient;
 
 				assert.deepStrictEqual(yield* settings.status, { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" });
+
+				// Setting the Branding app name updates defaultSenderName and email template copy.
+				assert.strictEqual(yield* branding.saveAppName("Company AI", "admin-1"), "Company AI");
+				assert.strictEqual((yield* settings.status).defaultSenderName, "Company AI");
 
 				// Refuses wrong password without saving.
 				const badAuth = yield* Effect.flip(settings.saveSmtp({ provider: "outlook", fromEmail: "bot@company.org", password: "wrong" }, "admin-1"));
@@ -167,11 +173,18 @@ describe.skipIf(!base)("EmailSettings", () => {
 				const renamed = yield* settings.saveSmtp({ provider: "outlook", fromEmail: "bot@company.org", senderName: "Foundation AI" }, "admin-1");
 				assert.strictEqual(renamed.smtp?.senderName, "Foundation AI");
 
-				// Mailer sends OTP email with the configured sender name in both From and Subject.
+				// Mailer uses the SMTP sender name in From and the Branding app name in OTP subject/body.
 				yield* mailer.send(Mailer.signInEmail("ada@example.org", "123456"));
 				assert.strictEqual(fakeSmtp!.sent.length, 1);
 				assert.include(fakeSmtp!.sent[0]!.data, "From: Foundation AI <bot@company.org>");
-				assert.include(fakeSmtp!.sent[0]!.data, "Subject: 123456 is your OTP for Foundation AI.");
+				assert.include(fakeSmtp!.sent[0]!.data, "Subject: 123456 is your OTP for Company AI.");
+
+				// Blank SMTP sender name falls back to the Branding app name in From too.
+				yield* settings.saveSmtp({ provider: "outlook", fromEmail: "bot@company.org", senderName: "" }, "admin-1");
+				yield* mailer.send(Mailer.signInEmail("ada@example.org", "654321"));
+				assert.strictEqual(fakeSmtp!.sent.length, 2);
+				assert.include(fakeSmtp!.sent[1]!.data, "From: Company AI <bot@company.org>");
+				assert.include(fakeSmtp!.sent[1]!.data, "Subject: 654321 is your OTP for Company AI.");
 
 				// Removing clears SMTP immediately.
 				const removed = yield* settings.removeSmtp;
