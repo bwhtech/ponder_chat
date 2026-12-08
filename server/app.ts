@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { createMiddleware } from "hono/factory";
 import { etag } from "hono/etag";
+import { timing } from "hono/timing";
 import type { hc } from "hono/client";
 import { HTTPException } from "hono/http-exception";
 import { createUIMessageStreamResponse, type UIMessage } from "ai";
@@ -130,6 +131,13 @@ app.get("/api/brand/logo/:theme", async (c) => {
 app.get("/api/sign-in", (c) =>
 	route(c, Effect.map(SignInProviders.SignInProviders.use((providers) => providers.active), (active) => c.json({ microsoft: Option.isSome(active.microsoft), email: active.email }))),
 );
+
+// Server-Timing, for the network panel to tell server time from network time. Before the session check, so the
+// total counts it. Not on the chat's streams: the header leaves before the reply ends. The chat page streams too,
+// so its total ends when the page's head goes out, before its boot data is read (boot-page.ts).
+app.use("/", timing());
+app.use("/api/threads", timing());
+app.use("/api/threads/:id", timing());
 
 // Sign-in (auth.ts): magic links, sessions. Every other /api route needs a signed-in person.
 app.on(["GET", "POST"], "/api/auth/*", (c) => route(c, Auth.Auth.use((auth) => auth.handler(c.req.raw))));
