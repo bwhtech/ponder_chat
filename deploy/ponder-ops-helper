@@ -183,7 +183,7 @@ render_caddyfile() {
 }
 
 cmd_apply_config() {
-	local dir unit template ips caddy_new
+	local dir unit template ips
 	dir=$(release_dir "$1")
 	unit=$(read_as_ops "$dir/deploy/ponder-chat.service")
 	template=$(read_as_ops "$dir/deploy/Caddyfile")
@@ -191,17 +191,19 @@ cmd_apply_config() {
 	check_unit "$unit"
 
 	# Validate before anything is replaced: the live config stays as it was on failure.
-	caddy_new=/etc/caddy/.Caddyfile.ponder-ops.$$
-	trap 'rm -f "$caddy_new"; rm -rf "$WORK"' EXIT
-	render_caddyfile "$template" "$ips" "$caddy_new"
-	chmod 644 "$caddy_new"
+	# CADDY_NEW is non-local because the EXIT trap runs after cmd_apply_config returns.
+	CADDY_NEW=/etc/caddy/.Caddyfile.ponder-ops.$$
+	trap 'rm -f "${CADDY_NEW:-}"; rm -rf "${WORK:-}"' EXIT
+	render_caddyfile "$template" "$ips" "$CADDY_NEW"
+	chmod 644 "$CADDY_NEW"
 	# As the caddy user: validating opens the log file, and a file that root opens first is closed to Caddy.
 	install -d -o caddy -g caddy -m 755 /var/log/caddy
-	runuser -u caddy -- caddy validate --config "$caddy_new" --adapter caddyfile >/dev/null \
+	runuser -u caddy -- caddy validate --config "$CADDY_NEW" --adapter caddyfile >/dev/null \
 		|| die "the rendered Caddyfile is not valid"
 
 	install -m 644 -o root -g root "$unit" /etc/systemd/system/$APP.service
-	mv -f "$caddy_new" /etc/caddy/Caddyfile
+	mv -f "$CADDY_NEW" /etc/caddy/Caddyfile
+	CADDY_NEW=""
 	systemctl daemon-reload
 	systemctl reload caddy || systemctl restart caddy
 	echo "Applied ponder-chat.service and the Caddyfile from $1"
