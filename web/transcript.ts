@@ -10,6 +10,7 @@ export {
 	ConversationScrollButton,
 	Loader,
 	Message,
+	MessageAction,
 	MessageActions,
 	MessageContent,
 	MessageCopyAction,
