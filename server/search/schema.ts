@@ -25,10 +25,17 @@ export const webFetchInput = z.object({
 export type WebSearchInput = z.infer<typeof webSearchInput>;
 export type WebFetchInput = z.infer<typeof webFetchInput>;
 
+/** web_search calls in one reply. Each is a model call of its own (openrouter-search.ts), so each adds seconds. */
+export const MAX_SEARCHES_PER_REPLY = 5;
+
 export const WEB_SEARCH_DESCRIPTION =
 	"Search the web. Returns numbered results, each with a title, an address and text from the page. " +
 	"Use it for recent events, prices, versions, facts you are not sure of, and anything after your training data. " +
-	"Not for things you already know well. Search again with other words if the results do not answer the question.";
+	"Not for things you already know well. One well-chosen search is usually enough. " +
+	"When a question needs several, make them all in the same step: they run side by side. " +
+	`Search again only when the results do not answer the question, and at most ${MAX_SEARCHES_PER_REPLY} times in a reply.`;
+
+export const SEARCH_LIMIT_REACHED = `This reply has made ${MAX_SEARCHES_PER_REPLY} searches, the most it may. Answer with what you found, and say what is still unknown.`;
 
 export const WEB_FETCH_DESCRIPTION =
 	"Read one web page: returns its title and main text. Use it for an address the person gives, " +

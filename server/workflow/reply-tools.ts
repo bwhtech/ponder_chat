@@ -7,9 +7,11 @@ import { GENUI_GUIDANCE, genuiTools } from "../genui/tool.ts";
 import type { CatalogData } from "../mcp/catalog.ts";
 import { RUN_PYTHON, RUN_PYTHON_DESCRIPTION, runPythonInput } from "../python/schema.ts";
 import {
+	MAX_SEARCHES_PER_REPLY,
 	OFFER_WEB_SEARCH,
 	OFFER_WEB_SEARCH_DESCRIPTION,
 	offerWebSearchInput,
+	SEARCH_LIMIT_REACHED,
 	WEB_FETCH,
 	WEB_FETCH_DESCRIPTION,
 	WEB_SEARCH,
@@ -72,7 +74,8 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 			[WEB_SEARCH]: tool({
 				description: WEB_SEARCH_DESCRIPTION,
 				inputSchema: webSearchInput,
-				execute: async (input) => inItsStep({ tool: "web_search", input }),
+				execute: async (input, { toolCallId, messages }) =>
+					searchesBefore(toolCallId, messages) < MAX_SEARCHES_PER_REPLY ? inItsStep({ tool: "web_search", input }) : { query: input.query, results: [], error: SEARCH_LIMIT_REACHED },
 			}),
 			// A page that the person did not give and no search returned waits for the person, so
 			// text in a page, a connector's result or a file cannot send private data out in an address.
@@ -123,6 +126,16 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 				]),
 			)),
 	};
+}
+
+/** The web_search calls this reply made before this one: since the person's last message, in the order the model made them. */
+function searchesBefore(toolCallId: string, messages: ModelMessage[]) {
+	const ids = messages
+		.slice(messages.map((message) => message.role).lastIndexOf("user") + 1)
+		.flatMap((message) => (message.role === "assistant" && Array.isArray(message.content) ? message.content : []))
+		.flatMap((part) => (part.type === "tool-call" && part.toolName === WEB_SEARCH ? [part.toolCallId] : []));
+	const at = ids.indexOf(toolCallId);
+	return at === -1 ? ids.length : at;
 }
 
 /** The tools as the workflow keeps them. */
