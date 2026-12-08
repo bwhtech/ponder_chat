@@ -52,6 +52,7 @@ function makeConnector(id: string, overrides: Partial<Connector> = {}): Connecto
 		name: `Connector ${id}`,
 		url: `https://example.com/${id}`,
 		host: "example.com",
+		icon: null,
 		transport: "http",
 		auth: "none",
 		status: "connected",

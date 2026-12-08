@@ -31,6 +31,7 @@ function makeConnector(overrides: Partial<Connector> = {}): Connector {
 		name: "Linear",
 		url: "https://mcp.linear.app",
 		host: "mcp.linear.app",
+		icon: null,
 		transport: "http",
 		auth: "oauth",
 		status: "needs_sign_in",
