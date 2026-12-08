@@ -5,10 +5,13 @@
  * (microsoft.ts, Auth.ts). The cases follow Frappe's tests for its Social Login Key
  * (frappe/integrations/doctype/social_login_key/test_social_login_key.py), where they apply.
  *
- * The test runs in a schema of its own (search_path), which the last test drops: the
- * users table is Better Auth's, and other test files make a smaller one of their own.
+ * The test runs in a database of its own, dropped after it: the users table is Better
+ * Auth's, and other test files make a smaller one of their own. A schema is not enough:
+ * Better Auth's migration lists the tables of every schema, and fails when another test
+ * file drops its schema meanwhile.
  */
 import { afterAll, assert, describe, it } from "@effect/vitest";
+import { Client } from "pg";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,9 +33,9 @@ import * as SignInProviders from "./SignInProviders.ts";
 import { migrateTeams } from "../teams/tables.ts";
 
 const run = Math.random().toString(36).slice(2, 10);
-const schema = `test_microsoft_${run}`;
+const database = `test_microsoft_${run}`;
 const base = process.env.TEST_DATABASE_URL;
-const url = base && `${base}${base.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-csearch_path=${schema}`)}`;
+const url = base && Object.assign(new URL(base), { pathname: `/${database}` }).href;
 
 const HOST = "ponder.test";
 const ORIGIN = `http://${HOST}`;
@@ -40,6 +43,17 @@ const TENANT = "11111111-2222-4333-8444-555555555555";
 const OTHER_TENANT = "99999999-2222-4333-8444-555555555555";
 const CLIENT_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const DOMAIN = `org-${run}.example`;
+
+/** One statement on the test server, from TEST_DATABASE_URL's own database. */
+async function onServer(statement: string) {
+	const client = new Client({ connectionString: base });
+	await client.connect();
+	await client.query(statement);
+	await client.end();
+}
+
+if (base) await onServer(`create database ${database}`);
+afterAll(() => base && onServer(`drop database if exists ${database} with (force)`));
 
 const microsoft = base ? await listenMicrosoft() : undefined;
 afterAll(() => microsoft?.close());
@@ -146,7 +160,6 @@ describe.skipIf(!base)("Sign in with Microsoft", () => {
 		it.effect("makes the tables", () =>
 			Effect.gen(function* () {
 				const sql = yield* PgClient.PgClient;
-				yield* sql`create schema ${sql.literal(schema)}`;
 				yield* SignInProviders.SignInProviders.use((providers) => providers.migrate);
 				yield* Invites.Invites.use((invites) => invites.migrate);
 				yield* AdminEvents.AdminEvents.use((events) => events.migrate);
@@ -548,13 +561,6 @@ describe.skipIf(!base)("Sign in with Microsoft", () => {
 				const refused = yield* Effect.flip(providers.saveEmail(false, anaId));
 				assert.strictEqual(refused.reason, "microsoft-off");
 				assert.isTrue((yield* providers.active).email);
-			}),
-		);
-
-		it.effect("drops the test's schema", () =>
-			Effect.gen(function* () {
-				const sql = yield* PgClient.PgClient;
-				yield* sql`drop schema ${sql.literal(schema)} cascade`;
 			}),
 		);
 	});
