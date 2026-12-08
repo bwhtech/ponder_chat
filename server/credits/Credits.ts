@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import { displayName } from "../admin/people.ts";
+import * as Branding from "../branding/Branding.ts";
 import * as Notify from "../notify/Notify.ts";
 import * as Settings from "../settings/Settings.ts";
 import * as ExtraCredits from "./ExtraCredits.ts";
@@ -95,6 +96,7 @@ const make = Effect.gen(function* () {
 	const settings = yield* Settings.Settings;
 	const extraCredits = yield* ExtraCredits.ExtraCredits;
 	const notify = yield* Notify.Notify;
+	const branding = yield* Branding.Branding;
 
 	const migrate = Effect.gen(function* () {
 		yield* settings.migrate;
@@ -164,7 +166,8 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(yield* extraCredits.ask(asker.id))) return yield* new AlreadyAsked();
 		const used = before.used >= 100 ? Math.round(before.used) : before.used;
 		const message = `${displayName(asker.name ?? null, asker.email)} asked for more credits (${used} of ${before.limit} used today).`;
-		yield* notify.admins("Ponder Chat: credit request", message, `${origin}/admin/requests`);
+		const appName = yield* branding.appName;
+		yield* notify.admins(`${appName}: credit request`, message, `${origin}/admin/requests`);
 		return yield* status(asker.id);
 	});
 

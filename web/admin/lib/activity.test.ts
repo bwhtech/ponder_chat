@@ -117,6 +117,43 @@ describe("describe", () => {
 		expect(text("unlink-microsoft").text).toBe("Unlinked their Microsoft account");
 	});
 
+	it("describes SMTP email settings", () => {
+		expect(text("set-app-name", { appName: "Ponder Chat" }, { appName: "Foundation AI" })).toEqual({
+			text: "Changed the app name",
+			details: ["Ponder Chat → Foundation AI"],
+		});
+		expect(
+			text(
+				"set-email-smtp",
+				{ provider: null, host: null, fromEmail: null, senderName: null },
+				{ provider: "outlook", host: "smtp.office365.com", fromEmail: "bot@company.org", senderName: "Acme AI", passwordChanged: true },
+			),
+		).toEqual({
+			text: "Set up Outlook to send email",
+			details: [
+				"Provider: — → Outlook",
+				"Server: — → smtp.office365.com",
+				"Email: — → bot@company.org",
+				"Sender name: — → Acme AI",
+				"New password",
+			],
+		});
+		expect(
+			text(
+				"set-email-smtp",
+				{ provider: "outlook", host: "smtp.office365.com", fromEmail: "a@company.org", senderName: "Acme AI" },
+				{ provider: "gmail", host: "smtp.gmail.com", fromEmail: "b@gmail.com", senderName: "Acme AI" },
+			),
+		).toEqual({
+			text: "Changed the Gmail email sender",
+			details: ["Provider: Outlook → Gmail", "Server: smtp.office365.com → smtp.gmail.com", "Email: a@company.org → b@gmail.com"],
+		});
+		expect(text("remove-email-smtp", { provider: "outlook", fromEmail: "bot@company.org" })).toEqual({
+			text: "Removed the SMTP email sender",
+			details: ["Outlook", "bot@company.org"],
+		});
+	});
+
 	it("describes skills", () => {
 		expect(text("create-skill", null, { name: "write-memo" }).text).toBe("Created the skill “Write memo”");
 		expect(text("enable-skill", null, { name: "x" }).text).toBe("Turned on the skill “X”");

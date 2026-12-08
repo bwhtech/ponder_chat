@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button, Skeleton } from "frappe-ui";
 import { me } from "./account";
+import { appName } from "./brand";
 import BrandLogo from "./BrandLogo.vue";
 import ThreadRowsSkeleton from "./ThreadRowsSkeleton.vue";
 import WorkspaceRowsPlaceholder from "./workspaces/WorkspaceRowsPlaceholder.vue";
@@ -21,7 +22,7 @@ defineProps<{ sheet?: boolean; name: string }>();
 			<div class="flex h-10 w-full items-center rounded-4 px-1.5">
 				<div class="size-7 shrink-0 overflow-hidden rounded-[6px]"><BrandLogo class="size-full" /></div>
 				<div class="ml-2 flex flex-1 flex-col truncate text-left">
-					<div class="truncate text-base-medium leading-tighter text-ink-gray-8">Ponder Chat</div>
+					<div class="truncate text-base-medium leading-tighter text-ink-gray-8">{{ appName }}</div>
 					<div class="mt-0.5 truncate text-sm leading-tighter text-ink-gray-6">{{ name }}</div>
 				</div>
 				<div class="ml-2"><span class="lucide-chevron-down size-4 text-ink-gray-7" aria-hidden="true" /></div>
@@ -59,7 +60,7 @@ defineProps<{ sheet?: boolean; name: string }>();
 			<div class="flex h-10 w-full items-center rounded-4 px-1.5">
 				<div class="size-7 shrink-0 overflow-hidden rounded-[6px]"><BrandLogo class="size-full" /></div>
 				<div class="ml-2 flex flex-1 flex-col truncate text-left">
-					<div class="truncate text-base-medium leading-tighter text-ink-gray-8">Ponder Chat</div>
+					<div class="truncate text-base-medium leading-tighter text-ink-gray-8">{{ appName }}</div>
 					<div class="mt-0.5 truncate text-sm leading-tighter text-ink-gray-6">{{ name }}</div>
 				</div>
 				<div class="ml-2"><span class="lucide-chevron-down size-4 text-ink-gray-7" aria-hidden="true" /></div>

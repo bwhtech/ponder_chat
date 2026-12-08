@@ -18,6 +18,7 @@ import { InvalidSettings, type MicrosoftStatus } from "../auth/microsoft.ts";
 import * as SignInProviders from "../auth/SignInProviders.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
+import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
 import * as Accounts from "../people/Accounts.ts";
 import type { runtime } from "../runtime/runtime.ts";
@@ -99,12 +100,35 @@ function install(stubs: Stubs = {}) {
 			setSchedulesEnabled: (_, on) => Effect.as(called("setSchedulesEnabled", on), { ...SETTINGS, schedulesEnabled: on }),
 			setMaxSchedulesPerUser: (_, max) => Effect.as(called("setMaxSchedulesPerUser", max), { ...SETTINGS, maxSchedulesPerUser: max }),
 			setOpenRouterKey: (_, key) => Effect.as(called("setOpenRouterKey", key), { source: "settings" as const, unreadable: false, updatedAt: null, updatedBy: "boss" }),
+			setAppName: (_, appName) => Effect.as(called("setAppName", appName), appName.trim() || "Ponder Chat"),
 			setLogo: (_, theme, upload) => Effect.as(called("setLogo", theme, upload.toString()), { light: theme === "light" ? 1 : null, dark: theme === "dark" ? 1 : null }),
 			removeLogo: (_, theme) => Effect.as(called("removeLogo", theme), { light: null, dark: null }),
 			microsoftSignIn: Effect.succeed(MICROSOFT),
 			setMicrosoftSignIn: (_, settings, secret) => Effect.as(called("setMicrosoftSignIn", settings, secret), { ...MICROSOFT, ...settings }),
 			emailSignIn: () => Effect.succeed({ enabled: true, signedInWithMicrosoft: false }),
 			setEmailSignIn: (_, enabled) => Effect.as(called("setEmailSignIn", enabled), { enabled, signedInWithMicrosoft: true }),
+			emailSettings: Effect.succeed({ source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" }),
+			setSmtp: (_, input) =>
+				Effect.as(called("setSmtp", input), {
+					source: "smtp" as const,
+					smtp: {
+						provider: input.provider,
+						host: input.host ?? "smtp.office365.com",
+						port: input.port ?? 587,
+						tls: input.tls ?? ("starttls" as const),
+						fromEmail: input.fromEmail.toLowerCase(),
+						username: input.username ?? input.fromEmail.toLowerCase(),
+						senderName: input.senderName ?? "",
+						hasPassword: true,
+						passwordUnreadable: false,
+						updatedAt: null,
+						updatedBy: "boss",
+					},
+					cloudflareFrom: null,
+					defaultSenderName: "Ponder Chat",
+				}),
+			removeSmtp: () => Effect.as(called("removeSmtp"), { source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" }),
+			testEmail: (input) => Effect.as(called("testEmail", input), { to: input.to, via: "smtp" as const, provider: "outlook", host: "smtp.office365.com" }),
 			answer: (actor, origin, id, decision) => called("answer", actor.id, origin, id, decision),
 			...stubs.actions,
 		}),
@@ -446,6 +470,16 @@ describe("the admin API", () => {
 			assert.deepStrictEqual(await call("DELETE", "/branding/logo/light"), { status: 200, body: { logos: { light: null, dark: null } } });
 			assert.deepStrictEqual(callsTo("removeLogo"), [["light"]]);
 		});
+
+		it("saves the app name and rejects overly long names", async () => {
+			install();
+			assert.deepStrictEqual(await call("PUT", "/branding/app-name", { appName: "Foundation AI" }), {
+				status: 200,
+				body: { appName: "Foundation AI" },
+			});
+			assert.deepStrictEqual(callsTo("setAppName"), [["Foundation AI"]]);
+			assert.strictEqual((await call("PUT", "/branding/app-name", { appName: "a".repeat(81) })).status, 400);
+		});
 	});
 
 	describe("sign-in", () => {
@@ -595,6 +629,41 @@ describe("the admin API", () => {
 		it("answers 409 to a request answered already", async () => {
 			install({ actions: { answer: () => Effect.fail(new AdminActions.AnsweredAlready()) } });
 			assert.deepStrictEqual(await call("POST", "/requests/12/decline"), { status: 409, body: { error: "This request was answered already." } });
+		});
+	});
+
+	describe("outgoing email", () => {
+		it("reads, saves, tests and removes SMTP settings", async () => {
+			install();
+			assert.deepStrictEqual(await call("GET", "/email"), { status: 200, body: { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" } });
+			const saved = await call("PUT", "/email/smtp", { provider: "outlook", fromEmail: "bot@company.org", password: "secret", senderName: "Acme AI" });
+			assert.strictEqual(saved.status, 200);
+			assert.deepStrictEqual(callsTo("setSmtp"), [[{ provider: "outlook", fromEmail: "bot@company.org", password: "secret", senderName: "Acme AI" }]]);
+			const tested = await call("POST", "/email/test", {
+				to: "Admin@Example.org",
+				smtp: { provider: "outlook", fromEmail: "bot@company.org", password: "secret", senderName: "Acme AI" },
+			});
+			assert.deepStrictEqual(tested, { status: 200, body: { ok: true, to: "admin@example.org", via: "smtp", provider: "outlook", host: "smtp.office365.com" } });
+			assert.strictEqual((await call("DELETE", "/email/smtp")).status, 200);
+			assert.strictEqual(callsTo("removeSmtp").length, 1);
+		});
+
+		it("answers 400 with the problem name on invalid SMTP settings, and 502 on EmailNotSent", async () => {
+			install({
+				actions: {
+					setSmtp: () => Effect.fail(new EmailSettings.InvalidEmailSettings({ problem: "auth-failed", provider: "outlook" })),
+					testEmail: () => Effect.fail(new Mailer.EmailNotSent({ status: 550 })),
+				},
+			});
+			const invalid = await call<Refusal>("PUT", "/email/smtp", { provider: "outlook", fromEmail: "bot@company.org", password: "wrong" });
+			assert.strictEqual(invalid.status, 400);
+			assert.deepStrictEqual(invalid.body.errors, ["auth-failed"]);
+
+			const badRecipient = await call("POST", "/email/test", { to: "not-an-email" });
+			assert.strictEqual(badRecipient.status, 400);
+
+			const refused = await call<Refusal>("POST", "/email/test", { to: "ada@example.org" });
+			assert.deepStrictEqual(refused, { status: 502, body: { error: "The email could not be sent (550)." } });
 		});
 	});
 });
