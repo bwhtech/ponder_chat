@@ -28,7 +28,7 @@ import type { ModelCall, ModelResponse, ModelToolCall } from "./model-call.ts";
 import { classifyModelError, FIRST_CHUNK_MS, ModelStalledError, NEXT_CHUNK_MS, RESEARCH_FIRST_CHUNK_MS, RESEARCH_NEXT_CHUNK_MS } from "./model-errors.ts";
 import * as ChatModels from "./model.ts";
 import { CoalescingWriter } from "./coalesce.ts";
-import { RESET_STEP, storedPart, toolCallOf } from "./stream-parts.ts";
+import { ANSWERED_BY_MARKER, RESET_STEP, storedPart, toolCallOf } from "./stream-parts.ts";
 import * as WorkflowRuns from "./WorkflowRuns.ts";
 
 /**
@@ -135,6 +135,7 @@ const attemptCall = Effect.fnUntraced(function* (call: ModelCall, writable: Writ
 		yield* record.finish(usage, { stopped });
 		yield* measureRatio(call, usage.inputTokens);
 		const answeredBy = isAuto(call.modelId) ? Option.getOrUndefined(yield* AutoRouter.AutoRouter.use((router) => router.answeringModel(finish.response.modelId))) : undefined;
+		if (answeredBy) yield* write(writer, { type: "raw", rawValue: { [ANSWERED_BY_MARKER]: answeredBy } });
 		return { messages, toolCalls, finishReason: finish.finishReason, inputTokens: usage.inputTokens, ...(answeredBy && { answeredBy }) } satisfies ModelResponse;
 	}).pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : failed(Cause.squash(cause)))));
 });
