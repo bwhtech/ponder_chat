@@ -45,9 +45,9 @@ func TestRunEncryptsUploadsAndDecryptsBack(t *testing.T) {
 		t.Fatalf("sizes %d/%d", *run.UnencryptedBytes, *run.EncryptedBytes)
 	}
 	want := map[string]string{
-		"instance": "acme", "trigger": "manual", "release": "v1.2.3", "pg_version": "16.4",
-		"unencrypted_bytes": strconv.Itoa(len(dumpBytes)), "encrypted_bytes": strconv.Itoa(len(obj.data)),
-		"sha256": run.SHA256, "threads_count": "42",
+		"instance": "acme", "trigger": "manual", "release": "v1.2.3", "pg-version": "16.4",
+		"unencrypted-bytes": strconv.Itoa(len(dumpBytes)), "encrypted-bytes": strconv.Itoa(len(obj.data)),
+		"sha256": run.SHA256, "threads-count": "42",
 	}
 	if !reflect.DeepEqual(obj.meta, want) {
 		t.Fatalf("meta = %v\nwant %v", obj.meta, want)

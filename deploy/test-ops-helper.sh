@@ -162,10 +162,15 @@ runuser() { local user=$2; shift 3; RUN_AS=$user "$@"; } # runuser -u USER -- CM
 restore_log() { echo "as=$RUN_AS user=${PGUSER:-} host=${PGHOST:-} db=${PGDATABASE:-} pw=${#PGPASSWORD} $*" >> "$T/restore.log"; }
 pg_restore() {
 	restore_log pg_restore "$@"
-	cat > /dev/null
 	case " $* " in
 	*" -l "*) printf '%s\n' '2; 3079 16388 EXTENSION - vector ' '3741; 0 0 COMMENT - EXTENSION vector' '220; 1259 17000 TABLE public threads ponder_chat' ;;
-	*" -L "*) cp "${@: -3:1}" "$T/toc.used" ;;
+	*" -L "*)
+		local prev="" a
+		for a in "$@"; do
+			if [ "$prev" = "-L" ]; then cp "$a" "$T/toc.used"; break; fi
+			prev=$a
+		done
+		;;
 	esac
 }
 psql() { restore_log psql "$@"; cat > "$T/count.sql"; echo '{"threadsCount" : 12, "usersCount" : 3, "workspacesCount" : 2, "memoriesCount" : 40}'; }

@@ -103,13 +103,13 @@ func (m *Manager) objectMetadata(ctx context.Context, run *store.BackupRun, enc 
 		"instance":          m.opts.InstanceID,
 		"trigger":           run.Trigger,
 		"release":           run.ReleaseVersion,
-		"pg_version":        live.PGVersion,
-		"unencrypted_bytes": strconv.FormatInt(*run.UnencryptedBytes, 10),
-		"encrypted_bytes":   strconv.FormatInt(enc.size, 10),
+		"pg-version":        live.PGVersion,
+		"unencrypted-bytes": strconv.FormatInt(*run.UnencryptedBytes, 10),
+		"encrypted-bytes":   strconv.FormatInt(enc.size, 10),
 		"sha256":            enc.sha256,
 	}
 	if live.ThreadsCount != nil {
-		meta["threads_count"] = strconv.FormatInt(*live.ThreadsCount, 10)
+		meta["threads-count"] = strconv.FormatInt(*live.ThreadsCount, 10)
 	}
 	for k, v := range meta {
 		if v == "" {
