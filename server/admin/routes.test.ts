@@ -62,6 +62,7 @@ const SETTINGS: Settings.AppSettings = {
 	autoCostTier: "medium",
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
+	orgDailyCredits: null,
 };
 const MICROSOFT: MicrosoftStatus = { enabled: false, tenantId: "", clientId: "", signUps: "invited", allowedDomains: [], hasSecret: false, secretUnreadable: false, updatedAt: null };
 const SKILL: Skills.SkillDetail = { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false, updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: null, body: "Be brief.", source: "---" };
@@ -94,6 +95,7 @@ function install(stubs: Stubs = {}) {
 			removeInvite: (_, email) => called("removeInvite", email),
 			settings: Effect.succeed(expected<Effect.Success<AdminActions.AdminActions["Service"]["settings"]>>({ ...SETTINGS, admins: [] })),
 			updateSettings: (_, input) => Effect.as(called("updateSettings", input), { ...SETTINGS, ...input }),
+			setOrgDailyCredits: (_, credits) => Effect.as(called("setOrgDailyCredits", credits), { ...SETTINGS, orgDailyCredits: credits }),
 			setPdfReading: (_, onServer) => Effect.as(called("setPdfReading", onServer), { ...SETTINGS, pdfTextOnServer: onServer }),
 			setCompactionModel: (_, model) => Effect.as(called("setCompactionModel", model), { ...SETTINGS, compactionModel: model }),
 			setAutoCostTier: (_, tier) => Effect.as(called("setAutoCostTier", tier), { ...SETTINGS, autoCostTier: tier }),
@@ -379,9 +381,10 @@ describe("the admin API", () => {
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/auto-cost-tier", { tier: "low" })).body.autoCostTier, "low");
 			assert.isFalse((await call<Settings.AppSettings>("PUT", "/settings/schedules", { enabled: false })).body.schedulesEnabled);
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/max-schedules", { max: 5 })).body.maxSchedulesPerUser, 5);
+			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/org-daily-credits", { credits: 50_000 })).body.orgDailyCredits, 50_000);
 			assert.deepStrictEqual(
 				calls.map(([name]) => name),
-				["setPdfReading", "setCompactionModel", "setAutoCostTier", "setSchedulesEnabled", "setMaxSchedulesPerUser"],
+				["setPdfReading", "setCompactionModel", "setAutoCostTier", "setSchedulesEnabled", "setMaxSchedulesPerUser", "setOrgDailyCredits"],
 			);
 		});
 

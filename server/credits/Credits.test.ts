@@ -175,6 +175,19 @@ describe.skipIf(!base)("Credits", () => {
 			}),
 		);
 
+		it.effect("leaves nobody credits once everyone together spent the organisation's for today", () =>
+			Effect.gen(function* () {
+				const credits = yield* Credits.Credits;
+				const settings = yield* Settings.Settings;
+				// Ana spent 12.4 credits that day; Cy, on the default, none.
+				yield* settings.setOrgDailyCredits(12, "test-admin");
+				const status = yield* credits.status(`test-cy-${run}`).pipe(at("2026-11-05T12:00:00Z"));
+				yield* settings.setOrgDailyCredits(null, "test-admin");
+				assert.strictEqual(status.remaining, 0);
+				assert.isTrue(status.orgLimitReached);
+			}),
+		);
+
 		it.effect("drops the test's schema", () =>
 			Effect.gen(function* () {
 				const sql = yield* PgClient.PgClient;

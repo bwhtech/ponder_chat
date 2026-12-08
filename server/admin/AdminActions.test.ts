@@ -92,6 +92,7 @@ function world(options: {
 			autoCostTier: "medium",
 			schedulesEnabled: true,
 			maxSchedulesPerUser: 10,
+			orgDailyCredits: null,
 		} satisfies Settings.AppSettings as Settings.AppSettings,
 		emailOn: options.emailOn ?? true,
 		microsoft: options.microsoft ?? MICROSOFT_OFF,
@@ -155,6 +156,7 @@ function world(options: {
 			setAutoCostTier: (tier) => settingsChange((settings) => (settings.autoCostTier = tier)),
 			setSchedulesEnabled: (on) => settingsChange((settings) => (settings.schedulesEnabled = on)),
 			setMaxSchedulesPerUser: (max) => settingsChange((settings) => (settings.maxSchedulesPerUser = max)),
+			setOrgDailyCredits: (credits) => settingsChange((settings) => (settings.orgDailyCredits = credits)),
 		}),
 		stub(Branding.Branding, {
 			appName: Effect.sync(() => state.appName),

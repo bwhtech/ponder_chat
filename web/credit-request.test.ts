@@ -44,12 +44,17 @@ describe("outOfCreditsNotice", () => {
 
 	it("says a request was declined, and offers another", () => {
 		const notice = outOfCreditsNotice(credits({ status: "declined" }), "5:30 AM");
-		expect(notice).toEqual({ description: "An admin declined your request for more credits today. They refill at 5:30 AM. You can ask again.", canAsk: true });
+		expect(notice).toEqual({ title: "You've used today's credits", description: "An admin declined your request for more credits today. They refill at 5:30 AM. You can ask again.", canAsk: true });
 	});
 
 	it("says when credits refill otherwise", () => {
-		expect(outOfCreditsNotice(undefined, "6:00 AM")).toEqual({ description: "They refill at 6:00 AM. Your chats are saved, and you can keep reading them.", canAsk: true });
+		expect(outOfCreditsNotice(undefined, "6:00 AM")).toEqual({ title: "You've used today's credits", description: "They refill at 6:00 AM. Your chats are saved, and you can keep reading them.", canAsk: true });
 		expect(outOfCreditsNotice(credits(null), "6:00 AM").canAsk).toBe(true);
+	});
+
+	it("says the organisation's credits ran out, and offers no request", () => {
+		const notice = outOfCreditsNotice({ ...credits(null), orgLimitReached: true }, "6:00 AM");
+		expect(notice).toEqual({ title: "Your organisation has used today's credits", description: "They refill at 6:00 AM. Your chats are saved, and you can keep reading them.", canAsk: false });
 	});
 });
 
