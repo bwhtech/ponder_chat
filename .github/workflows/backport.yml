@@ -1,0 +1,41 @@
+# Opens a pull request into main for each pull request merged into develop with the
+# `backport main` label (docs/releasing.md). pull_request_target gives it the secrets on pull
+# requests from forks too; it only cherry-picks their commits and never runs their code.
+name: Backport
+
+on:
+  pull_request_target:
+    types: [closed, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  backport:
+    if: github.event.pull_request.merged && (github.event.action == 'closed' || startsWith(github.event.label.name, 'backport '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # A pull request opened with GITHUB_TOKEN starts no workflows, so CI would never run on
+      # the backport. The app's token does.
+      - name: Get the backport app's token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.BACKPORT_APP_ID }}
+          private-key: ${{ secrets.BACKPORT_APP_PRIVATE_KEY }}
+
+      # Keeps the app's token: the action pushes the backport branch with it.
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Open the backport pull request
+        uses: korthout/backport-action@v5
+        with:
+          github_token: ${{ steps.app-token.outputs.token }}
+          merge_commits: skip
+          pull_title: "${pull_title} (backport #${pull_number})"
+          pull_description: "Backports #${pull_number} to `${target_branch}`."
+          experimental: '{"conflict_resolution": "draft_commit_conflicts"}'
