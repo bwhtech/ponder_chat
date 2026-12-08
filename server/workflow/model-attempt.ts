@@ -78,13 +78,14 @@ export type StepAttempt = { stepId: string; attempt: number };
 type Finish = Extract<TextStreamPart<ToolSet>, { type: "finish-step" }>;
 
 /**
- * Whether the person has no credits left, before a later model call of their reply (model-call.ts).
+ * Whether the person has no credits left, before a later model call of their reply (model-call.ts):
+ * false while they have, "org" when the organisation's credits for today ran out, else "own".
  * A retry replaces the earlier attempts, so they stop counting before the check, as in `run`.
  */
 export const outOfCredits = Effect.fnUntraced(function* (call: ModelCall, step: StepAttempt) {
 	if (step.attempt > 1) yield* ModelCalls.ModelCalls.use((calls) => calls.settleEarlierAttempts(call.threadId, call.runId, step.stepId, ModelCalls.recordId(call.runId, step.stepId, step.attempt)));
 	const status = yield* Credits.Credits.use((credits) => credits.status(call.owner));
-	return status.remaining <= 0;
+	return status.remaining <= 0 && (status.orgLimitReached ? ("org" as const) : ("own" as const));
 });
 
 export const run = Effect.fnUntraced(function* (call: ModelCall, writable: WritableStream<ModelCallStreamPart>, step: StepAttempt) {

@@ -58,7 +58,7 @@ class ReplyLoop {
 		for (let step = 1; step <= this.reply.maxSteps; step++) {
 			const estimated = await this.keepInside(step === 1, measured);
 			const response = await modelCallStep({ ...this.call, messages: this.messages, tools, estimated, checkCredits: step > 1 }, this.reply.writable);
-			if (response.outOfCredits) throw new CreditsRanOutError();
+			if (response.outOfCredits) throw new CreditsRanOutError(response.orgLimitReached);
 			measured = response.inputTokens;
 			// Under Auto the rest of the reply stays on the model that answered, which needs its
 			// own signed reasoning back with its tool calls; another model could not take it.

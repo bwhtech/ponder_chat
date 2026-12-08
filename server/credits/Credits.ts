@@ -28,7 +28,8 @@ import * as ExtraCredits from "./ExtraCredits.ts";
  * The default limit and the credits per dollar are in `settings` (settings/Settings.ts), which
  * admins change on /admin. A row in `credit_limits` sets one person's limit (from /admin,
  * an invite, or scripts/credits.ts). Extra credits for one day (ExtraCredits.ts) add to
- * the limit.
+ * the limit. Admins may also cap what everyone together spends in a day (`orgDailyCredits`):
+ * once it is reached, nobody has credits left until midnight UTC.
  */
 export type CreditStatus = {
 	/** Credits for today: the person's own limit or the default, plus `extra`. */
@@ -42,6 +43,8 @@ export type CreditStatus = {
 	extra: number;
 	/** The request for more credits that is waiting, or the one answered today. */
 	request: ExtraCredits.CreditRequest | null;
+	/** Everyone together spent the organisation's credits for today (Settings.orgDailyCredits): `remaining` is 0. */
+	orgLimitReached?: true;
 };
 
 /** The person who asks for more credits (POST /api/credits/request): who they are, for the admins' alert. */
@@ -116,6 +119,11 @@ const make = Effect.gen(function* () {
 			select coalesce(sum(cost_usd), 0)::float8 as usd from charged_runs
 			where "user" = ${user} and created_at >= ${since}`,
 	});
+	const findOrgSpent = SqlSchema.findOne({
+		Request: Schema.Date,
+		Result: SpentRow,
+		execute: (since) => sql`select coalesce(sum(cost_usd), 0)::float8 as usd from charged_runs where created_at >= ${since}`,
+	});
 	const findOwn = SqlSchema.findOneOption({
 		Request: Schema.String,
 		Result: OwnRow,
@@ -134,28 +142,36 @@ const make = Effect.gen(function* () {
 		return Option.map(row, (found) => found.daily_credits);
 	});
 
+	const orgSpent = Effect.fn("Credits.orgSpent")(function* (since: Date, creditsPerUsd: number) {
+		const spent = yield* findOrgSpent(since).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die }));
+		return toCredits(spent.usd, creditsPerUsd);
+	});
+
 	const status = Effect.fn("Credits.status")(function* (user: string) {
 		const { start, day, resetsAt } = utcDay(new Date(yield* Clock.currentTimeMillis));
-		const { current, spent, own, extra, request } = yield* Effect.all(
+		const current = yield* settings.get;
+		const { spent, orgUsed, own, extra, request } = yield* Effect.all(
 			{
-				current: settings.get,
 				// A sum always has a row; one that does not decode is not Ponder's database.
 				spent: findSpent({ user, since: start }).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die })),
 				own: ownLimit(user),
 				extra: extraCredits.extraCredits(user, day),
 				request: extraCredits.currentRequest(user, start),
+				orgUsed: current.orgDailyCredits === null ? Effect.succeed(0) : orgSpent(start, current.creditsPerUsd),
 			},
 			{ concurrency: "unbounded" },
 		);
 		const limit = Option.getOrElse(own, () => current.defaultDailyCredits) + extra;
 		const used = toCredits(spent.usd, current.creditsPerUsd);
+		const orgLimitReached = current.orgDailyCredits !== null && orgUsed >= current.orgDailyCredits;
 		return {
 			limit,
 			used,
-			remaining: Math.max(0, Math.round((limit - used) * 10) / 10),
+			remaining: orgLimitReached ? 0 : Math.max(0, Math.round((limit - used) * 10) / 10),
 			resetsAt: resetsAt.toISOString(),
 			extra,
 			request,
+			...(orgLimitReached && { orgLimitReached: true as const }),
 		} satisfies CreditStatus;
 	});
 

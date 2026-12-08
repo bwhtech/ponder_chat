@@ -205,7 +205,7 @@ export const adminApi = new Hono<Env>()
 	)
 
 	// An invited person's id is their email: the limit then waits in the invite (people/Invites.ts).
-	.put("/people/:id/daily-credits", body(z.object({ credits: credits.nullable() })), (c) =>
+	.put("/people/:id/daily-credits", body(z.object({ credits: z.number().int().min(0).max(1_000_000_000).nullable() })), (c) =>
 		route(c, Effect.map(actions((service) => service.setDailyCredits(actorOf(c), c.req.param("id"), c.req.valid("json").credits)), ok(c)), { NoOne: notFound }),
 	)
 
@@ -279,6 +279,11 @@ export const adminApi = new Hono<Env>()
 
 	.put("/settings", body(z.object({ defaultDailyCredits: credits, creditsPerUsd: z.number().int().min(1).max(1_000_000_000) })), (c) =>
 		route(c, Effect.map(actions((service) => service.updateSettings(actorOf(c), c.req.valid("json"))), (settings) => c.json(settings))),
+	)
+
+	// Credits a day for everyone together (credits/Credits.ts); null for no limit. Saved with the credits' Save, on its own route.
+	.put("/settings/org-daily-credits", body(z.object({ credits: credits.nullable() })), (c) =>
+		route(c, Effect.map(actions((service) => service.setOrgDailyCredits(actorOf(c), c.req.valid("json").credits)), (settings) => c.json(settings))),
 	)
 
 	// How PDFs reach models that can't read them (settings/Settings.ts). Saved at once, apart from the credits.

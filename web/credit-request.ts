@@ -12,19 +12,27 @@ import { ApiError, client, unwrap } from "./api";
  */
 const POLL_MS = 30_000;
 
-/** The out-of-credits notice: what it says, and whether the person can ask for more. */
+/**
+ * The out-of-credits notice: what it says, and whether the person can ask for more. When the
+ * organisation's credits ran out, more credits for one person would not let them chat.
+ */
 export function outOfCreditsNotice(credits: Credits | undefined, refillTime: string) {
+	if (credits?.orgLimitReached) {
+		return { title: "Your organisation has used today's credits", description: `They refill at ${refillTime}. Your chats are saved, and you can keep reading them.`, canAsk: false };
+	}
+	const title = "You've used today's credits";
 	const status = credits?.request?.status;
 	if (status === "pending") {
 		return {
+			title,
 			description: `Your request for more credits was sent and is waiting for an admin. You'll get an email when they answer. Credits refill at ${refillTime}.`,
 			canAsk: false,
 		};
 	}
 	if (status === "declined") {
-		return { description: `An admin declined your request for more credits today. They refill at ${refillTime}. You can ask again.`, canAsk: true };
+		return { title, description: `An admin declined your request for more credits today. They refill at ${refillTime}. You can ask again.`, canAsk: true };
 	}
-	return { description: `They refill at ${refillTime}. Your chats are saved, and you can keep reading them.`, canAsk: true };
+	return { title, description: `They refill at ${refillTime}. Your chats are saved, and you can keep reading them.`, canAsk: true };
 }
 
 /** Confirms, then sends the request. A request that was already waiting (409) just shows as waiting. */
