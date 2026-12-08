@@ -14,7 +14,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { listenMicrosoft, MICROSOFT_CLIENT_SECRET, objectId } from "../../e2e/microsoft/server.ts";
 import * as AdminEvents from "../admin/AdminEvents.ts";
+import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
+import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
 import * as Invites from "../people/Invites.ts";
 import * as Database from "../runtime/Database.ts";
@@ -44,7 +46,9 @@ afterAll(() => microsoft?.close());
 
 const layer = Auth.layer.pipe(
 	Layer.provideMerge(Layer.mergeAll(AdminAuthEvents.layer, SignInProviders.layer)),
-	Layer.provideMerge(Layer.mergeAll(Invites.layer, AdminEvents.layer, Secrets.layer, Mailer.layer)),
+	Layer.provideMerge(Mailer.layer),
+	Layer.provideMerge(Layer.mergeAll(Invites.layer, AdminEvents.layer, EmailSettings.layer)),
+	Layer.provideMerge(Layer.mergeAll(Secrets.layer, Branding.defaults())),
 	Layer.provideMerge(Layer.mergeAll(Database.layer, Http.layer)),
 	Layer.provide(
 		PonderConfig.layerFromEnv({

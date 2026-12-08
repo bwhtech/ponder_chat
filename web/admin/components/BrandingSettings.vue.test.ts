@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { logos, setLogos } from "../../brand";
+import { appName, logos, setAppName, setLogos } from "../../brand";
 import BrandingSettings from "./BrandingSettings.vue";
 
 const mocks = vi.hoisted(() => ({
 	toast: { success: vi.fn((_message: string) => undefined), error: vi.fn((_message: string) => undefined) },
+	confirm: vi.fn<(opts: { onConfirm?: () => Promise<void> | void }) => void>(),
 	fetch: vi.fn((_url: string, _init: RequestInit) => Promise.resolve(new Response("{}"))),
 }));
 
@@ -17,13 +18,41 @@ vi.mock("frappe-ui", async () => {
 			return () => h("div", { "data-row": props.title }, [h("p", { "data-description": "" }, props.description), slots.default?.()]);
 		},
 	});
-	const Button = defineComponent({
-		props: { label: String, disabled: Boolean, loading: Boolean },
-		setup(props) {
-			return () => h("button", { type: "button", "data-button": props.label, disabled: props.disabled, "data-loading": String(props.loading) }, props.label);
+	const FormControl = defineComponent({
+		props: { modelValue: String, label: String, placeholder: String, disabled: Boolean, maxlength: Number },
+		emits: ["update:modelValue"],
+		setup(props, { emit }) {
+			return () =>
+				h("label", [
+					h("span", props.label),
+					h("input", {
+						"aria-label": props.label,
+						placeholder: props.placeholder,
+						value: props.modelValue,
+						disabled: props.disabled,
+						onInput: (e: Event) => emit("update:modelValue", (e.target as HTMLInputElement).value),
+					}),
+				]);
 		},
 	});
-	return { Button, SettingsRow, toast: mocks.toast };
+	const Button = defineComponent({
+		props: { label: String, type: String, disabled: Boolean, loading: Boolean },
+		setup(props, { attrs }) {
+			return () =>
+				h(
+					"button",
+					{
+						type: props.type ?? "button",
+						"data-button": props.label,
+						disabled: props.disabled,
+						"data-loading": String(props.loading),
+						onClick: attrs.onClick,
+					},
+					props.label,
+				);
+		},
+	});
+	return { Button, FormControl, SettingsRow, dialog: { confirm: mocks.confirm }, toast: mocks.toast };
 });
 vi.mock("../../dates", () => ({ when: (iso: string) => `at ${iso}` }));
 
@@ -32,6 +61,7 @@ const answer = (status: number, body: unknown) => Promise.resolve(new Response(J
 
 beforeEach(() => {
 	setLogos({ light: null, dark: null });
+	setAppName("Ponder Chat");
 	vi.stubGlobal("fetch", mocks.fetch);
 });
 afterEach(() => {
@@ -142,5 +172,41 @@ describe("BrandingSettings", () => {
 
 		expect(logos.light).toBe(SET);
 		expect(mocks.toast.success).not.toHaveBeenCalled();
+	});
+
+	it("saves and confirms resetting the app name, without falsely marking default dirty", async () => {
+		mocks.fetch.mockReturnValueOnce(answer(200, { appName: "Foundation AI" }));
+		mocks.confirm.mockImplementation((opts) => void opts.onConfirm?.());
+		const wrapper = mount(BrandingSettings);
+
+		const input = wrapper.get('input[aria-label="Name"]');
+		expect(input.attributes("placeholder")).toBe("Ponder Chat");
+		expect(wrapper.find('[data-button="Save"]').exists()).toBe(false);
+
+		// Typing the default name while already on default should keep Save hidden.
+		await input.setValue("Ponder Chat");
+		expect(wrapper.find('[data-button="Save"]').exists()).toBe(false);
+
+		await input.setValue("Foundation AI");
+		expect(wrapper.find('[data-button="Save"]').exists()).toBe(true);
+		await wrapper.get("form").trigger("submit");
+		await flushPromises();
+
+		expect(mocks.fetch).toHaveBeenCalledWith("/api/admin/branding/app-name", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ appName: "Foundation AI" }),
+		});
+		expect(appName.value).toBe("Foundation AI");
+		expect(mocks.toast.success).toHaveBeenCalledWith("App name saved");
+
+		// Clearing the field and submitting Save also confirms via the same reset path.
+		mocks.fetch.mockReturnValueOnce(answer(200, { appName: "Ponder Chat" }));
+		await input.setValue("");
+		await wrapper.get("form").trigger("submit");
+		await flushPromises();
+		expect(mocks.confirm).toHaveBeenCalledTimes(1);
+		expect(appName.value).toBe("Ponder Chat");
+		expect(mocks.toast.success).toHaveBeenLastCalledWith("Back to Ponder Chat");
 	});
 });

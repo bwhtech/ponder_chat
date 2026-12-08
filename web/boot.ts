@@ -13,6 +13,8 @@ type Boot = {
 	me?: Answer<typeof client.api.me.$get> | null;
 	/** The logos an admin set (brand.ts). */
 	logos?: LogoVersions;
+	/** The app name an admin set (brand.ts). */
+	appName?: string;
 	/** For the sign-in page: the ways to sign in (sign-in-providers.ts). */
 	signIn?: { microsoft: boolean; email: boolean };
 	threads?: Answer<typeof client.api.threads.$get>["threads"];

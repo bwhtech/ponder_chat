@@ -4,6 +4,7 @@ import * as Branding from "../branding/Branding.ts";
 import * as CompactionStore from "../compaction/store.ts";
 import * as Summarizer from "../compaction/summarize.ts";
 import * as PonderConfig from "../config.ts";
+import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
 import * as Mcp from "../mcp/layer.ts";
 import * as Memory from "../memory.ts";
@@ -74,8 +75,9 @@ export const layer = Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.l
 			WorkflowRuns.layer,
 		),
 	),
-	Layer.provideMerge(Layer.mergeAll(Models.layer, OpenRouterKey.layer, Runs.layer)),
-	Layer.provideMerge(Layer.mergeAll(OpenRouter.layer, Secrets.layer, Settings.layer, Branding.layer, NetGuard.layer, ObjectStore.layer, Mailer.layer, Notify.layer, PdfText.layer, Rag.layer)),
+	Layer.provideMerge(Mailer.layer),
+	Layer.provideMerge(Layer.mergeAll(Models.layer, OpenRouterKey.layer, Runs.layer, EmailSettings.layer)),
+	Layer.provideMerge(Layer.mergeAll(OpenRouter.layer, Secrets.layer, Settings.layer, Branding.layer, NetGuard.layer, ObjectStore.layer, Notify.layer, PdfText.layer, Rag.layer)),
 	Layer.provideMerge(Layer.mergeAll(Database.layer, Http.layer)),
 	Layer.provideMerge(PonderConfig.layer),
 	Layer.provideMerge(Layer.mergeAll(Tracing.layer, Logger.layer)),

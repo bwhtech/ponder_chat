@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as Notify from "../notify/Notify.ts";
 import * as Database from "../runtime/Database.ts";
@@ -28,7 +29,7 @@ const schema = `test_credits_${run}`;
 const base = process.env.TEST_DATABASE_URL;
 const url = base && `${base}${base.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-csearch_path=${schema}`)}`;
 const layer = Layer.mergeAll(Credits.layer, Runs.layer).pipe(
-	Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer)),
+	Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer, Branding.defaults())),
 	Layer.provideMerge(Layer.mergeAll(Database.layer, Http.layer)),
 	Layer.provide(PonderConfig.layerFromEnv({ ...(url ? { DATABASE_URL: url } : {}), CHAT_DAILY_CREDITS: "250", CHAT_CREDITS_PER_USD: "1000" })),
 );

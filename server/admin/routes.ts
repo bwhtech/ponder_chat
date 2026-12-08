@@ -10,6 +10,7 @@ import { CALLBACK_PATH, SIGN_UPS } from "../auth/microsoft.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as ExtraCredits from "../credits/ExtraCredits.ts";
+import { EMAIL_PROVIDERS, SMTP_SECURITIES } from "../email/smtp.ts";
 import * as Accounts from "../people/Accounts.ts";
 import { route } from "../runtime/route.ts";
 import * as Settings from "../settings/Settings.ts";
@@ -82,6 +83,22 @@ const microsoftBody = z.object({
 	allowedDomains: z.array(z.string().max(260)).max(100),
 });
 const emailSignInBody = z.object({ enabled: z.boolean() });
+
+// Outgoing email via SMTP (email/EmailSettings.ts). No password: the saved one stays when the server and username match.
+const smtpBody = z.object({
+	provider: z.enum(EMAIL_PROVIDERS),
+	host: z.string().trim().max(255).optional(),
+	port: z.number().int().min(1).max(65535).optional(),
+	tls: z.enum(SMTP_SECURITIES).optional(),
+	fromEmail: z.string().trim().max(320),
+	username: z.string().trim().max(320).optional(),
+	password: z.string().max(500).optional(),
+	senderName: z.string().trim().max(100).optional(),
+});
+const testEmailBody = z.object({
+	to: z.string().trim().toLowerCase().regex(EMAIL),
+	smtp: smtpBody.optional(),
+});
 
 // A little over the logo's limit, for the form around it. Larger is refused before it is read.
 const logoLimit = bodyLimit({
@@ -303,6 +320,11 @@ export const adminApi = new Hono<Env>()
 		}),
 	)
 
+	// The organisation's app name (branding/Branding.ts). Empty resets to "Ponder Chat".
+	.put("/branding/app-name", body(z.object({ appName: z.string().max(Branding.MAX_APP_NAME_LENGTH) })), (c) =>
+		route(c, Effect.map(actions((service) => service.setAppName(actorOf(c), c.req.valid("json").appName)), (appName) => c.json({ appName }))),
+	)
+
 	// The organisation's logo for light or dark mode (branding/Branding.ts). The upload is a form, read
 	// by the route, as the chat's files are (app.ts). Each answers with which logos are set after it.
 	.put("/branding/logo/:theme", logoLimit, async (c) => {
@@ -355,6 +377,24 @@ export const adminApi = new Hono<Env>()
 	.put("/sign-in/email", body(emailSignInBody), (c) =>
 		route(c, Effect.map(actions((service) => service.setEmailSignIn(actorOf(c), c.req.valid("json").enabled)), (email) => c.json({ email })), {
 			EmailNeeded: (error, c) => c.json({ error: error.message }, 400),
+		}),
+	)
+
+	// Outgoing email (email/EmailSettings.ts): Outlook, Gmail, or custom SMTP + configurable sender name.
+	.get("/email", (c) => route(c, Effect.map(actions((service) => service.emailSettings), (email) => c.json(email))))
+
+	.put("/email/smtp", body(smtpBody), (c) =>
+		route(c, Effect.map(actions((service) => service.setSmtp(actorOf(c), c.req.valid("json"))), (email) => c.json(email)), {
+			InvalidEmailSettings: (error, c) => c.json({ error: error.message, errors: [error.problem] }, 400),
+		}),
+	)
+
+	.delete("/email/smtp", (c) => route(c, Effect.map(actions((service) => service.removeSmtp(actorOf(c))), (email) => c.json(email))))
+
+	.post("/email/test", body(testEmailBody), (c) =>
+		route(c, Effect.map(actions((service) => service.testEmail(c.req.valid("json"))), (result) => c.json({ ok: true, ...result })), {
+			InvalidEmailSettings: (error, c) => c.json({ error: error.message, errors: [error.problem] }, 400),
+			EmailNotSent: (error, c) => c.json({ error: error.message }, 502),
 		}),
 	)
 
