@@ -111,7 +111,7 @@ func (m *Manager) runSelfUpdate(ctx context.Context, t *tracker, version, execPa
 	t.ok(StepSelfDownload, fmt.Sprintf("%s (%s)", assetName, mb(asset.Size)))
 
 	t.start(StepSelfVerify, "")
-	if err := m.downloadVerified(ctx, asset, sum, archive); err != nil {
+	if _, err := m.downloadVerified(ctx, asset, sum, archive); err != nil {
 		fail(StepSelfVerify, err)
 		return
 	}

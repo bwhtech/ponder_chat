@@ -155,21 +155,29 @@ func checksums(files map[string][]byte) []byte {
 // --- fake GitHub ------------------------------------------------------------
 
 type fakeGitHub struct {
-	t        *testing.T
-	srv      *httptest.Server
-	mu       sync.Mutex
-	releases []GitHubRelease
-	assets   map[int][]byte
-	nextID   int
-	status   int // non-zero: every request answers this
-	auth     []string
+	t          *testing.T
+	srv        *httptest.Server
+	mu         sync.Mutex
+	releases   []GitHubRelease
+	assets     map[int][]byte
+	assetNames map[int]string
+	downloads  map[string]int
+	nextID     int
+	status     int // non-zero: every request answers this
+	auth       []string
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
-	f := &fakeGitHub{t: t, assets: map[int][]byte{}}
+	f := &fakeGitHub{t: t, assets: map[int][]byte{}, assetNames: map[int]string{}, downloads: map[string]int{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+func (f *fakeGitHub) downloadCount(name string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.downloads[name]
 }
 
 func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
@@ -194,6 +202,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		f.downloads[f.assetNames[id]]++
 		_, _ = w.Write(data)
 	default:
 		http.NotFound(w, r)
@@ -218,6 +227,7 @@ func (f *fakeGitHub) addRelease(tag string, files map[string][]byte, sums bool) 
 	for name, data := range files {
 		f.nextID++
 		f.assets[f.nextID] = data
+		f.assetNames[f.nextID] = name
 		rel.Assets = append(rel.Assets, GitHubAsset{
 			Name: name, Size: int64(len(data)), APIURL: fmt.Sprintf("%s/assets/%d", f.srv.URL, f.nextID),
 		})
@@ -297,6 +307,7 @@ type fakeSystem struct {
 	abi       string
 	free      uint64
 	exits     int
+	applyErr  error
 }
 
 func (s *fakeSystem) RestartApp(context.Context) error {
@@ -312,7 +323,7 @@ func (s *fakeSystem) ApplyConfig(_ context.Context, name string) error {
 	defer s.mu.Unlock()
 	s.configs = append(s.configs, name)
 	s.calls = append(s.calls, "config "+name)
-	return nil
+	return s.applyErr
 }
 
 func (s *fakeSystem) RunBootstrap(_ context.Context, dir string) error {

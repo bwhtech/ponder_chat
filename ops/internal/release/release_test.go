@@ -110,6 +110,45 @@ func TestDeployHappyPath(t *testing.T) {
 	}
 }
 
+func TestDeployReusesCachedTarballAfterFailure(t *testing.T) {
+	e := newTestEnv(t)
+	e.installPrevious("")
+	e.publish(newVersion, ponderTarball(t, tarballOpts{}))
+	asset := PonderAssetName(newVersion)
+
+	// First attempt fails after download, during apply-config.
+	e.sys.applyErr = errors.New("apply-config boom")
+	first := e.deploy(DeployRequest{Version: newVersion})
+	if first.Status != store.StatusFailed {
+		t.Fatalf("first status = %q, want failed", first.Status)
+	}
+	if got := e.gh.downloadCount(asset); got != 1 {
+		t.Fatalf("downloads after first attempt = %d, want 1", got)
+	}
+	// The verified tarball stays cached in .staging for retry.
+	staged := filepath.Join(e.root, ".staging", asset)
+	if _, err := os.Stat(staged); err != nil {
+		t.Fatalf("expected cached tarball at %s: %v", staged, err)
+	}
+
+	// Retry succeeds without re-downloading the tarball from GitHub.
+	e.sys.applyErr = nil
+	second := e.deploy(DeployRequest{Version: newVersion})
+	if second.Status != store.StatusOK {
+		t.Fatalf("second status = %q, error = %q", second.Status, second.Error)
+	}
+	if got := e.gh.downloadCount(asset); got != 1 {
+		t.Fatalf("downloads after retry = %d, want 1 (should reuse cached tarball)", got)
+	}
+	if s := stepByName(t, second, StepDownload); !strings.Contains(s.Message, "reused cached archive") {
+		t.Errorf("download step message = %q, want cache reuse note", s.Message)
+	}
+	// Once the deploy succeeds, .staging is cleaned up.
+	if entries, _ := os.ReadDir(filepath.Join(e.root, ".staging")); len(entries) != 0 {
+		t.Errorf(".staging not empty after successful retry: %v", entries)
+	}
+}
+
 func TestDeployRejectsChecksumMismatch(t *testing.T) {
 	e := newTestEnv(t)
 	e.installPrevious("")

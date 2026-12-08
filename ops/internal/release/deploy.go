@@ -126,7 +126,6 @@ func (m *Manager) StartDeploy(ctx context.Context, actor string, req DeployReque
 
 func (m *Manager) runDeploy(ctx context.Context, t *tracker, p *deployPlan) {
 	defer func() {
-		_ = os.Remove(p.stagingFile)
 		_ = os.RemoveAll(p.extractDir)
 	}()
 
@@ -201,6 +200,8 @@ func (m *Manager) runDeploy(ctx context.Context, t *tracker, p *deployPlan) {
 	default:
 		t.ok(StepPrune, "removed "+strings.Join(removed, ", "))
 	}
+	// The release is unpacked and live; remove the staged archive so .staging stays empty.
+	pruneStagedArchives(m.stagingDir(), "")
 	t.finish(store.StatusOK, "")
 }
 
@@ -269,10 +270,11 @@ func (m *Manager) fetchChecksum(ctx context.Context, rel *GitHubRelease, assetNa
 	return sum, nil
 }
 
-// download: fetch into .staging, check sha256, unpack safely, check the
-// manifest against this VM.
+// download: fetch into .staging (reusing a cached tarball whose sha256
+// matches), unpack safely, and check the manifest against this VM.
 func (m *Manager) download(ctx context.Context, _ *tracker, p *deployPlan) (string, error) {
-	if err := m.downloadVerified(ctx, p.asset, p.sha256, p.stagingFile); err != nil {
+	cached, err := m.downloadVerified(ctx, p.asset, p.sha256, p.stagingFile)
+	if err != nil {
 		return "", err
 	}
 	if _, err := os.Stat(p.releaseDir); err == nil {
@@ -282,7 +284,6 @@ func (m *Manager) download(ctx context.Context, _ *tracker, p *deployPlan) (stri
 	if err := extractTarGz(p.stagingFile, p.extractDir); err != nil {
 		return "", fmt.Errorf("unpack %s: %w", p.assetName, err)
 	}
-	_ = os.Remove(p.stagingFile)
 	if err := os.Rename(p.extractDir, p.releaseDir); err != nil {
 		return "", err
 	}
@@ -306,15 +307,27 @@ func (m *Manager) download(ctx context.Context, _ *tracker, p *deployPlan) (stri
 		return "", fmt.Errorf("Node ABI mismatch: the release is built for ABI %s (Node %s), this VM's Node is ABI %s; refusing to install native modules that will not load",
 			mf.NodeABI, mf.NodeVersion, abi)
 	}
+	if cached {
+		return fmt.Sprintf("reused cached archive (sha256 %s verified); unpacked to %s (Node ABI %s)", p.sha256[:12], p.releaseName, abi), nil
+	}
 	return fmt.Sprintf("sha256 %s verified; unpacked to %s (Node ABI %s)", p.sha256[:12], p.releaseName, abi), nil
 }
 
-// downloadVerified streams asset to dest and checks its sha256; on mismatch
-// dest is removed and the error wraps ErrChecksum.
-func (m *Manager) downloadVerified(ctx context.Context, asset GitHubAsset, want, dest string) error {
-	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+// downloadVerified reuses dest if it already exists with the expected sha256;
+// otherwise it streams asset to a temp file, checks its sha256, and renames it
+// into place. On checksum mismatch, the file is removed and the error wraps
+// ErrChecksum.
+func (m *Manager) downloadVerified(ctx context.Context, asset GitHubAsset, want, dest string) (bool, error) {
+	if got, err := fileSHA256(dest); err == nil && got == want {
+		return true, nil
+	}
+	_ = os.Remove(dest)
+	pruneStagedArchives(filepath.Dir(dest), filepath.Base(dest))
+
+	part := dest + ".part"
+	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
-		return err
+		return false, err
 	}
 	h := sha256.New()
 	dlErr := m.opts.GitHub.DownloadAsset(ctx, asset, io.MultiWriter(f, h))
@@ -323,14 +336,54 @@ func (m *Manager) downloadVerified(ctx context.Context, asset GitHubAsset, want,
 		dlErr = closeErr
 	}
 	if dlErr != nil {
-		_ = os.Remove(dest)
-		return dlErr
+		_ = os.Remove(part)
+		return false, dlErr
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		_ = os.Remove(dest)
-		return fmt.Errorf("%w: %s is %s, checksums.txt says %s", ErrChecksum, asset.Name, got, want)
+		_ = os.Remove(part)
+		return false, fmt.Errorf("%w: %s is %s, checksums.txt says %s", ErrChecksum, asset.Name, got, want)
 	}
-	return nil
+	if err := os.Rename(part, dest); err != nil {
+		_ = os.Remove(part)
+		return false, err
+	}
+	return false, nil
+}
+
+func fileSHA256(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", os.ErrNotExist
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// pruneStagedArchives removes cached release tarballs and partial downloads
+// from dir, keeping keepBase (when non-empty) so at most one failed release's
+// tarball stays cached on disk.
+func pruneStagedArchives(dir, keepBase string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == keepBase {
+			continue
+		}
+		if strings.HasPrefix(name, "ponder-chat-") && (strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tar.gz.part")) {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
 }
 
 // prepare: the Python sandbox (reused when its hash matches) and the
