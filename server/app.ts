@@ -35,6 +35,7 @@ import { searchThreads } from "./thread-search.ts";
 import * as Database from "./runtime/Database.ts";
 import { route } from "./runtime/route.ts";
 import { threadResponse } from "./thread-cache.ts";
+import * as ReplySuggestions from "./reply-suggestions.ts";
 import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as Runs from "./telemetry/Runs.ts";
@@ -336,6 +337,31 @@ const api = app
 			),
 		),
 	)
+
+	// What to ask next, under a chat's newest reply (reply-suggestions.ts). The page asks for them (POST) once it
+	// has watched a reply finish, which is a moment before the run's last step saves it.
+	.get("/api/threads/:id/suggestions", (c) =>
+		route(
+			c,
+			Effect.map(ReplySuggestions.ReplySuggestions.use((suggestions) => suggestions.latest(c.req.param("id"), userOf(c))), (found) =>
+				c.json(Option.getOrElse(found, (): ReplySuggestions.Suggestions => ({ messageId: "", suggestions: [] })), 200, { "Cache-Control": "no-store" }),
+			),
+		),
+	)
+
+	.post("/api/threads/:id/suggestions", (c) => {
+		const threadId = c.req.param("id");
+		const owner = userOf(c);
+		return route(
+			c,
+			Effect.gen(function* () {
+				const threadOwner = yield* Threads.Threads.use((threads) => threads.owner(threadId));
+				if (Option.isSome(threadOwner) && threadOwner.value === owner) yield* Replies.Replies.use((replies) => replies.whenFinished(threadId));
+				const found = yield* ReplySuggestions.ReplySuggestions.use((suggestions) => suggestions.suggest(threadId, owner));
+				return c.json(Option.getOrElse(found, (): ReplySuggestions.Suggestions => ({ messageId: "", suggestions: [] })));
+			}),
+		);
+	})
 
 	// A run with no messages fails before it writes, and its stream would never close, so chatBody refuses it.
 	// The chat transport shows the response text as the error, so its errors are plain text.

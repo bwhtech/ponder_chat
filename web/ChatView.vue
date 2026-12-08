@@ -10,6 +10,7 @@ import { appName } from "./brand";
 import { useDraft } from "./drafts";
 import { canUndo, MEMORY_LABELS, useRememberedNotes } from "./remembered-notes";
 import { useReplyFeedback } from "./reply-feedback";
+import { useReplySuggestions } from "./reply-suggestions";
 import { closeOpenCalls, useMessageQueue, waitingOnPerson, type Queued } from "./message-queue";
 import { isAuto } from "../shared/auto-model";
 import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models } from "./models";
@@ -137,9 +138,10 @@ const { messages, sendMessage, addToolApprovalResponse, status, error, stop, reg
 		threadChanged = true;
 		if (isRecord(part.data) && part.data.unsent) unsent = textOf(messages.value.findLast((message) => message.role === "user"));
 	},
-	onFinish: () => {
+	onFinish: ({ isAbort, isDisconnect, isError }) => {
 		emit("saved");
 		void notes.load({ wait: true });
+		if (!isAbort && !isDisconnect && !isError) void nextPrompts.ask();
 	},
 	onError: () => {
 		emit("refused");
@@ -174,12 +176,14 @@ if (props.initialMessages.length) void loadTranscript().catch(() => undefined);
 const notes = useRememberedNotes(props.threadId);
 const { byMessage: remembered, fresh: newSaves, undo: undoRemembered } = notes;
 const feedback = useReplyFeedback(props.threadId);
+const nextPrompts = useReplySuggestions(props.threadId, () => lastMessage.value?.id);
 
 onMounted(() => {
 	// A new chat has no replies, so nothing was remembered or rated in it yet.
 	if (props.initialMessages.length) {
 		void notes.load();
 		void feedback.load();
+		void nextPrompts.load();
 	}
 	// The reply was still being written when the thread loaded (after a reload, say): follow it.
 	if (props.running) void resumeStream();
@@ -488,6 +492,7 @@ async function send(text: string, files: File[] = []) {
 }
 
 function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued) {
+	nextPrompts.clear();
 	const closed = closeOpenCalls(messages.value);
 	if (closed) messages.value = closed;
 	// The first message: the thread shows in the list now, not once the reply ends.
@@ -505,6 +510,13 @@ function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued
 /** The text the person wrote in a message. */
 function textOf(message: UIMessage | undefined) {
 	return (message?.parts ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+}
+
+/** What to ask next, under the newest reply while nothing else is on its way. */
+function nextPromptsFor(message: UIMessage) {
+	const shown = nextPrompts.shown.value;
+	if (shown?.messageId !== message.id || message !== lastMessage.value || busy.value || queue.items.value.length) return [];
+	return outOfCredits.value || workspace.lostAccess.value ? [] : shown.suggestions;
 }
 
 /** What a reply used, for the line under it: "Sources only", "Sources + web" or "Deep research". */
@@ -713,6 +725,14 @@ function replyModelId(message: UIMessage) {
 									</button>
 									<span v-else-if="save.undoneAt" class="px-1 py-0.5 text-p-sm text-ink-gray-5">Undone</span>
 								</div>
+								<Suggestions
+									v-if="nextPromptsFor(message).length"
+									aria-label="Ask next"
+									data-slot="reply-suggestions"
+									class="[--scroll-fade-size:40px] [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:py-1.5 sm:flex-wrap sm:overflow-visible sm:[mask-image:none] sm:[@media(pointer:coarse)]:gap-y-4"
+								>
+									<Suggestion v-for="text in nextPromptsFor(message)" :key="text" :suggestion="text" data-slot="reply-suggestion" @select="send" />
+								</Suggestions>
 							</MessageContent>
 						</Message>
 						<CompactionDivider v-if="message.id === summarized" />
