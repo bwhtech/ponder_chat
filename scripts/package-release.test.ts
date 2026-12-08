@@ -59,8 +59,14 @@ function fixture(): string {
 	mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
 	symlinkSync("../@workflow/world-postgres/bin/bootstrap.js", join(root, "node_modules/.bin/bootstrap"));
 	write(root, "node_modules/.cache/junk", "junk\n");
-	// Not part of a release.
+	// The scripts import the server's source.
 	write(root, "server/app.ts", "// source\n");
+	write(root, "shared/replies.ts", "// source\n");
+	// Not part of a release.
+	write(root, "server/people/Invites.test.ts", "// test\n");
+	write(root, "server/workflow/loop.check.ts", "// check\n");
+	write(root, "shared/replies.test.ts", "// test\n");
+	write(root, "scripts/package-release.test.ts", "// test\n");
 	write(root, "web/main.ts", "// source\n");
 	return root;
 }
@@ -155,6 +161,8 @@ describe("packageRelease", () => {
 			"sandbox/pyodide/runner.ts",
 			"sandbox/pyodide/deno.json",
 			"scripts/invite.ts",
+			"server/app.ts",
+			"shared/replies.ts",
 			"package.json",
 			"package-lock.json",
 			"node_modules/@workflow/world-postgres/bin/bootstrap.js",
@@ -162,9 +170,10 @@ describe("packageRelease", () => {
 		]) {
 			expect(entries).toContain(expected);
 		}
-		for (const left of ["sandbox/pyodide/vendor", "sandbox/pyodide/.deno", "sandbox/pyodide/node_modules", "sandbox/pyodide/.hash", "node_modules/.cache", "server", "web"]) {
+		for (const left of ["sandbox/pyodide/vendor", "sandbox/pyodide/.deno", "sandbox/pyodide/node_modules", "sandbox/pyodide/.hash", "node_modules/.cache", "web"]) {
 			expect(entries.filter((entry) => entry === left || entry.startsWith(`${left}/`))).toEqual([]);
 		}
+		expect(entries.filter((entry) => /\.(test|check)\.ts$/.test(entry))).toEqual([]);
 
 		// Unpacked: the manifest is the one returned, and node_modules/.bin keeps its link.
 		const unpacked = tempDir();
