@@ -128,9 +128,9 @@ export function dumpTrigger(filename: string): string | null {
   return match?.[1] ?? null
 }
 
-/** A release tag as a version: "v0.4.0" -> "0.4.0". Other text is returned unchanged. */
+/** A release tag as a version: "v0.4.0" -> "0.4.0", "ops/v0.1.1" -> "0.1.1". Other text is returned unchanged. */
 export function bareVersion(tag: string | null | undefined): string {
-  return (tag ?? "").trim().replace(/^v(?=\d)/i, "")
+  return (tag ?? "").trim().replace(/^ops\//i, "").replace(/^v(?=\d)/i, "")
 }
 
 /** True when two tags name the same release, with or without a leading "v". */

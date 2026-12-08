@@ -75,9 +75,16 @@ export function ReleasesPage() {
 
   const onDeployFinished = useCallback(
     (run: DeployRun) => {
-      if (run.status === "ok") toast.success(`${bareVersion(run.toVersion)} is live`)
-      else if (isRolledBack(run)) toast.error(`Deploy of ${bareVersion(run.toVersion)} rolled back`, { description: run.error })
-      else toast.error(`Deploy of ${bareVersion(run.toVersion)} failed`, { description: run.error })
+      if (run.status === "ok") {
+        // Self-update restarts the console right after finishing; waitForRestart owns its toast.
+        if (run.target !== "ponder-ops") toast.success(`${bareVersion(run.toVersion)} is live`)
+      } else if (isRolledBack(run)) {
+        toast.error(`Deploy of ${bareVersion(run.toVersion)} rolled back`, { description: run.error })
+      } else {
+        toast.error(`${run.target === "ponder-ops" ? "Console update" : `Deploy of ${bareVersion(run.toVersion)}`} failed`, {
+          description: run.error,
+        })
+      }
       void refreshAll()
     },
     [refreshAll],
@@ -233,9 +240,10 @@ function SelfUpdate({ data, currentOpsVersion, busy, onStarted }: { data: Releas
     }
   }, [])
 
-  if (!latest || !currentOpsVersion) return null
-  const latestVersion = latest.tag.replace(/^ops\//, "")
-  if (latestVersion === currentOpsVersion || latest.tag === currentOpsVersion) return null
+  if (!latest || !currentOpsVersion || !latest.hasAsset) return null
+  const currentVersion = bareVersion(currentOpsVersion)
+  const latestVersion = bareVersion(latest.version || latest.tag)
+  if (!latestVersion || sameVersion(latestVersion, currentVersion)) return null
 
   const waitForRestart = async () => {
     setPhase("restarting")
@@ -245,8 +253,8 @@ function SelfUpdate({ data, currentOpsVersion, busy, onStarted }: { data: Releas
       await new Promise((resolve) => window.setTimeout(resolve, 2_000))
       try {
         const health = await api.healthz()
-        if (health.ok && health.version && health.version !== currentOpsVersion) {
-          toast.success(`Console updated to ${health.version}`, { id: toastId, description: "Reloading…" })
+        if (health.ok && health.version && !sameVersion(health.version, currentVersion)) {
+          toast.success(`Console updated to ${bareVersion(health.version)}`, { id: toastId, description: "Reloading…" })
           window.setTimeout(() => window.location.reload(), 1_000)
           return
         }
@@ -282,7 +290,7 @@ function SelfUpdate({ data, currentOpsVersion, busy, onStarted }: { data: Releas
         title="Console update available"
         body={
           <span>
-            ponder-ops <span className="font-mono">{currentOpsVersion}</span> → <span className="font-mono">{latestVersion}</span>. The console
+            ponder-ops <span className="font-mono">{currentVersion}</span> → <span className="font-mono">{latestVersion}</span>. The console
             restarts for a moment; Ponder Chat is not touched.
             {latest.body ? (
               <>

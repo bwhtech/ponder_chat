@@ -35,6 +35,21 @@ const STEP_LABEL: Record<string, string> = {
   prune: "Prune old releases",
 }
 
+const SELF_UPDATE_STEP_LABEL: Record<string, string> = {
+  download: "Download archive",
+  verify: "Verify SHA-256",
+  swap: "Replace binary",
+  restart: "Restart console",
+}
+
+function stepLabel(run: DeployRun | null, name: string): string {
+  if (run?.target === "ponder-ops") {
+    const label = SELF_UPDATE_STEP_LABEL[name]
+    if (label) return label
+  }
+  return STEP_LABEL[name] ?? name
+}
+
 /** The run's own steps, with the pipeline's not-yet-started steps shown as pending. */
 export function pipelineSteps(run: DeployRun): DeployStep[] {
   const steps = run.steps ?? []
@@ -165,7 +180,7 @@ export function DeployProgressSheet({
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5 pb-4">
                     <div className="flex items-center justify-between gap-2">
                       <span className={step.status === "pending" ? "text-sm text-muted-foreground" : "text-sm font-medium"}>
-                        {STEP_LABEL[step.name] ?? step.name}
+                        {stepLabel(run, step.name)}
                       </span>
                       {step.startedAt ? (
                         <span className="text-xs text-muted-foreground tabular-nums">{formatElapsed(step.startedAt, step.finishedAt, now, true)}</span>
