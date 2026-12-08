@@ -725,14 +725,19 @@ function replyModelId(message: UIMessage) {
 									</button>
 									<span v-else-if="save.undoneAt" class="px-1 py-0.5 text-p-sm text-ink-gray-5">Undone</span>
 								</div>
-								<Suggestions
-									v-if="nextPromptsFor(message).length"
-									aria-label="Ask next"
-									data-slot="reply-suggestions"
-									class="[--scroll-fade-size:40px] [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:py-1.5 sm:flex-wrap sm:overflow-visible sm:[mask-image:none] sm:[@media(pointer:coarse)]:gap-y-4"
-								>
-									<Suggestion v-for="text in nextPromptsFor(message)" :key="text" :suggestion="text" data-slot="reply-suggestion" @select="send" />
-								</Suggestions>
+								<div v-if="nextPromptsFor(message).length" role="group" aria-label="Ask next" data-slot="reply-suggestions" class="-ml-1 flex flex-col items-start">
+									<button
+										v-for="text in nextPromptsFor(message)"
+										:key="text"
+										type="button"
+										data-slot="reply-suggestion"
+										class="flex w-fit max-w-full items-start gap-2 rounded-4 px-1 py-0.5 text-left text-p-sm text-ink-gray-6 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:items-center hover:bg-surface-gray-2 hover:text-ink-gray-8 active:bg-surface-gray-3"
+										@click="send(text)"
+									>
+										<span class="lucide-corner-down-right mt-0.5 size-4 shrink-0 text-ink-gray-4" aria-hidden="true" />
+										<span class="min-w-0">{{ text }}</span>
+									</button>
+								</div>
 							</MessageContent>
 						</Message>
 						<CompactionDivider v-if="message.id === summarized" />
