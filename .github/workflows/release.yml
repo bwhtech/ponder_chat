@@ -1,0 +1,111 @@
+# Builds a Ponder Chat release tarball for ponder-ops on every `v*` tag, and publishes it with
+# checksums.txt to the tag's GitHub Release (docs/ops-console-plan.md, "Pre-built Ponder Chat
+# release tarballs"). ponder-ops's own `ops/v*` tags do not match: `*` stops at a slash.
+#
+# Run it by hand (Actions → Release → Run workflow) for a dry run: it builds and checks the
+# tarball, and keeps it as the run's artifact, without a release.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for the dry run's tarball, such as 0.0.0-dryrun"
+        required: true
+        default: 0.0.0-dryrun
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # The VMs' OS and glibc, and Node 24's ABI: sharp and cbor-extract ship native code.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Not .github/actions/setup: its node_modules cache would save the pruned tree below.
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build Ponder
+        run: npm run build
+
+      # The release runs `npx --no-install bootstrap` (@workflow/world-postgres) and the
+      # scripts with tsx: both are in "dependencies", so they stay.
+      - name: Drop the dev dependencies
+        run: npm prune --omit=dev --no-audit --no-fund
+
+      - name: Package the release
+        id: package
+        run: npx --no-install tsx scripts/package-release.ts --version "$VERSION" --commit "$GITHUB_SHA" --out-dir release
+
+      - name: Check the tarball
+        env:
+          TARBALL: ${{ steps.package.outputs.tarball }}
+          RELEASE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          (cd release && sha256sum -c checksums.txt)
+          dir=$(mktemp -d)
+          tar -xzf "$TARBALL" -C "$dir"
+          for f in release-manifest.json .output/server/index.mjs dist/index.html node_modules/.bin/bootstrap node_modules/.bin/tsx \
+            deploy/release.sh sandbox/pyodide/setup.sh scripts/invite.ts package.json package-lock.json; do
+            [ -e "$dir/$f" ] || { echo "Missing in the tarball: $f"; exit 1; }
+          done
+          for f in sandbox/pyodide/vendor sandbox/pyodide/node_modules sandbox/pyodide/.deno; do
+            [ ! -e "$dir/$f" ] || { echo "Should not be in the tarball: $f"; exit 1; }
+          done
+          cd "$dir"
+          node -e '
+            const m = JSON.parse(require("fs").readFileSync("release-manifest.json", "utf8"));
+            console.log(m);
+            if (m.version !== process.env.RELEASE_VERSION) throw new Error("version " + m.version);
+            if (m.commit !== process.env.GITHUB_SHA) throw new Error("commit " + m.commit);
+            if (m.nodeAbi !== process.versions.modules) throw new Error("nodeAbi " + m.nodeAbi);
+            if (!/^[0-9a-f]{16}$/.test(m.pyodideHash)) throw new Error("pyodideHash " + m.pyodideHash);
+          '
+          # The native modules load from the unpacked tree.
+          node -e 'import("sharp").then((s) => console.log("sharp", s.default.versions.sharp))'
+          node_modules/.bin/tsx --version
+
+      - name: Keep the dry run's tarball
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ponder-chat-${{ steps.package.outputs.version }}
+          path: release/
+          retention-days: 7
+
+      # A rerun of the same tag replaces the files of the release it made.
+      - name: Publish the GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          TARBALL: ${{ steps.package.outputs.tarball }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$TARBALL" release/checksums.txt --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            prerelease=()
+            [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
+            gh release create "$TAG" "$TARBALL" release/checksums.txt --verify-tag --generate-notes --title "$TAG" "${prerelease[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
