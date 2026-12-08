@@ -17,7 +17,10 @@ domain = "chat.acme.org"
 ops_domain = "ops.acme.org"
 
 [server]
-# Loopback only. Caddy, Tailscale Serve or an SSH tunnel is in front.
+# Loopback by default (behind Caddy, Tailscale Serve or an SSH tunnel).
+# For a private VPN interface (such as a Frappe Cloud WireGuard IPv6), set:
+#   listen = "[fdaa:1:0:a::e]:3501"
+#   allow_non_loopback = true
 listen = "127.0.0.1:3501"
 data_dir = "/var/lib/ponder-ops"
 
@@ -47,8 +50,8 @@ root_dir = "/srv/ponder-chat"
 internal_url = "http://127.0.0.1:3500"
 # The same value as PONDER_OPS_INTERNAL_SECRET in /etc/ponder-chat/env.
 internal_secret_file = "/etc/ponder-ops/internal-secret"
-# The read-only ponder_backup role (pg_read_all_data), over loopback TCP. It runs
-# pg_dump and the health queries. provision.sh fills in the password.
+# The read-only ponder_backup role (pg_read_all_data + BYPASSRLS), over loopback TCP.
+# It runs pg_dump and the health queries. provision.sh fills in the password.
 db_dsn = "postgres://ponder_backup:FILL_IN@127.0.0.1:5432/ponder_chat?sslmode=disable"
 
 [github]
@@ -74,6 +77,7 @@ encrypt_local = false               # true: local dumps are .age files too
 # Any S3-compatible store. Endpoints:
 #   AWS S3          https://s3.<region>.amazonaws.com   region = "<region>", path_style = false
 #   Cloudflare R2   https://<account-id>.r2.cloudflarestorage.com   region = "auto"
+#   Frappe Cloud    https://s3-svc.<region>.frappe.cloud   region = "<region>", path_style = true
 #   Hetzner         https://<location>.your-objectstorage.com   region = "<location>"
 #   MinIO           https://minio.example.org   path_style = true
 # The key may put, list and get, and must not delete (deploy/README.md, "Off-site backups").
