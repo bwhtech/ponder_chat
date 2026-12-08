@@ -171,6 +171,8 @@ use PATCH   /api/threads/:id  checkJson
 use PUT     /api/threads/:id/feedback/:messageId  checkJson
     PUT     /api/threads/:id/feedback/:messageId  [handler]
     DELETE  /api/threads/:id/feedback/:messageId  [handler]
+    GET     /api/threads/:id/suggestions  [handler]
+    POST    /api/threads/:id/suggestions  [handler]
 use POST    /api/chat  [middleware]
 use POST    /api/chat  [middleware]
 use POST    /api/chat  bodyLimit
