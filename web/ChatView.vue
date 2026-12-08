@@ -25,6 +25,7 @@ import { isRecord } from "./json";
 import { preloadChat } from "./preload";
 import { useChatWorkspace, WorkspacePicker } from "./workspaces/chat-workspace";
 import { withCitationLinks } from "./citations";
+import { withoutRecoveredFailures } from "./recovered-steps";
 import { withScheduleCards } from "./schedules/approval";
 import { askedWith, offersWebSearch, savedWebChoice, useWebTools, webLabel, withWebOnce } from "./web-tools";
 import WebTools from "./WebTools.vue";
@@ -648,7 +649,7 @@ function replyModelId(message: UIMessage) {
 								<!-- The text a person can quote with Cite: a finished reply's parts (cite/selection.ts). -->
 								<div class="contents" :data-cite-source="message.role === 'assistant' && !isStreaming(message) ? message.id : undefined">
 								<MessageParts
-									:message="withScheduleCards(withCitationLinks(message))"
+									:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1])))"
 									:streaming="isStreaming(message)"
 									@approve="answerApproval($event, true)"
 									@deny="answerApproval($event, false)"
