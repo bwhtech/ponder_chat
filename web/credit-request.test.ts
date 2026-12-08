@@ -54,7 +54,7 @@ describe("outOfCreditsNotice", () => {
 
 	it("says the organisation's credits ran out, and offers no request", () => {
 		const notice = outOfCreditsNotice({ ...credits(null), orgLimitReached: true }, "6:00 AM");
-		expect(notice).toEqual({ title: "Your organisation has used today's credits", description: "They refill at 6:00 AM. Your chats are saved, and you can keep reading them.", canAsk: false });
+		expect(notice).toEqual({ title: "Your organisation has crossed its daily credit limit", description: "They refill at 6:00 AM. Please contact your administrator.", canAsk: false });
 	});
 });
 
