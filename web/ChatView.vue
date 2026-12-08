@@ -587,12 +587,15 @@ function replyText(message: UIMessage) {
 	return message.parts.map((part) => (part.type === "text" ? part.text : "")).filter(Boolean).join("\n\n");
 }
 
-/** The model that wrote a reply, from the metadata the server attaches. None under Auto. */
-/** The chat's model, under a reply it wrote. Not under deep research's, which Perplexity's research model wrote: its line says "Deep research". */
+/**
+ * The chat's model, under a reply it wrote. Under Auto, the model Auto picked, once the server names it (`answeredBy`).
+ * Not under deep research's, which Perplexity's research model wrote: its line says "Deep research".
+ */
 function replyModel(message: UIMessage) {
-	const id = replyModelId(message);
+	const { model: id, answeredBy } = (message.metadata ?? {}) as { model?: string; answeredBy?: string };
 	if (askedWith(messages.value, message)?.web === "research") return undefined;
-	return id && !isAuto(id) ? (modelName(id) ?? id) : undefined;
+	if (id && isAuto(id)) return answeredBy ? `Auto · ${modelName(answeredBy) ?? answeredBy}` : undefined;
+	return id ? (modelName(id) ?? id) : undefined;
 }
 
 function replyModelId(message: UIMessage) {

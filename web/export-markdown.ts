@@ -66,8 +66,9 @@ function pythonMarkdown(tool: ToolPart) {
 }
 
 function replyModel(message: UIMessage) {
-	const id = (message.metadata as { model?: string } | undefined)?.model;
-	return id && !isAuto(id) ? ` (${modelName(id) ?? id})` : "";
+	const { model: id, answeredBy } = (message.metadata ?? {}) as { model?: string; answeredBy?: string };
+	if (id && isAuto(id)) return answeredBy ? ` (Auto · ${modelName(answeredBy) ?? answeredBy})` : "";
+	return id ? ` (${modelName(id) ?? id})` : "";
 }
 
 function fileName(title: string) {
