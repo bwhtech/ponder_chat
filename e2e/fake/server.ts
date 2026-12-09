@@ -83,7 +83,7 @@ export function fakeApp() {
 		if (body.tools?.some((tool) => tool.type === "openrouter:web_search")) return c.json(searchReply(body.model, latestUserText(messages), searches));
 		const schema = body.response_format?.json_schema?.schema?.properties ?? {};
 		if ("title" in schema) return c.json(jsonReply(body.model, { title: titleOf(latestUserText(messages)) }));
-		if ("suggestions" in schema) return c.json(jsonReply(body.model, { suggestions: SUGGESTIONS }));
+		if ("suggestions" in schema) return body.stream ? streamReply(body.model, { text: JSON.stringify({ suggestions: SUGGESTIONS }) }, c.req.raw.signal, promptTokens(body)) : c.json(jsonReply(body.model, { suggestions: SUGGESTIONS }));
 		if ("operations" in schema) return c.json(jsonReply(body.model, writerReply(latestUserText(messages), memories)));
 		const system = messages.filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n\n");
 		if (system.startsWith(SUMMARIZER)) {

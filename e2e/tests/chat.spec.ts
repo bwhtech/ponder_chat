@@ -55,6 +55,17 @@ test("a finished reply suggests what to ask next, and a suggestion sends", async
 	await expect(chat.messages(page)).toHaveCount(4);
 });
 
+test("each suggestion reaches the page as soon as it is written", async ({ page }) => {
+	const asked = page.waitForResponse((response) => response.url().endsWith("/suggestions") && response.request().method() === "POST");
+	await chat.send(page, "Tell me about tides");
+	const lines = (await (await asked).text()).trim().split("\n");
+	expect(lines.map((line) => (JSON.parse(line) as { suggestions: string[] }).suggestions)).toEqual([
+		["Give me a worked example"],
+		["Give me a worked example", "What are the trade-offs?"],
+		["Give me a worked example", "What are the trade-offs?", "Explain it more simply"],
+	]);
+});
+
 test("a new chat starts on Auto, which picks from Ponder's models", async ({ page, fake }) => {
 	await expect(page.getByRole("button", { name: "Model: Auto" })).toBeVisible();
 	await chat.send(page, "Who answers this, auto test?");
