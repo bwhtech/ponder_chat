@@ -53,7 +53,7 @@ export type Estimate = { text: number; media: number };
 
 /** Estimated provider tokens: text corrected by the measured ratio, media as estimated. */
 export function countTokens({ text, media }: Estimate, ratio: number) {
-	return Math.ceil(ratio * text + media);
+	return Math.ceil(ratio * text + media) + 1;
 }
 
 export function addEstimates(...estimates: Estimate[]): Estimate {
