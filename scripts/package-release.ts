@@ -21,7 +21,7 @@ import { z } from "zod";
  * What a release holds, from the checkout's root. The app runs from .output, but scripts/
  * (invite.ts, admin.ts, credits.ts) run with tsx and import server/ and shared/ as source.
  */
-const ENTRIES = [".output", "dist", "deploy", "sandbox/pyodide", "scripts", "server", "shared", "package.json", "package-lock.json", "node_modules"];
+const ENTRIES = [".output", "dist", "deploy", "sandbox/pyodide", "scripts", "server", "shared", "package.json", "bun.lock", "node_modules"];
 
 /** Files that must be there, or the checkout was not built or pruned right. */
 const REQUIRED = [".output/server/index.mjs", "dist/index.html", "node_modules/.bin/bootstrap", ...ENTRIES];

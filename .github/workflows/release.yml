@@ -52,19 +52,23 @@ jobs:
           node-version: 24
 
       - name: Install dependencies
-        run: npm ci --no-audit --no-fund
+        run: |
+          curl -fsSL "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5-canary.20261208.1.tgz" | tar -xz -C /tmp
+          export PATH="/tmp/package/bin:$PATH"
+          echo "/tmp/package/bin" >> "$GITHUB_PATH"
+          bun install --frozen-lockfile
 
       - name: Build Ponder
-        run: npm run build
+        run: bun run build
 
-      # The release runs `npx --no-install bootstrap` (@workflow/world-postgres) and the
+      # The release runs `./node_modules/.bin/bootstrap` (@workflow/world-postgres) and the
       # scripts with tsx: both are in "dependencies", so they stay.
       - name: Drop the dev dependencies
-        run: npm prune --omit=dev --no-audit --no-fund
+        run: rm -rf node_modules && bun install --frozen-lockfile --production
 
       - name: Package the release
         id: package
-        run: npx --no-install tsx scripts/package-release.ts --version "$VERSION" --commit "$GITHUB_SHA" --out-dir release
+        run: ./node_modules/.bin/tsx scripts/package-release.ts --version "$VERSION" --commit "$GITHUB_SHA" --out-dir release
 
       - name: Check the tarball
         env:
@@ -75,7 +79,7 @@ jobs:
           dir=$(mktemp -d)
           tar -xzf "$TARBALL" -C "$dir"
           for f in release-manifest.json .output/server/index.mjs dist/index.html node_modules/.bin/bootstrap node_modules/.bin/tsx \
-            deploy/release.sh sandbox/pyodide/setup.sh scripts/invite.ts scripts/admin.ts server/runtime/main.ts package.json package-lock.json; do
+            deploy/release.sh sandbox/pyodide/setup.sh scripts/invite.ts scripts/admin.ts server/runtime/main.ts package.json bun.lock; do
             [ -e "$dir/$f" ] || { echo "Missing in the tarball: $f"; exit 1; }
           done
           for f in sandbox/pyodide/vendor sandbox/pyodide/node_modules sandbox/pyodide/.deno; do

@@ -35,7 +35,7 @@ export default defineConfig({
 	// A new database, the fake OpenRouter and Ponder (e2e/start.ts). A server started by
 	// hand with `npx tsx e2e/start.ts` is used as it is.
 	webServer: {
-		command: "npx tsx e2e/start.ts",
+		command: "bun e2e/start.ts",
 		url: `${e2e.baseUrl}/health`,
 		wait: { stdout: /Ponder Chat is ready/ },
 		reuseExistingServer: !process.env.CI,

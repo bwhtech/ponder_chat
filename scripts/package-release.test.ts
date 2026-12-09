@@ -54,7 +54,7 @@ function fixture(): string {
 	write(root, "sandbox/pyodide/.hash", "0123456789abcdef\n");
 	write(root, "scripts/invite.ts", "// invite\n");
 	write(root, "package.json", '{"name":"ponder-chat"}\n');
-	write(root, "package-lock.json", '{"lockfileVersion":3}\n');
+	write(root, "bun.lock", "{}\n");
 	write(root, "node_modules/@workflow/world-postgres/bin/bootstrap.js", "#!/usr/bin/env node\n");
 	mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
 	symlinkSync("../@workflow/world-postgres/bin/bootstrap.js", join(root, "node_modules/.bin/bootstrap"));
@@ -164,7 +164,7 @@ describe("packageRelease", () => {
 			"server/app.ts",
 			"shared/replies.ts",
 			"package.json",
-			"package-lock.json",
+			"bun.lock",
 			"node_modules/@workflow/world-postgres/bin/bootstrap.js",
 			"node_modules/.bin/bootstrap",
 		]) {

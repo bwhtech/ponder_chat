@@ -32,9 +32,11 @@ jobs:
           filter: blob:none
 
       - uses: ./.github/actions/setup
+        with:
+          ops-web: "true"
 
       - name: Lint
-        run: npm run lint -- --format github
+        run: bun run lint
 
   typecheck:
     runs-on: ubuntu-latest
@@ -48,9 +50,11 @@ jobs:
           filter: blob:none
 
       - uses: ./.github/actions/setup
+        with:
+          ops-web: "true"
 
       - name: Typecheck all projects in parallel
-        run: npm run typecheck:all
+        run: bun run typecheck:all
 
   checks:
     runs-on: ubuntu-latest
@@ -68,10 +72,10 @@ jobs:
       - name: Verify e2e shards cover every test
         env:
           E2E_WORKERS: 4
-        run: npx tsx e2e/shard.ts --verify 10
+        run: bun e2e/shard.ts --verify 10
 
       - name: Run standalone checks in parallel
-        run: npm run checks
+        run: bun run checks
 
   build:
     runs-on: ubuntu-latest
@@ -87,7 +91,7 @@ jobs:
       - uses: ./.github/actions/setup
 
       - name: Build Ponder (web + server in parallel)
-        run: npm run build
+        run: bun run build
 
   unit:
     runs-on: ubuntu-latest
@@ -119,9 +123,9 @@ jobs:
       - name: Run unit tests with Postgres
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            npm run test:coverage
+            bun run test:coverage
           else
-            npm run test
+            bun run test
           fi
         env:
           TEST_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/postgres
@@ -176,7 +180,7 @@ jobs:
 
       - name: Find the Playwright version
         id: playwright
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(bun -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium
         uses: actions/cache@v6
@@ -185,7 +189,7 @@ jobs:
           key: playwright-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium
-        run: npx playwright install --only-shell chromium
+        run: ./node_modules/.bin/playwright install --only-shell chromium
 
       - name: Wait for Postgres
         run: |
@@ -198,24 +202,24 @@ jobs:
       - name: Build Ponder
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            npm run build:coverage
+            bun run build:coverage
           else
-            npm run build
+            bun run build
           fi
 
       - name: Run e2e shard ${{ matrix.shard }} of 10
         run: |
           mkdir -p .cache
-          TARGETS=$(npx tsx e2e/shard.ts ${{ matrix.shard }} $SHARDS)
+          TARGETS=$(bun e2e/shard.ts ${{ matrix.shard }} $SHARDS)
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            PONDER_COVERAGE=1 npx playwright test $TARGETS
+            PONDER_COVERAGE=1 ./node_modules/.bin/playwright test $TARGETS
           else
-            npx playwright test $TARGETS
+            ./node_modules/.bin/playwright test $TARGETS
           fi
 
       - name: Run connector checks
         if: ${{ matrix.shard == 1 }}
-        run: npx tsx server/mcp.check.ts
+        run: ./node_modules/.bin/tsx server/mcp.check.ts
         env:
           DATABASE_URL: ${{ env.E2E_DATABASE_URL }}
           BETTER_AUTH_SECRET: ci-secret-for-the-checks-0123456789abcdef
@@ -289,7 +293,7 @@ jobs:
       - name: Record updated e2e durations from this full run
         run: |
           mkdir -p .cache
-          npx tsx e2e/shard.ts --update .cache/e2e-durations.json .cache/playwright-results-*.json
+          bun e2e/shard.ts --update .cache/e2e-durations.json .cache/playwright-results-*.json
 
       - name: Save updated e2e durations cache
         uses: actions/cache/save@v6
@@ -298,7 +302,7 @@ jobs:
           key: e2e-durations-v1-${{ github.sha }}
 
       - name: Merge coverage and enforce 95% threshold
-        run: npm run coverage:merge -- --min-lines 95 --min-statements 95
+        run: bun run coverage:merge -- --min-lines 95 --min-statements 95
 
       - name: Upload the coverage report
         if: ${{ !cancelled() }}
