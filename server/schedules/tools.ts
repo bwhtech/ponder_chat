@@ -25,15 +25,20 @@ A Schedule's prompt runs later in a new, empty chat, with none of this conversat
 
 const hour = z.number().int().min(0).max(23).describe("Hour, 0-23, in the Schedule's time zone.");
 const minute = z.number().int().min(0).max(59).describe("Minute, 0-59.");
+const until = z
+	.string()
+	.regex(/^\d{4}-\d{2}-\d{2}$/, "until is a date such as 2026-12-18.")
+	.optional()
+	.describe("The last day it runs, such as 2026-12-18, in the Schedule's time zone. Give it when the person asks for a period (\"for 10 days\", \"until Friday\"); leave out to never stop.");
 const isRule = Schema.is(Rule);
 
 const ruleInput = z
 	.discriminatedUnion("freq", [
 		z.object({ freq: z.literal("once"), runAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "runAt is a wall-clock time such as 2026-12-08T19:00.").describe("Wall-clock date and time in the Schedule's time zone, such as 2026-12-08T19:00. In the future.") }),
-		z.object({ freq: z.literal("hourly"), minute }),
-		z.object({ freq: z.literal("daily"), hour, minute }),
-		z.object({ freq: z.literal("weekly"), byweekday: z.array(z.number().int().min(0).max(6)).min(1).max(7).describe("Days of the week: 0 is Sunday, 1 Monday … 6 Saturday."), hour, minute }),
-		z.object({ freq: z.literal("monthly"), bymonthday: z.number().int().min(1).max(31).describe("Day of the month, 1-31. A day past the month's end runs on its last day."), hour, minute }),
+		z.object({ freq: z.literal("hourly"), minute, until }),
+		z.object({ freq: z.literal("daily"), hour, minute, until }),
+		z.object({ freq: z.literal("weekly"), byweekday: z.array(z.number().int().min(0).max(6)).min(1).max(7).describe("Days of the week: 0 is Sunday, 1 Monday … 6 Saturday."), hour, minute, until }),
+		z.object({ freq: z.literal("monthly"), bymonthday: z.number().int().min(1).max(31).describe("Day of the month, 1-31. A day past the month's end runs on its last day."), hour, minute, until }),
 	])
 	// The server's own rule, so a date that does not exist (30 February) is refused here too.
 	.refine((rule) => isRule(rule), "That date does not exist.")
@@ -69,7 +74,7 @@ export function scheduleTools(): ToolSet {
 		}),
 		[CREATE_SCHEDULE]: tool({
 			description:
-				"Create a Schedule: a self-contained prompt that Ponder runs for the person at a time or on a cadence, each run in a new chat. The person approves it on a card first. Editing, pausing and deleting happen in Settings → Schedules.",
+				"Create a Schedule: a self-contained prompt that Ponder runs for the person at a time or on a cadence, each run in a new chat. The person approves it on a card first. A repeat over a period (\"every day for 10 days\") is one Schedule with an end date, never one Schedule per day. Editing, pausing and deleting happen in Settings → Schedules.",
 			inputSchema: createScheduleInput,
 			needsApproval: () => true,
 			execute: async (input) => inItsStep({ tool: "create_schedule", input }),

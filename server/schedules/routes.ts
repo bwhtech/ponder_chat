@@ -26,12 +26,13 @@ const schedules = <A, E>(use: (service: Schedules.Schedules["Service"]) => Effec
 
 const hour = z.number().int().min(0).max(23);
 const minute = z.number().int().min(0).max(59);
+const until = z.string().max(10).optional();
 const rule = z.discriminatedUnion("freq", [
 	z.object({ freq: z.literal("once"), runAt: z.string().max(16) }),
-	z.object({ freq: z.literal("hourly"), minute }),
-	z.object({ freq: z.literal("daily"), hour, minute }),
-	z.object({ freq: z.literal("weekly"), byweekday: z.array(z.number().int().min(0).max(6)).min(1).max(7), hour, minute }),
-	z.object({ freq: z.literal("monthly"), bymonthday: z.number().int().min(1).max(31), hour, minute }),
+	z.object({ freq: z.literal("hourly"), minute, until }),
+	z.object({ freq: z.literal("daily"), hour, minute, until }),
+	z.object({ freq: z.literal("weekly"), byweekday: z.array(z.number().int().min(0).max(6)).min(1).max(7), hour, minute, until }),
+	z.object({ freq: z.literal("monthly"), bymonthday: z.number().int().min(1).max(31), hour, minute, until }),
 ]);
 const fields = {
 	title: z.string().trim().min(1).max(120),
