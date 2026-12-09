@@ -1,9 +1,9 @@
-# Builds a Ponder Chat release tarball for ponder-ops on every `v*` tag, and publishes it with
-# checksums.txt to the tag's GitHub Release (docs/ops-console-plan.md, "Pre-built Ponder Chat
-# release tarballs"). ponder-ops's own `ops/v*` tags do not match: `*` stops at a slash.
+# Builds content-addressed, zstd-compressed Ponder Chat release layers for ponder-ops on every
+# `v*` tag, and publishes them with release-manifest.json and checksums.txt to the tag's GitHub
+# Release. ponder-ops's own `ops/v*` tags do not match: `*` stops at a slash.
 #
 # Run it by hand (Actions → Release → Run workflow) for a dry run: it builds and checks the
-# tarball, and keeps it as the run's artifact, without a release.
+# release layers, and keeps them as the run's artifact, without a release.
 name: Release
 
 on:
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version for the dry run's tarball, such as 0.0.0-dryrun"
+        description: "Version for the dry run's release, such as 0.0.0-dryrun"
         required: true
         default: 0.0.0-dryrun
 
@@ -37,15 +37,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # For the tarball's check below, which runs a script on it. In the background, so the
-      # image downloads during the build; its data is in memory (tmpfs).
+      # For the release check below, which runs bootstrap and scripts/invite.ts on the unpacked
+      # layers. Started in the background so the image downloads during the build (tmpfs data).
       - name: Start Postgres
         run: |
           (docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
             -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=ponder \
             postgres:18 > /tmp/pg.log 2>&1 &)
 
-      # Not .github/actions/setup: its node_modules cache would save the pruned tree below.
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
@@ -53,6 +52,7 @@ jobs:
 
       - name: Install dependencies
         run: |
+          command -v zstd >/dev/null || (sudo apt-get update && sudo apt-get install -y zstd)
           curl -fsSL "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5-canary.20261208.1.tgz" | tar -xz -C /tmp
           export PATH="/tmp/package/bin:$PATH"
           echo "/tmp/package/bin" >> "$GITHUB_PATH"
@@ -61,30 +61,36 @@ jobs:
       - name: Build Ponder
         run: bun run build
 
-      # The release runs `./node_modules/.bin/bootstrap` (@workflow/world-postgres) and the
-      # scripts with tsx: both are in "dependencies", so they stay.
-      - name: Drop the dev dependencies
-        run: rm -rf node_modules && bun install --frozen-lockfile --production
-
-      - name: Package the release
+      - name: Package the release layers
         id: package
-        run: ./node_modules/.bin/tsx scripts/package-release.ts --version "$VERSION" --commit "$GITHUB_SHA" --out-dir release
+        run: bun scripts/package-release.ts --version "$VERSION" --commit "$GITHUB_SHA" --out-dir release
 
-      - name: Check the tarball
+      - name: Check the release layers
         env:
-          TARBALL: ${{ steps.package.outputs.tarball }}
           RELEASE_VERSION: ${{ steps.package.outputs.version }}
+          SERVER_TAR: ${{ steps.package.outputs.server }}
+          WEB_TAR: ${{ steps.package.outputs.web }}
+          NATIVE_TAR: ${{ steps.package.outputs.native }}
         run: |
+          ls -lh release/
           (cd release && sha256sum -c checksums.txt)
           dir=$(mktemp -d)
-          tar -xzf "$TARBALL" -C "$dir"
-          for f in release-manifest.json .output/server/index.mjs dist/index.html node_modules/.bin/bootstrap node_modules/.bin/tsx \
-            deploy/release.sh sandbox/pyodide/setup.sh scripts/invite.ts scripts/admin.ts server/runtime/main.ts package.json bun.lock; do
-            [ -e "$dir/$f" ] || { echo "Missing in the tarball: $f"; exit 1; }
+          for archive in "$SERVER_TAR" "$WEB_TAR" "$NATIVE_TAR"; do
+            [ -n "$archive" ] && tar -I "zstd -d" -xf "$archive" -C "$dir"
           done
-          for f in sandbox/pyodide/vendor sandbox/pyodide/node_modules sandbox/pyodide/.deno; do
-            [ ! -e "$dir/$f" ] || { echo "Should not be in the tarball: $f"; exit 1; }
+          for f in release-manifest.json .output/server/index.mjs .output/server/cli/bootstrap/dist/cli.mjs \
+            .output/server/cli/scripts/invite.js dist/index.html node_modules/.bin/bootstrap node_modules/.bin/tsx \
+            deploy/release.sh sandbox/pyodide/setup.sh scripts/invite.ts scripts/admin.ts package.json; do
+            [ -e "$dir/$f" ] || { echo "Missing in unpacked release: $f"; exit 1; }
           done
+          for f in sandbox/pyodide/vendor sandbox/pyodide/node_modules sandbox/pyodide/.deno \
+            server shared bun.lock dist/index.html.br dist/index.html.gz; do
+            [ ! -e "$dir/$f" ] || { echo "Should not be in unpacked release: $f"; exit 1; }
+          done
+          if find "$dir/.output/server/node_modules" -name '*linuxmusl*' | grep -q .; then
+            echo "Found unused linuxmusl native binaries in release"
+            exit 1
+          fi
           cd "$dir"
           node -e '
             const m = JSON.parse(require("fs").readFileSync("release-manifest.json", "utf8"));
@@ -93,21 +99,26 @@ jobs:
             if (m.commit !== process.env.GITHUB_SHA) throw new Error("commit " + m.commit);
             if (m.nodeAbi !== process.versions.modules) throw new Error("nodeAbi " + m.nodeAbi);
             if (!/^[0-9a-f]{16}$/.test(m.pyodideHash)) throw new Error("pyodideHash " + m.pyodideHash);
+            if (!m.layers?.server?.hash || !m.layers?.web?.hash) throw new Error("missing layers");
           '
-          # The native modules load from the unpacked tree.
-          node -e 'import("sharp").then((s) => console.log("sharp", s.default.versions.sharp))'
-          node_modules/.bin/tsx --version
-          # The scripts run with tsx from the server's source (scripts/admin.ts and the others):
-          # one must run on the tarball alone, with the pruned node_modules.
+          # The native modules load from the unpacked native layer.
+          (cd .output/server && node -e 'import("sharp").then((s) => console.log("sharp", s.default.versions.sharp))')
+          # Both bootstrap (`npx --no-install bootstrap` used by ponder-ops-helper) and the
+          # operational scripts must run on the unpacked layers alone, without root node_modules.
           for i in $(seq 1 120); do
             docker exec pg pg_isready -U ponder -h 127.0.0.1 > /dev/null 2>&1 && break
             [ "$i" = 120 ] && { cat /tmp/pg.log; docker logs pg; exit 1; }
             sleep 0.5
           done
+          DATABASE_URL=postgres://ponder:ponder@127.0.0.1:5432/ponder \
+            WORKFLOW_POSTGRES_URL=postgres://ponder:ponder@127.0.0.1:5432/ponder \
+            npx --no-install bootstrap
+          DATABASE_URL=postgres://ponder:ponder@127.0.0.1:5432/ponder BETTER_AUTH_SECRET=release-check-0123456789abcdef \
+            node scripts/invite.ts list
           DATABASE_URL=postgres://ponder:ponder@127.0.0.1:5432/ponder BETTER_AUTH_SECRET=release-check-0123456789abcdef \
             node_modules/.bin/tsx scripts/invite.ts list
 
-      - name: Keep the dry run's tarball
+      - name: Keep the dry run's release
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
@@ -121,12 +132,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          TARBALL: ${{ steps.package.outputs.tarball }}
         run: |
+          assets=(release/release-manifest.json release/checksums.txt release/*.tar.zst)
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$TARBALL" release/checksums.txt --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
             prerelease=()
             [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
-            gh release create "$TAG" "$TARBALL" release/checksums.txt --verify-tag --generate-notes --title "$TAG" "${prerelease[@]}" --repo "$GITHUB_REPOSITORY"
+            gh release create "$TAG" "${assets[@]}" --verify-tag --generate-notes --title "$TAG" "${prerelease[@]}" --repo "$GITHUB_REPOSITORY"
           fi

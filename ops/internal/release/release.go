@@ -62,17 +62,31 @@ var deploySteps = []string{
 // scripts/package-release.ts.
 const ManifestFile = "release-manifest.json"
 
+// ReleaseLayer names one content-addressed archive in a layered release.
+type ReleaseLayer struct {
+	Asset string `json:"asset"`
+	Hash  string `json:"hash"`
+}
+
+// ReleaseLayers describes the split archives of a layered release.
+type ReleaseLayers struct {
+	Server ReleaseLayer  `json:"server"`
+	Web    ReleaseLayer  `json:"web"`
+	Native *ReleaseLayer `json:"native,omitempty"`
+}
+
 // Manifest is release-manifest.json.
 type Manifest struct {
-	Version               string `json:"version"`
-	Commit                string `json:"commit"`
-	BuiltAt               string `json:"builtAt"`
-	NodeABI               string `json:"nodeAbi"`
-	NodeVersion           string `json:"nodeVersion"`
-	Arch                  string `json:"arch"`
-	Platform              string `json:"platform"`
-	PyodideHash           string `json:"pyodideHash"`
-	BreakingWorkflowSteps bool   `json:"breakingWorkflowSteps"`
+	Version               string         `json:"version"`
+	Commit                string         `json:"commit"`
+	BuiltAt               string         `json:"builtAt"`
+	NodeABI               string         `json:"nodeAbi"`
+	NodeVersion           string         `json:"nodeVersion"`
+	Arch                  string         `json:"arch"`
+	Platform              string         `json:"platform"`
+	PyodideHash           string         `json:"pyodideHash"`
+	BreakingWorkflowSteps bool           `json:"breakingWorkflowSteps"`
+	Layers                *ReleaseLayers `json:"layers,omitempty"`
 }
 
 var (
@@ -295,9 +309,14 @@ func normalizeVersion(v string, ops bool) (string, error) {
 	return bare, nil
 }
 
-// PonderAssetName is the Ponder Chat tarball for version on linux-x64.
+// PonderAssetName is the legacy monolithic Ponder Chat tarball for version on linux-x64.
 func PonderAssetName(version string) string {
 	return fmt.Sprintf("ponder-chat-%s-linux-x64.tar.gz", version)
+}
+
+// PonderServerAssetName is the server layer archive for a layered release on linux-x64.
+func PonderServerAssetName(version string) string {
+	return fmt.Sprintf("ponder-chat-server-%s-linux-x64.tar.zst", version)
 }
 
 // OpsAssetName is the ponder-ops archive GoReleaser builds for goarch.

@@ -31,7 +31,8 @@
     "e2e:server": "tsx e2e/start.ts",
     "sandbox:setup": "sandbox/pyodide/setup.sh",
     "build:web": "PONDER_PAGE=chat vite build && PONDER_PAGE=admin vite build && bun scripts/compress-web.ts",
-    "build:server": "nitro build"
+    "build:server": "nitro build && bun scripts/build-cli.ts",
+    "build:cli": "bun scripts/build-cli.ts"
   },
   "keywords": [],
   "author": "",
