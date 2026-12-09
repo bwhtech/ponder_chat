@@ -135,7 +135,12 @@ jobs:
 
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: unit (${{ matrix.shard }}/4)
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
@@ -160,22 +165,23 @@ jobs:
           done
           cat /tmp/pg.log; docker logs pg; exit 1
 
-      - name: Run unit tests with Postgres
+      - name: Run unit test shard ${{ matrix.shard }} of 4 with Postgres
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            bun run test:coverage
+            ./node_modules/.bin/vitest run --coverage --shard=${{ matrix.shard }}/4
           else
-            bun run test
+            ./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/4
           fi
         env:
           TEST_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/postgres
+          PONDER_VITEST_SUBDIR: vitest-${{ matrix.shard }}
 
       - name: Upload unit coverage
         if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-vitest
-          path: .coverage/vitest/
+          name: coverage-vitest-${{ matrix.shard }}
+          path: .coverage/vitest-${{ matrix.shard }}/
           retention-days: 1
 
   # End-to-end tests split into 10 time-balanced shards (e2e/shard.ts).
@@ -314,8 +320,8 @@ jobs:
       - name: Download unit coverage
         uses: actions/download-artifact@v7
         with:
-          name: coverage-vitest
-          path: .coverage/vitest
+          pattern: coverage-vitest-*
+          path: .coverage
 
       - name: Download build maps
         uses: actions/download-artifact@v7
