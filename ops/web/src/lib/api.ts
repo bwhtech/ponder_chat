@@ -383,12 +383,6 @@ export const api = {
       "/api/backups/restore-test",
       source ? { source } : {}
     ),
-  downloadBackup: (target: { key: string } | { localFilename: string }) =>
-    request<{ url: string; expiresAt?: string }>(
-      "POST",
-      "/api/backups/download",
-      target
-    ),
 
   releases: () => request<Releases>("GET", "/api/releases"),
   deploy: (body: DeployRequest) =>
