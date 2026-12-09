@@ -51,9 +51,9 @@ export function budgetFor(window: number | null | undefined): Budget {
  */
 export type Estimate = { text: number; media: number };
 
-/** Estimated provider tokens: text corrected by the measured ratio, media as estimated. */
+/** Estimated provider tokens: text corrected by the measured ratio, media as estimated (rounded up). */
 export function countTokens({ text, media }: Estimate, ratio: number) {
-	return Math.ceil(ratio * text + media) + 1;
+	return Math.ceil(ratio * text + media);
 }
 
 export function addEstimates(...estimates: Estimate[]): Estimate {
