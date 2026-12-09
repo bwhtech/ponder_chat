@@ -54,7 +54,7 @@ const runsPage = z.object({
 	limit: z.coerce.number().int().min(1).max(Schedules.MAX_RUNS_PAGE).optional(),
 	offset: z.coerce.number().int().min(0).max(100_000).optional(),
 });
-const previewBody = z.object({ rule, timezone: z.string().max(100).refine(isTimeZone).optional() });
+const previewBody = z.object({ rule, timezone: z.string().max(100).refine(isTimeZone).optional(), browserTimezone });
 
 /** A JSON body that fits the schema, or a 400 with the first problem. */
 const body = <Schema extends z.ZodType>(schema: Schema) => validate("json", schema, { error: "Check the values and try again." });
@@ -80,7 +80,16 @@ export const schedulesApi = new Hono<Env>()
 	)
 
 	// What the chat's create_schedule would save, for its approval card (web/schedules/approval.ts): the zone it would use, and the next run.
-	.post("/preview", body(previewBody), (c) => route(c, Effect.map(schedulePreview(ownerOf(c), c.req.valid("json")), (preview) => c.json({ preview }))))
+	.post("/preview", body(previewBody), (c) => {
+		const { browserTimezone, ...input } = c.req.valid("json");
+		return route(
+			c,
+			rememberZone(ownerOf(c), browserTimezone).pipe(
+				Effect.andThen(schedulePreview(ownerOf(c), input)),
+				Effect.map((preview) => c.json({ preview })),
+			),
+		);
+	})
 
 	.post("/", body(createBody), (c) => {
 		const { browserTimezone, ...input } = c.req.valid("json");
