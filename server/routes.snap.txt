@@ -1,3 +1,4 @@
+use ALL     /*  secureHeaders
 use ALL     /*  [middleware]
     GET     /health  [handler]
 use ALL     /_internal/*  [middleware]
