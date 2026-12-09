@@ -55,14 +55,12 @@ func (f *fakeOverview) Overview(_ context.Context, _ sysinfo.OverviewStore, opsV
 }
 
 type fakeBackups struct {
-	local *backup.Manager // real LocalDumpPath
-	inv   *backup.BackupInventory
+	inv *backup.BackupInventory
 
 	runErr     error
 	runVersion string
 	restoreErr error
 	source     string
-	presignErr error
 }
 
 func (f *fakeBackups) ListBackups(context.Context) (*backup.BackupInventory, error) {
@@ -84,15 +82,6 @@ func (f *fakeBackups) StartRestoreTest(_ context.Context, source string) (*store
 	f.source = source
 	return &store.RestoreTest{ID: "r1", BackupSource: source, Status: store.StatusRunning}, nil
 }
-
-func (f *fakeBackups) PresignDownload(_ context.Context, key string) (string, time.Time, error) {
-	if f.presignErr != nil {
-		return "", time.Time{}, f.presignErr
-	}
-	return "https://s3.example/" + key + "?sig=1", time.Date(2026, 12, 7, 10, 5, 0, 0, time.UTC), nil
-}
-
-func (f *fakeBackups) LocalDumpPath(name string) (string, error) { return f.local.LocalDumpPath(name) }
 
 type fakeReleases struct {
 	mu        sync.Mutex
@@ -215,7 +204,6 @@ type harness struct {
 	releases *fakeReleases
 	alerts   *fakeAlerts
 	logs     *fakeLogs
-	dumps    string
 	updates  *UpdateChecker
 }
 
@@ -243,11 +231,6 @@ func newHarness(t *testing.T, mutate ...func(*Deps)) *harness {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
-	dumps := t.TempDir()
-	local, err := backup.New(backup.Options{InstanceID: "acme", Store: st, Backup: config.BackupConfig{LocalDir: dumps}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	cfg := config.DefaultConfig()
 	cfg.Instance.ID = "acme"
 	cfg.Auth = config.AuthConfig{Mode: config.AuthModeToken, APITokenHashes: []string{config.HashAPIToken(apiToken)}}
@@ -259,11 +242,10 @@ func newHarness(t *testing.T, mutate ...func(*Deps)) *harness {
 	hs := &harness{
 		st:       st,
 		overview: &fakeOverview{},
-		backups:  &fakeBackups{local: local, inv: &backup.BackupInventory{Tiers: map[string]backup.TierSummary{}, S3Objects: []backup.S3Backup{}}},
+		backups:  &fakeBackups{inv: &backup.BackupInventory{Tiers: map[string]backup.TierSummary{}, S3Objects: []backup.S3Backup{}}},
 		releases: &fakeReleases{list: &release.ReleaseList{CurrentVersion: "0.4.0"}, subs: map[string]chan store.DeployRun{}},
 		alerts:   &fakeAlerts{},
 		logs:     &fakeLogs{entries: make(chan logs.LogEntry), stopped: make(chan struct{})},
-		dumps:    dumps,
 	}
 	hs.updates = NewUpdateChecker(hs.releases.ListReleases, "ops/v0.1.0")
 	d := Deps{
@@ -364,7 +346,7 @@ func TestEveryRouteNeedsAuth(t *testing.T) {
 	hs := newHarness(t)
 	for _, route := range []string{
 		"GET /api/me", "GET /api/instance", "GET /api/overview", "GET /api/backups", "POST /api/backups/run",
-		"POST /api/backups/restore-test", "POST /api/backups/download", "GET /api/backups/local/x.dump",
+		"POST /api/backups/restore-test",
 		"GET /api/releases", "POST /api/releases/deploy", "POST /api/releases/rollback", "POST /api/releases/self-update",
 		"GET /api/deploys", "GET /api/deploys/d1/stream", "GET /api/sentinel/events", "POST /api/sentinel/test-alert",
 		"GET /api/logs/stream", "GET /api/nope", "GET /", "GET /assets/index-abc.js",
@@ -395,7 +377,10 @@ func TestMe(t *testing.T) {
 
 func TestAPIMissesAreJSON404(t *testing.T) {
 	hs := newHarness(t)
-	for _, route := range []string{"GET /api/does-not-exist", "GET /api", "POST /api/nope", "GET /api/backups/run", "DELETE /api/releases"} {
+	for _, route := range []string{
+		"GET /api/does-not-exist", "GET /api", "POST /api/nope", "GET /api/backups/run",
+		"POST /api/backups/download", "GET /api/backups/local/x.dump", "DELETE /api/releases",
+	} {
 		method, path, _ := strings.Cut(route, " ")
 		if m := wantStatus(t, hs.do(method, path, ""), http.StatusNotFound); m["error"] != "not found" {
 			t.Errorf("%s = %v", route, m)
@@ -545,76 +530,6 @@ func writeDump(t *testing.T, dir, name, content string) {
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestDownloadLinks(t *testing.T) {
-	hs := newHarness(t)
-	key := "weekly/acme/ponder_chat-20261206-021500-scheduled.dump.age"
-	m := wantStatus(t, hs.do(http.MethodPost, "/api/backups/download", `{"key":"`+key+`"}`), http.StatusOK)
-	if m["url"] != "https://s3.example/"+key+"?sig=1" || m["expiresAt"] != "2026-12-07T10:05:00Z" {
-		t.Errorf("presign = %v", m)
-	}
-
-	writeDump(t, hs.dumps, "ponder_chat-20261206-021500-manual.dump", "PGDMP")
-	m = wantStatus(t, hs.do(http.MethodPost, "/api/backups/download", `{"localFilename":"ponder_chat-20261206-021500-manual.dump"}`), http.StatusOK)
-	if m["url"] != "/api/backups/local/ponder_chat-20261206-021500-manual.dump" || m["expiresAt"] == "" {
-		t.Errorf("local link = %v", m)
-	}
-
-	for body, status := range map[string]int{
-		``:                                     http.StatusBadRequest,
-		`{}`:                                   http.StatusBadRequest,
-		`{"key":"a","localFilename":"b"}`:      http.StatusBadRequest,
-		`{"localFilename":"../../etc/passwd"}`: http.StatusBadRequest,
-		`{"localFilename":"ponder_chat-20261201-021500-manual.dump"}`: http.StatusNotFound,
-	} {
-		wantStatus(t, hs.do(http.MethodPost, "/api/backups/download", body), status)
-	}
-	hs.backups.presignErr = fmt.Errorf("%w: nope", backup.ErrForeignKey)
-	wantStatus(t, hs.do(http.MethodPost, "/api/backups/download", `{"key":"daily/other/x.dump.age"}`), http.StatusBadRequest)
-	hs.backups.presignErr = backup.ErrOffsiteDisabled
-	wantStatus(t, hs.do(http.MethodPost, "/api/backups/download", `{"key":"`+key+`"}`), http.StatusBadRequest)
-}
-
-func TestLocalDumpStreamAndPathTraversal(t *testing.T) {
-	hs := newHarness(t)
-	name := "ponder_chat-20261206-021500-manual.dump"
-	writeDump(t, hs.dumps, name, "PGDMP custom archive")
-	writeDump(t, hs.dumps, "notes.txt", "secret notes")
-	outside := filepath.Join(t.TempDir(), "passwd")
-	writeDump(t, filepath.Dir(outside), "passwd", "root:x:0:0")
-	if err := os.Symlink(outside, filepath.Join(hs.dumps, "ponder_chat-20261207-021500-manual.dump")); err != nil {
-		t.Fatal(err)
-	}
-
-	rec := hs.get("/api/backups/local/" + name)
-	if rec.Code != http.StatusOK || rec.Body.String() != "PGDMP custom archive" {
-		t.Fatalf("download = %d %q", rec.Code, rec.Body)
-	}
-	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="`+name+`"` {
-		t.Errorf("Content-Disposition = %q", got)
-	}
-	if rec.Header().Get("Content-Type") != "application/octet-stream" || rec.Header().Get("Cache-Control") != "no-store" {
-		t.Errorf("headers = %v", rec.Header())
-	}
-
-	for _, path := range []string{
-		"/api/backups/local/..%2F..%2F..%2Fetc%2Fpasswd",
-		"/api/backups/local/..%2Fponder_chat-20261206-021500-manual.dump",
-		"/api/backups/local/notes.txt",
-		"/api/backups/local/ponder_chat-20261207-021500-manual.dump", // symlink out of local_dir
-		"/api/backups/local/%2Fetc%2Fpasswd",
-	} {
-		rec := hs.get(path)
-		if rec.Code != http.StatusBadRequest && rec.Code != http.StatusNotFound {
-			t.Errorf("%s = %d", path, rec.Code)
-		}
-		if strings.Contains(rec.Body.String(), "root:x") || strings.Contains(rec.Body.String(), "secret notes") {
-			t.Errorf("%s leaked a file", path)
-		}
-		decode(t, rec)
-	}
-	wantStatus(t, hs.get("/api/backups/local/ponder_chat-20261201-021500-manual.dump"), http.StatusNotFound)
 }
 
 // ---- releases ----

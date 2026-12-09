@@ -76,7 +76,6 @@ import {
 import {
   DatabaseIcon,
   DatabaseRestoreIcon,
-  Download04Icon,
   Search01Icon,
 } from "@/lib/icons"
 import { setQueryParam, useQueryChoice, useQueryParam } from "@/lib/router"
@@ -96,7 +95,6 @@ type BackupRow = {
   encrypted: boolean
   key?: string
   path?: string
-  target: { key: string } | { localFilename: string }
 }
 
 const TIER_LABEL: Record<Tier, string> = {
@@ -505,7 +503,6 @@ function rowsOf(data: Backups): BackupRow[] {
     timestamp: object.lastModified,
     encrypted: object.key.endsWith(".age"),
     key: object.key,
-    target: { key: object.key },
   }))
   const local: BackupRow[] = (data.localDumps ?? []).map((dump) => {
     const run = runs.find(
@@ -532,7 +529,6 @@ function rowsOf(data: Backups): BackupRow[] {
         (stamp !== null ? new Date(stamp).toISOString() : dump.modifiedAt),
       encrypted: dump.encrypted,
       path: dump.path,
-      target: { localFilename: dump.filename },
     }
   })
   return [...s3, ...local].sort(
@@ -567,7 +563,6 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
   const [location, setLocation] = useQueryParam("location", "all")
   const [query, setQuery] = useQueryParam("q", "")
   const [open, setOpen] = useState<string | null>(null)
-  const [downloading, setDownloading] = useState<string | null>(null)
   const rows = useMemo(() => rowsOf(data), [data])
   const items = useMemo(() => locationItems(rows), [rows])
   const showFilters =
@@ -604,31 +599,6 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
         : localCount === 0
           ? `${plural(rows.length, "file")} in S3`
           : `${plural(rows.length, "file")} · ${s3Count} in S3 · ${localCount} local`
-
-  const download = async (row: BackupRow) => {
-    setDownloading(row.id)
-    try {
-      const { url, expiresAt } = await api.downloadBackup(row.target)
-      const link = document.createElement("a")
-      link.href = url
-      link.download = row.filename
-      link.rel = "noopener"
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      toast.success("Download started", {
-        description: expiresAt
-          ? `The link expires ${formatAgeLower(expiresAt)}.`
-          : row.filename,
-      })
-    } catch (error) {
-      toast.error("Could not get a download link", {
-        description: error instanceof Error ? error.message : String(error),
-      })
-    } finally {
-      setDownloading(null)
-    }
-  }
 
   const columns = 6 + (showRelease ? 1 : 0)
 
@@ -731,8 +701,8 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
                     <TableHead className={cn(HEAD, "hidden sm:table-cell")}>
                       Created
                     </TableHead>
-                    <TableHead className="pr-3 text-right">
-                      <span className="sr-only">Actions</span>
+                    <TableHead className="w-10 pr-3">
+                      <span className="sr-only">Details</span>
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -797,38 +767,12 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
                             {formatAge(row.timestamp, now)}
                           </TableCell>
                           <TableCell className="pr-3 text-right">
-                            <div className="flex items-center justify-end gap-3 sm:gap-1">
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                disabled={downloading !== null}
-                                aria-label={`Download ${row.filename}`}
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  void download(row)
-                                }}
-                              >
-                                {downloading === row.id ? (
-                                  <Spinner data-icon="inline-start" />
-                                ) : (
-                                  <HugeiconsIcon
-                                    icon={Download04Icon}
-                                    strokeWidth={2}
-                                    data-icon="inline-start"
-                                    className="size-4 sm:hidden"
-                                  />
-                                )}
-                                <span className="hidden sm:inline">
-                                  Download
-                                </span>
-                              </Button>
-                              <ExpandButton
-                                expanded={expanded}
-                                controls={detailsId}
-                                label={row.filename}
-                                onToggle={toggle}
-                              />
-                            </div>
+                            <ExpandButton
+                              expanded={expanded}
+                              controls={detailsId}
+                              label={row.filename}
+                              onToggle={toggle}
+                            />
                           </TableCell>
                         </TableRow>
                         {expanded ? (
@@ -851,11 +795,6 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
               </Table>
             )}
           </Surface>
-          {data.s3Enabled ? (
-            <p className="text-[13px] text-muted-foreground">
-              S3 downloads use a presigned link that expires after 5 minutes.
-            </p>
-          ) : null}
         </div>
       )}
     </section>

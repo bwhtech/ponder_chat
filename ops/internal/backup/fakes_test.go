@@ -28,13 +28,12 @@ type fakeObject struct {
 
 // fakeS3 is an in-memory bucket. Like the real client it has no delete.
 type fakeS3 struct {
-	mu       sync.Mutex
-	objects  map[string]fakeObject
-	puts     []string
-	copies   []string
-	copyErr  error
-	listErr  error
-	presigns []string
+	mu      sync.Mutex
+	objects map[string]fakeObject
+	puts    []string
+	copies  []string
+	copyErr error
+	listErr error
 }
 
 func newFakeS3() *fakeS3 { return &fakeS3{objects: map[string]fakeObject{}} }
@@ -83,11 +82,6 @@ func (f *fakeS3) ListObjectsV2(_ context.Context, prefix string) ([]S3Object, er
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil
-}
-
-func (f *fakeS3) PresignGetObject(_ context.Context, key string, ttl time.Duration) (string, error) {
-	f.presigns = append(f.presigns, key)
-	return "https://s3.example/" + key + "?ttl=" + ttl.String(), nil
 }
 
 func (f *fakeS3) keys() []string {
