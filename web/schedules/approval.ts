@@ -3,6 +3,7 @@ import type { ToolLabel, ToolLabeler } from "frappe-ui-ai-elements";
 import { inject, provide, reactive, type InjectionKey } from "vue";
 import { CREATE_SCHEDULE, LIST_SCHEDULES, type ScheduleRule, type SchedulePreview } from "../../shared/schedules";
 import { client, unwrap } from "../api";
+import { browserTimezone } from "./api";
 
 /**
  * The chat's schedule tools in a reply (server/schedules/tools.ts). list_schedules is a
@@ -10,7 +11,8 @@ import { client, unwrap } from "../api";
  * (CreateSchedulePart.vue), which asks in one line and says when the schedule runs.
  *
  * The zone the model left out comes from the server (POST /api/schedules/preview), as
- * create_schedule would work it out: the person's saved zone, else UTC.
+ * create_schedule would work it out: the person's saved zone, else UTC. The card sends the
+ * browser's zone, which the server keeps as the person's when they have none yet.
  */
 type Part = Parameters<ToolLabeler>[1];
 
@@ -24,7 +26,7 @@ export function previewOf(rule: ScheduleRule, timezone: string | undefined): Sch
 	const key = JSON.stringify([rule, timezone ?? null]);
 	if (!previews.has(key)) {
 		previews.set(key, undefined);
-		unwrap(client.api.schedules.preview.$post({ json: { rule, ...(timezone && { timezone }) } })).then(
+		unwrap(client.api.schedules.preview.$post({ json: { rule, ...(timezone && { timezone }), browserTimezone: browserTimezone() } })).then(
 			({ preview }) => previews.set(key, preview),
 			() => previews.set(key, null),
 		);

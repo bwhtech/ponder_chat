@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope, nextTick, ref } from "vue";
 
 const favicon = vi.hoisted(() => ({ url: "/favicon.png" }));
-vi.mock("./brand", () => ({ faviconUrl: () => favicon.url }));
+vi.mock("./brand", async () => {
+	const { ref } = await import("vue");
+	return { faviconUrl: () => favicon.url, appName: ref("Ponder Chat") };
+});
 
 type Attention = typeof import("./attention");
 let attention: Attention;

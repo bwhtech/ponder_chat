@@ -16,6 +16,8 @@ export function useSettingsForm() {
 	const openRouterKey = ref<KeyStatus | null>(null);
 	const defaultCredits = ref("");
 	const perUsd = ref("");
+	/** Empty for no limit. */
+	const orgCredits = ref("");
 	const pdfTextOnServer = ref(true);
 	const savingPdf = ref(false);
 	const compactionModel = ref("");
@@ -50,6 +52,7 @@ export function useSettingsForm() {
 		saved.value = {
 			defaultDailyCredits: next.defaultDailyCredits,
 			creditsPerUsd: next.creditsPerUsd,
+			orgDailyCredits: next.orgDailyCredits,
 			pdfTextOnServer: next.pdfTextOnServer,
 			compactionModel: next.compactionModel,
 			autoCostTier: next.autoCostTier,
@@ -64,6 +67,7 @@ export function useSettingsForm() {
 		autoCostTier.value = next.autoCostTier;
 		defaultCredits.value = String(next.defaultDailyCredits);
 		perUsd.value = String(next.creditsPerUsd);
+		orgCredits.value = next.orgDailyCredits === null ? "" : String(next.orgDailyCredits);
 	}
 
 	const wholeNumber = (value: string, min: number) => {
@@ -72,16 +76,22 @@ export function useSettingsForm() {
 	};
 	const defaultError = computed(() => (wholeNumber(defaultCredits.value, 0) ? "" : "Enter a whole number, 0 or more."));
 	const perUsdError = computed(() => (wholeNumber(perUsd.value, 1) ? "" : "Enter a whole number, 1 or more."));
+	const orgError = computed(() => (orgCredits.value.trim() === "" || wholeNumber(orgCredits.value, 0) ? "" : "Enter a whole number, or leave it empty."));
 
 	const valueChanged = computed(() => perUsd.value !== String(saved.value?.creditsPerUsd));
-	const changed = computed(() => defaultCredits.value !== String(saved.value?.defaultDailyCredits) || valueChanged.value);
-	const canSave = computed(() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value);
+	const creditsChanged = computed(() => defaultCredits.value !== String(saved.value?.defaultDailyCredits) || valueChanged.value);
+	const orgChanged = computed(() => orgCredits.value.trim() !== String(saved.value?.orgDailyCredits ?? ""));
+	const changed = computed(() => creditsChanged.value || orgChanged.value);
+	const canSave = computed(() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value && !orgError.value);
 
 	async function apply() {
 		saving.value = true;
 		try {
-			const body = { defaultDailyCredits: Number(defaultCredits.value), creditsPerUsd: Number(perUsd.value) };
-			show(await unwrap(admin.settings.$put({ json: body })));
+			// Shown once both are saved: a failed second one keeps the fields as typed, for Save again.
+			let next: Settings | undefined;
+			if (creditsChanged.value) next = await unwrap(admin.settings.$put({ json: { defaultDailyCredits: Number(defaultCredits.value), creditsPerUsd: Number(perUsd.value) } }));
+			if (orgChanged.value) next = await unwrap(admin.settings["org-daily-credits"].$put({ json: { credits: orgCredits.value.trim() === "" ? null : Number(orgCredits.value) } }));
+			if (next) show(next);
 			toast.success("Settings saved");
 		} finally {
 			saving.value = false;
@@ -198,6 +208,7 @@ export function useSettingsForm() {
 		openRouterKey,
 		defaultCredits,
 		perUsd,
+		orgCredits,
 		pdfTextOnServer,
 		savingPdf,
 		compactionModel,
@@ -214,6 +225,7 @@ export function useSettingsForm() {
 		load,
 		defaultError,
 		perUsdError,
+		orgError,
 		canSave,
 		save,
 		setPdfReading,

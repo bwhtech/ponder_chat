@@ -1,6 +1,7 @@
 import { ref } from "vue";
 import { client, type Answer } from "./api";
 import { fromBoot } from "./boot";
+import { appName } from "./brand";
 import { once } from "./once";
 
 /**
@@ -51,7 +52,7 @@ async function askWhoIsSignedIn() {
 		else me.value = await response.json();
 		meError.value = "";
 	} catch {
-		meError.value = "Ponder Chat could not reach the server. Check your connection, then try again.";
+		meError.value = `${appName.value} could not reach the server. Check your connection, then try again.`;
 	}
 }
 

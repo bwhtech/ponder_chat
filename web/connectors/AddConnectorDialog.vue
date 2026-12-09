@@ -224,7 +224,7 @@ function copyRedirect() {
 		<!-- Connected -->
 		<div v-else-if="step.kind === 'done'" class="flex flex-col items-center gap-3 py-8 text-center" aria-live="polite">
 			<div class="relative">
-				<ConnectorAvatar :name="step.connector.name" size="2xl" />
+				<ConnectorAvatar :name="step.connector.name" :icon="step.connector.icon" size="2xl" />
 				<span class="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full bg-surface-green-2 text-ink-green-6 shadow-sm">
 					<span class="lucide-check size-3.5" aria-hidden="true" />
 				</span>

@@ -74,8 +74,8 @@ describe.skipIf(!base)("teams through their routes", () => {
 		assert.strictEqual(added.status, 200);
 		assert.deepStrictEqual(roles(added.body.team), [
 			[who.ana, "admin"],
-			[who.bob, "member"],
 			[who.cy, "admin"],
+			[who.bob, "member"],
 		]);
 		assert.deepInclude(added.body.team, { canOrganise: true, canChangePeople: true });
 
