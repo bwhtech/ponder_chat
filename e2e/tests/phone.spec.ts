@@ -191,6 +191,8 @@ test("on a phone, in dark mode, Share finds a team and adds it, its role can be 
 	await role.tap();
 	await page.getByRole("menuitem", { name: /^Can edit/ }).tap();
 	await expect(role).toHaveText("Can edit");
-	const saved = await jsonOf<{ workspace: { teams: { id: string; access: string }[] } }>(await page.request.get(`/api/workspaces/${slug}`));
-	expect(saved.workspace.teams).toEqual([expect.objectContaining({ id: team.id, access: "edit" })]);
+	// Share saves in the background, after the role shows.
+	await expect
+		.poll(async () => (await jsonOf<{ workspace: { teams: { id: string; access: string }[] } }>(await page.request.get(`/api/workspaces/${slug}`))).workspace.teams)
+		.toEqual([expect.objectContaining({ id: team.id, access: "edit" })]);
 });

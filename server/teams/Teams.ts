@@ -62,8 +62,8 @@ export class Teams extends Context.Service<
 		readonly list: (actor: Actor) => Effect.Effect<TeamSummary[], SqlError>;
 		/** The person's active teams, with their members: any signed-in person, for Settings > Teams. */
 		readonly mine: (userId: string) => Effect.Effect<MyTeam[], SqlError>;
-		/** Active teams whose name has this text, without case: at most 20. Any signed-in person. */
-		readonly search: (text: string) => Effect.Effect<TeamMatch[], SqlError>;
+		/** Active teams whose name has this text, without case: at most 20. Org admins: every team. Anyone else: the teams they admin. */
+		readonly search: (userId: string, text: string) => Effect.Effect<TeamMatch[], SqlError>;
 		/** Org admins only. The first team admin must have an account and not be banned. They get an email. */
 		readonly create: (actor: Actor, input: NewTeam) => Effect.Effect<TeamDetail, TeamRefused | TeamNameTaken | SqlError>;
 		/** Name and description: org admins only. */
@@ -204,8 +204,9 @@ const make = Effect.gen(function* () {
 		);
 	});
 
-	const search = Effect.fn("Teams.search")(function* (text: string) {
-		const found = yield* rows.matches(containsPattern(text));
+	const search = Effect.fn("Teams.search")(function* (userId: string, text: string) {
+		const orgAdmin = yield* accounts.isAdmin(userId);
+		const found = yield* rows.matches({ pattern: containsPattern(text), adminOf: orgAdmin ? null : userId });
 		return found.map((row): TeamMatch => ({ id: row.id, name: row.name, memberCount: row.member_count }));
 	});
 

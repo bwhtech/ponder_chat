@@ -57,10 +57,10 @@ export type Rows = {
 	isActiveTeamAdmin: (userId: string) => Effect.Effect<boolean, SqlError>;
 	/** Every team, or only the active ones that the person admins: active first, then by name. */
 	summaries: (request: { adminOf: string | null }) => Effect.Effect<ReadonlyArray<typeof SummaryRow.Type>, SqlError>;
-	/** Active teams whose name has this LIKE pattern, without case, by name: at most 20. */
-	matches: (pattern: string) => Effect.Effect<ReadonlyArray<typeof MatchRow.Type>, SqlError>;
+	/** Active teams whose name has this LIKE pattern, without case, by name: at most 20. With `adminOf`, only the teams that person admins. */
+	matches: (request: { pattern: string; adminOf: string | null }) => Effect.Effect<ReadonlyArray<typeof MatchRow.Type>, SqlError>;
 	team: (teamId: string) => Effect.Effect<Option.Option<typeof TeamRow.Type>, SqlError>;
-	/** By name, or by email for a person with no name, as the page names them. */
+	/** Team admins first, then by name, or by email for a person with no name, as the page names them. */
 	members: (teamId: string) => Effect.Effect<ReadonlyArray<typeof MemberRow.Type>, SqlError>;
 	/** The person's active teams, by name, with their role. */
 	mine: (userId: string) => Effect.Effect<ReadonlyArray<typeof MyTeamRow.Type>, SqlError>;
@@ -103,14 +103,17 @@ export function rowsOf(sql: PgClient.PgClient): Rows {
 		},
 	});
 	const matches = SqlSchema.findAll({
-		Request: Schema.String,
+		Request: Schema.Struct({ pattern: Schema.String, adminOf: Schema.NullOr(Schema.String) }),
 		Result: MatchRow,
-		execute: (pattern) => sql`
-			select t.id, t.name, ${sql.literal(MEMBER_COUNT)} as member_count
-			from teams t
-			where t.archived_at is null and t.name ilike ${pattern}
-			order by lower(t.name), t.id
-			limit 20`,
+		execute: ({ pattern, adminOf }) => {
+			const mine = adminOf === null ? sql`` : sql`and exists (select 1 from team_members s where s.team_id = t.id and s.user_id = ${adminOf} and s.role = 'admin')`;
+			return sql`
+				select t.id, t.name, ${sql.literal(MEMBER_COUNT)} as member_count
+				from teams t
+				where t.archived_at is null and t.name ilike ${pattern} ${mine}
+				order by lower(t.name), t.id
+				limit 20`;
+		},
 	});
 	const team = SqlSchema.findOneOption({
 		Request: Schema.String,
@@ -136,7 +139,7 @@ export function rowsOf(sql: PgClient.PgClient): Rows {
 			select m.team_id, u.id, coalesce(u.name, '') as name, u.email, m.role
 			from team_members m join users u on u.id = m.user_id
 			where m.team_id in ${sql.in(teamIds)}
-			order by lower(coalesce(nullif(u.name, ''), u.email)), lower(u.email)`,
+			order by m.role = 'admin' desc, lower(coalesce(nullif(u.name, ''), u.email)), lower(u.email)`,
 	});
 	const members = SqlSchema.findAll({
 		Request: Schema.String,
@@ -145,7 +148,7 @@ export function rowsOf(sql: PgClient.PgClient): Rows {
 			select u.id, coalesce(u.name, '') as name, u.email, m.role, m.added_at
 			from team_members m join users u on u.id = m.user_id
 			where m.team_id = ${teamId}
-			order by lower(coalesce(nullif(u.name, ''), u.email)), lower(u.email)`,
+			order by m.role = 'admin' desc, lower(coalesce(nullif(u.name, ''), u.email)), lower(u.email)`,
 	});
 	const invites = SqlSchema.findAll({
 		Request: Schema.String,
@@ -182,7 +185,7 @@ export function rowsOf(sql: PgClient.PgClient): Rows {
 		facts: (request) => decoded(facts(request)),
 		isActiveTeamAdmin,
 		summaries: (request) => decoded(summaries(request)),
-		matches: (pattern) => decoded(matches(pattern)),
+		matches: (request) => decoded(matches(request)),
 		team: (teamId) => decoded(team(teamId)),
 		members: (teamId) => decoded(members(teamId)),
 		invites: (teamId) => decoded(invites(teamId)),

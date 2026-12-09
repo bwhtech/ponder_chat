@@ -110,6 +110,7 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 		const Invites = await import("../people/Invites.ts");
 		const Teams = await import("../teams/Teams.ts");
 		const Schedules = await import("./Schedules.ts");
+		const Settings = await import("../settings/Settings.ts");
 		Steps = await import("./tool-steps.ts");
 		await database((sql) =>
 			Effect.gen(function* () {
@@ -126,6 +127,7 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
 				yield* Invites.Invites.use((invites) => invites.migrate);
 				yield* Teams.Teams.use((teams) => teams.migrate);
+				yield* Settings.Settings.use((settings) => settings.migrate);
 				yield* Schedules.Schedules.use((schedules) => schedules.migrate);
 			}),
 		);

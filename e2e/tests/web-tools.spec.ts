@@ -39,12 +39,12 @@ test("a chat searches the web until Web is turned off; then the model has no web
 	expect(without.tools).not.toContain("offer_web_search");
 	expect(without.system).toContain("Web search is off in this chat");
 	expect(without.system).not.toContain("You can search the web with web_search");
-	await expect(replyWeb(page)).toHaveText("Web search off");
+	await expect(replyWeb(page)).toHaveText("· Web search off");
 
 	await page.reload();
 	await expect(chat.reply(page)).toContainText(`Without the web ${tag}`);
 	await expect(webMenu(page)).toHaveAttribute("aria-label", "Answer from: No web");
-	await expect(replyWeb(page)).toHaveText("Web search off");
+	await expect(replyWeb(page)).toHaveText("· Web search off");
 });
 
 test("a workspace chat answers from Sources only; when they fall short it says so and offers the web, which searches for that question once", async ({ page, person, fake }) => {
@@ -78,7 +78,7 @@ test("a workspace chat answers from Sources only; when they fall short it says s
 
 	await test.step("The reply says what is missing, names what it used, and offers the web", async () => {
 		await expect(chat.reply(page)).toContainText("Not in Sources · city permits");
-		await expect(replyWeb(page)).toHaveText("Sources only");
+		await expect(replyWeb(page)).toHaveText("· Sources only");
 		await expect(webMenu(page)).toHaveAttribute("aria-label", "Answer from: Sources only");
 		await expect(offer(page)).toBeVisible();
 	});
@@ -100,7 +100,7 @@ test("a workspace chat answers from Sources only; when they fall short it says s
 		// One question and one reply: the web answer took the first reply's place.
 		await expect(page.locator('[data-slot="message"][data-role="user"]')).toHaveCount(1);
 		await expect(chat.messages(page)).toHaveCount(2);
-		await expect(replyWeb(page)).toHaveText("Sources + web");
+		await expect(replyWeb(page)).toHaveText("· Sources + web");
 		await expect(offer(page)).toHaveCount(0);
 		await expect(webMenu(page)).toHaveAttribute("aria-label", "Answer from: Sources only");
 	});

@@ -16,7 +16,9 @@ import * as SignInProviders from "../auth/SignInProviders.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as Credits from "../credits/Credits.ts";
 import * as ExtraCredits from "../credits/ExtraCredits.ts";
+import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
+import { PROVIDER_SERVERS, SmtpError, type SmtpConfig } from "../email/smtp.ts";
 import * as Models from "../models/Models.ts";
 import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
 import * as Accounts from "../people/Accounts.ts";
@@ -61,6 +63,10 @@ function world(options: {
 	saveEmail?: (enabled: boolean) => Effect.Effect<boolean, SignInProviders.EmailNeeded>;
 	authRefusal?: Auth.AuthRefused;
 	decide?: Option.Option<string>;
+	emailStatus?: EmailSettings.EmailStatus;
+	saveSmtp?: (input: EmailSettings.SaveSmtpInput) => Effect.Effect<EmailSettings.EmailStatus, EmailSettings.InvalidEmailSettings>;
+	resolveSmtp?: (input?: EmailSettings.SaveSmtpInput) => Effect.Effect<Option.Option<SmtpConfig>, EmailSettings.InvalidEmailSettings>;
+	failSmtpSend?: SmtpError;
 } = {}) {
 	const accounts = new Map(Object.entries(options.accounts ?? { "ana-1": "ana@example.invalid", "admin-1": admin.email }));
 	const invited = new Map(Object.entries(options.invited ?? {}));
@@ -69,12 +75,14 @@ function world(options: {
 	const state = {
 		events: [] as AdminEvents.AdminEvent[],
 		sent: [] as Mailer.Email[],
+		sentSmtp: [] as { config: SmtpConfig; email: Mailer.Email }[],
 		authCalls: [] as AuthCall[],
 		grants: [] as { user: string; credits: number; by: string }[],
 		allowed: [] as { email: string; invite: Invites.Invite | undefined }[],
 		decisions: [] as { id: number; decision: ExtraCredits.Decision; by: string }[],
 		savedKeys: [] as string[],
 		savedLogos: [] as { theme: Branding.Theme; bytes: number; by: string }[],
+		appName: Branding.DEFAULT_APP_NAME,
 		logs: [] as string[],
 		settings: {
 			defaultDailyCredits: 100,
@@ -84,9 +92,11 @@ function world(options: {
 			autoCostTier: "medium",
 			schedulesEnabled: true,
 			maxSchedulesPerUser: 10,
+			orgDailyCredits: null,
 		} satisfies Settings.AppSettings as Settings.AppSettings,
 		emailOn: options.emailOn ?? true,
 		microsoft: options.microsoft ?? MICROSOFT_OFF,
+		emailStatus: options.emailStatus ?? { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" },
 		logos: options.logos ?? { light: null, dark: null },
 		ownLimits,
 		invited,
@@ -146,8 +156,15 @@ function world(options: {
 			setAutoCostTier: (tier) => settingsChange((settings) => (settings.autoCostTier = tier)),
 			setSchedulesEnabled: (on) => settingsChange((settings) => (settings.schedulesEnabled = on)),
 			setMaxSchedulesPerUser: (max) => settingsChange((settings) => (settings.maxSchedulesPerUser = max)),
+			setOrgDailyCredits: (credits) => settingsChange((settings) => (settings.orgDailyCredits = credits)),
 		}),
 		stub(Branding.Branding, {
+			appName: Effect.sync(() => state.appName),
+			saveAppName: (name) =>
+				Effect.sync(() => {
+					state.appName = Branding.normalizeAppName(name) || Branding.DEFAULT_APP_NAME;
+					return state.appName;
+				}),
 			save: (theme, upload, by) =>
 				options.logoRefused
 					? Effect.fail(options.logoRefused)
@@ -190,6 +207,85 @@ function world(options: {
 			privateModels: Effect.succeed(
 				(options.privateModels ?? ["deepseek/deepseek-v4.1-flash", "openai/gpt-zdr"]).map((id) => ({ id, name: `Name of ${id}`, provider: "p", description: "d", readsPdf: false })),
 			),
+		}),
+		stub(EmailSettings.EmailSettings, {
+			status: Effect.sync(() => state.emailStatus),
+			saveSmtp: (input) =>
+				(
+					options.saveSmtp ??
+					((entry) => {
+						const preset = entry.provider === "custom" ? null : PROVIDER_SERVERS[entry.provider];
+						return Effect.succeed<EmailSettings.EmailStatus>({
+							source: "smtp",
+							smtp: {
+								provider: entry.provider,
+								host: preset?.host ?? entry.host ?? "smtp.example.com",
+								port: preset?.port ?? entry.port ?? 587,
+								tls: preset?.tls ?? entry.tls ?? "starttls",
+								fromEmail: entry.fromEmail.toLowerCase(),
+								username: entry.username ?? entry.fromEmail.toLowerCase(),
+								senderName: entry.senderName ?? "",
+								hasPassword: true,
+								passwordUnreadable: false,
+								updatedAt: "2026-12-08T00:00:00.000Z",
+								updatedBy: "admin",
+							},
+							cloudflareFrom: state.emailStatus.cloudflareFrom,
+							defaultSenderName: "Ponder Chat",
+						});
+					})
+				)(input).pipe(Effect.tap((saved) => Effect.sync(() => (state.emailStatus = saved)))),
+			removeSmtp: Effect.sync(() => {
+				const removed = state.emailStatus.smtp
+					? Option.some({ provider: state.emailStatus.smtp.provider, fromEmail: state.emailStatus.smtp.fromEmail })
+					: Option.none();
+				state.emailStatus = {
+					source: state.emailStatus.cloudflareFrom ? "cloudflare" : "none",
+					smtp: null,
+					cloudflareFrom: state.emailStatus.cloudflareFrom,
+					defaultSenderName: "Ponder Chat",
+				};
+				return { removed, status: state.emailStatus };
+			}),
+			resolveSmtp: (input) =>
+				(
+					options.resolveSmtp ??
+					((entry) => {
+						if (entry) {
+							const preset = entry.provider === "custom" ? null : PROVIDER_SERVERS[entry.provider];
+							return Effect.succeed(
+								Option.some<SmtpConfig>({
+									provider: entry.provider,
+									host: preset?.host ?? entry.host ?? "smtp.example.com",
+									port: preset?.port ?? entry.port ?? 587,
+									tls: preset?.tls ?? entry.tls ?? "starttls",
+									fromEmail: entry.fromEmail.toLowerCase(),
+									username: entry.username ?? entry.fromEmail.toLowerCase(),
+									password: entry.password ?? "saved-pass",
+									senderName: entry.senderName ?? "",
+								}),
+							);
+						}
+						if (state.emailStatus.smtp) {
+							const s = state.emailStatus.smtp;
+							return Effect.succeed(
+								Option.some<SmtpConfig>({
+									provider: s.provider,
+									host: s.host,
+									port: s.port,
+									tls: s.tls,
+									fromEmail: s.fromEmail,
+									username: s.username,
+									password: "saved-pass",
+									senderName: s.senderName,
+								}),
+							);
+						}
+						return Effect.succeedNone;
+					})
+				)(input),
+			sendSmtp: (config, email) =>
+				options.failSmtpSend ? Effect.fail(options.failSmtpSend) : Effect.sync(() => void state.sentSmtp.push({ config, email })),
 		}),
 		stub(Mailer.Mailer, {
 			send: (email) =>
@@ -517,6 +613,17 @@ describe("AdminActions", () => {
 			assert.deepStrictEqual(await run((actions) => actions.removeLogo(admin, "dark")), { light: null, dark: null });
 			assert.deepStrictEqual(state.events, [{ actor: admin, action: "remove-logo", before: { theme: "light" } }]);
 		});
+
+		it("saves and resets the app name, logging only actual changes", async () => {
+			const { state, run } = world();
+			assert.strictEqual(await run((actions) => actions.setAppName(admin, "Foundation AI")), "Foundation AI");
+			assert.strictEqual(await run((actions) => actions.setAppName(admin, "Foundation AI")), "Foundation AI");
+			assert.strictEqual(await run((actions) => actions.setAppName(admin, "")), "Ponder Chat");
+			assert.deepStrictEqual(state.events, [
+				{ actor: admin, action: "set-app-name", before: { appName: "Ponder Chat" }, after: { appName: "Foundation AI" } },
+				{ actor: admin, action: "set-app-name", before: { appName: "Foundation AI" }, after: { appName: "Ponder Chat" } },
+			]);
+		});
 	});
 
 	describe("sign in with Microsoft", () => {
@@ -643,6 +750,88 @@ describe("AdminActions", () => {
 			assert.instanceOf(error, AdminActions.AnsweredAlready);
 			assert.strictEqual(error.message, "This request was answered already.");
 			assert.deepStrictEqual([state.events, state.sent], [[], []]);
+		});
+	});
+
+	describe("outgoing email (SMTP)", () => {
+		it("saves Outlook SMTP settings with sender name and logs metadata without the password", async () => {
+			const { state, run } = world();
+			const after = await run((actions) =>
+				actions.setSmtp(admin, { provider: "outlook", fromEmail: "Bot@Company.org", password: "secret-password", senderName: "Acme AI" }),
+			);
+			assert.strictEqual(after.source, "smtp");
+			assert.strictEqual(after.smtp?.fromEmail, "bot@company.org");
+			assert.strictEqual(after.smtp?.senderName, "Acme AI");
+			assert.deepStrictEqual(state.events, [
+				{
+					actor: admin,
+					action: "set-email-smtp",
+					before: { provider: null, host: null, fromEmail: null, senderName: null },
+					after: { provider: "outlook", host: "smtp.office365.com", fromEmail: "bot@company.org", senderName: "Acme AI", passwordChanged: true },
+				},
+			]);
+			assert.notInclude(JSON.stringify(state.events), "secret-password");
+		});
+
+		it("removes saved SMTP settings and logs what was removed", async () => {
+			const { state, run } = world({
+				emailStatus: {
+					source: "smtp",
+					smtp: {
+						provider: "outlook",
+						host: "smtp.office365.com",
+						port: 587,
+						tls: "starttls",
+						fromEmail: "bot@company.org",
+						username: "bot@company.org",
+						senderName: "Acme AI",
+						hasPassword: true,
+						passwordUnreadable: false,
+						updatedAt: null,
+						updatedBy: null,
+					},
+					cloudflareFrom: "Ponder <chat@example.org>",
+					defaultSenderName: "Ponder Chat",
+				},
+			});
+			const after = await run((actions) => actions.removeSmtp(admin));
+			assert.strictEqual(after.source, "cloudflare");
+			assert.isNull(after.smtp);
+			assert.deepStrictEqual(state.events, [{ actor: admin, action: "remove-email-smtp", before: { provider: "outlook", fromEmail: "bot@company.org" } }]);
+		});
+
+		it("sends a branded test email via SMTP, or via Cloudflare when only Cloudflare is set", async () => {
+			const smtpWorld = world();
+			await smtpWorld.run((actions) => actions.setAppName(admin, "Acme AI"));
+			const smtpResult = await smtpWorld.run((actions) =>
+				actions.testEmail({
+					to: "ada@example.org",
+					smtp: { provider: "outlook", fromEmail: "bot@company.org", password: "pass" },
+				}),
+			);
+			assert.deepStrictEqual(smtpResult, { to: "ada@example.org", via: "smtp", provider: "outlook", host: "smtp.office365.com" });
+			assert.strictEqual(smtpWorld.state.sentSmtp.length, 1);
+			assert.strictEqual(smtpWorld.state.sentSmtp[0]?.config.senderName, "Acme AI");
+			assert.strictEqual(smtpWorld.state.sentSmtp[0]?.email.subject, "Test email from Acme AI");
+
+			const cfWorld = world({
+				emailStatus: { source: "cloudflare", smtp: null, cloudflareFrom: "Ponder <chat@example.org>", defaultSenderName: "Ponder Chat" },
+			});
+			const cfResult = await cfWorld.run((actions) => actions.testEmail({ to: "ada@example.org" }));
+			assert.deepStrictEqual(cfResult, { to: "ada@example.org", via: "cloudflare", provider: null, host: null });
+			assert.strictEqual(cfWorld.state.sent.length, 1);
+		});
+
+		it("reports auth failure or missing sender on testEmail", async () => {
+			const noSender = world();
+			const err1 = await noSender.refusal((actions) => actions.testEmail({ to: "ada@example.org" }));
+			assert.deepInclude(err1, { _tag: "InvalidEmailSettings", problem: "no-sender" });
+
+			const badAuth = world({ failSmtpSend: new SmtpError({ reason: "auth", status: 535 }) });
+			const err2 = await badAuth.refusal((actions) =>
+				actions.testEmail({ to: "ada@example.org", smtp: { provider: "outlook", fromEmail: "bot@company.org", password: "wrong" } }),
+			);
+			assert.deepInclude(err2, { _tag: "InvalidEmailSettings", problem: "auth-failed", provider: "outlook" });
 		});
 	});
 });
