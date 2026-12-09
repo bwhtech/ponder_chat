@@ -65,6 +65,11 @@ jobs:
 
       - uses: ./.github/actions/setup
 
+      - name: Verify e2e shards cover every test
+        env:
+          E2E_WORKERS: 4
+        run: npx tsx e2e/shard.ts --verify 10
+
       - name: Run standalone checks in parallel
         run: npm run checks
 
@@ -129,11 +134,22 @@ jobs:
           path: .coverage/vitest/
           retention-days: 1
 
+  # End-to-end tests split into 10 time-balanced shards (e2e/shard.ts).
+  # Each shard gets its own throwaway tmpfs Postgres and matches Playwright workers to CPU cores.
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    name: e2e (${{ matrix.shard }}/10)
     env:
       E2E_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/ponder_e2e
+      E2E_WORKERS: 4
+      E2E_DURATIONS_FILE: .cache/e2e-durations.json
+      E2E_JSON_REPORT: .cache/playwright-results-${{ matrix.shard }}.json
+      SHARDS: 10
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
@@ -150,13 +166,13 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      - name: Wait for Postgres
-        run: |
-          for i in $(seq 1 120); do
-            docker exec pg pg_isready -U ponder -h 127.0.0.1 > /dev/null 2>&1 && exit 0
-            sleep 0.5
-          done
-          cat /tmp/pg.log; docker logs pg; exit 1
+      - name: Restore recorded e2e durations from default branch
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/e2e-durations.json
+          key: e2e-durations-v1-${{ github.sha }}
+          restore-keys: |
+            e2e-durations-v1-
 
       - name: Find the Playwright version
         id: playwright
@@ -171,6 +187,14 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --only-shell chromium
 
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 120); do
+            docker exec pg pg_isready -U ponder -h 127.0.0.1 > /dev/null 2>&1 && exit 0
+            sleep 0.5
+          done
+          cat /tmp/pg.log; docker logs pg; exit 1
+
       - name: Build Ponder
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
@@ -179,28 +203,40 @@ jobs:
             npm run build
           fi
 
-      - name: Run the end-to-end tests
+      - name: Run e2e shard ${{ matrix.shard }} of 10
         run: |
+          mkdir -p .cache
+          TARGETS=$(npx tsx e2e/shard.ts ${{ matrix.shard }} $SHARDS)
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            npm run e2e:coverage
+            PONDER_COVERAGE=1 npx playwright test $TARGETS
           else
-            npx playwright test
+            npx playwright test $TARGETS
           fi
 
-      - name: Run the connector checks
+      - name: Run connector checks
+        if: ${{ matrix.shard == 1 }}
         run: npx tsx server/mcp.check.ts
         env:
           DATABASE_URL: ${{ env.E2E_DATABASE_URL }}
           BETTER_AUTH_SECRET: ci-secret-for-the-checks-0123456789abcdef
 
-      - name: Upload e2e coverage
+      - name: Upload shard coverage and timings
         if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-e2e
+          name: shard-data-${{ matrix.shard }}
           path: |
             .coverage/e2e-browser/
             .coverage/e2e-server/
+            .cache/playwright-results-${{ matrix.shard }}.json
+          retention-days: 1
+
+      - name: Upload built maps for coverage merge
+        if: ${{ github.event_name != 'pull_request' && matrix.shard == 1 }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-build
+          path: |
             dist/
             .output/server/
           retention-days: 1
@@ -209,13 +245,13 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/
           retention-days: 14
 
-  # Full coverage merge & 95% threshold gate runs on merge_group and pushes to develop/main.
+  # Full coverage merge (95% gate) + updated shard duration recording on merge_group and pushes.
   coverage:
     if: ${{ github.event_name != 'pull_request' }}
     needs: [unit, e2e]
@@ -237,11 +273,29 @@ jobs:
           name: coverage-vitest
           path: .coverage/vitest
 
-      - name: Download e2e coverage
+      - name: Download build maps
         uses: actions/download-artifact@v7
         with:
-          name: coverage-e2e
+          name: coverage-build
           path: .
+
+      - name: Download shard coverage and timings
+        uses: actions/download-artifact@v7
+        with:
+          pattern: shard-data-*
+          merge-multiple: true
+          path: .
+
+      - name: Record updated e2e durations from this full run
+        run: |
+          mkdir -p .cache
+          npx tsx e2e/shard.ts --update .cache/e2e-durations.json .cache/playwright-results-*.json
+
+      - name: Save updated e2e durations cache
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/e2e-durations.json
+          key: e2e-durations-v1-${{ github.sha }}
 
       - name: Merge coverage and enforce 95% threshold
         run: npm run coverage:merge -- --min-lines 95 --min-statements 95

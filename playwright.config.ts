@@ -1,5 +1,12 @@
-import { defineConfig, devices } from "@playwright/test";
+import { availableParallelism } from "node:os";
+import { defineConfig, devices, type ReporterDescription } from "@playwright/test";
 import { e2e } from "./e2e/env.ts";
+
+const ciWorkers = Math.max(2, availableParallelism());
+const workers = process.env.E2E_WORKERS ? Number(process.env.E2E_WORKERS) : process.env.CI ? ciWorkers : undefined;
+
+const reporters: ReporterDescription[] = process.env.CI ? [["github"], ["html", { open: "never" }]] : [["list"], ["html", { open: "never" }]];
+if (process.env.E2E_JSON_REPORT) reporters.push(["json", { outputFile: process.env.E2E_JSON_REPORT }]);
 
 /**
  * The end-to-end tests (e2e/README.md): a real browser on Ponder's build, with a real
@@ -12,10 +19,10 @@ export default defineConfig({
 	// No retries: a test that fails once fails the run, and its trace is kept (retain-on-failure).
 	// A test that needs a retry has a bug to find.
 	retries: 0,
-	workers: process.env.CI ? 2 : undefined,
+	workers,
 	timeout: 30_000,
 	expect: { timeout: 10_000 },
-	reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : [["list"], ["html", { open: "never" }]],
+	reporter: reporters,
 	use: {
 		baseURL: e2e.baseUrl,
 		trace: "retain-on-failure",
