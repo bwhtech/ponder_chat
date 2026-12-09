@@ -88,12 +88,13 @@ export class MessageRefused extends Schema.TaggedError<MessageRefused>()("Messag
 	}
 }
 
-/** No credits left today. The message is the plain text the chat shows. */
+/** No credits left today: the person's, or the organisation's (`org`). The message is the plain text the chat shows. */
 export class OutOfCredits extends Schema.TaggedError<OutOfCredits>()("OutOfCredits", {
 	hours: Schema.Number,
+	org: Schema.optional(Schema.Boolean),
 }) {
 	override get message() {
-		return `You have used today's credits. They refill in about ${this.hours} hour${this.hours === 1 ? "" : "s"}.`;
+		return `${this.org ? "Your organisation has" : "You have"} used today's credits. They refill in about ${this.hours} hour${this.hours === 1 ? "" : "s"}.`;
 	}
 }
 
@@ -433,7 +434,7 @@ const make = Effect.gen(function* () {
 		const checking = yield* Clock.currentTimeMillis;
 		const status = yield* credits.status(owner);
 		const checked = yield* Clock.currentTimeMillis;
-		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checked) / 3_600_000)) });
+		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checked) / 3_600_000)), org: status.orgLimitReached });
 		const savedOwner = yield* ownerOf(threadId);
 		if (Option.getOrElse(savedOwner, () => owner) !== owner) return yield* new ThreadNotYours({ threadId });
 		const model = yield* models.pick(input.model);
@@ -468,7 +469,7 @@ const make = Effect.gen(function* () {
 		if (!(yield* isActive(owner))) return yield* new AccountDisabled({ owner });
 		const status = yield* credits.status(owner);
 		const checkedAt = yield* Clock.currentTimeMillis;
-		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checkedAt) / 3_600_000)) });
+		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checkedAt) / 3_600_000)), org: status.orgLimitReached });
 		const model = yield* exactModel(input.model);
 		const python = yield* sandbox.ready;
 		const messages: UIMessage[] = [{ id: input.messageId, role: "user", parts: [{ type: "text", text: input.prompt }], metadata: { web: input.web } }];

@@ -18,7 +18,10 @@ export type Resource<T> = {
  * Keeps the last good data across failed refreshes so a blip does not blank
  * the page.
  */
-export function useResource<T>(fetcher: () => Promise<T>, interval?: number | ((data: T | null) => number)): Resource<T> {
+export function useResource<T>(
+  fetcher: () => Promise<T>,
+  interval?: number | ((data: T | null) => number)
+): Resource<T> {
   const [data, setData] = useState<T | null>(null)
   const intervalMs = typeof interval === "function" ? interval(data) : interval
   const [error, setError] = useState<Error | null>(null)

@@ -120,7 +120,7 @@ class BrowserCoverage {
 		if (this.scripts.length === 0) return;
 		const directory = `${coverageDirectory}/e2e-browser`;
 		mkdirSync(directory, { recursive: true });
-		const name = `${testInfo.testId}-${testInfo.retry}-${testInfo.workerIndex}.json`;
+		const name = `${testInfo.testId}-${testInfo.retry}-${testInfo.workerIndex}-${randomBytes(4).toString("hex")}.json`;
 		writeFileSync(`${directory}/${name}`, JSON.stringify(this.scripts));
 	}
 
@@ -135,7 +135,10 @@ class BrowserCoverage {
 
 	/** Called as the page is made, so coverage starts before the test can load anything in it. */
 	private start(page: Page) {
-		this.started.set(page, page.coverage.startJSCoverage({ resetOnNavigation: false }).catch(() => {}));
+		this.started.set(
+			page,
+			page.coverage.startJSCoverage({ resetOnNavigation: false }).catch(() => {}),
+		);
 		const close = page.close.bind(page);
 		page.close = async (...options: Parameters<Page["close"]>) => {
 			await this.stop(page);
@@ -234,7 +237,11 @@ export function randomIp() {
 
 /** An address no other test uses, readable in the logs. */
 export function uniqueEmail(title: string) {
-	const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
+	const slug = title
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-|-$/g, "")
+		.slice(0, 30);
 	return `${slug}-${randomBytes(3).toString("hex")}@example.com`;
 }
 

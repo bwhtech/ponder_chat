@@ -103,11 +103,32 @@ func (m *Manager) ListReleases(ctx context.Context) (*ReleaseList, error) {
 			}
 		case strings.HasPrefix(r.TagName, "v"):
 			if v, err := normalizeVersion(r.TagName, false); err == nil {
-				list.PonderReleases = append(list.PonderReleases, releaseInfo(r, v, PonderAssetName(v)))
+				list.PonderReleases = append(list.PonderReleases, ponderReleaseInfo(r, v))
 			}
 		}
 	}
 	return list, nil
+}
+
+func ponderReleaseInfo(r GitHubRelease, version string) ReleaseInfo {
+	_, hasChecksums := r.Asset(ChecksumsAsset)
+	serverName := PonderServerAssetName(version)
+	_, hasManifest := r.Asset(ManifestFile)
+	_, hasServer := r.Asset(serverName)
+	if hasManifest && hasServer {
+		return ReleaseInfo{
+			Tag:         r.TagName,
+			Version:     version,
+			Name:        r.Name,
+			Body:        r.Body,
+			PublishedAt: r.PublishedAt,
+			URL:         r.HTMLURL,
+			Prerelease:  r.Prerelease,
+			HasAsset:    hasChecksums,
+			AssetName:   serverName,
+		}
+	}
+	return releaseInfo(r, version, PonderAssetName(version))
 }
 
 func releaseInfo(r GitHubRelease, version, assetName string) ReleaseInfo {

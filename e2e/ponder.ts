@@ -22,8 +22,8 @@ export async function newDatabase(databaseUrl: string) {
 	await admin.unsafe(`create database "${database}"`);
 	await admin.end();
 	// The workflow's tables. Ponder creates its own when it starts.
-	const bootstrap = spawnSync("npx", ["--no-install", "bootstrap"], { env: ponderEnv(e2e.port, databaseUrl), stdio: "inherit" });
-	if (bootstrap.status !== 0) throw new Error(`npx bootstrap failed with status ${bootstrap.status}.`);
+	const bootstrap = spawnSync(path.join(process.cwd(), "node_modules", ".bin", "bootstrap"), [], { env: ponderEnv(e2e.port, databaseUrl), stdio: "inherit" });
+	if (bootstrap.status !== 0) throw new Error(`bootstrap failed with status ${bootstrap.status}.`);
 }
 
 /** The environment of a Ponder under test. */

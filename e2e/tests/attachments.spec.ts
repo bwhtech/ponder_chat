@@ -26,6 +26,11 @@ test("sends an attached file with the message", async ({ page, fake }) => {
 	expect(JSON.stringify(call.messages)).toContain("pear,7");
 });
 
+test("refuses an upload from another site", async ({ page }) => {
+	const upload = await page.request.post("/api/files", { headers: { Origin: "https://evil.example" }, multipart: { file: csv } });
+	expect(upload.status()).toBe(403);
+});
+
 test("opens an attached CSV as a table in the side panel", async ({ page }) => {
 	await page.locator('[data-slot="prompt-input"] input[type="file"]').setInputFiles(csv);
 	await chat.send(page, "Here is a table");
@@ -48,7 +53,7 @@ test("gives the model the text of an attached PDF", async ({ page, fake }) => {
 
 test("stops reading a PDF that takes too long, and answers other requests meanwhile", async ({ page, db }) => {
 	test.setTimeout(60_000);
-	const upload = await page.request.post("/api/files", { multipart: { file: { name: "slow.pdf", mimeType: "application/pdf", buffer: slowPdf() } } });
+	const upload = await page.request.post("/api/files", { multipart: { file: { name: "slow.pdf", mimeType: "application/pdf", buffer: slowPdf() } }, headers: { Origin: e2e.baseUrl } });
 	expect(upload.ok(), await upload.text()).toBe(true);
 	const { id } = await jsonOf<{ id: string }>(upload);
 	const text = async () => (await db<{ text: string | null }[]>`select text from files where id = ${id}`)[0].text;

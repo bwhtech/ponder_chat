@@ -3,7 +3,18 @@ import { cn } from "cn"
 import { toast } from "sonner"
 
 import { CodeBlock, CopyText } from "@/components/console/copy"
-import { Banner, Chevron, DetailRow, DisclosureButton, LoadError, PageHeader, SectionHeading, StaleNotice, Surface, SurfaceTitle } from "@/components/console/page"
+import {
+  Banner,
+  Chevron,
+  DetailRow,
+  DisclosureButton,
+  LoadError,
+  PageHeader,
+  SectionHeading,
+  StaleNotice,
+  Surface,
+  SurfaceTitle,
+} from "@/components/console/page"
 import { Chip, StatusText } from "@/components/console/status"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -11,7 +22,15 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useConsole } from "@/hooks/use-console"
 import { api, type DrChecklistItem, type Instance } from "@/lib/api"
-import { authModeLabel, capitalize, formatDollars, formatDuration, formatEvery, plural, weekdayPlural } from "@/lib/format"
+import {
+  authModeLabel,
+  capitalize,
+  formatDollars,
+  formatDuration,
+  formatEvery,
+  plural,
+  weekdayPlural,
+} from "@/lib/format"
 import { Shield01Icon } from "@/lib/icons"
 import { useQueryChoice } from "@/lib/router"
 
@@ -31,8 +50,11 @@ export function InstancePage() {
             "What to keep safe, and how to restore this instance on a new server."
           ) : (
             <>
-              Read-only view of <span className="font-mono text-[13px] text-foreground/80">/etc/ponder-ops/config.toml</span> — restart ponder-ops
-              after editing.
+              Read-only view of{" "}
+              <span className="font-mono text-[13px] text-foreground/80">
+                /etc/ponder-ops/config.toml
+              </span>{" "}
+              — restart ponder-ops after editing.
             </>
           )
         }
@@ -49,10 +71,16 @@ export function InstancePage() {
             className="gap-5"
           >
             <TabsList className="h-8">
-              <TabsTrigger value="config" className="touch-target px-3 text-[13px]">
+              <TabsTrigger
+                value="config"
+                className="touch-target px-3 text-[13px]"
+              >
                 Configuration
               </TabsTrigger>
-              <TabsTrigger value="recovery" className="touch-target px-3 text-[13px]">
+              <TabsTrigger
+                value="recovery"
+                className="touch-target px-3 text-[13px]"
+              >
                 Recovery runbook
               </TabsTrigger>
             </TabsList>
@@ -70,7 +98,11 @@ export function InstancePage() {
           </Tabs>
         </>
       ) : instance.error ? (
-        <LoadError thing="Instance info" error={instance.error} onRetry={() => void instance.refresh()} />
+        <LoadError
+          thing="Instance info"
+          error={instance.error}
+          onRetry={() => void instance.refresh()}
+        />
       ) : (
         <ConfigurationSkeleton />
       )}
@@ -89,7 +121,13 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** A technical value: mono, copyable, wrapped (never cut off). */
-function Value({ value, label }: { value: string | null | undefined; label: string }) {
+function Value({
+  value,
+  label,
+}: {
+  value: string | null | undefined
+  label: string
+}) {
   if (!value) return <span className="text-muted-foreground">—</span>
   return <CopyText value={value} label={`Copied ${label}`} wrap />
 }
@@ -105,7 +143,11 @@ function NotConfigured({ hint }: { hint: ReactNode }) {
 }
 
 function Configured({ value }: { value: boolean }) {
-  return value ? <StatusText tone="success">Configured</StatusText> : <StatusText tone="muted">Not configured</StatusText>
+  return value ? (
+    <StatusText tone="success">Configured</StatusText>
+  ) : (
+    <StatusText tone="muted">Not configured</StatusText>
+  )
 }
 
 function Configuration({ data }: { data: Instance }) {
@@ -154,7 +196,9 @@ function InstanceAccess({ data }: { data: Instance }) {
       ) : null}
       {mode === "tailscale" ? (
         <DetailRow label="Allowed users">
-          {(auth.tailscaleAllowedUsers ?? []).length === 0 ? "Any tailnet user" : (auth.tailscaleAllowedUsers ?? []).join(", ")}
+          {(auth.tailscaleAllowedUsers ?? []).length === 0
+            ? "Any tailnet user"
+            : (auth.tailscaleAllowedUsers ?? []).join(", ")}
         </DetailRow>
       ) : null}
       <DetailRow label="Signed in as">{data.actor || "—"}</DetailRow>
@@ -179,32 +223,52 @@ function BackupSettings({ data }: { data: Instance }) {
   return (
     <Section title="Backups">
       <DetailRow label="Schedule">
-        {backup.schedule ? <span className="tabular-nums">{backup.schedule} UTC daily</span> : <span className="text-muted-foreground">—</span>}
+        {backup.schedule ? (
+          <span className="tabular-nums">{backup.schedule} UTC daily</span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
       </DetailRow>
-      <DetailRow label="Restore test">{weekdayPlural(backup.restoreTestWeekday)}</DetailRow>
+      <DetailRow label="Restore test">
+        {weekdayPlural(backup.restoreTestWeekday)}
+      </DetailRow>
       <DetailRow label="Local retention">
         {plural(backup.localKeep, "dump")}
-        <span className="text-muted-foreground"> · {backup.encryptLocal ? "Age-encrypted" : "Unencrypted"}</span>
+        <span className="text-muted-foreground">
+          {" "}
+          · {backup.encryptLocal ? "Age-encrypted" : "Unencrypted"}
+        </span>
       </DetailRow>
       <DetailRow
         label="Offsite encryption"
         action={
           keys.length > 0 ? (
-            <DisclosureButton open={showKeys} onToggle={() => setShowKeys((value) => !value)} controls={keysId}>
+            <DisclosureButton
+              open={showKeys}
+              onToggle={() => setShowKeys((value) => !value)}
+              controls={keysId}
+            >
               {showKeys ? "Hide" : "Show"}
             </DisclosureButton>
           ) : null
         }
       >
         {keys.length === 0 ? (
-          <StatusText tone="destructive">No age key · offsite uploads are refused</StatusText>
+          <StatusText tone="destructive">
+            No age key · offsite uploads are refused
+          </StatusText>
         ) : (
           <>
             {plural(backup.ageRecipientCount || keys.length, "age public key")}
             {showKeys ? (
               <span id={keysId} className="mt-1.5 flex flex-col gap-1">
                 {keys.map((key) => (
-                  <CopyText key={key} value={key} display={`${key.slice(0, 16)}…${key.slice(-8)}`} label="Copied age public key" />
+                  <CopyText
+                    key={key}
+                    value={key}
+                    display={`${key.slice(0, 16)}…${key.slice(-8)}`}
+                    label="Copied age public key"
+                  />
                 ))}
               </span>
             ) : null}
@@ -219,7 +283,13 @@ function BackupSettings({ data }: { data: Instance }) {
           <DetailRow label="S3 region">
             <Value value={backup.s3.region} label="region" />
           </DetailRow>
-          <DetailRow label="S3 endpoint">{backup.s3.endpoint ? <Value value={backup.s3.endpoint} label="endpoint" /> : "AWS default"}</DetailRow>
+          <DetailRow label="S3 endpoint">
+            {backup.s3.endpoint ? (
+              <Value value={backup.s3.endpoint} label="endpoint" />
+            ) : (
+              "AWS default"
+            )}
+          </DetailRow>
           <DetailRow label="S3 credentials">
             <Configured value={backup.s3.credentialsConfigured} />
           </DetailRow>
@@ -248,10 +318,16 @@ function Monitoring({ data }: { data: Instance }) {
     setSending(true)
     try {
       const result = await api.testAlert()
-      if (result.notified) toast.success("Test alert sent", { description: result.message })
-      else toast.warning("Test alert not delivered", { description: result.message })
+      if (result.notified)
+        toast.success("Test alert sent", { description: result.message })
+      else
+        toast.warning("Test alert not delivered", {
+          description: result.message,
+        })
     } catch (error) {
-      toast.error("Could not send the test alert", { description: error instanceof Error ? error.message : String(error) })
+      toast.error("Could not send the test alert", {
+        description: error instanceof Error ? error.message : String(error),
+      })
     } finally {
       setSending(false)
     }
@@ -259,10 +335,15 @@ function Monitoring({ data }: { data: Instance }) {
 
   return (
     <Section title="Monitoring & alerts">
-      <DetailRow label="Check interval">{formatEvery(sentinel.intervalSeconds)}</DetailRow>
-      <DetailRow label="Repeat alerts">{formatEvery(sentinel.repeatAlertHours * 3_600)}</DetailRow>
+      <DetailRow label="Check interval">
+        {formatEvery(sentinel.intervalSeconds)}
+      </DetailRow>
+      <DetailRow label="Repeat alerts">
+        {formatEvery(sentinel.repeatAlertHours * 3_600)}
+      </DetailRow>
       <DetailRow label="Daily summary">
-        <span className="tabular-nums">{sentinel.dailySummaryTime}</span> {sentinel.dailySummaryTz}
+        <span className="tabular-nums">{sentinel.dailySummaryTime}</span>{" "}
+        {sentinel.dailySummaryTz}
       </DetailRow>
       <DetailRow label="Thresholds">
         <span className="flex flex-col gap-0.5 tabular-nums">
@@ -282,7 +363,12 @@ function Monitoring({ data }: { data: Instance }) {
         label="ntfy alerts"
         action={
           sentinel.notifyConfigured ? (
-            <Button size="xs" variant="outline" disabled={sending} onClick={() => void sendTestAlert()}>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={sending}
+              onClick={() => void sendTestAlert()}
+            >
               {sending ? <Spinner data-icon="inline-start" /> : null}
               Send test alert
             </Button>
@@ -295,7 +381,8 @@ function Monitoring({ data }: { data: Instance }) {
           <NotConfigured
             hint={
               <>
-                Set <span className="font-mono">sentinel.notify_url</span> in config.toml
+                Set <span className="font-mono">sentinel.notify_url</span> in
+                config.toml
               </>
             }
           />
@@ -321,7 +408,9 @@ function TechnicalDetails({ data }: { data: Instance }) {
         >
           <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2">
             <span className="text-sm font-semibold">Technical details</span>
-            <span className="text-[13px] font-normal text-muted-foreground">Paths, GitHub, internal URL</span>
+            <span className="text-[13px] font-normal text-muted-foreground">
+              Paths, GitHub, internal URL
+            </span>
           </span>
           <Chevron open={open} className="size-4" />
         </button>
@@ -359,7 +448,8 @@ function TechnicalDetails({ data }: { data: Instance }) {
               <span className="flex flex-col gap-0.5">
                 <StatusText tone="muted">Not configured</StatusText>
                 <span className="text-muted-foreground">
-                  Set <span className="font-mono">ponder.db_dsn</span> for database stats on Overview
+                  Set <span className="font-mono">ponder.db_dsn</span> for
+                  database stats on Overview
                 </span>
               </span>
             )}
@@ -373,7 +463,10 @@ function TechnicalDetails({ data }: { data: Instance }) {
 function ConfigurationSkeleton() {
   const rows = (count: number) =>
     Array.from({ length: count }, (_, index) => (
-      <div key={index} className="grid grid-cols-1 gap-x-4 gap-y-1 px-4 py-2.5 sm:grid-cols-[9.5rem_minmax(0,1fr)]">
+      <div
+        key={index}
+        className="grid grid-cols-1 gap-x-4 gap-y-1 px-4 py-2.5 sm:grid-cols-[9.5rem_minmax(0,1fr)]"
+      >
         <span className="flex h-[1lh] items-center text-[13px]">
           <Skeleton className="h-3 w-20" />
         </span>
@@ -446,7 +539,15 @@ select id, task_identifier, attempts, run_at
 /** One way through a step (for example, an encrypted or a plain dump): a title, a line of prose, its commands. */
 type StepPath = { id: string; title: ReactNode; body: ReactNode; code: string }
 
-type Step = { id: string; title: string; critical?: boolean; body?: ReactNode; paths?: StepPath[]; code?: string; codeLabel?: string }
+type Step = {
+  id: string
+  title: string
+  critical?: boolean
+  body?: ReactNode
+  paths?: StepPath[]
+  code?: string
+  codeLabel?: string
+}
 
 function Runbook({
   items,
@@ -481,28 +582,44 @@ function Runbook({
   }))
 
   const steps: Step[] = [
-    { id: "env", title: "Back up the environment and config", code: ENV_BACKUP },
+    {
+      id: "env",
+      title: "Back up the environment and config",
+      code: ENV_BACKUP,
+    },
     {
       id: "versioning",
       title: "Protect workspace documents in attachment storage",
       body: (
         <>
           <p>
-            Ponder Chat stores uploaded files in its own bucket, <span className="font-mono text-foreground">PONDER_S3_BUCKET</span> (set in{" "}
-            <span className="font-mono text-foreground">/etc/ponder-chat/env</span>).{" "}
+            Ponder Chat stores uploaded files in its own bucket,{" "}
+            <span className="font-mono text-foreground">PONDER_S3_BUCKET</span>{" "}
+            (set in{" "}
+            <span className="font-mono text-foreground">
+              /etc/ponder-chat/env
+            </span>
+            ).{" "}
             {backupBucket ? (
               <>
-                That is a different bucket from the database backups (<span className="font-mono text-foreground">{backupBucket}</span>).
+                That is a different bucket from the database backups (
+                <span className="font-mono text-foreground">
+                  {backupBucket}
+                </span>
+                ).
               </>
             ) : (
               <>
-                That is a different bucket from the database backups (<span className="font-mono text-foreground">backup.s3</span>).
+                That is a different bucket from the database backups (
+                <span className="font-mono text-foreground">backup.s3</span>).
               </>
             )}
           </p>
           <p>
-            Chat files are never deleted, but workspace documents are. Versioning plus a 30-day noncurrent-version rule lets a point-in-time restore get
-            them back. RAG Max sources may need reconciling after a restore.
+            Chat files are never deleted, but workspace documents are.
+            Versioning plus a 30-day noncurrent-version rule lets a
+            point-in-time restore get them back. RAG Max sources may need
+            reconciling after a restore.
           </p>
         </>
       ),
@@ -511,13 +628,19 @@ function Runbook({
     {
       id: "restore",
       title: "Restore a dump on a new server",
-      body: <p>Ponder Chat stays stopped through this step and the next one. Pick the path that matches the file you have.</p>,
+      body: (
+        <p>
+          Ponder Chat stays stopped through this step and the next one. Pick the
+          path that matches the file you have.
+        </p>
+      ),
       paths: [
         {
           id: "encrypted",
           title: (
             <>
-              From an encrypted S3 backup (<span className="font-mono">.dump.age</span>)
+              From an encrypted S3 backup (
+              <span className="font-mono">.dump.age</span>)
             </>
           ),
           body: "Decrypt it with the age private key first, then restore the decrypted dump.",
@@ -527,12 +650,15 @@ function Runbook({
           id: "local",
           title: (
             <>
-              From an unencrypted local backup (<span className="font-mono">.dump</span>)
+              From an unencrypted local backup (
+              <span className="font-mono">.dump</span>)
             </>
           ),
           body: (
             <>
-              Skip decryption and pass the <span className="font-mono text-foreground">.dump</span> file straight to{" "}
+              Skip decryption and pass the{" "}
+              <span className="font-mono text-foreground">.dump</span> file
+              straight to{" "}
               <span className="font-mono text-foreground">pg_restore</span>.
             </>
           ),
@@ -543,7 +669,12 @@ function Runbook({
     {
       id: "cancel",
       title: "Cancel in-flight replies from the dump",
-      body: <p>Run this while ponder-chat is still stopped, so restored replies do not call OpenRouter again.</p>,
+      body: (
+        <p>
+          Run this while ponder-chat is still stopped, so restored replies do
+          not call OpenRouter again.
+        </p>
+      ),
       code: restoreSql || CANCEL_RUNS,
       codeLabel: "Copied SQL",
     },
@@ -552,8 +683,10 @@ function Runbook({
       title: "Start Ponder Chat",
       body: (
         <p>
-          Only after the previous step. Then check Overview: required services (ponder-chat, postgresql, caddy) should be running; optional services
-          such as jaeger may remain off. Health checks update on your configured check interval (currently {formatDuration(checkIntervalSeconds)}).
+          Only after the previous step. Then check Overview: required services
+          (ponder-chat, postgresql, caddy) should be running; optional services
+          such as jaeger may remain off. Health checks update on your configured
+          check interval (currently {formatDuration(checkIntervalSeconds)}).
         </p>
       ),
       code: START,
@@ -568,9 +701,17 @@ function Runbook({
         title="Back up /etc/ponder-chat/env separately"
         body={
           <>
-            It holds <span className="font-mono text-foreground">BETTER_AUTH_SECRET</span> and{" "}
-            <span className="font-mono text-foreground">PONDER_ENCRYPTION_KEY</span>. Without them, stored OpenRouter keys, MCP credentials and SSO
-            secrets in the database cannot be decrypted. Back it up on provision and on every change.
+            It holds{" "}
+            <span className="font-mono text-foreground">
+              BETTER_AUTH_SECRET
+            </span>{" "}
+            and{" "}
+            <span className="font-mono text-foreground">
+              PONDER_ENCRYPTION_KEY
+            </span>
+            . Without them, stored OpenRouter keys, MCP credentials and SSO
+            secrets in the database cannot be decrypted. Back it up on provision
+            and on every change.
           </>
         }
       />
@@ -588,8 +729,18 @@ function Runbook({
   )
 }
 
-function StepList({ steps, numbered, defaultOpen }: { steps: Step[]; numbered: boolean; defaultOpen: string | null }) {
-  const [open, setOpen] = useState<Set<string>>(() => new Set(defaultOpen ? [defaultOpen] : []))
+function StepList({
+  steps,
+  numbered,
+  defaultOpen,
+}: {
+  steps: Step[]
+  numbered: boolean
+  defaultOpen: string | null
+}) {
+  const [open, setOpen] = useState<Set<string>>(
+    () => new Set(defaultOpen ? [defaultOpen] : [])
+  )
   const baseId = useId()
   const toggle = (id: string) =>
     setOpen((current) => {
@@ -618,21 +769,37 @@ function StepList({ steps, numbered, defaultOpen }: { steps: Step[]; numbered: b
                   {index + 1}
                 </span>
               ) : null}
-              <span className="min-w-0 flex-1 text-sm font-medium">{step.title}</span>
+              <span className="min-w-0 flex-1 text-sm font-medium">
+                {step.title}
+              </span>
               {step.critical ? <Chip tone="warning">Critical</Chip> : null}
               <Chevron open={expanded} className="size-4" />
             </button>
             {expanded ? (
-              <div id={panelId} className={cn("flex min-w-0 flex-col gap-3 pr-4 pb-4 pl-4 text-[13px] text-pretty text-muted-foreground", numbered && "sm:pl-12")}>
-                {step.body ? <div className="flex max-w-prose flex-col gap-3">{step.body}</div> : null}
+              <div
+                id={panelId}
+                className={cn(
+                  "flex min-w-0 flex-col gap-3 pr-4 pb-4 pl-4 text-[13px] text-pretty text-muted-foreground",
+                  numbered && "sm:pl-12"
+                )}
+              >
+                {step.body ? (
+                  <div className="flex max-w-prose flex-col gap-3">
+                    {step.body}
+                  </div>
+                ) : null}
                 {(step.paths ?? []).map((path) => (
                   <div key={path.id} className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-[13px] font-medium text-foreground">{path.title}</h3>
+                    <h3 className="text-[13px] font-medium text-foreground">
+                      {path.title}
+                    </h3>
                     <p className="max-w-prose">{path.body}</p>
                     <CodeBlock code={path.code} label={step.codeLabel} />
                   </div>
                 ))}
-                {step.code ? <CodeBlock code={step.code} label={step.codeLabel} /> : null}
+                {step.code ? (
+                  <CodeBlock code={step.code} label={step.codeLabel} />
+                ) : null}
               </div>
             ) : null}
           </div>
