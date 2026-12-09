@@ -34,8 +34,6 @@ export default defineConfig({
 		environment: "node",
 		pool: "threads",
 		sequence: { shuffle: { files: true } },
-		clearMocks: true,
-		restoreMocks: true,
 		globalSetup: ["server/test-database.ts"],
 		coverage: {
 			provider: "v8",
