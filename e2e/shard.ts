@@ -49,7 +49,9 @@ if (first === "--update") {
 		process.exit(1);
 	}
 	const workerTimes = shard.workerMs.map((ms) => `${(ms / 1000).toFixed(1)}s`).join(" + ");
-	console.error(`Shard ${index}/${total}: ${shard.specCount} tests (${shard.args.length} targets), est max ${(shard.maxMs / 1000).toFixed(1)}s across ${WORKERS} workers [${workerTimes}]`);
+	console.error(
+		`Shard ${index}/${total}: ${shard.specCount} tests (${shard.args.length} targets), est max ${(shard.maxMs / 1000).toFixed(1)}s across ${WORKERS} workers [${workerTimes}]`,
+	);
 	console.log(shard.args.join(" "));
 }
 
@@ -62,7 +64,7 @@ function buildPlan(total: number) {
 	const median = known[Math.floor(known.length / 2)] ?? 4_000;
 	const allSpecs = listedSpecs();
 	const serialFiles = new Map<string, Unit>();
-	const parallelUnits: Unit[] = [];
+	const parallelLines = new Map<string, Unit>();
 
 	for (const spec of allSpecs) {
 		const ms = durations[specKey(spec)] ?? median;
@@ -82,13 +84,23 @@ function buildPlan(total: number) {
 				});
 			}
 		} else {
-			parallelUnits.push({
-				id: `${spec.file}:${spec.line}`,
-				args: [`e2e/tests/${spec.file}:${spec.line}`],
-				specs: [spec],
-				ms,
-				serial: false,
-			});
+			// Parameterized tests declared in a loop share `file:line`; Playwright runs every test
+			// on that line whenever `file:line` is targeted, so group them into one unit so no two
+			// shards run the same tests or collide on coverage artifact filenames.
+			const lineKey = `${spec.file}:${spec.line}`;
+			const existing = parallelLines.get(lineKey);
+			if (existing) {
+				existing.ms += ms;
+				existing.specs.push(spec);
+			} else {
+				parallelLines.set(lineKey, {
+					id: lineKey,
+					args: [`e2e/tests/${lineKey}`],
+					specs: [spec],
+					ms,
+					serial: false,
+				});
+			}
 		}
 	}
 
@@ -104,7 +116,7 @@ function buildPlan(total: number) {
 
 	const orderedUnits = [
 		...[...serialFiles.values()].sort((a, b) => b.ms - a.ms || a.id.localeCompare(b.id)),
-		...parallelUnits.sort((a, b) => b.ms - a.ms || a.id.localeCompare(b.id)),
+		...[...parallelLines.values()].sort((a, b) => b.ms - a.ms || a.id.localeCompare(b.id)),
 	];
 
 	for (const unit of orderedUnits) {
@@ -143,10 +155,16 @@ function verify(total: number) {
 	for (const spec of allSpecs) expected.set(specId(spec), spec);
 
 	const seen = new Map<string, number[]>();
+	const seenArgs = new Map<string, number[]>();
 	for (const shard of shards) {
 		if (shard.specCount === 0) {
 			console.error(`FAIL: Shard ${shard.index}/${total} is empty.`);
 			process.exit(1);
+		}
+		for (const arg of shard.args) {
+			const list = seenArgs.get(arg) ?? [];
+			list.push(shard.index);
+			seenArgs.set(arg, list);
 		}
 		for (const spec of shard.specs) {
 			const id = specId(spec);
@@ -158,15 +176,19 @@ function verify(total: number) {
 
 	const missing = [...expected.keys()].filter((id) => !seen.has(id));
 	const duplicates = [...seen.entries()].filter(([, list]) => list.length > 1);
-	if (missing.length > 0 || duplicates.length > 0) {
+	const duplicateArgs = [...seenArgs.entries()].filter(([, list]) => list.length > 1);
+	if (missing.length > 0 || duplicates.length > 0 || duplicateArgs.length > 0) {
 		for (const id of missing) console.error(`MISSING: ${id}`);
 		for (const [id, list] of duplicates) console.error(`DUPLICATE: ${id} in shards ${list.join(", ")}`);
+		for (const [arg, list] of duplicateArgs) console.error(`DUPLICATE TARGET: ${arg} in shards ${list.join(", ")}`);
 		process.exit(1);
 	}
 
 	const maxEst = Math.max(...shards.map((s) => s.maxMs)) / 1000;
 	const minEst = Math.min(...shards.map((s) => s.maxMs)) / 1000;
-	console.log(`Shard verification passed: ${allSpecs.length} tests partitioned across ${total} shards (${WORKERS} workers/shard), 0 missing, 0 duplicates (est ${minEst.toFixed(1)}s–${maxEst.toFixed(1)}s per shard).`);
+	console.log(
+		`Shard verification passed: ${allSpecs.length} tests partitioned across ${total} shards (${WORKERS} workers/shard), 0 missing, 0 duplicates (est ${minEst.toFixed(1)}s–${maxEst.toFixed(1)}s per shard).`,
+	);
 }
 
 function update(outPath: string, reportPaths: string[]) {
