@@ -22,7 +22,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
+  # All small fast checks folded into one job (never short-circuits; lists every failure).
+  fast-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -36,18 +37,21 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           ops-web: "true"
-          node: "false"
 
-      - name: No rule-suppression comments
-        run: bun scripts/no-suppressions.ts
+      - name: Run lint, format, typecheck, shard verification, and standalone checks
+        run: |
+          FAIL=0
+          bun scripts/run-parallel.ts \
+            "no-suppressions=bun scripts/no-suppressions.ts" \
+            "fmt=bun scripts/check-budget.ts fmt 2 -- bun run fmt:check" \
+            "typecheck=bun scripts/check-budget.ts typecheck 5 -- bun run typecheck:ts" \
+            "lint=bun scripts/check-budget.ts lint 30 -- bun run lint:ts" \
+            "shard-verify=E2E_WORKERS=4 bun e2e/shard.ts --verify 5" || FAIL=1
+          bun scripts/check-budget.ts checks 35 -- bun run checks || FAIL=1
+          exit $FAIL
 
-      - name: Lint TS/JS with bun lint (single pass, type-aware + no-any-casts)
-        run: bun scripts/check-budget.ts lint 30 -- bun run lint:ts
-
-      - name: Check formatting with bun fmt
-        run: bun scripts/check-budget.ts fmt 2 -- bun run fmt:check
-
-  lint-vue:
+  # Vue-specific lint (ESLint) and typecheck (vue-tsc) folded into one job sharing api-types.
+  vue-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -60,90 +64,37 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      - name: Select scope
+      - name: Select Vue check scope
         id: select
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags --filter=blob:none origin "${{ github.base_ref }}" --depth=1 || true
-            PLAN=$(bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}")
-            echo "$PLAN"
-            echo "run=$(echo "$PLAN" | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).runLintVue)')" >> "$GITHUB_OUTPUT"
+            bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}" > /tmp/plan.json
+            cat /tmp/plan.json
+            bun -e '
+              import { readFileSync } from "node:fs";
+              const plan = JSON.parse(readFileSync("/tmp/plan.json", "utf8"));
+              console.log("run_lint=" + String(plan.runLintVue));
+              console.log("run_typecheck=" + String(plan.runTypecheckVue));
+            ' >> "$GITHUB_OUTPUT"
           else
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "run_lint=true" >> "$GITHUB_OUTPUT"
+            echo "run_typecheck=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Lint .vue files (ESLint + vue-eslint-parser; bun lint does not parse .vue <script>)
-        if: steps.select.outputs.run == 'true'
-        run: bun run lint:vue
-
-  typecheck:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
-
-      - uses: ./.github/actions/setup
-        with:
-          ops-web: "true"
-          node: "false"
-
-      - name: Typecheck TS projects with bun check (TS7)
-        run: bun scripts/check-budget.ts typecheck 5 -- bun run typecheck:ts
-
-  typecheck-vue:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
-
-      - uses: ./.github/actions/setup
-
-      - name: Select scope
-        id: select
+      - name: Lint and typecheck .vue SFCs in parallel
+        if: steps.select.outputs.run_lint == 'true' || steps.select.outputs.run_typecheck == 'true'
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch --no-tags --filter=blob:none origin "${{ github.base_ref }}" --depth=1 || true
-            PLAN=$(bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}")
-            echo "$PLAN"
-            echo "run=$(echo "$PLAN" | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).runTypecheckVue)')" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
+          bun run api-types
+          TASKS=()
+          if [ "${{ steps.select.outputs.run_lint }}" = "true" ]; then
+            TASKS+=("lint-vue=node --require ./scripts/typescript5.cjs node_modules/eslint/bin/eslint.js --concurrency auto \"web/**/*.vue\"")
           fi
-
-      - name: Typecheck .vue SFCs in parallel (vue-tsc; bun check does not parse .vue templates)
-        if: steps.select.outputs.run == 'true'
-        run: bun run typecheck:vue
-
-  checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
-
-      - uses: ./.github/actions/setup
-
-      - name: Verify e2e shards cover every test
-        env:
-          E2E_WORKERS: 4
-        run: bun e2e/shard.ts --verify 10
-
-      - name: Run standalone checks in parallel
-        run: bun scripts/check-budget.ts checks 35 -- bun run checks
+          if [ "${{ steps.select.outputs.run_typecheck }}" = "true" ]; then
+            TASKS+=("typecheck-web=bun run typecheck:web")
+            TASKS+=("typecheck-browser=bun scripts/typecheck-browser.ts")
+          fi
+          bun scripts/run-parallel.ts "${TASKS[@]}"
 
   build:
     runs-on: ubuntu-latest
@@ -167,8 +118,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-    name: unit (${{ matrix.shard }}/4)
+        shard: [1, 2]
+    name: unit (${{ matrix.shard }}/2)
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
@@ -194,9 +145,9 @@ jobs:
                 console.log("run=false");
               } else if (plan.unitMode === "full") {
                 console.log("run=true");
-                console.log("args=--shard=" + shard + "/4");
+                console.log("args=--shard=" + shard + "/2");
               } else {
-                const mine = plan.unitFiles.filter((_, idx) => (idx % 4) + 1 === shard);
+                const mine = plan.unitFiles.filter((_, idx) => (idx % 2) + 1 === shard);
                 if (mine.length === 0) {
                   console.log("run=false");
                 } else {
@@ -207,7 +158,7 @@ jobs:
             ' >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "args=--shard=${{ matrix.shard }}/4" >> "$GITHUB_OUTPUT"
+            echo "args=--shard=${{ matrix.shard }}/2" >> "$GITHUB_OUTPUT"
           fi
         env:
           SHARD: ${{ matrix.shard }}
@@ -224,13 +175,13 @@ jobs:
           done
           cat /tmp/pg.log; docker logs pg; exit 1
 
-      - name: Run unit test shard ${{ matrix.shard }} of 4 with Postgres
+      - name: Run unit test shard ${{ matrix.shard }} of 2 with Postgres
         if: steps.select.outputs.run == 'true'
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            bun scripts/check-budget.ts unit-shard 45 -- ./node_modules/.bin/vitest run --coverage ${{ steps.select.outputs.args }}
+            bun scripts/check-budget.ts unit-shard 60 -- ./node_modules/.bin/vitest run --coverage ${{ steps.select.outputs.args }}
           else
-            bun scripts/check-budget.ts unit-shard 35 -- ./node_modules/.bin/vitest run ${{ steps.select.outputs.args }}
+            bun scripts/check-budget.ts unit-shard 50 -- ./node_modules/.bin/vitest run ${{ steps.select.outputs.args }}
           fi
         env:
           TEST_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/postgres
@@ -244,22 +195,24 @@ jobs:
           path: .coverage/vitest-${{ matrix.shard }}/
           retention-days: 1
 
-  # End-to-end tests split into 10 time-balanced shards (e2e/shard.ts).
-  # On PRs, only specs reachable from the diff run; on merge_group/develop/main, all 10 shards run.
+  # End-to-end tests split into 5 time-balanced shards (e2e/shard.ts).
+  # Total PR jobs = 10 (fast-checks + vue-checks + build + 2 unit + 5 e2e), fitting 2
+  # concurrent PRs cleanly inside GitHub's 20-job free concurrency limit with zero queueing.
+  # On PRs, only specs reachable from the diff run; on merge_group/develop/main, all 5 shards run.
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    name: e2e (${{ matrix.shard }}/10)
+        shard: [1, 2, 3, 4, 5]
+    name: e2e (${{ matrix.shard }}/5)
     env:
       E2E_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/ponder_e2e
       E2E_WORKERS: 4
       E2E_DURATIONS_FILE: .cache/e2e-durations.json
       E2E_JSON_REPORT: .cache/playwright-results-${{ matrix.shard }}.json
-      SHARDS: 10
+      SHARDS: 5
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
@@ -288,7 +241,7 @@ jobs:
                 console.log("run=true");
                 console.log("mode=full");
               } else {
-                const mine = plan.e2eFiles.filter((_, idx) => (idx % 10) + 1 === shard);
+                const mine = plan.e2eFiles.filter((_, idx) => (idx % 5) + 1 === shard);
                 if (mine.length === 0) {
                   console.log("run=false");
                   console.log("mode=selected");
@@ -356,7 +309,7 @@ jobs:
             bun run build
           fi
 
-      - name: Run e2e shard ${{ matrix.shard }} of 10
+      - name: Run e2e shard ${{ matrix.shard }} of 5
         if: steps.select.outputs.run == 'true'
         run: |
           mkdir -p .cache
@@ -366,9 +319,9 @@ jobs:
             TARGETS="${{ steps.select.outputs.targets }}"
           fi
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            PONDER_COVERAGE=1 bun scripts/check-budget.ts e2e-shard 90 -- ./node_modules/.bin/playwright test $TARGETS
+            PONDER_COVERAGE=1 bun scripts/check-budget.ts e2e-shard 110 -- ./node_modules/.bin/playwright test $TARGETS
           else
-            bun scripts/check-budget.ts e2e-shard 90 -- ./node_modules/.bin/playwright test $TARGETS
+            bun scripts/check-budget.ts e2e-shard 110 -- ./node_modules/.bin/playwright test $TARGETS
           fi
 
       - name: Run connector checks
