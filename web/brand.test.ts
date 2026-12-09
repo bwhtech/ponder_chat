@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogoVersions } from "./brand";
 
-const fromBoot = vi.hoisted(() => vi.fn<(key: string) => LogoVersions | undefined>(() => undefined));
+const fromBoot = vi.hoisted(() => vi.fn<(key: string) => LogoVersions | string | undefined>(() => undefined));
 vi.mock("./boot", () => ({ fromBoot }));
 
 type Brand = typeof import("./brand");
@@ -63,21 +63,26 @@ describe("isLogoVersions", () => {
 
 describe("loadLogos", () => {
 	it("takes the boot data first, and loads once", async () => {
-		fromBoot.mockReturnValue({ light: 7, dark: null });
+		fromBoot.mockImplementation((key) => (key === "logos" ? { light: 7, dark: null } : key === "appName" ? "Acme AI" : undefined));
 		const fetchStub = vi.fn<typeof fetch>();
 		vi.stubGlobal("fetch", fetchStub);
 		const first = brand.loadLogos();
 		expect(brand.loadLogos()).toBe(first);
 		await first;
 		expect(fromBoot).toHaveBeenCalledWith("logos");
+		expect(fromBoot).toHaveBeenCalledWith("appName");
 		expect(brand.logos).toEqual({ light: 7, dark: null });
+		expect(brand.appName.value).toBe("Acme AI");
+		expect(brand.adminTitle.value).toBe("Acme AI Admin");
+		expect(document.title).toBe("Acme AI");
 		expect(fetchStub).not.toHaveBeenCalled();
 	});
 
 	it("asks the API without boot data", async () => {
-		vi.stubGlobal("fetch", vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ logos: { light: 2, dark: 4 } }))));
+		vi.stubGlobal("fetch", vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ logos: { light: 2, dark: 4 }, appName: "Foundation AI" }))));
 		await brand.loadLogos();
 		expect(brand.logos).toEqual({ light: 2, dark: 4 });
+		expect(brand.appName.value).toBe("Foundation AI");
 	});
 
 	it("keeps Ponder's logo on a refusal, a bad answer or offline", async () => {

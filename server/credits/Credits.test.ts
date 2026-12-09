@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as Notify from "../notify/Notify.ts";
 import * as Database from "../runtime/Database.ts";
@@ -28,7 +29,7 @@ const schema = `test_credits_${run}`;
 const base = process.env.TEST_DATABASE_URL;
 const url = base && `${base}${base.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-csearch_path=${schema}`)}`;
 const layer = Layer.mergeAll(Credits.layer, Runs.layer).pipe(
-	Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer)),
+	Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer, Branding.defaults())),
 	Layer.provideMerge(Layer.mergeAll(Database.layer, Http.layer)),
 	Layer.provide(PonderConfig.layerFromEnv({ ...(url ? { DATABASE_URL: url } : {}), CHAT_DAILY_CREDITS: "250", CHAT_CREDITS_PER_USD: "1000" })),
 );
@@ -171,6 +172,19 @@ describe.skipIf(!base)("Credits", () => {
 				assert.strictEqual((yield* credits.status(ben).pipe(at(tomorrow))).extra, 0);
 				// A new request is possible once the last one is answered.
 				assert.isTrue(Option.isSome(yield* extra.ask(ben)));
+			}),
+		);
+
+		it.effect("leaves nobody credits once everyone together spent the organisation's for today", () =>
+			Effect.gen(function* () {
+				const credits = yield* Credits.Credits;
+				const settings = yield* Settings.Settings;
+				// Ana spent 12.4 credits that day; Cy, on the default, none.
+				yield* settings.setOrgDailyCredits(12, "test-admin");
+				const status = yield* credits.status(`test-cy-${run}`).pipe(at("2026-11-05T12:00:00Z"));
+				yield* settings.setOrgDailyCredits(null, "test-admin");
+				assert.strictEqual(status.remaining, 0);
+				assert.isTrue(status.orgLimitReached);
 			}),
 		);
 

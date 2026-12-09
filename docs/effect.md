@@ -286,6 +286,21 @@ A route in the typed chain:
 
 A route decodes, calls one service method and maps its errors. Nothing else.
 
+A route that handles secrets also checks its answer, with `defineHandler` from `hono/handler` (experimental in Hono 5). It returns the data, not `c.json`. The answer's schema (`server/admin/answers.ts`) drops each field it does not list, so a secret that a service adds to its answer does not leave the server. An answer that does not fit is a 500, which `app.onError` logs. A refusal is thrown with `refusal()` (`server/validate.ts`), because the handler cannot return `c.json`. The input takes `checked(schema)` in place of `validate()`, with `jsonOnly()` before the handler. The pilot is the admin email and sign-in routes in `server/admin/routes.ts`:
+
+```ts
+.put(
+	"/email/smtp",
+	handler({ json: bodyOf(smtpBody), response: emailStatus })(jsonOnly(), (c, { json }) =>
+		route(c, actions((service) => service.setSmtp(actorOf(c), json)), {
+			InvalidEmailSettings: (error) => {
+				throw refusal(error.message, false, { errors: [error.problem] });
+			},
+		}),
+	),
+)
+```
+
 ### Workflow steps: `runStep(effect, rules?)`
 
 Load it inside the step, as steps load all their modules (the workflow imports `steps.ts`, and workflow code can't load Node modules):

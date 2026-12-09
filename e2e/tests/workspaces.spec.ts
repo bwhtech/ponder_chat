@@ -163,7 +163,7 @@ test("a private workspace: made, shared, asked in, hidden from others, and taken
 		await expect(share).toHaveCount(0);
 
 		await b.page.goto(`/?t=${chatId}`);
-		await expect(b.page.locator('[data-slot="message"][data-role="user"]')).toHaveText(question);
+		await expect(b.page.locator('[data-slot="message"][data-role="user"]')).toContainText(question);
 		await expect(chat.reply(b.page)).toContainText(marker);
 		await expect(b.page.locator('[data-slot="workspace-access-lost"]')).toContainText("You no longer have access to this chat's workspace.");
 		await expect(chat.field(b.page)).toBeDisabled();

@@ -37,6 +37,7 @@ export const ConversationItem = part("ConversationItem");
 export const ConversationScrollButton = part("ConversationScrollButton");
 export const Loader = part("Loader");
 export const Message = part("Message");
+export const MessageAction = part("MessageAction");
 export const MessageActions = part("MessageActions");
 export const MessageContent = part("MessageContent");
 export const MessageCopyAction = part("MessageCopyAction");

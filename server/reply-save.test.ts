@@ -12,6 +12,7 @@ import { describe, test } from "vitest";
 import { joinDeltas } from "./workflow/join-deltas.ts";
 import { ReadUntilError, replayReply } from "./workflow/replay.ts";
 import { toUIChunks } from "./workflow/reply-chunks.ts";
+import { ANSWERED_BY_MARKER } from "./workflow/stream-parts.ts";
 
 const base = (): UIMessage => ({ id: "msg-1", role: "assistant", parts: [] });
 
@@ -227,5 +228,10 @@ describe("saving a reply", () => {
 		await saved([a.start, b.start, ...alternating, a.call, b.call], true);
 		const took = performance.now() - started;
 		assert.ok(took < 1_000, `two alternating 100 KB inputs saved in ${Math.round(took)} ms`);
+	});
+
+	test("the model Auto picked is saved in the reply's metadata", async () => {
+		const message = await saved([...text("t1", ["Hi"]), { type: "raw", rawValue: { [ANSWERED_BY_MARKER]: "anthropic/claude-sonnet-4.6" } }], true);
+		assert.deepEqual(message?.metadata, { answeredBy: "anthropic/claude-sonnet-4.6" });
 	});
 });

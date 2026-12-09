@@ -227,6 +227,14 @@ describe("runReply", () => {
 		fakes.responses.push(response(calls), { ...response([]), outOfCredits: true });
 		await expect(runReply({ call, messages: [{ role: "user", content: "More" }], tools: { ...setup, turn }, writable, maxSteps: 3 })).rejects.toBeInstanceOf(CreditsRanOutError);
 	});
+
+	it("says the organisation's credits ran out when they did", async () => {
+		const { writable } = sink();
+		const calls = [toolCall("c1", "write_artifact")];
+		fakes.plans.push([{ call: calls[0]!, ask: false, outcome: { output: "drawn", failed: false } }]);
+		fakes.responses.push(response(calls), { ...response([]), outOfCredits: true, orgLimitReached: true });
+		await expect(runReply({ call, messages: [{ role: "user", content: "More" }], tools: { ...setup, turn }, writable, maxSteps: 3 })).rejects.toThrow("Your organisation has used today's credits, so this reply stopped here.");
+	});
 });
 
 describe("runReply after the person answered approvals", () => {

@@ -43,13 +43,15 @@ export type ModelResponse = {
 	answeredBy?: string;
 	/** The person had no credits left, so this call was not made. */
 	outOfCredits?: boolean;
+	/** With `outOfCredits`: the organisation's credits for today ran out, not only the person's. */
+	orgLimitReached?: boolean;
 };
 
-/** The person's credits ran out between two model calls of a reply. The message is what the chat shows. */
+/** The person's credits, or the organisation's (`org`), ran out between two model calls of a reply. The message is what the chat shows. */
 export class CreditsRanOutError extends Error {
 	override name = "CreditsRanOutError";
-	constructor() {
-		super("You have used today's credits, so this reply stopped here.");
+	constructor(org = false) {
+		super(`${org ? "Your organisation has" : "You have"} used today's credits, so this reply stopped here.`);
 	}
 }
 
@@ -69,7 +71,8 @@ export async function modelCallStep(call: ModelCall, writable: WritableStream<Mo
 	const { runStep } = await import("../runtime/step.ts");
 	const ModelAttempt = await import("./model-attempt.ts");
 	const { stepId, attempt } = getStepMetadata();
-	if (call.checkCredits && (await runStep(ModelAttempt.outOfCredits(call, { stepId, attempt })))) return { messages: [], toolCalls: [], finishReason: "out-of-credits", inputTokens: 0, outOfCredits: true };
+	const ranOut = call.checkCredits && (await runStep(ModelAttempt.outOfCredits(call, { stepId, attempt })));
+	if (ranOut) return { messages: [], toolCalls: [], finishReason: "out-of-credits", inputTokens: 0, outOfCredits: true, ...(ranOut === "org" && { orgLimitReached: true }) };
 	return runStep(ModelAttempt.run(call, writable, { stepId, attempt }), ModelAttempt.rules);
 }
 modelCallStep.maxRetries = MODEL_CALL_ATTEMPTS - 1;
