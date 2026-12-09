@@ -1,13 +1,15 @@
 /**
- * Runs several named commands in parallel and reports every failure at the end.
+ * Runs several named commands in parallel (bounded by CPU cores so latency-sensitive
+ * checks are never CPU-starved) and reports every failure at the end.
  *
- *   tsx scripts/run-parallel.ts "web=npm run build:web" "server=npm run build:server"
+ *   bun scripts/run-parallel.ts "web=bun run build:web" "server=bun run build:server"
  *
  * Output from each task is buffered and printed together as it finishes, so concurrent
  * tasks do not interleave lines. Never short-circuits on the first failure: every task
  * runs to completion and all failures are listed together.
  */
 import { spawn } from "node:child_process";
+import { availableParallelism } from "node:os";
 
 type Task = { name: string; command: string };
 type Result = { name: string; code: number; ms: number; output: string };
@@ -26,8 +28,20 @@ if (tasks.length === 0) {
 	process.exit(2);
 }
 
+const maxWorkers = Math.max(1, Number(process.env.PARALLEL_WORKERS ?? availableParallelism()));
 const startedAll = performance.now();
-const results = await Promise.all(tasks.map(runTask));
+const results: Result[] = new Array<Result>(tasks.length);
+let nextIndex = 0;
+
+async function worker() {
+	while (true) {
+		const current = nextIndex++;
+		if (current >= tasks.length) return;
+		results[current] = await runTask(tasks[current]);
+	}
+}
+
+await Promise.all(Array.from({ length: Math.min(maxWorkers, tasks.length) }, () => worker()));
 const totalMs = performance.now() - startedAll;
 
 const failed = results.filter((result) => result.code !== 0);
@@ -36,7 +50,7 @@ for (const result of results) {
 	const status = result.code === 0 ? "PASS" : `FAIL (exit ${result.code})`;
 	console.log(`  [${status}] ${result.name} (${(result.ms / 1000).toFixed(2)}s)`);
 }
-console.log(`Total wall time: ${(totalMs / 1000).toFixed(2)}s (${results.length - failed.length}/${results.length} passed)`);
+console.log(`Total wall time: ${(totalMs / 1000).toFixed(2)}s (${results.length - failed.length}/${results.length} passed, concurrency ${Math.min(maxWorkers, tasks.length)})`);
 
 if (failed.length > 0) {
 	console.error(`\n${failed.length} task(s) failed: ${failed.map((item) => item.name).join(", ")}`);
