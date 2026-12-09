@@ -10,6 +10,7 @@ import * as SignInProviders from "../auth/SignInProviders.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as Credits from "../credits/Credits.ts";
 import * as ExtraCredits from "../credits/ExtraCredits.ts";
+import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
 import * as Models from "../models/Models.ts";
 import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
@@ -102,11 +103,19 @@ export class AdminActions extends Context.Service<
 		readonly settings: Effect.Effect<SettingsPage, SqlError>;
 		/** These return the settings after the change. */
 		readonly updateSettings: (actor: Actor, input: Settings.CreditSettings) => Effect.Effect<Settings.AppSettings, SqlError>;
+		/** Credits a day for everyone together, or null for no limit (credits/Credits.ts). */
+		readonly setOrgDailyCredits: (actor: Actor, credits: number | null) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setPdfReading: (actor: Actor, onServer: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setCompactionModel: (actor: Actor, model: string) => Effect.Effect<Settings.AppSettings, NoPrivateEndpoint | SqlError>;
 		readonly setAutoCostTier: (actor: Actor, tier: Settings.AutoCostTier) => Effect.Effect<Settings.AppSettings, SqlError>;
+		/** Schedules on or off for everyone (schedules/). */
+		readonly setSchedulesEnabled: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
+		/** The most Schedules one person may have, within Settings.MAX_SCHEDULES_RANGE. */
+		readonly setMaxSchedulesPerUser: (actor: Actor, max: number) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** Saves the key once OpenRouter accepts it: a wrong key would stop every reply. The key's state after it. */
 		readonly setOpenRouterKey: (actor: Actor, key: string) => Effect.Effect<OpenRouterKey.KeyStatus, KeyRefused | SqlError>;
+		/** Sets the organisation's app name (branding/Branding.ts). Empty resets to "Ponder Chat". Returns the effective name. */
+		readonly setAppName: (actor: Actor, appName: string) => Effect.Effect<string, SqlError>;
 		/** Sets the organisation's logo for a theme (branding/Branding.ts). Which logos are set, after it. */
 		readonly setLogo: (actor: Actor, theme: Branding.Theme, upload: Buffer) => Effect.Effect<Branding.LogoVersions, Branding.LogoRefused | SqlError>;
 		/** Back to Ponder's logo for a theme. Which logos are set, after it. */
@@ -127,6 +136,17 @@ export class AdminActions extends Context.Service<
 		readonly emailSignIn: (actor: Actor) => Effect.Effect<EmailSignIn, SqlError>;
 		/** Turns sign-in by email on or off: off only while Microsoft works for this admin. How it is after. */
 		readonly setEmailSignIn: (actor: Actor, enabled: boolean) => Effect.Effect<EmailSignIn, SignInProviders.EmailNeeded | SqlError>;
+		/** Outgoing email settings (email/EmailSettings.ts), without the SMTP password. */
+		readonly emailSettings: Effect.Effect<EmailSettings.EmailStatus, SqlError>;
+		/** Verifies and saves SMTP credentials (Outlook, Gmail or Custom) encrypted. The email status after it. */
+		readonly setSmtp: (actor: Actor, input: EmailSettings.SaveSmtpInput) => Effect.Effect<EmailSettings.EmailStatus, EmailSettings.InvalidEmailSettings | SqlError>;
+		/** Removes the saved SMTP sender so Ponder falls back to Cloudflare (if set) or logs. */
+		readonly removeSmtp: (actor: Actor) => Effect.Effect<EmailSettings.EmailStatus, SqlError>;
+		/** Sends a test email using the given SMTP settings (or the active saved sender). */
+		readonly testEmail: (input: { to: string; smtp?: EmailSettings.SaveSmtpInput }) => Effect.Effect<
+			{ to: string; via: "smtp" | "cloudflare"; provider: string | null; host: string | null },
+			EmailSettings.InvalidEmailSettings | Mailer.EmailNotSent | SqlError
+		>;
 		/** Answers a request for more credits, then emails the person, with a link to `origin`. A failed email does not undo the answer. */
 		readonly answer: (actor: Actor, origin: string, requestId: number, decision: ExtraCredits.Decision) => Effect.Effect<void, AnsweredAlready | SqlError>;
 	}
@@ -149,6 +169,7 @@ const make = Effect.gen(function* () {
 	const signInProviders = yield* SignInProviders.SignInProviders;
 	const openRouterKey = yield* OpenRouterKey.OpenRouterKey;
 	const models = yield* Models.Models;
+	const emailSettings = yield* EmailSettings.EmailSettings;
 	const mailer = yield* Mailer.Mailer;
 	const adminEvents = yield* AdminEvents.AdminEvents;
 	const reports = yield* AdminReports.AdminReports;
@@ -263,6 +284,13 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
+	const setOrgDailyCredits = Effect.fn("AdminActions.setOrgDailyCredits")(function* (actor: Actor, credits: number | null) {
+		const before = { orgDailyCredits: (yield* settings.get).orgDailyCredits };
+		yield* settings.setOrgDailyCredits(credits, actor.id);
+		yield* record(actor, "set-org-daily-credits", { before, after: { orgDailyCredits: credits } });
+		return yield* settings.get;
+	});
+
 	const setPdfReading = Effect.fn("AdminActions.setPdfReading")(function* (actor: Actor, onServer: boolean) {
 		const before = { pdfTextOnServer: (yield* settings.get).pdfTextOnServer };
 		yield* settings.setPdfTextOnServer(onServer, actor.id);
@@ -286,6 +314,20 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
+	const setSchedulesEnabled = Effect.fn("AdminActions.setSchedulesEnabled")(function* (actor: Actor, on: boolean) {
+		const before = { schedulesEnabled: (yield* settings.get).schedulesEnabled };
+		yield* settings.setSchedulesEnabled(on, actor.id);
+		yield* record(actor, "set-schedules", { before, after: { schedulesEnabled: on } });
+		return yield* settings.get;
+	});
+
+	const setMaxSchedulesPerUser = Effect.fn("AdminActions.setMaxSchedulesPerUser")(function* (actor: Actor, max: number) {
+		const before = { maxSchedulesPerUser: (yield* settings.get).maxSchedulesPerUser };
+		yield* settings.setMaxSchedulesPerUser(max, actor.id);
+		yield* record(actor, "set-max-schedules", { before, after: { maxSchedulesPerUser: max } });
+		return yield* settings.get;
+	});
+
 	const setOpenRouterKey = Effect.fn("AdminActions.setOpenRouterKey")(function* (actor: Actor, key: string) {
 		const problem = yield* openRouterKey.check(key);
 		if (Option.isSome(problem)) return yield* new KeyRefused({ reason: problem.value });
@@ -293,6 +335,13 @@ const make = Effect.gen(function* () {
 		// That the key changed, never the key or any part of it.
 		yield* record(actor, "set-openrouter-key");
 		return yield* openRouterKey.status;
+	});
+
+	const setAppName = Effect.fn("AdminActions.setAppName")(function* (actor: Actor, appName: string) {
+		const before = yield* branding.appName;
+		const after = yield* branding.saveAppName(appName, actor.id);
+		if (after !== before) yield* record(actor, "set-app-name", { before: { appName: before }, after: { appName: after } });
+		return after;
 	});
 
 	// The log keeps the type and size of the image, not the image.
@@ -340,6 +389,48 @@ const make = Effect.gen(function* () {
 		yield* record(actor, "unlink-microsoft", { target: userId });
 	});
 
+	// The log keeps the provider, host, sender email and name, and that the password changed — never the password.
+	const setSmtp = Effect.fn("AdminActions.setSmtp")(function* (actor: Actor, input: EmailSettings.SaveSmtpInput) {
+		const before = yield* emailSettings.status;
+		const after = yield* emailSettings.saveSmtp(input, actor.id);
+		const summary = (smtp: EmailSettings.EmailStatus["smtp"]) =>
+			smtp ? { provider: smtp.provider, host: smtp.host, fromEmail: smtp.fromEmail, senderName: smtp.senderName } : { provider: null, host: null, fromEmail: null, senderName: null };
+		yield* record(actor, "set-email-smtp", {
+			before: summary(before.smtp),
+			after: { ...summary(after.smtp), ...(input.password?.trim() && { passwordChanged: true }) },
+		});
+		return after;
+	});
+
+	const removeSmtp = Effect.fn("AdminActions.removeSmtp")(function* (actor: Actor) {
+		const { removed, status } = yield* emailSettings.removeSmtp;
+		if (Option.isSome(removed)) yield* record(actor, "remove-email-smtp", { before: removed.value });
+		return status;
+	});
+
+	const testEmail = Effect.fn("AdminActions.testEmail")(function* (input: { to: string; smtp?: EmailSettings.SaveSmtpInput }) {
+		const [smtp, appName] = yield* Effect.all([emailSettings.resolveSmtp(input.smtp), branding.appName], { concurrency: "unbounded" });
+		if (Option.isSome(smtp)) {
+			const effectiveSmtp = { ...smtp.value, senderName: smtp.value.senderName || appName };
+			yield* emailSettings.sendSmtp(effectiveSmtp, Mailer.testEmail(input.to, appName)).pipe(
+				Effect.catchTags({
+					SmtpError: (error) => {
+						if (error.reason === "auth") return Effect.fail(new EmailSettings.InvalidEmailSettings({ problem: "auth-failed", provider: smtp.value.provider }));
+						if (error.reason === "unreachable") return Effect.fail(new EmailSettings.InvalidEmailSettings({ problem: "unreachable", provider: smtp.value.provider }));
+						return Effect.fail(new Mailer.EmailNotSent({ status: error.status, cause: error.cause }));
+					},
+				}),
+			);
+			return { to: input.to, via: "smtp" as const, provider: smtp.value.provider, host: smtp.value.host };
+		}
+		const current = yield* emailSettings.status;
+		if (current.source === "cloudflare") {
+			yield* mailer.send(Mailer.testEmail(input.to));
+			return { to: input.to, via: "cloudflare" as const, provider: null, host: null };
+		}
+		return yield* new EmailSettings.InvalidEmailSettings({ problem: "no-sender" });
+	});
+
 	const answer = Effect.fn("AdminActions.answer")(function* (actor: Actor, origin: string, requestId: number, decision: ExtraCredits.Decision) {
 		const userId = yield* extraCredits.decide(requestId, decision, actor.id);
 		if (Option.isNone(userId)) return yield* new AnsweredAlready();
@@ -361,10 +452,14 @@ const make = Effect.gen(function* () {
 		removeInvite,
 		settings: settingsPage,
 		updateSettings,
+		setOrgDailyCredits,
 		setPdfReading,
 		setCompactionModel,
 		setAutoCostTier,
+		setSchedulesEnabled,
+		setMaxSchedulesPerUser,
 		setOpenRouterKey,
+		setAppName,
 		setLogo,
 		removeLogo,
 		microsoftSignIn: signInProviders.microsoft,
@@ -372,6 +467,10 @@ const make = Effect.gen(function* () {
 		emailSignIn,
 		setEmailSignIn,
 		unlinkMicrosoft,
+		emailSettings: emailSettings.status,
+		setSmtp,
+		removeSmtp,
+		testEmail,
 		answer,
 	});
 });

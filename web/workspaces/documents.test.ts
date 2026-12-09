@@ -1,26 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { failureCause, failureReason } from "./documents";
+import { failureCause, failureReason, progressPercent, progressText, statusLabel } from "./documents";
 
 describe("a failed document's words", () => {
-	it("a table that is too wide says so on its row, and the server's limit in Details", () => {
-		const error = "This table is too wide. It can have at most 500 columns.";
-		expect(failureReason(error)).toBe("The table is too large");
+	it("its row says it could not be read, and Details give the server's own words", () => {
+		const error = "handbook.pdf cannot be opened as a PDF.";
+		expect(failureReason(error)).toBe("Could not read it");
 		expect(failureCause(error)).toBe(error);
+		expect(failureCause("  ")).toBeNull();
+		expect(failureCause(null)).toBeNull();
+	});
+});
+
+describe("an Indexing document's progress", () => {
+	it("is a percent of what RAG Max reports, kept between 0 and 100", () => {
+		expect(progressText({ fraction: 0.456, stage: "Read 12/40 pages" })).toBe("45%");
+		expect(progressPercent({ fraction: 1.4, stage: null })).toBe(100);
+		expect(progressPercent({ fraction: -1, stage: null })).toBe(0);
+		expect(progressText(null)).toBeNull();
 	});
 
-	it("a reader that ran out of time or memory says so in plain words", () => {
-		expect(failureReason("Reading the document timed out after 30 seconds. Try again.")).toBe("Could not read it");
-		expect(failureCause("Reading the document timed out after 30 seconds. Try again.")).toBe("It took too long.");
-		expect(failureReason("The document is too large or complex to read.")).toBe("Too large to read");
-		expect(failureCause("The document is too large or complex to read.")).toBe("It is too large or complex to read. Split it into smaller files.");
-		const passages = "The document is too large to read: it makes too many passages. Split it into smaller files.";
-		expect(failureReason(passages)).toBe("Too large to read");
-		expect(failureCause(passages)).toBe(passages);
-	});
-
-	it("a model's own error keeps the plain words", () => {
-		expect(failureReason("Page 3: provider returned 500")).toBe("Could not read page 3");
-		expect(failureReason("upstream exploded")).toBe("Could not read it");
-		expect(failureCause("upstream exploded")).toBeNull();
+	it("goes with the status while it is Indexing, and not after", () => {
+		expect(statusLabel({ status: "reading", progress: { fraction: 0.8, stage: "Building the index" } })).toBe("Indexing… 80%");
+		expect(statusLabel({ status: "reading", progress: null })).toBe("Indexing…");
+		expect(statusLabel({ status: "ready", progress: null })).toBe("Ready");
 	});
 });

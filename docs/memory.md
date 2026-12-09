@@ -117,7 +117,7 @@ The index is the `memory_vectors` table. Saves, edits and forgets update it afte
 | `PONDER_MEMORY_INDEX` | pgvector | `off` leaves the index out; search then uses Postgres only. |
 | `PONDER_MEMORY_GATE_MODEL` | `perplexity/pplx-decider-v1.2` | The gate's decision model. |
 | `PONDER_MEMORY_MODEL` | `z-ai/glm-5.3-flash` | The writer's model. |
-| `PONDER_EMBEDDING_MODEL` | `qwen/qwen3-embedding-8b` | The embedding model. After a change, the next start embeds the memory index again and indexes the workspace documents again. |
+| `PONDER_EMBEDDING_MODEL` | `qwen/qwen3-embedding-8b` | The embedding model. After a change, the next start embeds the memory index again. |
 
 ## Checks
 

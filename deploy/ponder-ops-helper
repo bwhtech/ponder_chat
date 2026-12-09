@@ -1,0 +1,376 @@
+#!/usr/bin/env bash
+# ponder-ops-helper: the only command that ponder-ops may run as root
+# (/etc/sudoers.d/90-ponder-ops). Installed by deploy/provision.sh at
+# /usr/local/libexec/ponder-ops-helper, root:root, mode 0755.
+#
+#   ponder-ops-helper restart-app | stop-app | start-app
+#   ponder-ops-helper apply-config <release-name>
+#   ponder-ops-helper run-bootstrap <release-name>
+#   ponder-ops-helper restore-test <dump-path>
+#
+# Security invariants. Keep them when you change this file.
+# - The caller (ponder-ops) owns /srv/ponder-chat, its releases and
+#   /var/backups/ponder-chat. Everything read from there is untrusted: it is read
+#   as ponder-ops (never as root, so a symlink cannot reach a root-only file),
+#   then validated before root uses it.
+# - Nothing here installs or runs a file from a release as root. In particular,
+#   this helper, ponder-ops.service and the sudoers file are installed only by
+#   deploy/provision.sh, run by an operator. A release that ponder-ops can write
+#   must never replace them: that would give ponder-ops root.
+# - apply-config installs only ponder-chat.service (after an allowlist check that
+#   keeps it unprivileged) and the rendered Caddyfile (validated as `caddy`).
+# - run-bootstrap runs as ponder-chat, so ponder-ops never reads /etc/ponder-chat/env.
+# - restore-test touches only the ponder_chat_restore_test database. The dump is
+#   untrusted (ponder-ops writes it), so it is restored, and its tables counted,
+#   only by the ponder_restore_test role: no superuser or other attributes, no
+#   role memberships, no CONNECT on ponder_chat, over 127.0.0.1 with a password
+#   made for this run, from processes of the OS user nobody. SQL in the dump
+#   then cannot reach the superuser (RESET ROLE has nothing to go back to) or
+#   ponder_chat. postgres only sets up the role and the scratch database.
+set -euo pipefail
+umask 077
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+SELF=/usr/local/libexec/ponder-ops-helper
+ROOT=/srv/ponder-chat
+RELEASES=$ROOT/releases
+BACKUPS=/var/backups/ponder-chat
+APP=ponder-chat
+OPS_USER=ponder-ops
+SCRATCH_DB=ponder_chat_restore_test
+LIVE_DB=ponder_chat
+RESTORE_ROLE=ponder_restore_test
+RESTORE_OS_USER=nobody
+PG_PORT=5432
+
+die() { printf 'ponder-ops-helper: %s\n' "$*" >&2; exit 2; }
+usage() { die "usage: ponder-ops-helper restart-app|stop-app|start-app|apply-config <release>|run-bootstrap <release>|restore-test <dump-path>"; }
+
+# Runs the command outside the caller's systemd sandbox. ponder-ops.service has
+# ProtectSystem=strict and PrivateTmp, and sudo's children inherit that mount
+# namespace, so as root they still could not write /etc/caddy or
+# /etc/systemd/system. A transient unit starts from PID 1 with a clean namespace
+# and a clean environment. PONDER_OPS_HELPER_INNER marks the second pass; sudo's
+# env_reset drops it from any caller, and setting it only skips this escape.
+outside_sandbox() {
+	[ "${PONDER_OPS_HELPER_INNER:-}" = 1 ] && return 0
+	[ -d /run/systemd/system ] || return 0 # no systemd: nothing to escape
+	exec systemd-run --quiet --wait --pipe --collect --service-type=exec \
+		--unit="ponder-ops-helper-$1-$$" \
+		--property=RuntimeMaxSec=3600 \
+		--setenv=PONDER_OPS_HELPER_INNER=1 \
+		"$SELF" "$@"
+}
+
+audit() { logger -t ponder-ops-helper -- "$*" 2>/dev/null || true; }
+
+# The release directory, after checking the name. The name is one path segment
+# that starts with a letter or digit, so ".", ".." and "-x" are refused.
+release_dir() {
+	local name=$1
+	[[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "invalid release name: $name"
+	[ "${#name}" -le 128 ] || die "release name is too long"
+	[ -d "$RELEASES/$name" ] || die "no such release: $RELEASES/$name"
+	printf '%s\n' "$RELEASES/$name"
+}
+
+# Reads a file as ponder-ops into a new root-owned temp file and prints its path.
+# Root never opens a path that ponder-ops controls.
+read_as_ops() {
+	local src=$1 tmp
+	tmp=$(mktemp "$WORK/in.XXXXXX")
+	runuser -u "$OPS_USER" -- cat -- "$src" > "$tmp" || die "cannot read $src"
+	printf '%s\n' "$tmp"
+}
+
+# A host name such as chat.example.org: letters, digits, dots and hyphens.
+read_host() {
+	local file=$1 value
+	value=$(head -c 256 "$file" | tr -d '[:space:]')
+	[[ $value =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]] \
+		|| die "$file does not hold a host name"
+	printf '%s\n' "$value"
+}
+
+# --- ponder-chat.service allowlist ------------------------------------------
+# A unit file from a release decides what systemd (root) does. This check keeps
+# it a plain, unprivileged ponder-chat service: known directives only, the right
+# user and env file, NoNewPrivileges, no "+"/"!" Exec prefixes, no files opened
+# by systemd (StandardOutput=file:..., LoadCredential=...), and dependencies only
+# on the units the app needs.
+check_unit() {
+	local file=$1 section="" line key value n=0
+	local user="" group="" nnp="" envfile="" dep deps
+	while IFS= read -r line || [ -n "$line" ]; do
+		n=$((n + 1))
+		line=${line%$'\r'}
+		[[ $line =~ ^[[:space:]]*$ || $line =~ ^[[:space:]]*[\#\;] ]] && continue
+		[[ $line == *\\ ]] && die "ponder-chat.service:$n: line continuations are not allowed"
+		if [[ $line =~ ^\[([A-Za-z]+)\]$ ]]; then
+			section=${BASH_REMATCH[1]}
+			case $section in Unit | Service | Install) ;; *) die "ponder-chat.service:$n: section [$section] is not allowed" ;; esac
+			continue
+		fi
+		[[ $line =~ ^([A-Za-z]+)=(.*)$ ]] || die "ponder-chat.service:$n: cannot parse: $line"
+		key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+		case "$section.$key" in
+		Unit.Description | Unit.Documentation | Unit.StartLimitIntervalSec | Unit.StartLimitBurst) ;;
+		Unit.After | Unit.Before | Unit.Wants | Unit.Requires)
+			read -ra deps <<< "$value"
+			for dep in "${deps[@]}"; do
+				case $dep in network.target | network-online.target | postgresql.service | caddy.service) ;;
+				*) die "ponder-chat.service:$n: $key=$dep is not allowed" ;; esac
+			done
+			;;
+		Service.Type) [[ $value =~ ^(simple|exec|notify)$ ]] || die "ponder-chat.service:$n: Type=$value" ;;
+		# Each of these is checked on every line: systemd adds up EnvironmentFile
+		# lines, and an earlier value must not slip past a later good one.
+		Service.User) user=$value; [ "$user" = "$APP" ] || die "ponder-chat.service:$n: User must be $APP" ;;
+		Service.Group) group=$value; [ "$group" = "$APP" ] || die "ponder-chat.service:$n: Group must be $APP" ;;
+		Service.NoNewPrivileges) nnp=$value; [ "$nnp" = true ] || die "ponder-chat.service:$n: NoNewPrivileges must be true" ;;
+		Service.EnvironmentFile) envfile=$value; [ "$envfile" = "/etc/$APP/env" ] || die "ponder-chat.service:$n: EnvironmentFile must be /etc/$APP/env" ;;
+		Service.WorkingDirectory)
+			[[ $value == /srv/$APP/current || $value =~ ^/srv/$APP/releases/[A-Za-z0-9._-]+$ ]] || die "ponder-chat.service:$n: WorkingDirectory=$value" ;;
+		Service.ExecStart | Service.ExecStartPre | Service.ExecStartPost | Service.ExecStop | Service.ExecStopPost | Service.ExecReload)
+			[[ $value =~ ^-?/ ]] || die "ponder-chat.service:$n: $key must be an absolute path, with no prefix other than '-'" ;;
+		Service.CacheDirectory | Service.RuntimeDirectory | Service.StateDirectory | Service.LogsDirectory)
+			[ "$value" = "$APP" ] || die "ponder-chat.service:$n: $key=$value (only $APP)" ;;
+		Service.StandardOutput | Service.StandardError)
+			[[ $value =~ ^(journal|inherit|null)$ ]] || die "ponder-chat.service:$n: $key=$value" ;;
+		Service.Environment | Service.UnsetEnvironment | Service.SyslogIdentifier | Service.UMask) ;;
+		Service.Restart | Service.RestartSec | Service.KillSignal | Service.KillMode | Service.TimeoutStopSec | Service.TimeoutStartSec | Service.TimeoutSec | Service.WatchdogSec | Service.SendSIGKILL) ;;
+		Service.MemoryMax | Service.MemoryHigh | Service.MemorySwapMax | Service.TasksMax | Service.CPUQuota | Service.CPUWeight | Service.IOWeight | Service.Nice | Service.LimitNOFILE | Service.LimitNPROC | Service.LimitCORE) ;;
+		Service.ProtectSystem | Service.ProtectHome | Service.PrivateTmp | Service.PrivateDevices | Service.ProtectKernelTunables | Service.ProtectKernelModules | Service.ProtectKernelLogs | Service.ProtectControlGroups | Service.ProtectClock | Service.ProtectHostname | Service.ProtectProc | Service.ProcSubset | Service.RestrictSUIDSGID | Service.RestrictRealtime | Service.RestrictNamespaces | Service.RestrictAddressFamilies | Service.LockPersonality | Service.MemoryDenyWriteExecute | Service.SystemCallArchitectures | Service.SystemCallFilter | Service.ReadOnlyPaths | Service.InaccessiblePaths | Service.ReadWritePaths) ;;
+		Install.WantedBy) [ "$value" = multi-user.target ] || die "ponder-chat.service:$n: WantedBy=$value" ;;
+		*) die "ponder-chat.service:$n: $section.$key is not allowed in ponder-chat.service" ;;
+		esac
+	done < "$file"
+	[ "$user" = "$APP" ] || die "ponder-chat.service must set User=$APP"
+	[ "$group" = "$APP" ] || die "ponder-chat.service must set Group=$APP"
+	[ "$nnp" = true ] || die "ponder-chat.service must set NoNewPrivileges=true"
+	[ "$envfile" = "/etc/$APP/env" ] || die "ponder-chat.service must set EnvironmentFile=/etc/$APP/env"
+}
+
+# --- Caddyfile ----------------------------------------------------------------
+# The same rendering as deploy/release.sh: {$DOMAIN}, {$OPS_DOMAIN} and
+# {$CLOUDFLARE_IPS} are filled in; the "# cloudflare-only:" blocks go when
+# /srv/ponder-chat/cloudflare is absent, the "# ops-domain:" block when
+# /srv/ponder-chat/ops-domain is absent.
+render_caddyfile() {
+	local template=$1 ips_file=$2 out=$3 file domain ops_domain="" ips="" line
+	file=$(read_as_ops "$ROOT/domain")
+	domain=$(read_host "$file")
+	if [ -e "$ROOT/ops-domain" ]; then
+		file=$(read_as_ops "$ROOT/ops-domain")
+		ops_domain=$(read_host "$file")
+	fi
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%%#*}
+		line=$(printf '%s' "$line" | tr -d '[:space:]')
+		[ -n "$line" ] || continue
+		[[ $line =~ ^[0-9A-Fa-f:.]+/[0-9]{1,3}$ ]] || die "cloudflare-ips: not a CIDR range: $line"
+		ips="$ips $line"
+	done < "$ips_file"
+	[ -n "$ips" ] || die "cloudflare-ips is empty"
+	local cf_only='/# cloudflare-only:/,/# end cloudflare-only/d' ops_block='/# ops-domain:/,/# end ops-domain/d'
+	[ -e "$ROOT/cloudflare" ] && cf_only=''
+	[ -n "$ops_domain" ] && ops_block=''
+	sed -e "$cf_only" -e "$ops_block" \
+		-e "s/{\$DOMAIN}/$domain/g" -e "s/{\$OPS_DOMAIN}/$ops_domain/g" -e "s|{\$CLOUDFLARE_IPS}|${ips# }|g" \
+		"$template" > "$out"
+	if grep -q '{\$' "$out"; then die "Caddyfile still has a {\$...} placeholder after rendering"; fi
+}
+
+cmd_apply_config() {
+	local dir unit template ips
+	dir=$(release_dir "$1")
+	unit=$(read_as_ops "$dir/deploy/ponder-chat.service")
+	template=$(read_as_ops "$dir/deploy/Caddyfile")
+	ips=$(read_as_ops "$dir/deploy/cloudflare-ips")
+	check_unit "$unit"
+
+	# Validate before anything is replaced: the live config stays as it was on failure.
+	# CADDY_NEW is non-local because the EXIT trap runs after cmd_apply_config returns.
+	CADDY_NEW=/etc/caddy/.Caddyfile.ponder-ops.$$
+	trap 'rm -f "${CADDY_NEW:-}"; rm -rf "${WORK:-}"' EXIT
+	render_caddyfile "$template" "$ips" "$CADDY_NEW"
+	chmod 644 "$CADDY_NEW"
+	# As the caddy user: validating opens the log file, and a file that root opens first is closed to Caddy.
+	install -d -o caddy -g caddy -m 755 /var/log/caddy
+	runuser -u caddy -- caddy validate --config "$CADDY_NEW" --adapter caddyfile >/dev/null \
+		|| die "the rendered Caddyfile is not valid"
+
+	install -m 644 -o root -g root "$unit" /etc/systemd/system/$APP.service
+	mv -f "$CADDY_NEW" /etc/caddy/Caddyfile
+	CADDY_NEW=""
+	systemctl daemon-reload
+	systemctl reload caddy || systemctl restart caddy
+	echo "Applied ponder-chat.service and the Caddyfile from $1"
+}
+
+cmd_run_bootstrap() {
+	local dir
+	dir=$(release_dir "$1")
+	# As ponder-chat, which may read /etc/ponder-chat/env; ponder-ops may not.
+	# shellcheck disable=SC2016 # $1 expands in the inner bash, as ponder-chat.
+	runuser -u "$APP" -- env -i PATH="$PATH" HOME=/var/lib/$APP LANG=C.UTF-8 \
+		bash -c 'set -euo pipefail; set -a; . /etc/ponder-chat/env; set +a; cd -- "$1"; exec npx --no-install bootstrap' \
+		bootstrap "$dir"
+}
+
+# As postgres, the superuser, over the local socket: only to set up the role and
+# the scratch database, never on anything the dump holds.
+pg() { runuser -u postgres -- "$@"; }
+
+# As the ponder_restore_test role, from a process of the OS user nobody, over TCP
+# with this run's password. The password is in the environment, not the command
+# line, so other users cannot read it from the process list.
+as_restore() {
+	PGPASSWORD=$RESTORE_PASSWORD PGHOST=127.0.0.1 PGPORT=$PG_PORT PGUSER=$RESTORE_ROLE PGDATABASE=$SCRATCH_DB \
+		runuser -u "$RESTORE_OS_USER" -- "$@"
+}
+
+# 64 hex characters: safe to put in SQL as it is.
+new_password() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+
+# The SQL (for postgres) that makes ponder_restore_test the role that may only
+# fill the scratch database: it can log in with password $1 and do nothing else.
+restore_role_sql() {
+	cat <<SQL
+do \$\$
+begin
+	if not exists (select from pg_roles where rolname = '$RESTORE_ROLE') then
+		create role $RESTORE_ROLE;
+	end if;
+end \$\$;
+alter role $RESTORE_ROLE nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls
+	login connection limit 4 password '$1';
+select format('revoke %I from $RESTORE_ROLE', roleid::regrole) from pg_auth_members where member = '$RESTORE_ROLE'::regrole
+\gexec
+-- ponder_chat: no CONNECT through PUBLIC. Its owner (the app) keeps it; ponder_backup
+-- (pg_dump and the health checks) has its own grant (deploy/provision.sh).
+revoke all on database $LIVE_DB from public;
+revoke all on database $LIVE_DB from $RESTORE_ROLE;
+select format('grant connect on database $LIVE_DB to %I', rolname) from pg_roles where rolname = 'ponder_backup'
+\gexec
+SQL
+}
+
+# Prints t when the role is as restore_role_sql left it.
+restore_role_check_sql() {
+	cat <<SQL
+select (not r.rolsuper and not r.rolcreatedb and not r.rolcreaterole and not r.rolinherit
+	and not r.rolreplication and not r.rolbypassrls
+	and not exists (select from pg_auth_members m where m.member = r.oid)
+	and not has_database_privilege(r.oid, '$LIVE_DB', 'CONNECT'))
+from pg_roles r where r.rolname = '$RESTORE_ROLE';
+SQL
+}
+
+# The four core tables (docs/ops-console-plan.md, "Restore test"), counted as the
+# restore role. A table that is missing, or is not a plain table, counts null.
+COUNT_SQL=$(cat <<'SQL'
+create function pg_temp.core_count(t text) returns bigint language plpgsql as $$
+declare n bigint;
+begin
+	if not exists (select from pg_class c join pg_namespace s on s.oid = c.relnamespace
+		where s.nspname = 'public' and c.relname = t and c.relkind in ('r', 'p')) then
+		return null;
+	end if;
+	execute format('select count(*) from public.%I', t) into n;
+	return n;
+end $$;
+select json_build_object(
+	'threadsCount', pg_temp.core_count('threads'),
+	'usersCount', pg_temp.core_count('users'),
+	'workspacesCount', pg_temp.core_count('workspaces'),
+	'memoriesCount', pg_temp.core_count('memories'))::text;
+SQL
+)
+
+# The scratch database goes, and the role cannot log in again until the next run.
+restore_cleanup() {
+	pg dropdb --if-exists --force "$SCRATCH_DB" >/dev/null 2>&1 || true
+	pg psql -X -q -d postgres -c "alter role $RESTORE_ROLE nologin password null" >/dev/null 2>&1 || true
+	rm -rf "$WORK"
+}
+
+cmd_restore_test() {
+	local arg=$1 base real
+	case $arg in *.age) die "restore-test takes a plain dump, not an encrypted .age file" ;; esac
+	base=$(realpath -e -- "$BACKUPS") || die "$BACKUPS does not exist"
+	real=$(realpath -e -- "$arg" 2>/dev/null) || die "no such dump: $arg"
+	[ "$(dirname -- "$real")" = "$base" ] || die "the dump must be a file directly in $BACKUPS"
+	case $real in *.age) die "restore-test takes a plain dump, not an encrypted .age file" ;; esac
+	if [ ! -f "$real" ] || [ -L "$real" ]; then die "not a regular file: $real"; fi
+
+	RESTORE_PASSWORD=$(new_password)
+	[ "${#RESTORE_PASSWORD}" = 64 ] || die "could not make a password for $RESTORE_ROLE"
+	trap restore_cleanup EXIT
+	pg dropdb --if-exists --force "$SCRATCH_DB"
+	restore_role_sql "$RESTORE_PASSWORD" | pg psql -X -q -v ON_ERROR_STOP=1 -d postgres >/dev/null \
+		|| die "could not set up the $RESTORE_ROLE role"
+	[ "$(restore_role_check_sql | pg psql -X -q -At -v ON_ERROR_STOP=1 -d postgres)" = t ] \
+		|| die "$RESTORE_ROLE has more rights than restoring needs; refusing to restore"
+	pg createdb -O "$RESTORE_ROLE" "$SCRATCH_DB"
+	# Extensions need the superuser: postgres makes vector, and the dump's own
+	# extension entries are left out of the restore below.
+	pg psql -X -q -v ON_ERROR_STOP=1 -d "$SCRATCH_DB" -c "create extension if not exists vector" >/dev/null
+
+	# Copy the dump once as ponder-ops into $WORK so root never opens a path
+	# ponder-ops controls, the TOC and restore see the exact same snapshot, and
+	# pg_restore gets a seekable file (piping into `pg_restore -l` triggers
+	# SIGPIPE under pipefail once pg_restore stops after reading the header).
+	chmod 711 "$WORK"
+	runuser -u "$OPS_USER" -- cat -- "$real" > "$WORK/dump" \
+		|| die "cannot read dump: $real"
+	chmod 444 "$WORK/dump"
+	as_restore pg_restore -l "$WORK/dump" > "$WORK/toc" \
+		|| die "pg_restore cannot read the dump"
+	sed -E '/^[0-9]+; [0-9]+ [0-9]+ (EXTENSION - |COMMENT - EXTENSION )/ s/^/;/' "$WORK/toc" > "$WORK/toc.restore"
+	chmod 644 "$WORK/toc.restore"
+	as_restore pg_restore --no-owner --no-acl -L "$WORK/toc.restore" -d "$SCRATCH_DB" "$WORK/dump" >&2 \
+		|| die "pg_restore failed"
+
+	local json
+	json=$(printf '%s\n' "$COUNT_SQL" | as_restore psql -X -q -At -v ON_ERROR_STOP=1 -d "$SCRATCH_DB") \
+		|| die "could not count the restored tables"
+	restore_cleanup
+	trap - EXIT
+	printf '%s\n' "$json"
+}
+
+main() {
+	[ $# -ge 1 ] || usage
+	local cmd=$1
+	shift
+	case $cmd in
+	restart-app | stop-app | start-app) [ $# -eq 0 ] || usage ;;
+	apply-config | run-bootstrap | restore-test) if [ $# -ne 1 ] || [ -z "$1" ]; then usage; fi ;;
+	*) usage ;;
+	esac
+
+	[ "$(id -u)" = 0 ] || die "must run as root: sudo -n $SELF $cmd"
+	[ "${PONDER_OPS_HELPER_INNER:-}" = 1 ] || audit "$cmd $* (by ${SUDO_USER:-root})"
+	outside_sandbox "$cmd" "$@"
+	WORK=$(mktemp -d /tmp/ponder-ops-helper.XXXXXX)
+	trap 'rm -rf "$WORK"' EXIT
+	# One privileged change at a time. The lock is on this file, which is read-only.
+	exec 9< "$SELF"
+	flock -w 900 9 || die "another ponder-ops-helper command is still running"
+
+	case $cmd in
+	restart-app) systemctl restart $APP ;;
+	stop-app) systemctl stop $APP ;;
+	start-app) systemctl start $APP ;;
+	apply-config) cmd_apply_config "$1" ;;
+	run-bootstrap) cmd_run_bootstrap "$1" ;;
+	restore-test) cmd_restore_test "$1" ;;
+	esac
+}
+
+# Sourcing the file (deploy/test-ops-helper.sh) loads the functions without running anything.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+	main "$@"
+fi

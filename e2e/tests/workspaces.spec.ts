@@ -1,7 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
-import { addChats, createSkill, createWorkspace, newPerson, textFile, uploadReady, workspacePage } from "../workspaces.ts";
+import { textPdf } from "../pdfs.ts";
+import { addChats, createSkill, createWorkspace, newPerson, pdfFile, uploadReady, workspacePage } from "../workspaces.ts";
 
 /**
  * Workspaces and sharing (docs/workspaces-plan.md, "Tests"): a person makes a workspace with
@@ -162,7 +163,7 @@ test("a private workspace: made, shared, asked in, hidden from others, and taken
 		await expect(share).toHaveCount(0);
 
 		await b.page.goto(`/?t=${chatId}`);
-		await expect(b.page.locator('[data-slot="message"][data-role="user"]')).toHaveText(question);
+		await expect(b.page.locator('[data-slot="message"][data-role="user"]')).toContainText(question);
 		await expect(chat.reply(b.page)).toContainText(marker);
 		await expect(b.page.locator('[data-slot="workspace-access-lost"]')).toContainText("You no longer have access to this chat's workspace.");
 		await expect(chat.field(b.page)).toBeDisabled();
@@ -403,7 +404,7 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 	await test.step("Upload files, from the Sources card: the card leaves, and the document shows below", async () => {
 		const chooser = page.waitForEvent("filechooser");
 		await setup(page).getByRole("button", { name: "Upload files" }).click();
-		await (await chooser).setFiles(textFile("Leave policy.md", `# Leave policy\n\nStaff get 27 days of paid leave a year, ${tag}.`));
+		await (await chooser).setFiles(pdfFile("Leave policy.pdf", `# Leave policy\n\nStaff get 27 days of paid leave a year, ${tag}.`));
 		await expect(step(page, "documents")).toHaveCount(0);
 		await expect(setupCount(page)).toHaveText("2 of 3 done");
 		await expect(setupStatus(page)).toHaveText("Sources added. 2 of 3 done.");
@@ -509,7 +510,7 @@ test("saving instructions while a file still goes up moves focus to the next ste
 	await expect(setupCount(page)).toHaveText("0 of 3 done");
 	const chooser = page.waitForEvent("filechooser");
 	await setup(page).getByRole("button", { name: "Upload files" }).click();
-	await (await chooser).setFiles(textFile("Rota.md", "# Rota\n\nNights rotate every four weeks."));
+	await (await chooser).setFiles(pdfFile("Rota.pdf", "# Rota\n\nNights rotate every four weeks."));
 	await expect(step(page, "documents").getByRole("button")).toBeDisabled();
 
 	await setup(page).getByRole("button", { name: "Add instructions" }).focus();
@@ -542,12 +543,12 @@ test("files dropped on a workspace page that is still loading are refused, not l
 	await page.goto(`/?w=${slug}`);
 	await loaded;
 
-	const outcome = await page.locator('[data-slot="workspace-view"]').evaluate((view) => {
+	const outcome = await page.locator('[data-slot="workspace-view"]').evaluate((view, pdf) => {
 		const data = new DataTransfer();
-		data.items.add(new File(["# Rota"], "Rota.md", { type: "text/markdown" }));
+		data.items.add(new File([pdf], "Rota.pdf", { type: "application/pdf" }));
 		const over = view.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
 		return { handled: !over, effect: data.dropEffect };
-	});
+	}, textPdf(["Rota"]).toString("latin1"));
 	// Handled, so the browser does not open the file, and refused: nothing can take it yet.
 	expect(outcome).toEqual({ handled: true, effect: "none" });
 
@@ -587,7 +588,7 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 
 		const chooser = page.waitForEvent("filechooser");
 		await setup(page).getByRole("button", { name: "Upload files" }).click();
-		await (await chooser).setFiles(textFile("Rota.md", `# Rota\n\nNights rotate every four weeks, ${tag}.`));
+		await (await chooser).setFiles(pdfFile("Rota.pdf", `# Rota\n\nNights rotate every four weeks, ${tag}.`));
 		await expect(step(page, "documents")).toHaveCount(0);
 		await expect(setupCount(page)).toHaveText("1 of 3 done");
 
@@ -620,7 +621,7 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 
 		// Dragged over the cards, the Documents card says it takes them. One file the server takes,
 		// which does the last step, and one it refuses.
-		const handover = { name: "Handover.md", type: "text/markdown", text: `# Handover\n\nHand over at seven, ${tag}.` };
+		const handover = { name: "Handover.pdf", type: "application/pdf", text: textPdf(["Handover", `Hand over at seven, ${tag}.`]).toString("latin1") };
 		await dropFiles(step(page, "documents"), "dragenter", [handover]);
 		await expect(step(page, "documents").locator('[data-slot="document-drop"]')).toBeVisible();
 		await expect(step(page, "documents")).toContainText("Drop to upload");
@@ -756,7 +757,7 @@ test("the message box floats at the bottom of a workspace page's column, where t
 	const question = `How often is the exit site cleaned, ${tag}?`;
 	const marker = `Write a shift handover, ref ${tag}.`;
 	const { id, slug } = await createWorkspace(page, name);
-	await uploadReady(page, id, textFile("Exit-site care.md", "# Exit-site care\n\nClean the exit site every second day."));
+	await uploadReady(page, id, pdfFile("Exit-site care.pdf", "# Exit-site care\n\nClean the exit site every second day."));
 	const chats = await addChats(db, admin.id, id, 20);
 	const skill = `handover-${tag.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
 	await createSkill(page, skill, "Turn ward notes into a shift handover.", marker);
@@ -845,14 +846,14 @@ test("files dropped on the blank page under a new workspace's setup go up as its
 	await expect(setupCount(page)).toHaveText("0 of 3 done");
 
 	// Dropped on the page itself, away from the cards, the sections and the message box.
-	const handled = await page.locator('[data-slot="workspace-view"]').evaluate((view) => {
+	const handled = await page.locator('[data-slot="workspace-view"]').evaluate((view, pdf) => {
 		const data = new DataTransfer();
-		data.items.add(new File(["# Rota\n\nNights rotate every four weeks."], "Rota.md", { type: "text/markdown" }));
+		data.items.add(new File([pdf], "Rota.pdf", { type: "application/pdf" }));
 		const over = view.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
 		const drop = view.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
 		// dispatchEvent is false when the page handled the event: the browser does not open the file.
 		return { over: !over, drop: !drop };
-	});
+	}, textPdf(["Rota", "Nights rotate every four weeks."]).toString("latin1"));
 	expect(handled).toEqual({ over: true, drop: true });
 	await expect(setupCount(page)).toHaveText("1 of 3 done");
 	// One step done, the Documents one: the progress fills from the left.
@@ -891,7 +892,7 @@ test.describe("switching workspaces", () => {
 		const tag = person.id.slice(0, 6);
 		const [first, second] = [`Switch alpha ${tag}`, `Switch bravo ${tag}`];
 		const a = await createWorkspace(page, first, `Alpha rule one ${tag}.`);
-		await uploadReady(page, a.id, textFile("Alpha rota.md", "# Rota\n\nNights rotate."));
+		await uploadReady(page, a.id, pdfFile("Alpha rota.pdf", "# Rota\n\nNights rotate."));
 		await addChats(db, person.id, a.id, 2);
 		await createWorkspace(page, second);
 
@@ -908,7 +909,7 @@ test.describe("switching workspaces", () => {
 		await test.step("its instructions, sources and chats show while the server has not answered", async () => {
 			await expect(page.getByRole("heading", { name: first, level: 1 })).toBeVisible();
 			await expect(instructionsSection(page)).toContainText(`Alpha rule one ${tag}.`);
-			await expect(about(page).locator('[data-slot="workspace-document"]')).toContainText("Alpha rota.md");
+			await expect(about(page).locator('[data-slot="workspace-document"]')).toContainText("Alpha rota.pdf");
 			for (const title of ["Question 1", "Question 2"]) await expect(page.locator('[data-slot="workspace-chats"]')).toContainText(title);
 			await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 		});
@@ -917,7 +918,7 @@ test.describe("switching workspaces", () => {
 			release();
 			await expect(instructionsSection(page)).toContainText(`Alpha rule two ${tag}.`);
 			await expect(instructionsSection(page)).not.toContainText(`Alpha rule one ${tag}.`);
-			await expect(about(page).locator('[data-slot="workspace-document"]')).toContainText("Alpha rota.md");
+			await expect(about(page).locator('[data-slot="workspace-document"]')).toContainText("Alpha rota.pdf");
 		});
 	});
 
@@ -994,8 +995,11 @@ test.describe("switching workspaces", () => {
 		await page.goBack();
 		await expect(page).toHaveURL(new RegExp(`[?&]w=${escape(a.slug)}$`));
 		await expect(page.locator('[data-slot="workspace-view"] [aria-busy="true"]')).toBeVisible();
+		// A load that takes more than a moment shows the column's skeleton, not blank space.
+		await expect(page.locator('[data-slot="workspace-skeleton"]')).toBeVisible();
 		await expect(instructionsSection(page)).toHaveCount(0);
 		release();
+		await expect(page.locator('[data-slot="workspace-skeleton"]')).toHaveCount(0);
 		await expect(page.getByText("No workspace here")).toBeVisible();
 	});
 });

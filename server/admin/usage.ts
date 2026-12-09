@@ -1,6 +1,7 @@
 import { toCredits } from "../credits/Credits.ts";
 import { MODELS } from "../models/Models.ts";
 import { SYSTEM_FUNCTION_IDS, type SystemFunctionId } from "../telemetry/Runs.ts";
+import type { Rating } from "../threads/ReplyFeedback.ts";
 
 /**
  * Usage for /admin, read from `charged_runs` (telemetry/Runs.ts) by AdminReports.ts: cost,
@@ -105,6 +106,25 @@ export function byModel(rows: ReadonlyArray<{ model: string; usd: number }>, cre
 }
 
 /**
+ * Where the credits went: replies people asked for in their chats, and the runs of their
+ * Schedules (telemetry/Runs.ts, SCHEDULED_FUNCTION_ID). A chat's web searches and
+ * summaries count with chats. Totals only: no prompt, title or chat.
+ */
+export type SourceUsage = { credits: number; replies: number };
+export type BySource = { chats: SourceUsage; schedules: SourceUsage };
+
+export function bySource(rows: ReadonlyArray<{ scheduled: boolean; usd: number; replies: number }>, creditsPerUsd: number): BySource {
+	const of = (scheduled: boolean): SourceUsage => {
+		const found = rows.filter((row) => row.scheduled === scheduled);
+		return {
+			credits: toCredits(found.reduce((sum, row) => sum + row.usd, 0), creditsPerUsd),
+			replies: found.reduce((sum, row) => sum + row.replies, 0),
+		};
+	};
+	return { chats: of(false), schedules: of(true) };
+}
+
+/**
  * What the app's own calls cost (docs/workspaces-plan.md, "System spend"): chat names,
  * memory and workspace embeddings, picture pages. Read from `runs`, not `charged_runs`, in
  * US dollars: they cost no one credits. Every system function id is listed, with 0 when
@@ -122,6 +142,39 @@ export function systemSpend(rows: ReadonlyArray<{ function_id: string; usd: numb
 		calls: byFunction.reduce((sum, row) => sum + row.calls, 0),
 		byFunction,
 	};
+}
+
+/**
+ * Reply feedback for the /admin overview: up and down counts, and the share of down votes
+ * per model (percentage, 0–100, 1 decimal place). No chat content or per-person breakdown.
+ */
+export type ModelFeedback = { model: string; up: number; down: number; downRate: number };
+export type FeedbackSummary = { up: number; down: number; byModel: ModelFeedback[] };
+
+export function feedbackByModel(rows: ReadonlyArray<{ model: string | null; rating: Rating; votes: number }>): FeedbackSummary {
+	const totals = new Map<string, { up: number; down: number }>();
+	let up = 0;
+	let down = 0;
+	for (const row of rows) {
+		const name = row.model ? modelName(row.model) : "Unknown";
+		const entry = totals.get(name) ?? { up: 0, down: 0 };
+		if (row.rating === "up") {
+			entry.up += row.votes;
+			up += row.votes;
+		} else {
+			entry.down += row.votes;
+			down += row.votes;
+		}
+		totals.set(name, entry);
+	}
+	const byModel = [...totals]
+		.map(([model, counts]): ModelFeedback => {
+			const total = counts.up + counts.down;
+			return { model, up: counts.up, down: counts.down, downRate: total > 0 ? round((counts.down / total) * 100) : 0 };
+		})
+		.filter((row) => row.up + row.down > 0)
+		.sort((a, b) => b.down - a.down || b.up + b.down - (a.up + a.down) || a.model.localeCompare(b.model));
+	return { up, down, byModel };
 }
 
 /** The last `days` UTC dates up to the day that starts at `today`, oldest first. */

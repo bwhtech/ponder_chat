@@ -7,9 +7,8 @@ import type { SystemSpend } from "../api";
 const LINES = [
 	{ functionId: "thread-title", label: "Chat names", what: "A name for each new chat" },
 	{ functionId: "memory-embed", label: "Memory", what: "Embedding memories and memory searches" },
-	{ functionId: "workspace-index", label: "Workspace documents", what: "Embedding the passages of each document" },
-	{ functionId: "workspace-pdf", label: "Picture pages", what: "Pages of workspace PDFs that a model read" },
-	{ functionId: "workspace-search", label: "Workspace search", what: "Embedding the question of each search" },
+	{ functionId: "workspace-index", label: "Workspace documents", what: "Reading and indexing each document" },
+	{ functionId: "workspace-search", label: "Workspace search", what: "Finding passages of documents for a reply" },
 ];
 
 export type SystemLine = (typeof LINES)[number] & { usd: number | null; calls: number | null };

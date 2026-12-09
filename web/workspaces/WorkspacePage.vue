@@ -18,6 +18,7 @@ import WorkspaceChats from "./WorkspaceChats.vue";
 import WorkspaceComposer from "./WorkspaceComposer.vue";
 import WorkspaceHeading from "./WorkspaceHeading.vue";
 import WorkspaceOnboarding from "./WorkspaceOnboarding.vue";
+import WorkspaceSkeleton from "./WorkspaceSkeleton.vue";
 import {
 	canEdit,
 	deleteWorkspace,
@@ -69,6 +70,25 @@ const madeHere = ref("");
 const ready = computed(() => Boolean(detail.value && (chatsLoaded.value || madeHere.value === detail.value.id)));
 /** No chat of the person's here, for sure: the setup cards show for an editor, over the workspace's sections. */
 const onboarding = computed(() => ready.value && !chats.value.length);
+
+/**
+ * A load that takes longer than a moment shows a skeleton of the column (WorkspaceSkeleton.vue)
+ * until it is ready. A quick one, such as a workspace fetched as the person pointed at its row,
+ * just fades in, with no skeleton flashing before it.
+ */
+const SKELETON_DELAY_MS = 200;
+const slow = ref(false);
+let slowTimer: ReturnType<typeof setTimeout> | undefined;
+watch(
+	ready,
+	(now) => {
+		clearTimeout(slowTimer);
+		slow.value = false;
+		if (!now) slowTimer = setTimeout(() => (slow.value = true), SKELETON_DELAY_MS);
+	},
+	{ immediate: true },
+);
+onBeforeUnmount(() => clearTimeout(slowTimer));
 
 /**
  * The first time the setup shows on this page, it is the column's entrance (style.css,
@@ -398,6 +418,9 @@ function askDelete() {
 			</div>
 			<!-- The column fills the page while it waits, so the box stays at the bottom. -->
 			<div class="mx-auto w-full max-w-[720px] flex-1 px-4 pb-10 pt-6 sm:px-5" :aria-busy="!ready || undefined">
+				<Transition enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
+					<WorkspaceSkeleton v-if="slow && !ready" />
+				</Transition>
 				<!-- Fades in when the workspace and the person's chats in it are here, unless the setup greets; a workspace
 				     made here, or opened before, shows at once. -->
 				<Transition :css="!greeting" enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">

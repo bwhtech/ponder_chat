@@ -3,8 +3,11 @@
  * database, with every OpenRouter call and email sent to the fake. start.ts starts the
  * server that most tests share; each durability file starts its own, because it stops it (durability.ts).
  */
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdirSync, readdirSync, statSync } from "node:fs";
+import * as path from "node:path";
 import postgres from "postgres";
+import { FAKE_RAG_KEY } from "../server/rag/fake-rag-max.ts";
 import { FAKE_KEY } from "./fake/server.ts";
 import { e2e } from "./env.ts";
 
@@ -44,6 +47,9 @@ export function ponderEnv(port: number, databaseUrl: string): NodeJS.ProcessEnv 
 		CLOUDFLARE_ACCOUNT_ID: "fake",
 		CLOUDFLARE_EMAIL_TOKEN: "fake",
 		PONDER_EMAIL_FROM: "Ponder Chat <ponder@example.com>",
+		// Workspace documents go to the stand-in for RAG Max (server/rag/fake-rag-max.ts), which reads them by itself.
+		RAG_URL: e2e.ragUrl,
+		RAG_API_KEY: FAKE_RAG_KEY,
 		// Sign-in with Microsoft goes to the stand-in (microsoft/server.ts), once a test sets it up.
 		PONDER_MICROSOFT_AUTHORITY: e2e.microsoftUrl,
 		// The test MCP servers are on 127.0.0.1 and use http. This lets connectors reach them (server/net/NetGuard.ts).
@@ -58,7 +64,74 @@ export function ponderEnv(port: number, databaseUrl: string): NodeJS.ProcessEnv 
 		OTEL_BSP_SCHEDULE_DELAY: "100",
 		...(process.env.PONDER_DENO && { PONDER_DENO: process.env.PONDER_DENO }),
 		...(process.env.PONDER_DENO_DIR && { PONDER_DENO_DIR: process.env.PONDER_DENO_DIR }),
+		...coverageEnv(shell),
 	};
+}
+
+/**
+ * Server coverage (PONDER_COVERAGE=1, npm run e2e:coverage): Node writes the server's V8 coverage to
+ * NODE_V8_COVERAGE, e2e-server/ in the coverage directory unless the shell names another one, for
+ * scripts/coverage-merge.ts. Node writes it when the process exits, but Playwright ends its web
+ * server (start.ts) with SIGKILL, which writes nothing. So the server also writes it on SIGUSR2,
+ * by a module loaded first (--import), and flushServerCoverage sends that signal. Each write
+ * holds what ran since the last one; the merge adds them up.
+ */
+function coverageEnv(shell: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	if (process.env.PONDER_COVERAGE !== "1") return {};
+	const directory = serverCoverageDirectory();
+	mkdirSync(directory, { recursive: true });
+	const onSignal = `import { takeCoverage } from "node:v8"; process.on("SIGUSR2", () => takeCoverage());`;
+	const options = [shell.NODE_OPTIONS, `--import=data:text/javascript,${encodeURIComponent(onSignal)}`].filter(Boolean).join(" ");
+	return { NODE_V8_COVERAGE: directory, NODE_OPTIONS: options };
+}
+
+/**
+ * Has the Ponder on `port`, or with `pid`, write the coverage it has collected so far, and waits
+ * until the file is written. Does nothing unless PONDER_COVERAGE=1, and never fails a test.
+ */
+export async function flushServerCoverage(server: { port: number } | { pid: number }) {
+	if (process.env.PONDER_COVERAGE !== "1") return;
+	const directory = serverCoverageDirectory();
+	const pid = "pid" in server ? server.pid : listeningPid(server.port);
+	if (!pid) return;
+	const ownFiles = () => readdirSync(directory).filter((name) => name.startsWith(`coverage-${pid}-`));
+	const before = new Set(ownFiles());
+	try {
+		process.kill(pid, "SIGUSR2");
+	} catch {
+		return;
+	}
+	// The new file, once its size holds still: Node writes it in one go.
+	let size = -1;
+	for (let tries = 0; tries < 100; tries++) {
+		await new Promise((done) => setTimeout(done, 100));
+		const written = ownFiles().find((name) => !before.has(name));
+		if (!written) continue;
+		const now = statSync(path.resolve(directory, written)).size;
+		if (now > 0 && now === size) return;
+		size = now;
+	}
+	console.warn(`flushServerCoverage: Ponder ${pid} wrote no coverage in 10 seconds.`);
+}
+
+/**
+ * Where coverage goes: .coverage/, or PONDER_COVERAGE_DIR, for a run beside another one
+ * (scripts/coverage-merge.ts reads the same variable).
+ */
+export const coverageDirectory = path.resolve(process.env.PONDER_COVERAGE_DIR ?? ".coverage");
+
+function serverCoverageDirectory() {
+	return path.resolve(process.env.NODE_V8_COVERAGE ?? `${coverageDirectory}/e2e-server`);
+}
+
+/** The process that listens on `port`, on this machine. */
+function listeningPid(port: number) {
+	try {
+		const out = execFileSync("lsof", ["-t", "-sTCP:LISTEN", `-iTCP:${port}`], { encoding: "utf8" });
+		return Number(out.trim().split("\n")[0]) || undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** A Ponder server that a test can stop, as a crash (SIGKILL) or a deploy (SIGTERM) does, and start again. */
@@ -92,10 +165,14 @@ export class PonderServer {
 		});
 	}
 
-	/** Stops the server with `signal`, and waits until the process is gone. */
+	/**
+	 * Stops the server with `signal`, and waits until the process is gone. With PONDER_COVERAGE=1 it
+	 * first writes its coverage, except before SIGKILL: a crash must come at once, mid-reply.
+	 */
 	async stop(signal: NodeJS.Signals = "SIGTERM") {
 		const ponder = this.process;
 		if (!ponder || ponder.exitCode !== null || ponder.signalCode !== null) return;
+		if (signal !== "SIGKILL" && ponder.pid) await flushServerCoverage({ pid: ponder.pid });
 		const exited = new Promise((resolve) => ponder.once("exit", resolve));
 		ponder.kill(signal);
 		await exited;

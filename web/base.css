@@ -11,9 +11,10 @@
 
 /* iOS zooms into a field under 16px on focus and does not zoom back. On touch screens every field
    is 16px; :root lifts this over Tailwind's text-* utilities, including the !important ones.
-   The package sets the same size for its message field only; this rule covers every field. */
+   The package sets the same size for its message field only; this rule covers every field.
+   A schedule's title is a heading typed in place, already 20px: it keeps its size. */
 @media (pointer: coarse) {
-  :root :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select) {
+  :root :is(input:not([type='checkbox'], [type='radio'], [type='range'], [data-slot='schedule-title']), textarea, select) {
     font-size: 16px !important;
   }
 }

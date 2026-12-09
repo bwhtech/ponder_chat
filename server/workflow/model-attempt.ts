@@ -28,7 +28,7 @@ import type { ModelCall, ModelResponse, ModelToolCall } from "./model-call.ts";
 import { classifyModelError, FIRST_CHUNK_MS, ModelStalledError, NEXT_CHUNK_MS, RESEARCH_FIRST_CHUNK_MS, RESEARCH_NEXT_CHUNK_MS } from "./model-errors.ts";
 import * as ChatModels from "./model.ts";
 import { CoalescingWriter } from "./coalesce.ts";
-import { RESET_STEP, storedPart, toolCallOf } from "./stream-parts.ts";
+import { ANSWERED_BY_MARKER, RESET_STEP, storedPart, toolCallOf } from "./stream-parts.ts";
 import * as WorkflowRuns from "./WorkflowRuns.ts";
 
 /**
@@ -78,19 +78,20 @@ export type StepAttempt = { stepId: string; attempt: number };
 type Finish = Extract<TextStreamPart<ToolSet>, { type: "finish-step" }>;
 
 /**
- * Whether the person has no credits left, before a later model call of their reply (model-call.ts).
+ * Whether the person has no credits left, before a later model call of their reply (model-call.ts):
+ * false while they have, "org" when the organisation's credits for today ran out, else "own".
  * A retry replaces the earlier attempts, so they stop counting before the check, as in `run`.
  */
 export const outOfCredits = Effect.fnUntraced(function* (call: ModelCall, step: StepAttempt) {
 	if (step.attempt > 1) yield* ModelCalls.ModelCalls.use((calls) => calls.settleEarlierAttempts(call.threadId, call.runId, step.stepId, ModelCalls.recordId(call.runId, step.stepId, step.attempt)));
 	const status = yield* Credits.Credits.use((credits) => credits.status(call.owner));
-	return status.remaining <= 0;
+	return status.remaining <= 0 && (status.orgLimitReached ? ("org" as const) : ("own" as const));
 });
 
 export const run = Effect.fnUntraced(function* (call: ModelCall, writable: WritableStream<ModelCallStreamPart>, step: StepAttempt) {
 	const calls = yield* ModelCalls.ModelCalls;
 	const id = ModelCalls.recordId(call.runId, step.stepId, step.attempt);
-	const record = yield* calls.record(id, { threadId: call.threadId, user: call.owner, model: call.modelId });
+	const record = yield* calls.record(id, { threadId: call.threadId, user: call.owner, model: call.modelId, ...(call.functionId && { functionId: call.functionId }) });
 	// This attempt replaces the earlier ones, so none of them stays charged (telemetry/ModelCalls.ts).
 	if (step.attempt > 1) yield* calls.settleEarlierAttempts(call.threadId, call.runId, step.stepId, record.id);
 	return yield* attemptCall(call, writable, step.attempt, record).pipe(Effect.scoped);
@@ -135,6 +136,7 @@ const attemptCall = Effect.fnUntraced(function* (call: ModelCall, writable: Writ
 		yield* record.finish(usage, { stopped });
 		yield* measureRatio(call, usage.inputTokens);
 		const answeredBy = isAuto(call.modelId) ? Option.getOrUndefined(yield* AutoRouter.AutoRouter.use((router) => router.answeringModel(finish.response.modelId))) : undefined;
+		if (answeredBy) yield* write(writer, { type: "raw", rawValue: { [ANSWERED_BY_MARKER]: answeredBy } });
 		return { messages, toolCalls, finishReason: finish.finishReason, inputTokens: usage.inputTokens, ...(answeredBy && { answeredBy }) } satisfies ModelResponse;
 	}).pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : failed(Cause.squash(cause)))));
 });
@@ -168,6 +170,9 @@ const modelStream = Effect.fnUntraced(
 			telemetry: traceOnly(),
 			// Errors come as stream parts, which this attempt handles.
 			onError: () => {},
+			// The server fetches no file by its link: a tool's result can link to a file of any size.
+			// The link goes to OpenRouter as it is. The person's files come as data (file-context.ts).
+			experimental_download: leaveLinksToProvider,
 		});
 		const seen: { error?: unknown; finish?: Finish } = {};
 		// The model's small pieces are joined before they are written (coalesce.ts).
@@ -306,4 +311,9 @@ function usageOf(call: ModelCall, finish: Finish, toolCalls: ModelToolCall[]): M
 function traceOnly() {
 	const tracing = tracingState()?.integration;
 	return tracing ? { integrations: [tracing], recordInputs: false, recordOutputs: false } : { isEnabled: false };
+}
+
+/** Downloads nothing: each link is passed on to the provider as a link. */
+async function leaveLinksToProvider(requested: ReadonlyArray<unknown>) {
+	return requested.map(() => null);
 }

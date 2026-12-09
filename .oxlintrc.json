@@ -10,6 +10,7 @@
 		".output/**",
 		".nitro/**",
 		"dist/**",
+		"ops/web/dist/**",
 		"**/node_modules/**",
 		"sandbox/pyodide/vendor/**",
 		"sandbox/pyodide/.deno/**"

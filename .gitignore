@@ -15,3 +15,5 @@ sandbox/pyodide/.deno
 .nitro
 /test-results
 /playwright-report
+/.coverage
+/coverage

@@ -37,6 +37,7 @@ export const ConversationItem = part("ConversationItem");
 export const ConversationScrollButton = part("ConversationScrollButton");
 export const Loader = part("Loader");
 export const Message = part("Message");
+export const MessageAction = part("MessageAction");
 export const MessageActions = part("MessageActions");
 export const MessageContent = part("MessageContent");
 export const MessageCopyAction = part("MessageCopyAction");
@@ -44,6 +45,7 @@ export const MessageParts = part("MessageParts");
 export const CitationChip = part("CitationChip");
 export const CiteSelection = part("CiteSelection");
 export const CompactionDivider = part("CompactionDivider");
+export const ReplyFeedback = part("ReplyFeedback");
 export const SkillChip = part("SkillChip");
 export const ToolContext = part("ToolContext");
 

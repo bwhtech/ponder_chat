@@ -10,6 +10,7 @@ export {
 	ConversationScrollButton,
 	Loader,
 	Message,
+	MessageAction,
 	MessageActions,
 	MessageContent,
 	MessageCopyAction,
@@ -21,5 +22,6 @@ export { default as CiteSelection } from "./cite/CiteSelection.vue";
 export { markQuote, revealCitation } from "./cite/highlight";
 export { findSource, resolveRange } from "./cite/text";
 export { default as CompactionDivider } from "./CompactionDivider.vue";
+export { default as ReplyFeedback } from "./ReplyFeedback.vue";
 export { default as SkillChip } from "./skills/SkillChip.vue";
 export { default as ToolContext } from "./ToolContext.vue";

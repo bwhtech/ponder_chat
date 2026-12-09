@@ -1,0 +1,6 @@
+{
+	// The server's TypeScript settings for a whole-folder check: every .ts file under server/,
+	// the tests too, and the scripts that use the server's code.
+	"extends": "./tsconfig.json",
+	"include": ["**/*.ts", "../types/*.d.ts", "../scripts/credits.ts", "../scripts/admin.ts", "../scripts/invite.ts"]
+}

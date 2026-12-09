@@ -22,6 +22,7 @@ useTestSchema(schema);
 
 const { runPromise, dispose } = await import("../runtime/runtime.ts");
 const Threads = await import("../threads/Threads.ts");
+const ReplyFeedback = await import("../threads/ReplyFeedback.ts");
 const AdminEvents = await import("./AdminEvents.ts");
 const Credits = await import("../credits/Credits.ts");
 const Runs = await import("../telemetry/Runs.ts");
@@ -59,6 +60,7 @@ const json = async <Body>(person: Who, path: string) => {
 type Overview = {
 	people: { id: string; credits: number; replies: number }[];
 	system: { usd: number; calls: number; byFunction: { functionId: string; usd: number }[] };
+	feedback: { up: number; down: number; byModel: { model: string; up: number; down: number; downRate: number }[] };
 	today: { credits: number };
 };
 const database = <A>(work: (sql: PgClient.PgClient) => Effect.Effect<A, unknown>) => runPromise(PgClient.PgClient.use(work).pipe(Effect.orDie));
@@ -94,15 +96,13 @@ const document = (id: string, workspaceId: string, name: string, status: string,
 			values (${id}, ${workspaceId}, ${name}, 'text/markdown', 1200, ${status}, ${error}, ${by})`,
 	);
 
-/** An indexing run's log: uploaded, one embedded batch with its `runs` row, then ready. */
+/** A document's log: uploaded, then ready, with the `runs` row of what RAG Max's model calls for it cost. */
 const indexed = (documentId: string, workspaceId: string, by: string, costUsd: number) =>
 	Effect.gen(function* () {
 		const log = indexLog(yield* PgClient.PgClient);
-		const runId = `workspace-index:${documentId}:1:0`;
-		yield* run(runId, by, "workspace-index", costUsd);
+		yield* run(`workspace-index:${documentId}`, by, "workspace-index", costUsd);
 		yield* log.write({ documentId, workspaceId, generation: 1, step: "uploaded", detail: { size: 1200, mediaType: "text/markdown", by } });
-		yield* log.write({ documentId, workspaceId, generation: 1, step: "embedded", part: 0, detail: { batch: 0, passages: 3, model: "test/embed", ms: 4 }, runId });
-		yield* log.write({ documentId, workspaceId, generation: 1, step: "ready", detail: { passages: 3, ms: 9 } });
+		yield* log.write({ documentId, workspaceId, generation: 1, step: "ready", detail: { pages: 3, modelCalls: 2 } });
 	});
 
 describe.skipIf(!base)("workspaces and system spend on /admin", () => {
@@ -119,6 +119,7 @@ describe.skipIf(!base)("workspaces and system spend on /admin", () => {
 		await runPromise(
 			Effect.gen(function* () {
 				yield* Threads.Threads.use((threads) => threads.migrate);
+				yield* ReplyFeedback.ReplyFeedback.use((feedback) => feedback.migrate);
 				yield* AdminEvents.AdminEvents.use((events) => events.migrate);
 				yield* Runs.Runs.use((runs) => runs.migrate);
 				yield* Credits.Credits.use((credits) => credits.migrate);
@@ -165,14 +166,13 @@ describe.skipIf(!base)("workspaces and system spend on /admin", () => {
 		);
 	});
 
-	it("gives an organisation document's full log, with the cost of each step from runs", async () => {
+	it("gives an organisation document's full log, with its cost from runs", async () => {
 		const log = await json<DocumentLog>("admin", `/api/admin/workspaces/${ids.org}/documents/${ids.orgDocument}/log`);
 		assert.deepInclude(log.document, { id: ids.orgDocument, name: "handbook.md", status: "ready" });
 		assert.deepStrictEqual(
 			log.steps.map((step) => [step.step, step.costUsd]),
 			[
 				["uploaded", null],
-				["embedded", 0.002],
 				["ready", 0.002],
 			],
 		);
@@ -229,6 +229,49 @@ describe.skipIf(!base)("workspaces and system spend on /admin", () => {
 
 		const month = await json<Overview>("admin", "/api/admin/overview?days=30");
 		assert.strictEqual(month.system.byFunction.find((line) => line.functionId === "workspace-search")?.usd, 0.0001);
+	});
+
+	it("shows reply feedback counts and down share per model for the range, with no chat content", async () => {
+		const tid = `fb-thread-${tag}`;
+		const secretText = `Top secret reply ${tag}`;
+		await runPromise(
+			Threads.Threads.use((threads) =>
+				threads.save(tid, who.ana, [
+					{ id: `u-${tag}`, role: "user", parts: [{ type: "text", text: "Question" }] },
+					{ id: `msg-r1-${tag}`, role: "assistant", parts: [{ type: "text", text: secretText }], metadata: { model: "anthropic/claude-haiku-5.5" } },
+					{ id: `msg-r2-${tag}`, role: "assistant", parts: [{ type: "text", text: secretText }], metadata: { model: "anthropic/claude-haiku-5.5" } },
+					{ id: `msg-r3-${tag}`, role: "assistant", parts: [{ type: "text", text: secretText }], metadata: { model: "openai/gpt-6-luna" } },
+				]),
+			),
+		);
+		await runPromise(
+			Effect.gen(function* () {
+				const feedback = yield* ReplyFeedback.ReplyFeedback;
+				yield* feedback.vote(tid, `msg-r1-${tag}`, who.ana, "up");
+				yield* feedback.vote(tid, `msg-r2-${tag}`, who.ana, "down");
+				yield* feedback.vote(tid, `msg-r3-${tag}`, who.ana, "down");
+			}),
+		);
+		// Push the GPT-5.4 vote outside the 7-day range (still inside 30 days).
+		await database((sql) => sql`update reply_feedback set updated_at = now() - interval '10 days' where thread_id = ${tid} and message_id = ${`msg-r3-${tag}`}`);
+
+		const weekAnswer = await call("admin", "/api/admin/overview?days=7");
+		assert.strictEqual(weekAnswer.status, 200, weekAnswer.text);
+		assert.notInclude(weekAnswer.text, secretText);
+		const week = parseJson<Overview>(weekAnswer.text);
+		assert.deepStrictEqual(week.feedback, {
+			up: 1,
+			down: 1,
+			byModel: [{ model: "Claude Haiku 5.5", up: 1, down: 1, downRate: 50 }],
+		});
+
+		const month = await json<Overview>("admin", "/api/admin/overview?days=30");
+		assert.strictEqual(month.feedback.up, 1);
+		assert.strictEqual(month.feedback.down, 2);
+		assert.deepStrictEqual(month.feedback.byModel, [
+			{ model: "Claude Haiku 5.5", up: 1, down: 1, downRate: 50 },
+			{ model: "GPT-6 Luna", up: 0, down: 1, downRate: 100 },
+		]);
 	});
 
 	it("logs the changes of a workspace open to everyone with the length of its instructions, not their text, and each change of its people", async () => {
