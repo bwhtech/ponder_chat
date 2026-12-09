@@ -1,4 +1,5 @@
 use ALL     /*  [middleware]
+use ALL     /*  [middleware]
     GET     /health  [handler]
 use ALL     /_internal/*  [middleware]
     GET     /_internal/status  [handler]
