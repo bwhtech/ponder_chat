@@ -596,8 +596,10 @@ describe("the app", () => {
 			install({ adminActions: { emailSettings: Effect.succeed(expected<EmailSettings.EmailStatus>({ source: "pigeon" })) } });
 			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 			try {
-				assert.deepStrictEqual(await call("GET", "/api/admin/email").then(({ status, body }) => [status, body]), [500, { error: "Something went wrong. Try again." }]);
-				assert.deepStrictEqual(logged.mock.calls.map((args: unknown[]) => args[0]), ["request failed: GET /api/admin/email:"]);
+				const { status, headers, body } = await call("GET", "/api/admin/email");
+				const id = headers.get("X-Request-Id");
+				assert.deepStrictEqual([status, body], [500, { error: "Something went wrong. Try again.", requestId: id }]);
+				assert.deepStrictEqual(logged.mock.calls.map((args: unknown[]) => args[0]), [`request failed: GET /api/admin/email [${id}]:`]);
 			} finally {
 				logged.mockRestore();
 			}
