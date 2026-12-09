@@ -42,10 +42,10 @@ jobs:
         run: bun scripts/no-suppressions.ts
 
       - name: Lint TS/JS with bun lint (single pass, type-aware + no-any-casts)
-        run: bun run lint:ts
+        run: bun scripts/check-budget.ts lint 30 -- bun run lint:ts
 
       - name: Check formatting with bun fmt
-        run: bun run fmt:check
+        run: bun scripts/check-budget.ts fmt 2 -- bun run fmt:check
 
   lint-vue:
     runs-on: ubuntu-latest
@@ -93,7 +93,7 @@ jobs:
           node: "false"
 
       - name: Typecheck TS projects with bun check (TS7)
-        run: bun run typecheck:ts
+        run: bun scripts/check-budget.ts typecheck 5 -- bun run typecheck:ts
 
   typecheck-vue:
     runs-on: ubuntu-latest
@@ -143,7 +143,7 @@ jobs:
         run: bun e2e/shard.ts --verify 10
 
       - name: Run standalone checks in parallel
-        run: bun run checks
+        run: bun scripts/check-budget.ts checks 35 -- bun run checks
 
   build:
     runs-on: ubuntu-latest
@@ -159,7 +159,7 @@ jobs:
       - uses: ./.github/actions/setup
 
       - name: Build Ponder (web + server in parallel)
-        run: bun run build
+        run: bun scripts/check-budget.ts build 45 -- bun run build
 
   unit:
     runs-on: ubuntu-latest
@@ -228,9 +228,9 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            ./node_modules/.bin/vitest run --coverage ${{ steps.select.outputs.args }}
+            bun scripts/check-budget.ts unit-shard 45 -- ./node_modules/.bin/vitest run --coverage ${{ steps.select.outputs.args }}
           else
-            ./node_modules/.bin/vitest run ${{ steps.select.outputs.args }}
+            bun scripts/check-budget.ts unit-shard 35 -- ./node_modules/.bin/vitest run ${{ steps.select.outputs.args }}
           fi
         env:
           TEST_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/postgres
@@ -366,9 +366,9 @@ jobs:
             TARGETS="${{ steps.select.outputs.targets }}"
           fi
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            PONDER_COVERAGE=1 ./node_modules/.bin/playwright test $TARGETS
+            PONDER_COVERAGE=1 bun scripts/check-budget.ts e2e-shard 90 -- ./node_modules/.bin/playwright test $TARGETS
           else
-            ./node_modules/.bin/playwright test $TARGETS
+            bun scripts/check-budget.ts e2e-shard 90 -- ./node_modules/.bin/playwright test $TARGETS
           fi
 
       - name: Run connector checks
