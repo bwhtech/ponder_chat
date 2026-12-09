@@ -981,7 +981,7 @@ test.describe("switching workspaces", () => {
 		await workspaceRows(page).getByRole("button", { name: second, exact: true }).click();
 		await expect(page.getByRole("heading", { name: second, level: 1 })).toBeVisible();
 
-		expect((await page.request.delete(`/api/workspaces/${a.id}`)).ok()).toBe(true);
+		expect((await page.request.delete(`/api/workspaces/${a.id}`, { headers: { Origin: e2e.baseUrl } })).ok()).toBe(true);
 		// Its row is still in this tab's sidebar, until the page learns it is gone.
 		await workspaceRows(page).getByRole("button", { name: first, exact: true }).click();
 		await expect(page.getByText("No workspace here")).toBeVisible();

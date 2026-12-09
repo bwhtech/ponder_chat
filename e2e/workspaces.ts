@@ -44,7 +44,7 @@ export async function openToEveryone(page: Page, workspaceId: string) {
 
 /** Uploads a document through the API, and waits until it is Ready. Its id. */
 export async function uploadReady(page: Page, workspaceId: string, file: Upload) {
-	const response = await page.request.post(`/api/workspaces/${workspaceId}/documents`, { multipart: { file } });
+	const response = await page.request.post(`/api/workspaces/${workspaceId}/documents`, { multipart: { file }, headers: { Origin: e2e.baseUrl } });
 	expect(response.status(), await response.text()).toBe(201);
 	const { document } = await jsonOf<{ document: DocumentStatus }>(response);
 	await expect.poll(async () => (await documentOf(page, workspaceId, document.id))?.status, { timeout: 30_000 }).toBe("ready");

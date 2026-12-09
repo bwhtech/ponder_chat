@@ -3,6 +3,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
+import { csrf } from "hono/csrf";
 import { createMiddleware } from "hono/factory";
 import { etag } from "hono/etag";
 import { timing } from "hono/timing";
@@ -21,6 +22,7 @@ import type { SignedInEnv } from "./auth.ts";
 import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
+import * as PonderConfig from "./config.ts";
 import { bootPage, meOf, skillOptions } from "./boot-page.ts";
 import * as Credits from "./credits/Credits.ts";
 import { creditUsage } from "./credits/CreditUsage.ts";
@@ -175,6 +177,19 @@ app.use("/api/threads/:id", timing());
 
 // Sign-in (auth.ts): magic links, sessions. Every other /api route needs a signed-in person.
 app.on(["GET", "POST"], "/api/auth/*", (c) => route(c, Auth.Auth.use((auth) => auth.handler(c.req.raw))));
+// The session cookie is SameSite=Lax, which a sibling subdomain still counts as same-site, so a change comes only from Ponder's own pages.
+app.use(
+	"/api/*",
+	csrf({
+		origin: (origin, c) => route(c, PonderConfig.PonderConfig.useSync((config) => Auth.trustedOrigins(config.hosts).includes(origin))),
+		secFetchSite: "same-origin",
+	}),
+	createMiddleware<Env>(async (c, next) => {
+		const site = c.req.header("sec-fetch-site");
+		if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && (site === "cross-site" || site === "same-site")) return c.text("Forbidden", 403);
+		await next();
+	}),
+);
 // createMiddleware: an inline handler here would type its input as `any`.
 app.use(
 	"/api/*",

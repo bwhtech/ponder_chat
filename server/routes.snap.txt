@@ -16,6 +16,8 @@ use ALL     /api/threads  timing
 use ALL     /api/threads/:id  timing
     GET     /api/auth/*  [handler]
     POST    /api/auth/*  [handler]
+use ALL     /api/*  csrf
+use ALL     /api/*  [middleware]
 use ALL     /api/*  [middleware]
     GET     /api/me  [handler]
 use ALL     /api/admin/me  requireAnyAdmin
