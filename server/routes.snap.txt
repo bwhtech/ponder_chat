@@ -1,4 +1,6 @@
 use ALL     /*  [middleware]
+use ALL     /*  secureHeaders
+use ALL     /*  [middleware]
     GET     /health  [handler]
 use ALL     /_internal/*  [middleware]
     GET     /_internal/status  [handler]
@@ -9,6 +11,9 @@ use POST    /_internal/drain  checkJson
     GET     /api/brand  [handler]
     GET     /api/brand/logo/:theme  [handler]
     GET     /api/sign-in  [handler]
+use ALL     /  timing
+use ALL     /api/threads  timing
+use ALL     /api/threads/:id  timing
     GET     /api/auth/*  [handler]
     POST    /api/auth/*  [handler]
 use ALL     /api/*  csrf
