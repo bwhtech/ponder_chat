@@ -38,6 +38,11 @@ describe("threadMarkdown", () => {
 		);
 	});
 
+	it("names the model Auto picked", () => {
+		const markdown = threadMarkdown("Q", [message("assistant", [{ type: "text", text: "Hi." }], { model: "openrouter/auto", answeredBy: "openai/gpt" })]);
+		expect(markdown).toContain("## Ponder (GPT)");
+	});
+
 	it("quotes citations, with the comment below", () => {
 		const markdown = threadMarkdown("Q", [
 			message("user", [

@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import { FatalError, RetryableError } from "workflow";
 import * as CompactionStore from "../compaction/store.ts";
+import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as Credits from "../credits/Credits.ts";
 import * as ExtraCredits from "../credits/ExtraCredits.ts";
@@ -339,7 +340,7 @@ describe.skipIf(!url)("a model call's `runs` row", () => {
 	it.live("leaves the attempt a retry replaces out of its credit check", () =>
 		Effect.gen(function* () {
 			const retry = { ...call(`wrun_spent_${tag}`), owner: `test-spender-${tag}` };
-			const credits = Credits.layer.pipe(Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer)), Layer.provideMerge(database), Layer.provide(config));
+			const credits = Credits.layer.pipe(Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer, Branding.defaults())), Layer.provideMerge(database), Layer.provide(config));
 			yield* Credits.Credits.use((service) => Effect.andThen(service.migrate, service.setDailyCredits(retry.owner, 1))).pipe(Effect.provide(credits));
 			const fake = fakeModel();
 			// The first attempt costs 2 credits, then the server stops before the step saves its result.

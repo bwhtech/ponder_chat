@@ -110,11 +110,12 @@ const REFUSALS = {
 	"needs-delete": "Only the owner can delete this workspace. While it is open to everyone, admins can too.",
 	"owner-fixed": "The owner always has full access.",
 	"team-archived": "This team is archived, so it can't be added.",
+	"needs-team-admin": "Only the team's admins can add it to a workspace.",
 } as const;
 
 /** The person can use the workspace, but not for this. Routes answer 403 with the message. */
 export class WorkspaceRefused extends Schema.TaggedError<WorkspaceRefused>()("WorkspaceRefused", {
-	reason: Schema.Literals(["org-needs-admin", "org-needs-owner", "needs-edit", "needs-share", "needs-delete", "owner-fixed", "team-archived"]),
+	reason: Schema.Literals(["org-needs-admin", "org-needs-owner", "needs-edit", "needs-share", "needs-delete", "owner-fixed", "team-archived", "needs-team-admin"]),
 }) {
 	override get message() {
 		return REFUSALS[this.reason];
@@ -166,8 +167,9 @@ export class Workspaces extends Context.Service<
 		/** Removes a person: whoever can share, themselves too. Never the owner. Removing someone who is no member changes nothing. */
 		readonly removeMember: (actor: Actor, workspaceId: string, userId: string) => Effect.Effect<WorkspaceDetail, WorkspaceNotFound | WorkspaceRefused | SqlError>;
 		/**
-		 * Adds an active team with this role, or gives a team this role: whoever can share. An
-		 * archived team can't be added, but its role can still be changed.
+		 * Adds an active team with this role, or gives a team this role: whoever can share. Only
+		 * the team's admins and org admins add a team; an archived team can't be added, but its
+		 * role can still be changed.
 		 */
 		readonly setTeam: (
 			actor: Actor,
@@ -189,7 +191,7 @@ export class Workspaces extends Context.Service<
 /** What a person's access was decided from, for the checks after it. */
 type Resolved = { access: Access; admin: boolean; orgAccess: OrgAccess; ownerId: string };
 
-const ArchivedRow = Schema.Struct({ archived: Schema.Boolean });
+const TeamGrantRow = Schema.Struct({ archived: Schema.Boolean, added: Schema.Boolean, team_admin: Schema.Boolean });
 
 const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
@@ -475,16 +477,21 @@ const make = Effect.gen(function* () {
 	});
 
 	const setTeam = Effect.fn("Workspaces.setTeam")(function* (actor: Actor, workspaceId: string, teamId: string, access: MemberAccess) {
-		return yield* changeSharing(actor, workspaceId, () =>
+		return yield* changeSharing(actor, workspaceId, (found) =>
 			Effect.gen(function* () {
 				// The team's row, shared until the end: an archive waits for the grant, or the grant sees it archived.
-				const [team] = yield* sql`select archived_at is not null as archived from teams where id = ${teamId} for share`.pipe(decodeRows(ArchivedRow));
+				const [team] = yield* sql`
+					select archived_at is not null as archived,
+						exists (select 1 from workspace_teams g where g.workspace_id = ${workspaceId} and g.team_id = teams.id) as added,
+						exists (select 1 from team_members m where m.team_id = teams.id and m.user_id = ${actor.id} and m.role = 'admin') as team_admin
+					from teams where id = ${teamId} for share`.pipe(decodeRows(TeamGrantRow));
 				if (!team) return yield* new TeamNotFound({ teamId });
 				if (team.archived) {
 					const changed = yield* sql`update workspace_teams set access = ${access} where workspace_id = ${workspaceId} and team_id = ${teamId} returning team_id`;
 					if (changed.length === 0) return yield* new WorkspaceRefused({ reason: "team-archived" });
 					return;
 				}
+				if (!team.added && !team.team_admin && !found.admin) return yield* new WorkspaceRefused({ reason: "needs-team-admin" });
 				// A team that stays keeps when and by whom it was added.
 				yield* sql`
 					insert into workspace_teams (workspace_id, team_id, access, added_by) values (${workspaceId}, ${teamId}, ${access}, ${actor.id})

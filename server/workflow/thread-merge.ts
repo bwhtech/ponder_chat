@@ -13,7 +13,7 @@ import { closeOpenCalls } from "../../shared/open-calls.ts";
  * - its answers to the calls that still wait in the saved thread (approvals, ask_user,
  *   propose_plan, and calls it closes because the person sent a new message instead);
  * - a Retry: its copy ends on a saved message of the person's, and the one reply after it
- *   goes (the run writes it again);
+ *   goes (the run writes it again); an edit of that message is a Retry with its new text;
  * - the web choice of the person's last message, which "Search the web for this" changes
  *   before a Retry (web/web-tools.ts).
  *
@@ -73,8 +73,8 @@ const OPEN = new Set(["input-streaming", "input-available", "approval-requested"
  * in it (outside the latest reply, which may have written on after the page last looked).
  */
 function keep(own: UIMessage, sent: UIMessage, { reply, tail }: { reply: boolean; tail: boolean }): UIMessage | undefined {
-	// The person's message: only a Retry's may change, and only its web choice (shared/web-mode.ts).
-	if (own.role === "user") return tail ? { ...own, metadata: sent.metadata } : own;
+	// The person's message: only a Retry's may change, and only its text (an edit) and web choice (shared/web-mode.ts).
+	if (own.role === "user") return tail ? { ...own, parts: [...own.parts.filter((part) => part.type !== "text"), ...sent.parts.filter((part) => part.type === "text")], metadata: sent.metadata } : own;
 	const answers = new Map(sent.parts.flatMap((part) => (isToolUIPart(part) ? [[part.toolCallId, part] as const] : [])));
 	const parts: UIMessage["parts"] = [];
 	for (const part of own.parts) {

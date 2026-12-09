@@ -1,5 +1,6 @@
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createFactory } from "hono/factory";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -10,6 +11,7 @@ import { CALLBACK_PATH, SIGN_UPS } from "../auth/microsoft.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as ExtraCredits from "../credits/ExtraCredits.ts";
+import { EMAIL_PROVIDERS, SMTP_SECURITIES } from "../email/smtp.ts";
 import * as Accounts from "../people/Accounts.ts";
 import { route } from "../runtime/route.ts";
 import * as Settings from "../settings/Settings.ts";
@@ -19,7 +21,8 @@ import type { SaveResult, SkillDetail } from "../skills.ts";
 import * as AdminActions from "./AdminActions.ts";
 import * as AdminEvents from "./AdminEvents.ts";
 import * as AdminReports from "./AdminReports.ts";
-import { validate } from "../validate.ts";
+import { checked, jsonOnly, refusal, validate } from "../validate.ts";
+import { emailStatus, savedMicrosoftSignIn, signInSettings } from "./answers.ts";
 import * as AdminWorkspaces from "../workspaces/admin.ts";
 import { teamsAdminApi } from "../teams/routes.ts";
 import * as Teams from "../teams/Teams.ts";
@@ -52,6 +55,15 @@ const originOf = (c: Context<Env>) => Auth.appOrigin(c.req.raw.headers);
 /** A JSON body that fits the schema, or a 400. */
 const body = <Schema extends z.ZodType>(schema: Schema) => validate("json", schema, { error: "Check the values and try again." });
 
+/**
+ * A route that validates its answer as well as its input (hono/handler), so only the fields
+ * in its schema (answers.ts) leave the server. It returns the answer, not `c.json()`; a
+ * refusal is thrown (refusal() in validate.ts). The routes that handle secrets use it.
+ */
+const handler = createFactory<Env>().defineHandler;
+/** body() for handler(): a JSON body that fits the schema, or a 400. Put jsonOnly() before the handler. */
+const bodyOf = <Schema extends z.ZodType>(schema: Schema) => checked(schema, { error: "Check the values and try again." });
+
 const inviteBody = z.object({
 	emails: z.array(z.string().trim().toLowerCase().regex(EMAIL)).min(1).max(100),
 	note: z.string().trim().max(200).default(""),
@@ -81,6 +93,22 @@ const microsoftBody = z.object({
 	allowedDomains: z.array(z.string().max(260)).max(100),
 });
 const emailSignInBody = z.object({ enabled: z.boolean() });
+
+// Outgoing email via SMTP (email/EmailSettings.ts). No password: the saved one stays when the server and username match.
+const smtpBody = z.object({
+	provider: z.enum(EMAIL_PROVIDERS),
+	host: z.string().trim().max(255).optional(),
+	port: z.number().int().min(1).max(65535).optional(),
+	tls: z.enum(SMTP_SECURITIES).optional(),
+	fromEmail: z.string().trim().max(320),
+	username: z.string().trim().max(320).optional(),
+	password: z.string().max(500).optional(),
+	senderName: z.string().trim().max(100).optional(),
+});
+const testEmailBody = z.object({
+	to: z.string().trim().toLowerCase().regex(EMAIL),
+	smtp: smtpBody.optional(),
+});
 
 // A little over the logo's limit, for the form around it. Larger is refused before it is read.
 const logoLimit = bodyLimit({
@@ -188,7 +216,7 @@ export const adminApi = new Hono<Env>()
 	)
 
 	// An invited person's id is their email: the limit then waits in the invite (people/Invites.ts).
-	.put("/people/:id/daily-credits", body(z.object({ credits: credits.nullable() })), (c) =>
+	.put("/people/:id/daily-credits", body(z.object({ credits: z.number().int().min(0).max(1_000_000_000).nullable() })), (c) =>
 		route(c, Effect.map(actions((service) => service.setDailyCredits(actorOf(c), c.req.param("id"), c.req.valid("json").credits)), ok(c)), { NoOne: notFound }),
 	)
 
@@ -264,6 +292,11 @@ export const adminApi = new Hono<Env>()
 		route(c, Effect.map(actions((service) => service.updateSettings(actorOf(c), c.req.valid("json"))), (settings) => c.json(settings))),
 	)
 
+	// Credits a day for everyone together (credits/Credits.ts); null for no limit. Saved with the credits' Save, on its own route.
+	.put("/settings/org-daily-credits", body(z.object({ credits: credits.nullable() })), (c) =>
+		route(c, Effect.map(actions((service) => service.setOrgDailyCredits(actorOf(c), c.req.valid("json").credits)), (settings) => c.json(settings))),
+	)
+
 	// How PDFs reach models that can't read them (settings/Settings.ts). Saved at once, apart from the credits.
 	.put("/settings/pdf-reading", body(z.object({ onServer: z.boolean() })), (c) =>
 		route(c, Effect.map(actions((service) => service.setPdfReading(actorOf(c), c.req.valid("json").onServer)), (settings) => c.json(settings))),
@@ -297,6 +330,11 @@ export const adminApi = new Hono<Env>()
 		}),
 	)
 
+	// The organisation's app name (branding/Branding.ts). Empty resets to "Ponder Chat".
+	.put("/branding/app-name", body(z.object({ appName: z.string().max(Branding.MAX_APP_NAME_LENGTH) })), (c) =>
+		route(c, Effect.map(actions((service) => service.setAppName(actorOf(c), c.req.valid("json").appName)), (appName) => c.json({ appName }))),
+	)
+
 	// The organisation's logo for light or dark mode (branding/Branding.ts). The upload is a form, read
 	// by the route, as the chat's files are (app.ts). Each answers with which logos are set after it.
 	.put("/branding/logo/:theme", logoLimit, async (c) => {
@@ -318,37 +356,74 @@ export const adminApi = new Hono<Env>()
 
 	// Sign in with Microsoft (auth/microsoft.ts). `redirectUris` are what the admin registers in Entra:
 	// one for each address Ponder answers on, the one the admin uses now first.
-	.get("/sign-in", (c) =>
-		route(
-			c,
-			Effect.gen(function* () {
-				const microsoft = yield* actions((service) => service.microsoftSignIn);
-				const email = yield* actions((service) => service.emailSignIn(actorOf(c)));
-				const hosts = yield* PonderConfig.PonderConfig.useSync((config) => config.hosts);
-				const origins = [yield* originOf(c), ...hosts.map((host) => Auth.originFor([host], new Headers({ host })))];
-				return c.json({ email, microsoft, redirectUris: [...new Set(origins)].map((origin) => `${origin}${CALLBACK_PATH}`) });
-			}),
+	.get(
+		"/sign-in",
+		handler({ response: signInSettings })((c) =>
+			route(
+				c,
+				Effect.gen(function* () {
+					const microsoft = yield* actions((service) => service.microsoftSignIn);
+					const email = yield* actions((service) => service.emailSignIn(actorOf(c)));
+					const hosts = yield* PonderConfig.PonderConfig.useSync((config) => config.hosts);
+					const origins = [yield* originOf(c), ...hosts.map((host) => Auth.originFor([host], new Headers({ host })))];
+					return { email, microsoft, redirectUris: [...new Set(origins)].map((origin) => `${origin}${CALLBACK_PATH}`) };
+				}),
+			),
 		),
 	)
 
 	// Saved at once, with its own button: turning sign-in on or off is not part of the credits form.
-	.put("/sign-in/microsoft", body(microsoftBody), (c) => {
-		const { clientSecret, ...settings } = c.req.valid("json");
-		const saved = Effect.gen(function* () {
-			const microsoft = yield* actions((service) => service.setMicrosoftSignIn(actorOf(c), settings, clientSecret));
-			// Turning Microsoft off turns email on again.
-			return c.json({ microsoft, email: yield* actions((service) => service.emailSignIn(actorOf(c))) });
-		});
-		return route(c, saved, {
-			// The problem's name goes along, so the form shows the message at its field.
-			InvalidSettings: (error, c) => c.json({ error: error.message, errors: [error.problem] }, 400),
-		});
-	})
+	.put(
+		"/sign-in/microsoft",
+		handler({ json: bodyOf(microsoftBody), response: savedMicrosoftSignIn })(jsonOnly(), (c, { json }) => {
+			const { clientSecret, ...settings } = json;
+			const saved = Effect.gen(function* () {
+				const microsoft = yield* actions((service) => service.setMicrosoftSignIn(actorOf(c), settings, clientSecret));
+				// Turning Microsoft off turns email on again.
+				return { microsoft, email: yield* actions((service) => service.emailSignIn(actorOf(c))) };
+			});
+			return route(c, saved, {
+				// The problem's name goes along, so the form shows the message at its field.
+				InvalidSettings: (error) => {
+					throw refusal(error.message, false, { errors: [error.problem] });
+				},
+			});
+		}),
+	)
 
 	// Sign-in by email can go off while Microsoft works (auth/SignInProviders.ts).
 	.put("/sign-in/email", body(emailSignInBody), (c) =>
 		route(c, Effect.map(actions((service) => service.setEmailSignIn(actorOf(c), c.req.valid("json").enabled)), (email) => c.json({ email })), {
 			EmailNeeded: (error, c) => c.json({ error: error.message }, 400),
+		}),
+	)
+
+	// Outgoing email (email/EmailSettings.ts): Outlook, Gmail, or custom SMTP + configurable sender name.
+	.get(
+		"/email",
+		handler({ response: emailStatus })((c) => route(c, actions((service) => service.emailSettings))),
+	)
+
+	.put(
+		"/email/smtp",
+		handler({ json: bodyOf(smtpBody), response: emailStatus })(jsonOnly(), (c, { json }) =>
+			route(c, actions((service) => service.setSmtp(actorOf(c), json)), {
+				InvalidEmailSettings: (error) => {
+					throw refusal(error.message, false, { errors: [error.problem] });
+				},
+			}),
+		),
+	)
+
+	.delete(
+		"/email/smtp",
+		handler({ response: emailStatus })((c) => route(c, actions((service) => service.removeSmtp(actorOf(c))))),
+	)
+
+	.post("/email/test", body(testEmailBody), (c) =>
+		route(c, Effect.map(actions((service) => service.testEmail(c.req.valid("json"))), (result) => c.json({ ok: true, ...result })), {
+			InvalidEmailSettings: (error, c) => c.json({ error: error.message, errors: [error.problem] }, 400),
+			EmailNotSent: (error, c) => c.json({ error: error.message }, 502),
 		}),
 	)
 

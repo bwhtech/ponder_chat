@@ -58,7 +58,14 @@ const keyText = computed(() => {
 							<span v-if="form.perUsdError && form.saved" class="text-xs text-ink-red-6">{{ form.perUsdError }}</span>
 						</div>
 					</SettingsRow>
-					<SettingsRow title="Credits start again" :description="`${resetTime()} your time`">
+					<SettingsRow title="Daily credits for everyone" description="All people together. Empty for no limit.">
+						<Skeleton v-if="form.loading" class="h-7 w-28 rounded-4" />
+						<div v-else class="flex flex-col items-end gap-1">
+							<TextInput v-model="form.orgCredits" type="number" class="w-28" placeholder="No limit" aria-label="Daily credits for everyone" />
+							<span v-if="form.orgError && form.saved" class="text-xs text-ink-red-6">{{ form.orgError }}</span>
+						</div>
+					</SettingsRow>
+					<SettingsRow title="Credits start again":description="`${resetTime()} your time`">
 						<span class="whitespace-nowrap text-base text-ink-gray-7">Midnight UTC</span>
 					</SettingsRow>
 				</div>
@@ -153,12 +160,14 @@ const keyText = computed(() => {
 					<Skeleton v-if="form.loading" class="h-7 w-32 rounded-4" />
 					<div v-else-if="key" class="flex items-center gap-3">
 						<Badge v-if="keyMissing" theme="red" :label="key.unreadable ? 'Can\'t be read' : 'Missing'" />
+						<Badge v-else theme="green" label="Configured" variant="subtle" />
 						<Button :label="key.source === 'none' ? 'Add key' : 'Change'" @click="keyOpen = true" />
 					</div>
 				</SettingsRow>
 				<OpenRouterKeyDialog
 					v-model:open="keyOpen"
 					:title="key?.source === 'none' ? 'Add the OpenRouter key' : 'Change the OpenRouter key'"
+					:source="key?.source ?? 'none'"
 					@saved="(status) => (form.openRouterKey = status)"
 				/>
 			</section>

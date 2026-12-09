@@ -1,15 +1,14 @@
 import { onScopeDispose, watch, type Ref } from "vue";
-import { faviconUrl } from "./brand";
+import { appName, faviconUrl } from "./brand";
 
 /**
- * Tells a person who switched tabs that Ponder Chat needs them: a count on the favicon and in
+ * Tells a person who switched tabs that the app needs them: a count on the favicon and in
  * the page title. A reply that waits on them (an approval, questions, a plan) counts at
  * once. A finished reply counts only if no new one starts within 2 seconds, so a run that
  * ends and goes on (an approval answered by the server, a queued message) counts once.
  * The count clears when the tab is seen again. Adapted from T3 Code's thread notifications.
  */
 const FINISH_GRACE_MS = 2_000;
-const BASE_TITLE = "Ponder Chat";
 
 class Attention {
 	private count = 0;
@@ -39,7 +38,7 @@ class Attention {
 	private async render() {
 		const mine = ++this.rendering;
 		const label = this.count > 9 ? "9+" : String(this.count);
-		document.title = this.count ? `(${label}) ${BASE_TITLE}` : BASE_TITLE;
+		document.title = this.count ? `(${label}) ${appName.value}` : appName.value;
 		const icon = this.count ? await this.badged(label) : faviconUrl();
 		if (mine === this.rendering) setFavicon(icon);
 	}
