@@ -58,6 +58,8 @@ export type BootData = {
 	me: Effect.Success<ReturnType<typeof meOf>> | null;
 	/** The logos an admin set, for signed-out pages too: the sign-in page shows the logo. */
 	logos: Branding.LogoVersions;
+	/** The app name an admin set (default "Ponder Chat"), for signed-out pages too. */
+	appName: string;
 	/** For the sign-in page: whether people can sign in with Microsoft, and by email (GET /api/sign-in). */
 	signIn?: { microsoft: boolean; email: boolean };
 	threads?: Threads.ThreadSummary[];
@@ -95,13 +97,17 @@ export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pic
 export const skillOptions = Skills.Skills.use((skills) => skills.active).pipe(Effect.map((skills) => skills.map(({ name, description }) => ({ name, description }))));
 
 const bootData = Effect.fn("BootPage.data")(function* (headers: Headers, prefetch: WebBuild.Prefetch) {
-	const { session, logos } = yield* Effect.all(
-		{ session: Auth.Auth.use((auth) => auth.session(headers)), logos: Branding.Branding.use((branding) => branding.versions) },
+	const { session, logos, appName } = yield* Effect.all(
+		{
+			session: Auth.Auth.use((auth) => auth.session(headers)),
+			logos: Branding.Branding.use((branding) => branding.versions),
+			appName: Branding.Branding.use((branding) => branding.appName),
+		},
 		{ concurrency: "unbounded" },
 	);
 	if (Option.isNone(session)) {
 		const active = yield* SignInProviders.SignInProviders.use((providers) => providers.active);
-		return { me: null, logos, signIn: { microsoft: Option.isSome(active.microsoft), email: active.email } } satisfies BootData;
+		return { me: null, logos, appName, signIn: { microsoft: Option.isSome(active.microsoft), email: active.email } } satisfies BootData;
 	}
 	const { user } = session.value;
 	const { me, threads, workspaces, skills } = yield* Effect.all(
@@ -117,7 +123,7 @@ const bootData = Effect.fn("BootPage.data")(function* (headers: Headers, prefetc
 	const python = Option.getOrUndefined(yield* Sandbox.Sandbox.use((sandbox) => sandbox.readyNow));
 	const models = Option.getOrUndefined(yield* Models.Models.use((models) => models.cached));
 	const features = python === undefined ? undefined : { python };
-	return { me, logos, threads, workspaces, skills, models, features, prefetch: prefetchFor(me.user.adminScope, prefetch) } satisfies BootData;
+	return { me, logos, appName, threads, workspaces, skills, models, features, prefetch: prefetchFor(me.user.adminScope, prefetch) } satisfies BootData;
 });
 
 /** Everyone's files, and for an org or team admin the admin pages' after them: only they can open those. */

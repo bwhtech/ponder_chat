@@ -14,6 +14,7 @@ import * as ConnectorOAuth from "./ConnectorOAuth.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
 import type { Connection, ServerInfo, ToolInfo, Transport } from "./ConnectorStore.ts";
 import { ConnectorFailed, ConnectorProblem, describeError, isUnauthorized, NeedsSignIn, sdkFailure } from "./errors.ts";
+import { listedIcons } from "./icon.ts";
 import { toToolInfo } from "./tools.ts";
 
 /**
@@ -36,7 +37,8 @@ export type Target = { url: string; transport: Transport; headers?: Record<strin
 /** The part of @ai-sdk/mcp's client that Ponder uses. */
 export type McpSession = Pick<MCPClient, "listTools" | "callTool" | "close" | "serverInfo" | "instructions">;
 
-export type Listed = { tools: ToolInfo[]; serverInfo: ServerInfo };
+/** `icons`: the icon addresses the server lists (icon.ts), for fetchIcon. */
+export type Listed = { tools: ToolInfo[]; serverInfo: ServerInfo; icons: string[] };
 
 type OpenError = ConnectorFailed | ConnectorProblem | NeedsSignIn;
 
@@ -160,6 +162,7 @@ const make = Effect.gen(function* () {
 		return {
 			tools: tools.slice(0, MAX_TOOLS),
 			serverInfo: { name: info?.name, title: info?.title, version: info?.version, instructions: client.instructions?.slice(0, 4_000) },
+			icons: listedIcons(info?.icons),
 		};
 	});
 

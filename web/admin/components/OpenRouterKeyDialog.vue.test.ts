@@ -47,7 +47,7 @@ const STATUS = { source: "database", unreadable: false, updatedBy: "Ana", update
 
 async function openDialog() {
 	// Controlled, as by a parent's v-model: the test opens and closes it with setProps.
-	const wrapper = mount(OpenRouterKeyDialog, { props: { open: false, title: "Add the OpenRouter key", "onUpdate:open": () => undefined } });
+	const wrapper = mount(OpenRouterKeyDialog, { props: { open: false, title: "Add the OpenRouter key", source: "none", "onUpdate:open": () => undefined } });
 	await wrapper.setProps({ open: true });
 	return wrapper;
 }

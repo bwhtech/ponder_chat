@@ -169,6 +169,13 @@ describe.skipIf(!base)("Schedules", () => {
 		assert.strictEqual((await call("ana", "POST", "/api/schedules/preview", { rule: { freq: "daily", hour: 7, minute: 0 }, timezone: "+05:30" })).status, 400);
 	});
 
+	it("previews a chat's schedule with no zone in the browser's zone, and keeps it as the person's", async () => {
+		type Preview = { preview: { timezone: string; timezoneSource: string } };
+		const preview = await call<Preview>("ana", "POST", "/api/schedules/preview", { rule: { freq: "daily", hour: 7, minute: 0 }, browserTimezone: "Asia/Kolkata" });
+		assert.deepInclude(preview.body.preview, { timezone: "Asia/Kolkata", timezoneSource: "saved" });
+		assert.strictEqual((await call<List>("ana", "GET", "/api/schedules")).body.timezone, "Asia/Kolkata");
+	});
+
 	it("changes a schedule, and moves its next run when its rule or zone changes", async () => {
 		const made = await create("ana");
 		const changed = await call<One>("ana", "PATCH", `/api/schedules/${made.id}`, {

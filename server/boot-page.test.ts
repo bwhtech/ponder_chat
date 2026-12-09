@@ -65,7 +65,7 @@ function install({ build = true, person = { id: "ana", role: "user" }, microsoft
 			session: () =>
 				Effect.succeed(person ? Option.some(expected<Auth.Session>({ user: { id: person.id, email: `${person.id}@example.invalid`, name: "Ana" } })) : Option.none()),
 		}),
-		stub(Branding.Branding, { versions: Effect.succeed(LOGOS) }),
+		stub(Branding.Branding, { versions: Effect.succeed(LOGOS), appName: Effect.succeed("Ponder Chat") }),
 		stub(SignInProviders.SignInProviders, { active: Effect.succeed({ version: 1, microsoft: microsoft ? Option.some(MICROSOFT) : Option.none(), email: !microsoft }) }),
 		stub(Accounts.Accounts, { roleOf: () => Effect.succeed(person?.role ?? "user") }),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.fromNullishOr(person?.scope)) }),
@@ -122,7 +122,7 @@ describe("the chat page", () => {
 
 	it("gives a signed-out person the logos and the ways to sign in", async () => {
 		install({ person: null, microsoft: true });
-		assert.deepStrictEqual((await page()).data, { me: null, logos: LOGOS, signIn: { microsoft: true, email: false } });
+		assert.deepStrictEqual((await page()).data, { me: null, logos: LOGOS, appName: "Ponder Chat", signIn: { microsoft: true, email: false } });
 		install({ person: null });
 		assert.deepStrictEqual((await page()).data?.signIn, { microsoft: false, email: true });
 	});
@@ -133,6 +133,7 @@ describe("the chat page", () => {
 		assert.deepStrictEqual(data, {
 			me: { user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null }, credits: CREDITS },
 			logos: LOGOS,
+			appName: "Ponder Chat",
 			threads: expected<Threads.ThreadSummary[]>([{ id: "t1", title: "Plans" }]),
 			workspaces: expected<Workspaces.WorkspaceSummary[]>([{ id: "w1", name: "Research" }]),
 			skills: [{ name: "tone", description: "Write plainly." }],

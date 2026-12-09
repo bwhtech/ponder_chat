@@ -84,12 +84,12 @@ describe.skipIf(!base)("archive, restore and delete a team, and my teams", () =>
 	it("stops the team's grants at once, keeps them, and brings them back on restore", async () => {
 		const team = (await create("boss", "Readers", "ana")).body.team.id;
 		await setMember("boss", team, "bob", "member");
-		const workspace = await sharedWith("cy", team);
+		const workspace = await sharedWith("ana", team);
 		assert.strictEqual(await accessOf("bob", workspace), "edit");
 
 		await archive("boss", team);
 		assert.strictEqual(await accessOf("bob", workspace), "none");
-		const detail = await call<{ workspace: WorkspaceDetail }>("cy", "GET", `/api/workspaces/${workspace}`);
+		const detail = await call<{ workspace: WorkspaceDetail }>("ana", "GET", `/api/workspaces/${workspace}`);
 		assert.deepInclude(detail.body.workspace.teams?.[0], { id: team, archived: true, access: "edit" }, "the grant is kept");
 
 		await restore("boss", team);
@@ -125,7 +125,7 @@ describe.skipIf(!base)("archive, restore and delete a team, and my teams", () =>
 		const email = newEmail("kai");
 		await invite("ana", team, email, "admin");
 		await archive("boss", team);
-		assert.deepStrictEqual((await search("bob", "Hidden ones")).body.teams, []);
+		assert.deepStrictEqual((await search("ana", "Hidden ones")).body.teams, []);
 		assert.notInclude((await mine("ana")).body.teams.map((each) => each.id), team);
 
 		const id = `kai-${tag}`;
@@ -134,7 +134,7 @@ describe.skipIf(!base)("archive, restore and delete a team, and my teams", () =>
 		const restored = (await restore("boss", team)).body.team;
 		assert.deepInclude(restored.members.find((member) => member.id === id), { role: "admin" });
 		assert.deepStrictEqual(restored.invites, []);
-		assert.deepStrictEqual((await search("bob", "Hidden ones")).body.teams.map((each) => each.id), [team]);
+		assert.deepStrictEqual((await search("ana", "Hidden ones")).body.teams.map((each) => each.id), [team]);
 	});
 
 	it("lists my active teams with their members, and nothing for someone in no team", async () => {
@@ -172,7 +172,7 @@ describe.skipIf(!base)("archive, restore and delete a team, and my teams", () =>
 	it("deletes an archived team only, for org admins only, with its members, invites and grants", async () => {
 		const team = (await create("boss", "Doomed", "ana")).body.team.id;
 		await setMember("boss", team, "bob", "member");
-		const workspace = await sharedWith("cy", team);
+		const workspace = await sharedWith("ana", team);
 		const email = newEmail("lou");
 		await invite("ana", team, email);
 
@@ -219,7 +219,7 @@ describe.skipIf(!base)("archive, restore and delete a team, and my teams", () =>
 		const team = (await create("boss", "Logged", "ana")).body.team.id;
 		await setMember("boss", team, "bob", "member");
 		await invite("ana", team, newEmail("pia"));
-		await sharedWith("cy", team, "ask");
+		await sharedWith("ana", team, "ask");
 		await archive("boss", team);
 		await restore("boss", team);
 		await archive("boss", team);

@@ -7,7 +7,8 @@ import { ADD_PEOPLE } from "./dialogs";
 import { searchPeople, searchTeams, type Person, type TeamMatch } from "./store";
 
 /**
- * Share's "Add people or teams" field (ShareDialog.vue): it searches teams by name and people
+ * Share's "Add people or teams" field (ShareDialog.vue): it searches teams by name (the ones
+ * the person admins, every team for an org admin) and people
  * by name or email, and a team or a person picked from it is added at once (`pickTeam`,
  * `pick`). The search asks the server (GET /api/teams, GET /api/people), so the Combobox does
  * not filter again. People and teams already in the workspace (`exclude`, `excludeTeams`) are

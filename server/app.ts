@@ -113,9 +113,17 @@ app.route("/", internalRoutes);
 // The end of a connector's OAuth sign-in (mcp/routes.ts). It reads the session itself.
 app.get("/oauth/mcp/callback", oauthCallback);
 
-// The organisation's logo (branding/Branding.ts). Before the session check: the sign-in page shows it.
-// Which logos an admin set; the pages show Ponder's own (web/public/logo-*.svg) for the others (web/brand.ts).
-app.get("/api/brand", (c) => route(c, Effect.map(Branding.Branding.use((branding) => branding.versions), (logos) => c.json({ logos }))));
+// The organisation's branding (branding/Branding.ts). Before the session check: the sign-in page shows it.
+// Which logos an admin set, and the configured app name (default "Ponder Chat"). Both are cached in memory.
+app.get("/api/brand", (c) =>
+	route(
+		c,
+		Effect.map(
+			Branding.Branding.use((branding) => Effect.all({ logos: branding.versions, appName: branding.appName }, { concurrency: "unbounded" })),
+			(brand) => c.json(brand),
+		),
+	),
+);
 
 // A logo's image. Its address carries its version (?v=), so a browser keeps it for good; a new logo has a new address.
 app.get("/api/brand/logo/:theme", async (c) => {
@@ -484,8 +492,10 @@ app.notFound((c) => (c.req.path.startsWith("/api/") ? c.json({ error: "Not found
 
 // The sub-apps (admin, connectors, memory) have no handler of their own, so their errors end here too.
 app.onError((error, c) => {
-	// A refusal that a route or middleware threw carries its own answer.
-	if (error instanceof HTTPException) return error.getResponse();
+	// A refusal that a route or middleware threw carries its own answer. A 5xx one is a fault,
+	// such as an answer that does not fit its schema (defineHandler in hono/handler): logged and
+	// answered as any other.
+	if (error instanceof HTTPException && error.status < 500) return error.getResponse();
 	// The console, as Effect's logger writes it: Hono calls this without waiting, and the
 	// error may be the runtime's own, such as one that could not be built.
 	console.error(`request failed: ${c.req.method} ${c.req.path}:`, error);
