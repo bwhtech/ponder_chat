@@ -339,7 +339,8 @@ const api = app
 	)
 
 	// What to ask next, under a chat's newest reply (reply-suggestions.ts). The page asks for them (POST) once it
-	// has watched a reply finish, which is a moment before the run's last step saves it.
+	// has watched a reply finish, which is a moment before the run's last step saves it. The POST answers a line of
+	// JSON each time the model finishes one, then the whole list, so the page shows each as it comes.
 	.get("/api/threads/:id/suggestions", (c) =>
 		route(
 			c,
@@ -352,15 +353,33 @@ const api = app
 	.post("/api/threads/:id/suggestions", (c) => {
 		const threadId = c.req.param("id");
 		const owner = userOf(c);
-		return route(
-			c,
-			Effect.gen(function* () {
-				const threadOwner = yield* Threads.Threads.use((threads) => threads.owner(threadId));
-				if (Option.isSome(threadOwner) && threadOwner.value === owner) yield* Replies.Replies.use((replies) => replies.whenFinished(threadId));
-				const found = yield* ReplySuggestions.ReplySuggestions.use((suggestions) => suggestions.suggest(threadId, owner));
-				return c.json(Option.getOrElse(found, (): ReplySuggestions.Suggestions => ({ messageId: "", suggestions: [] })));
-			}),
-		);
+		const encoder = new TextEncoder();
+		let closed = false;
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				const send = (found: ReplySuggestions.Suggestions) => {
+					if (!closed) controller.enqueue(encoder.encode(`${JSON.stringify(found)}\n`));
+				};
+				void route(
+					c,
+					Effect.gen(function* () {
+						const threadOwner = yield* Threads.Threads.use((threads) => threads.owner(threadId));
+						if (Option.isSome(threadOwner) && threadOwner.value === owner) yield* Replies.Replies.use((replies) => replies.whenFinished(threadId));
+						const found = yield* ReplySuggestions.ReplySuggestions.use((suggestions) => suggestions.suggest(threadId, owner, send));
+						send(Option.getOrElse(found, (): ReplySuggestions.Suggestions => ({ messageId: "", suggestions: [] })));
+					}).pipe(Effect.tapCause((cause) => Effect.logError("reply suggestions:", cause))),
+				)
+					.catch(() => undefined)
+					.finally(() => {
+						if (!closed) controller.close();
+						closed = true;
+					});
+			},
+			cancel() {
+				closed = true;
+			},
+		});
+		return c.body(body, 200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
 	})
 
 	// A run with no messages fails before it writes, and its stream would never close, so chatBody refuses it.
