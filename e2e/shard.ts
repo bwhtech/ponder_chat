@@ -100,6 +100,7 @@ function buildPlan(total: number) {
 		args: [] as string[],
 		specs: [] as Spec[],
 	}));
+	const shardDurability = Array.from({ length: total }, () => 0);
 
 	const orderedUnits = [
 		...[...serialFiles.values()].sort((a, b) => b.ms - a.ms || a.id.localeCompare(b.id)),
@@ -107,14 +108,22 @@ function buildPlan(total: number) {
 	];
 
 	for (const unit of orderedUnits) {
-		// Pick the worker slot with the smallest current load (ties: lowest shard load, then lowest index).
+		const isDurability = unit.serial && classifySerial(unit.id) === "durability";
+		// Spread durability servers across distinct shards so no single Postgres/runner hosts multiple
+		// extra Ponder servers simultaneously; otherwise pick the least-loaded worker slot.
 		let best = slots[0];
 		for (const candidate of slots) {
-			if (candidate.ms < best.ms) best = candidate;
+			if (isDurability) {
+				const dDiff = shardDurability[candidate.shard] - shardDurability[best.shard];
+				if (dDiff < 0 || (dDiff === 0 && candidate.ms < best.ms)) best = candidate;
+			} else if (candidate.ms < best.ms) {
+				best = candidate;
+			}
 		}
 		best.ms += unit.ms;
 		best.args.push(...unit.args);
 		best.specs.push(...unit.specs);
+		if (isDurability) shardDurability[best.shard]++;
 	}
 
 	const shards = Array.from({ length: total }, (_, s) => {

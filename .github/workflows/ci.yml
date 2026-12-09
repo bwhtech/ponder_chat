@@ -104,7 +104,7 @@ jobs:
         run: |
           (docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
             -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=postgres \
-            pgvector/pgvector:pg18 > /tmp/pg.log 2>&1 &)
+            pgvector/pgvector:pg18 -c max_connections=300 > /tmp/pg.log 2>&1 &)
 
       - uses: ./.github/actions/setup
 
@@ -162,7 +162,7 @@ jobs:
         run: |
           (docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
             -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=postgres \
-            pgvector/pgvector:pg18 > /tmp/pg.log 2>&1 &)
+            pgvector/pgvector:pg18 -c max_connections=300 > /tmp/pg.log 2>&1 &)
 
       - uses: ./.github/actions/setup
 
