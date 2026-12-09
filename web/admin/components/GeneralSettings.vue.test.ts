@@ -156,7 +156,7 @@ describe("GeneralSettings", () => {
 		expect(description(wrapper, "Credits start again")).toBe("5:30 AM your time");
 		expect((row(wrapper, "Default daily credits").get("input").element as HTMLInputElement).value).toBe("50");
 		expect(description(wrapper, "API key")).toBe("Changed by Ana on on-date(2026-12-01T10:00:00.000Z)");
-		expect(row(wrapper, "API key").find("mark").exists()).toBe(false);
+		expect(row(wrapper, "API key").get("mark").text()).toBe("Configured");
 		expect(row(wrapper, "API key").get("button").text()).toBe("Change");
 		const link = wrapper.getComponent(RouterLinkStub);
 		expect(link.props("to")).toBe("/people/u%2F1");
@@ -197,16 +197,15 @@ describe("GeneralSettings", () => {
 		expect(form.setMaxSchedulesPerUser).toHaveBeenCalledWith(20);
 	});
 
-	it.each<[string, KeyStatus, string, string | null, string]>([
+	it.each<[string, KeyStatus, string, string, string]>([
 		["missing", { source: "none", unreadable: false, updatedAt: null, updatedBy: null }, "Replies don't work without one.", "Missing", "Add key"],
 		["unreadable", { source: "settings", unreadable: true, updatedAt: null, updatedBy: null }, "BETTER_AUTH_SECRET changed. Enter the key again.", "Can't be read", "Change"],
-		["from the server", { source: "environment", unreadable: false, updatedAt: null, updatedBy: null }, "Set on the server", null, "Change"],
-		["changed by an unknown admin", { source: "settings", unreadable: false, updatedAt: null, updatedBy: null }, "Changed by an admin on on-date(—)", null, "Change"],
+		["from the server", { source: "environment", unreadable: false, updatedAt: null, updatedBy: null }, "Set on the server", "Configured", "Change"],
+		["changed by an unknown admin", { source: "settings", unreadable: false, updatedAt: null, updatedBy: null }, "Changed by an admin on on-date(—)", "Configured", "Change"],
 	])("describes a key that is %s", (_case, key, text, badge, button) => {
 		const wrapper = mountWith(makeForm({ openRouterKey: key }));
 		expect(description(wrapper, "API key")).toBe(text);
-		const mark = row(wrapper, "API key").find("mark");
-		expect(mark.exists() ? mark.text() : null).toBe(badge);
+		expect(row(wrapper, "API key").get("mark").text()).toBe(badge);
 		expect(row(wrapper, "API key").get("button").text()).toBe(button);
 	});
 
