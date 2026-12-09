@@ -233,3 +233,42 @@ test("a message from a second tab that is behind deletes nothing, and comes back
 	expect(saved).not.toContain("From the second tab");
 	await other.close();
 });
+
+test("copy under a message puts its text on the clipboard", async ({ page }) => {
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await chat.send(page, "Copy this question back");
+	await chat.idle(page);
+
+	await page.locator('[data-slot="prompt-actions"]').getByRole("button", { name: "Copy" }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Copy this question back");
+});
+
+test("retry asks the same message again and puts the new reply in place of the last one", async ({ page, fake }) => {
+	await chat.send(page, "Retry this question");
+	await chat.idle(page);
+
+	await chat.reply(page).getByRole("button", { name: "Retry" }).click();
+	await chat.idle(page);
+	expect(await fake.calls("Retry this question")).toHaveLength(2);
+	await expect(chat.messages(page)).toHaveCount(2);
+
+	await page.reload();
+	await expect(chat.messages(page)).toHaveCount(2);
+});
+
+test("edit puts new text in place of the last message and asks again", async ({ page, fake }) => {
+	await chat.send(page, "Edit this question");
+	await chat.idle(page);
+
+	await page.locator('[data-slot="prompt-actions"]').getByRole("button", { name: "Edit" }).click();
+	const edit = page.locator('[data-slot="prompt-edit"]');
+	await edit.getByRole("textbox", { name: "Edit message" }).fill("Edited question");
+	await edit.getByRole("button", { name: "Send" }).click();
+	await expect(chat.reply(page)).toContainText("You said: Edited question");
+	await chat.idle(page);
+	expect(await fake.calls("Edited question")).toHaveLength(1);
+	await expect(chat.messages(page)).toHaveCount(2);
+
+	await page.reload();
+	await expect(page.locator('[data-slot="message"][data-role="user"]')).toHaveText(/Edited question/);
+});

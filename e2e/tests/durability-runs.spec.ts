@@ -36,10 +36,10 @@ test("a run cancelled without saving its reply is finished as stopped, with no R
 	await expect.poll(() => runOf(person), { timeout: 30_000 }).toEqual({ finished: true, failed: false, cancelled: true });
 	// The page that follows the reply stops without a reload.
 	await expect(chat.stop(page)).toHaveCount(0);
-	await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+	await expect(page.getByText("Something went wrong")).toHaveCount(0);
 	await page.reload();
 	await expect(chat.reply(page)).toContainText(`${tag}-3`);
-	await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+	await expect(page.getByText("Something went wrong")).toHaveCount(0);
 	await expect(chat.stop(page)).toHaveCount(0);
 	// The call in flight is charged what OpenRouter billed, once the sweep has its cost.
 	await expect.poll(async () => (await modelCalls(person)).some((call) => call.finish_reason === "stopped" && call.charged && call.cost_usd !== null), { timeout: 30_000 }).toBe(true);
