@@ -73,11 +73,7 @@ import {
   stampOf,
   triggerLabel,
 } from "@/lib/format"
-import {
-  DatabaseIcon,
-  DatabaseRestoreIcon,
-  Search01Icon,
-} from "@/lib/icons"
+import { DatabaseIcon, DatabaseRestoreIcon, Search01Icon } from "@/lib/icons"
 import { setQueryParam, useQueryChoice, useQueryParam } from "@/lib/router"
 
 type Op = "backup" | "restore"
