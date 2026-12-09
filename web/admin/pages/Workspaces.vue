@@ -10,7 +10,7 @@ import DocumentLogDialog from "../components/DocumentLogDialog.vue";
 import ListSkeleton from "../components/ListSkeleton.vue";
 import PrivacyNote from "../components/PrivacyNote.vue";
 import EmptyState from "../../EmptyState.vue";
-import { count } from "../../numbers";
+import { count, plural } from "../../numbers";
 import { fileSize, progressText, STATUS_LABELS, statusLabel } from "../../workspaces/documents";
 import { people } from "../../workspaces/access";
 import { Poller } from "../../workspaces/poller";
@@ -71,9 +71,16 @@ function openLog(workspace: OrgWorkspace, document: OrgDocument) {
 
 const ownerName = (workspace: OrgWorkspace) => (workspace.owner.email ? displayName(workspace.owner.name, workspace.owner.email) : workspace.owner.name) || "Removed account";
 const documentCount = (n: number) => (n === 1 ? "1 document" : `${count(n)} documents`);
-/** Its owner, its documents, and the people added to it, who keep their roles if it is closed again. */
+/** Its owner, its documents, and the people and teams added to it, who keep their roles if it is closed again. */
 const aboutLine = (workspace: OrgWorkspace) =>
-	[ownerName(workspace), documentCount(workspace.documents.length), workspace.memberCount ? `${people(workspace.memberCount)} added` : ""].filter(Boolean).join(" · ");
+	[
+		ownerName(workspace),
+		documentCount(workspace.documents.length),
+		workspace.memberCount ? `${people(workspace.memberCount)} added` : "",
+		workspace.teamCount ? `${plural(workspace.teamCount, "team")} added` : "",
+	]
+		.filter(Boolean)
+		.join(" · ");
 const cost = (usd: number | null) => (usd === null ? "—" : money(usd));
 const statusTone = (document: OrgDocument) => (document.status === "failed" ? "text-ink-red-6" : document.status === "reading" ? "text-ink-gray-6" : "text-ink-gray-8");
 </script>
