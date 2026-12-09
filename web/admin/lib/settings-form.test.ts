@@ -10,9 +10,10 @@ type Saved = {
 	autoCostTier: "low" | "medium" | "high";
 	schedulesEnabled: boolean;
 	maxSchedulesPerUser: number;
+	maxFileMb: number;
 };
 
-const SAVED: Saved = { defaultDailyCredits: 100, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10 };
+const SAVED: Saved = { defaultDailyCredits: 100, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: 10 };
 
 const mocks = vi.hoisted(() => {
 	const put = () => vi.fn((_input: { json: Record<string, unknown> }) => Promise.resolve({}));

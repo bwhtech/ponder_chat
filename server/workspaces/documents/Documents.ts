@@ -9,9 +9,10 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Rect, Source, Usage } from "@ragmax/client";
 import * as ObjectStore from "../../files/ObjectStore.ts";
-import { MAX_FILE_BYTES } from "../../files.ts";
 import * as Rag from "../../rag/Rag.ts";
 import { sqlMessage } from "../../runtime/Database.ts";
+import * as Settings from "../../settings/Settings.ts";
+import { fileBytes } from "../../../shared/file-size.ts";
 import * as Runs from "../../telemetry/Runs.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { indexLog, type LogEntry } from "./log.ts";
@@ -39,6 +40,8 @@ const NOT_PDF = "Only PDF documents can be read now. Upload this document as a P
 /** The file can't be a document. The reason only: the answer names the file (refusalText). */
 export class DocumentRefused extends Schema.TaggedError<DocumentRefused>()("DocumentRefused", {
 	reason: Schema.Literals(["too-large", "not-pdf", "duplicate"]),
+	/** The upload limit a "too-large" file went over. */
+	maxFileMb: Schema.optional(Schema.Number),
 }) {
 	override get message() {
 		return `The document was refused: ${this.reason}.`;
@@ -63,8 +66,8 @@ export class DocumentNotFailed extends Schema.TaggedError<DocumentNotFailed>()("
 }
 
 /** Why the file can't be used, in plain words, for the person who uploaded it. */
-export function refusalText(name: string, { reason }: DocumentRefused) {
-	if (reason === "too-large") return `“${name}” is larger than 10 MB.`;
+export function refusalText(name: string, { reason, maxFileMb }: DocumentRefused) {
+	if (reason === "too-large") return `“${name}” is larger than ${maxFileMb} MB.`;
 	if (reason === "duplicate") return `“${name}” is already in this workspace.`;
 	return `“${name}” can't be read. Upload a PDF.`;
 }
@@ -113,6 +116,7 @@ const make = Effect.gen(function* () {
 	const workspaces = yield* Workspaces.Workspaces;
 	const rag = yield* Rag.Rag;
 	const runs = yield* Runs.Runs;
+	const settings = yield* Settings.Settings;
 	const store = documentStore(sql, yield* ObjectStore.ObjectStore);
 	const log = indexLog(sql);
 
@@ -201,7 +205,8 @@ const make = Effect.gen(function* () {
 
 	const upload = Effect.fn("Documents.upload")(function* (actor: Workspaces.Actor, workspaceId: string, file: File) {
 		yield* workspaces.check(actor.id, workspaceId, "edit");
-		if (file.size > MAX_FILE_BYTES) return yield* new DocumentRefused({ reason: "too-large" });
+		const { maxFileMb } = yield* settings.get;
+		if (file.size > fileBytes(maxFileMb)) return yield* new DocumentRefused({ reason: "too-large", maxFileMb });
 		const data = new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()));
 		if (!isPdf(file) || !Buffer.from(data.subarray(0, 1024)).includes("%PDF-")) return yield* new DocumentRefused({ reason: "not-pdf" });
 		const id = randomUUID();

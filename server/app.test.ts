@@ -28,6 +28,7 @@ import * as PonderConfig from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
 import type * as EmailSettings from "./email/EmailSettings.ts";
 import * as Files from "./files.ts";
+import { fileBytes } from "../shared/file-size.ts";
 import * as InternalControl from "./internal-control.ts";
 import * as RateLimits from "./limits/RateLimits.ts";
 import * as Memory from "./memory.ts";
@@ -87,6 +88,7 @@ const SETTINGS: Settings.AppSettings = {
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
 	orgDailyCredits: null,
+	maxFileMb: 10,
 };
 const MODELS: Models.Pickable = { models: [{ id: "m/one", name: "One", provider: "p", description: "d", readsPdf: true }], defaultModel: "m/one" };
 const LOGO = { data: Buffer.from("<svg/>"), mediaType: "image/svg+xml", version: 4 };
@@ -289,7 +291,7 @@ describe("the app", () => {
 
 		it("answers the features, the models and the skills, without the instructions", async () => {
 			install();
-			assert.deepStrictEqual((await call("GET", "/api/features")).body, { python: true });
+			assert.deepStrictEqual((await call("GET", "/api/features")).body, { python: true, maxFileMb: 10 });
 			assert.deepStrictEqual((await call("GET", "/api/models")).body, MODELS);
 			assert.deepStrictEqual((await call("GET", "/api/skills")).body, { skills: [{ name: "tone", description: "Write plainly." }] });
 		});
@@ -520,7 +522,7 @@ describe("the app", () => {
 
 		it("answers 413 to a file over 10 MB, before the service sees it", async () => {
 			install();
-			const answer = await upload(withFile(new Uint8Array(Files.MAX_FILE_BYTES + 128 * 1024)));
+			const answer = await upload(withFile(new Uint8Array(fileBytes(SETTINGS.maxFileMb) + 128 * 1024)));
 			assert.deepStrictEqual([answer.status, await answer.json()], [413, { error: "That file is larger than 10 MB." }]);
 			assert.deepStrictEqual(calls, []);
 		});

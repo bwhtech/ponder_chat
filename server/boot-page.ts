@@ -11,6 +11,7 @@ import * as Accounts from "./people/Accounts.ts";
 import { route } from "./runtime/route.ts";
 import * as Skills from "./skills.ts";
 import * as Sandbox from "./python/pyodide.ts";
+import * as Settings from "./settings/Settings.ts";
 import * as Teams from "./teams/Teams.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as WebBuild from "./web-build.ts";
@@ -66,7 +67,7 @@ export type BootData = {
 	/** The sidebar's workspaces. */
 	workspaces?: Workspaces.WorkspaceSummary[];
 	models?: Models.Pickable;
-	features?: { python: boolean };
+	features?: { python: boolean; maxFileMb: number };
 	skills?: { name: string; description: string }[];
 	/**
 	 * The files of the chat's later code and of what a first tap waits for, for the page to prefetch
@@ -122,7 +123,8 @@ const bootData = Effect.fn("BootPage.data")(function* (headers: Headers, prefetc
 	// Only what is ready now: the models wait for OpenRouter on a cold start, and the page asks for them itself then.
 	const python = Option.getOrUndefined(yield* Sandbox.Sandbox.use((sandbox) => sandbox.readyNow));
 	const models = Option.getOrUndefined(yield* Models.Models.use((models) => models.cached));
-	const features = python === undefined ? undefined : { python };
+	const { maxFileMb } = yield* Settings.Settings.use((settings) => settings.get);
+	const features = python === undefined ? undefined : { python, maxFileMb };
 	return { me, logos, appName, threads, workspaces, skills, models, features, prefetch: prefetchFor(me.user.adminScope, prefetch) } satisfies BootData;
 });
 

@@ -1,14 +1,14 @@
 import { type Context, Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import * as Effect from "effect/Effect";
 import { z } from "zod";
 import { MAX_INSTRUCTIONS } from "../../shared/workspaces.ts";
 import type { SignedInEnv } from "../auth.ts";
-import { fileHeaders, MAX_FILE_BYTES } from "../files.ts";
+import { fileHeaders } from "../files.ts";
 import * as Accounts from "../people/Accounts.ts";
 import type * as Rag from "../rag/Rag.ts";
 import { limitPerPerson } from "../rate-limit.ts";
 import { route } from "../runtime/route.ts";
+import { uploadLimit } from "../upload-limit.ts";
 import { validate } from "../validate.ts";
 import * as Documents from "./documents/Documents.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -28,11 +28,6 @@ const actorOf = (c: Context<Env>): Workspaces.Actor => ({ id: c.get("user").id, 
 const workspaces = <A, E>(use: (service: Workspaces.Workspaces["Service"]) => Effect.Effect<A, E>) => Workspaces.Workspaces.use(use);
 const documents = <A, E>(use: (service: Documents.Documents["Service"]) => Effect.Effect<A, E>) => Documents.Documents.use(use);
 
-// The same limits as a chat attachment (app.ts).
-const uploadLimit = bodyLimit({
-	maxSize: MAX_FILE_BYTES + 64 * 1024,
-	onError: (c) => c.json({ error: "That file is larger than 10 MB." }, 413),
-});
 const perPerson = limitPerPerson("upload", (c: Context<Env>) => c.get("user").id);
 
 /** A JSON body that fits the schema, or a 400 with the first problem. */

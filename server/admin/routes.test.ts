@@ -63,6 +63,7 @@ const SETTINGS: Settings.AppSettings = {
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
 	orgDailyCredits: null,
+	maxFileMb: 10,
 };
 const MICROSOFT: MicrosoftStatus = { enabled: false, tenantId: "", clientId: "", signUps: "invited", allowedDomains: [], hasSecret: false, secretUnreadable: false, updatedAt: null };
 const SKILL: Skills.SkillDetail = { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false, updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: null, body: "Be brief.", source: "---" };

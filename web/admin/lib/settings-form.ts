@@ -1,11 +1,12 @@
 import { dialog, toast } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
+import { MAX_FILE_MB, MIN_FILE_MB } from "../../../shared/file-size";
 import { admin, unwrap, type Admin, type KeyStatus, type Settings } from "../api";
 import { settings } from "../store";
 import { creditValue, money } from "./format";
 
 /**
- * The General settings: the credit fields with their checks and Save, how PDFs are read,
+ * The General settings: the credit and file size fields with their checks and Save, how PDFs are read,
  * Auto's cost level, the summary model and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
  * each make one, which loads the saved values. Reactive, so a template reads
  * `form.defaultCredits` and binds `v-model` to it.
@@ -18,6 +19,7 @@ export function useSettingsForm() {
 	const perUsd = ref("");
 	/** Empty for no limit. */
 	const orgCredits = ref("");
+	const maxFileMb = ref("");
 	const pdfTextOnServer = ref(true);
 	const savingPdf = ref(false);
 	const compactionModel = ref("");
@@ -58,6 +60,7 @@ export function useSettingsForm() {
 			autoCostTier: next.autoCostTier,
 			schedulesEnabled: next.schedulesEnabled,
 			maxSchedulesPerUser: next.maxSchedulesPerUser,
+			maxFileMb: next.maxFileMb,
 		};
 		Object.assign(settings, saved.value);
 		schedulesEnabled.value = next.schedulesEnabled;
@@ -68,6 +71,7 @@ export function useSettingsForm() {
 		defaultCredits.value = String(next.defaultDailyCredits);
 		perUsd.value = String(next.creditsPerUsd);
 		orgCredits.value = next.orgDailyCredits === null ? "" : String(next.orgDailyCredits);
+		maxFileMb.value = String(next.maxFileMb);
 	}
 
 	const wholeNumber = (value: string, min: number) => {
@@ -78,15 +82,25 @@ export function useSettingsForm() {
 	const perUsdError = computed(() => (wholeNumber(perUsd.value, 1) ? "" : "Enter a whole number, 1 or more."));
 	const orgError = computed(() => (orgCredits.value.trim() === "" || wholeNumber(orgCredits.value, 0) ? "" : "Enter a whole number, or leave it empty."));
 
+	const maxFileMbError = computed(() =>
+		wholeNumber(maxFileMb.value, MIN_FILE_MB) && Number(maxFileMb.value) <= MAX_FILE_MB ? "" : `Enter a whole number from ${MIN_FILE_MB} to ${MAX_FILE_MB}.`,
+	);
+
 	const valueChanged = computed(() => perUsd.value !== String(saved.value?.creditsPerUsd));
 	const creditsChanged = computed(() => defaultCredits.value !== String(saved.value?.defaultDailyCredits) || valueChanged.value);
 	const orgChanged = computed(() => orgCredits.value.trim() !== String(saved.value?.orgDailyCredits ?? ""));
-	const changed = computed(() => creditsChanged.value || orgChanged.value);
-	const canSave = computed(() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value && !orgError.value);
+	const maxFileMbChanged = computed(() => maxFileMb.value !== String(saved.value?.maxFileMb));
+	const changed = computed(() => creditsChanged.value || orgChanged.value || maxFileMbChanged.value);
+	const canSave = computed(() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value && !orgError.value && !maxFileMbError.value);
 
 	async function apply() {
 		saving.value = true;
 		try {
+			if (maxFileMbChanged.value) {
+				const limit = await unwrap(admin.settings["max-file-size"].$put({ json: { mb: Number(maxFileMb.value) } }));
+				if (saved.value) saved.value.maxFileMb = limit.maxFileMb;
+				settings.maxFileMb = limit.maxFileMb;
+			}
 			// Shown once both are saved: a failed second one keeps the fields as typed, for Save again.
 			let next: Settings | undefined;
 			if (creditsChanged.value) next = await unwrap(admin.settings.$put({ json: { defaultDailyCredits: Number(defaultCredits.value), creditsPerUsd: Number(perUsd.value) } }));
@@ -209,6 +223,7 @@ export function useSettingsForm() {
 		defaultCredits,
 		perUsd,
 		orgCredits,
+		maxFileMb,
 		pdfTextOnServer,
 		savingPdf,
 		compactionModel,
@@ -226,6 +241,7 @@ export function useSettingsForm() {
 		defaultError,
 		perUsdError,
 		orgError,
+		maxFileMbError,
 		canSave,
 		save,
 		setPdfReading,

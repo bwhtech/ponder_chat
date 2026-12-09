@@ -23,7 +23,7 @@ import * as Credits from "./credits/Credits.ts";
 import { creditUsage } from "./credits/CreditUsage.ts";
 import * as Files from "./files.ts";
 import { admitChat, internalRoutes } from "./internal-routes.ts";
-import { fileHeaders, MAX_FILE_BYTES, refusalText } from "./files.ts";
+import { fileHeaders, refusalText } from "./files.ts";
 import * as Memory from "./memory.ts";
 import { memoryApi } from "./memory/routes.ts";
 import { schedulesApi } from "./schedules/routes.ts";
@@ -31,6 +31,7 @@ import * as Models from "./models/Models.ts";
 import type { LimitName } from "./limits/RateLimits.ts";
 import { limitPerPerson } from "./rate-limit.ts";
 import * as Sandbox from "./python/pyodide.ts";
+import * as Settings from "./settings/Settings.ts";
 import { searchThreads } from "./thread-search.ts";
 import * as Database from "./runtime/Database.ts";
 import { route } from "./runtime/route.ts";
@@ -38,6 +39,7 @@ import { threadResponse } from "./thread-cache.ts";
 import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as Runs from "./telemetry/Runs.ts";
+import { uploadLimit } from "./upload-limit.ts";
 import { validate } from "./validate.ts";
 import { WEB_BUILD } from "./web-build.ts";
 import * as Replies from "./workflow/replies.ts";
@@ -176,12 +178,6 @@ const chatLimit = bodyLimit({
 	onError: (c) => c.text("This chat is too long to send. Start a new chat.", 413),
 });
 
-// Files attached in the chat. Each person sees only their own.
-const uploadLimit = bodyLimit({
-	maxSize: MAX_FILE_BYTES + 64 * 1024,
-	onError: (c) => c.json({ error: "That file is larger than 10 MB." }, 413),
-});
-
 /**
  * The API that the web app calls. The routes are chained so that Hono can infer their
  * paths, inputs and answers: AppType below, for the typed client in web/api.ts.
@@ -203,7 +199,15 @@ const api = app
 	.route("/api/teams", teamsApi)
 
 	// Whether the chat can run Python, for the attach button.
-	.get("/api/features", (c) => route(c, Effect.map(Sandbox.Sandbox.use((sandbox) => sandbox.ready), (python) => c.json({ python }))))
+	.get("/api/features", (c) =>
+		route(
+			c,
+			Effect.map(
+				Effect.all({ python: Sandbox.Sandbox.use((sandbox) => sandbox.ready), settings: Settings.Settings.use((settings) => settings.get) }),
+				({ python, settings }) => c.json({ python, maxFileMb: settings.maxFileMb }),
+			),
+		),
+	)
 
 	// The models a person can pick (only those with Zero Data Retention), and the one picked when they have not chosen.
 	.get("/api/models", (c) =>
