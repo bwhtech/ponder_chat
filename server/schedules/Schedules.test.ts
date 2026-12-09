@@ -24,6 +24,7 @@ const Runs = await import("../telemetry/Runs.ts");
 const Workspaces = await import("../workspaces/Workspaces.ts");
 const Invites = await import("../people/Invites.ts");
 const Teams = await import("../teams/Teams.ts");
+const Settings = await import("../settings/Settings.ts");
 const Schedules = await import("./Schedules.ts");
 const { schedulesApi } = await import("./routes.ts");
 const { workspacesApi } = await import("../workspaces/routes.ts");
@@ -91,6 +92,7 @@ describe.skipIf(!base)("Schedules", () => {
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
 				yield* Invites.Invites.use((invites) => invites.migrate);
 				yield* Teams.Teams.use((teams) => teams.migrate);
+				yield* Settings.Settings.use((settings) => settings.migrate);
 				yield* Schedules.Schedules.use((schedules) => schedules.migrate);
 				// Twice, without a change.
 				yield* Schedules.Schedules.use((schedules) => schedules.migrate);

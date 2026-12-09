@@ -1,0 +1,42 @@
+# Agent & Contributor Guidelines
+
+## Local Checks (Enforced via `hk`)
+
+Install the repository git hooks once after cloning:
+
+```bash
+hk install
+```
+
+- **Pre-commit** (`hk.pkl`): formats staged files with `bun fmt`, forbids rule-suppression comments, and runs `bun lint` on staged TS/JS files.
+- **Pre-push** (`hk.pkl`): runs `no-suppressions`, `bun fmt --check`, `bun check` (TypeScript 7), and `bun lint` in parallel (~6.5s locally), matching CI's fast checks.
+- Do not bypass hooks with `--no-verify`.
+
+## CI Rules (Outrank Speed)
+
+1. **Full suite before merge**: PR selection (`scripts/select-tests.ts`) only narrows PR feedback. The full suite (all unit shards, all e2e shards, Vue lint/typecheck, and the 95% merged coverage gate) always runs on `merge_group` and pushes to `develop`/`main`.
+2. **Never hide failures**: No retries, wider timeouts, or skipped tests. A check or test that needs a retry has a bug — find and fix the root cause.
+3. **Never check less**: Lint rules, type checks, and required checks only stay or grow. Never add `eslint-disable`, `oxlint-disable`, `@ts-ignore`, `@ts-expect-error`, or `@vue-ignore` comments.
+4. **Keep it fast**: Every CI job enforces a runtime budget via `scripts/check-budget.ts`. If a job blows its budget, fix the regression or split the slow test file (> 20s).
+
+## Test Suite Discipline & Evidence-Based Pruning
+
+Every time you fix a failing test, log it in [`docs/test-failure-log.md`](docs/test-failure-log.md) as either:
+- **`caught-regression`**: the test caught a real behavioral bug, broken contract, or race condition.
+- **`change-detector`**: the test broke only because an internal detail changed while user-visible behavior remained correct.
+
+After two weeks of logged evidence, delete test files that only act as change detectors.
+
+### Protected Suites (Never Delete)
+Never delete tests covering:
+- **Authorization** (roles, org/team/workspace permissions, admin guards, CSRF/origin checks)
+- **Privacy** (content redaction in traces/logs, tenant/user isolation, exfiltration guards)
+- **Migrations** (schema idempotency, upgrades, rollbacks)
+- **Concurrency** (durability, crashes, retries, locking, races)
+
+### Banned Change-Detector Patterns
+Do not add new tests that:
+- Assert exact mock call counts or internal helper call order when an observable outcome (HTTP response, DB state, rendered DOM) can be asserted instead.
+- Snapshot full HTML/CSS class lists or private component internals.
+- Duplicate identical copy/label assertions across multiple layers without testing behavior.
+- Share mutable state across tests or depend on file execution order (Vitest shuffles file order on every run).

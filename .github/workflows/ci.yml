@@ -1,9 +1,12 @@
-# Checks every pull request and every push to develop and main: the types, the build, and the
-# end-to-end tests (e2e/README.md) on a real Postgres with a fake OpenRouter.
+# Checks every pull request, merge queue entry, and push to develop and main.
+# Required PR jobs run in parallel with no serial dependencies between them.
+# On pull_request, scripts/select-tests.ts narrows feedback to tests reachable from the diff.
+# On merge_group and pushes to develop/main, the full suite + 95% coverage gate always runs.
 name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - develop
@@ -12,17 +15,46 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run. On main, a run in progress is never cancelled.
+# A new push to a pull request cancels its older run. On develop, main, and merge queues,
+# a run in progress is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  # All small fast checks folded into one job (never short-circuits; lists every failure).
+  fast-checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      # Blobless, not shallow: the whole history, with each file's content fetched when it is read.
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+        with:
+          ops-web: "true"
+
+      - name: Run lint, format, typecheck, shard verification, and standalone checks
+        run: |
+          FAIL=0
+          bun scripts/run-parallel.ts \
+            "no-suppressions=bun scripts/no-suppressions.ts" \
+            "fmt=bun scripts/check-budget.ts fmt 2 -- bun run fmt:check" \
+            "typecheck=bun scripts/check-budget.ts typecheck 5 -- bun run typecheck:ts" \
+            "lint=bun scripts/check-budget.ts lint 30 -- bun run lint:ts" \
+            "shard-verify=E2E_WORKERS=4 bun e2e/shard.ts --verify 6" || FAIL=1
+          bun scripts/check-budget.ts checks 35 -- bun run checks || FAIL=1
+          exit $FAIL
+
+  # Vue-specific lint (ESLint) and typecheck (vue-tsc) folded into one job sharing api-types.
+  vue-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: Check out repo
         uses: actions/checkout@v7
         with:
@@ -32,59 +64,41 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      # Also with the browser's types only, without Node's (npm run typecheck:browser).
-      - name: Check the web app's types
-        run: npm run typecheck
+      - name: Select Vue check scope
+        id: select
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --filter=blob:none origin "${{ github.base_ref }}" --depth=1 || true
+            bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}" > /tmp/plan.json
+            cat /tmp/plan.json
+            bun -e '
+              import { readFileSync } from "node:fs";
+              const plan = JSON.parse(readFileSync("/tmp/plan.json", "utf8"));
+              console.log("run_lint=" + String(plan.runLintVue));
+              console.log("run_typecheck=" + String(plan.runTypecheckVue));
+            ' >> "$GITHUB_OUTPUT"
+          else
+            echo "run_lint=true" >> "$GITHUB_OUTPUT"
+            echo "run_typecheck=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Check the server's types
-        run: npm run typecheck:server
+      - name: Lint and typecheck .vue SFCs in parallel
+        if: steps.select.outputs.run_lint == 'true' || steps.select.outputs.run_typecheck == 'true'
+        run: |
+          bun run api-types
+          TASKS=()
+          if [ "${{ steps.select.outputs.run_lint }}" = "true" ]; then
+            TASKS+=("lint-vue=node --require ./scripts/typescript5.cjs node_modules/eslint/bin/eslint.js --concurrency auto \"web/**/*.vue\"")
+          fi
+          if [ "${{ steps.select.outputs.run_typecheck }}" = "true" ]; then
+            TASKS+=("typecheck-web=bun run typecheck:web")
+            TASKS+=("typecheck-browser=bun scripts/typecheck-browser.ts")
+          fi
+          bun scripts/run-parallel.ts "${TASKS[@]}"
 
-      - name: Check the tests' types
-        run: npm run typecheck:e2e
-
-      - name: Check the ops console's types
-        run: npm --prefix ops/web run typecheck
-
-      # No `any` in our TypeScript, and no comments that turn a check off (README.md, "No `any`").
-      - name: Lint
-        run: npm run lint -- --format github
-
-      # The tests that need Postgres skip here, without TEST_DATABASE_URL; the e2e job runs them.
-      - name: Run the server's unit tests
-        run: npm run test
-
-      - name: Check which pages web_fetch reads without asking
-        run: npx tsx server/trusted-pages.check.ts
-
-      - name: Check the connector catalog (search, signatures, input checks)
-        run: npx tsx server/connector-catalog.check.ts
-
-      - name: Check that web_fetch tidies a page in linear time
-        run: npx tsx server/fetch-page.check.ts
-
-      - name: Check that a PDF's text is read off the server's thread
-        run: npx tsx server/pdf-text.check.ts
-
-      - name: Check that no span carries content, and a reply is one trace
-        run: npx tsx server/tracing.check.ts
-
-      - name: Check how a long chat is summarized
-        run: npx tsx server/compaction.check.ts
-
-      - name: Check that a reply saves the same, and fast, with its tool input joined
-        run: npx tsx server/reply-save.check.ts
-
-      - name: Check a compaction run, its retries and a stopped run
-        run: npx tsx server/compaction-flow.check.ts
-
-      - name: Check the reply loop's retries, stream and approvals
-        run: npx tsx server/workflow/loop.check.ts
-
-  e2e:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      E2E_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/ponder_e2e
+    timeout-minutes: 5
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
@@ -93,17 +107,192 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      # In the background, so the image downloads while the dependencies install.
-      # Its data is in memory (tmpfs): nothing needs to outlive the job.
+      - uses: ./.github/actions/setup
+
+      - name: Build Ponder (web + server in parallel)
+        run: bun scripts/check-budget.ts build 45 -- bun run build
+
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: unit (${{ matrix.shard }}/2)
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+
+      - name: Select reachable unit tests
+        id: select
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --filter=blob:none origin "${{ github.base_ref }}" --depth=1 || true
+            bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}" > /tmp/plan.json
+            cat /tmp/plan.json
+            bun -e '
+              import { readFileSync } from "node:fs";
+              const plan = JSON.parse(readFileSync("/tmp/plan.json", "utf8"));
+              const shard = Number(process.env.SHARD);
+              if (plan.unitMode === "none") {
+                console.log("run=false");
+              } else if (plan.unitMode === "full") {
+                console.log("run=true");
+                console.log("args=--shard=" + shard + "/2");
+              } else {
+                const mine = plan.unitFiles.filter((_, idx) => (idx % 2) + 1 === shard);
+                if (mine.length === 0) {
+                  console.log("run=false");
+                } else {
+                  console.log("run=true");
+                  console.log("args=" + mine.join(" "));
+                }
+              }
+            ' >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "args=--shard=${{ matrix.shard }}/2" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          SHARD: ${{ matrix.shard }}
+
       - name: Start Postgres
+        if: steps.select.outputs.run == 'true'
+        run: |
+          docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
+            -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=postgres \
+            pgvector/pgvector:pg18 -c max_connections=300 > /tmp/pg.log 2>&1
+          for i in $(seq 1 120); do
+            docker exec pg pg_isready -U ponder -h 127.0.0.1 > /dev/null 2>&1 && exit 0
+            sleep 0.5
+          done
+          cat /tmp/pg.log; docker logs pg; exit 1
+
+      - name: Run unit test shard ${{ matrix.shard }} of 2 with Postgres
+        if: steps.select.outputs.run == 'true'
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            bun scripts/check-budget.ts unit-shard 60 -- ./node_modules/.bin/vitest run --coverage ${{ steps.select.outputs.args }}
+          else
+            bun scripts/check-budget.ts unit-shard 50 -- ./node_modules/.bin/vitest run ${{ steps.select.outputs.args }}
+          fi
+        env:
+          TEST_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/postgres
+          PONDER_VITEST_SUBDIR: vitest-${{ matrix.shard }}
+
+      - name: Upload unit coverage
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-vitest-${{ matrix.shard }}
+          path: .coverage/vitest-${{ matrix.shard }}/
+          retention-days: 1
+
+  # End-to-end tests split into 6 time-balanced shards (e2e/shard.ts).
+  # Total PR jobs = 11 (fast-checks + vue-checks + build + 2 unit + 6 e2e), cutting
+  # concurrency nearly in half vs 20 jobs while keeping full-suite e2e under 2 minutes.
+  # On PRs, only specs reachable from the diff run; on merge_group/develop/main, all 6 shards run.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    name: e2e (${{ matrix.shard }}/6)
+    env:
+      E2E_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/ponder_e2e
+      E2E_WORKERS: 4
+      E2E_DURATIONS_FILE: .cache/e2e-durations.json
+      E2E_JSON_REPORT: .cache/playwright-results-${{ matrix.shard }}.json
+      SHARDS: 6
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+
+      - name: Select reachable e2e specs
+        id: select
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --filter=blob:none origin "${{ github.base_ref }}" --depth=1 || true
+            bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}" > /tmp/plan.json
+            cat /tmp/plan.json
+            bun -e '
+              import { readFileSync } from "node:fs";
+              const plan = JSON.parse(readFileSync("/tmp/plan.json", "utf8"));
+              const shard = Number(process.env.SHARD);
+              if (plan.e2eMode === "none") {
+                console.log("run=false");
+                console.log("mode=none");
+              } else if (plan.e2eMode === "full") {
+                console.log("run=true");
+                console.log("mode=full");
+              } else {
+                const mine = plan.e2eFiles.filter((_, idx) => (idx % 6) + 1 === shard);
+                if (mine.length === 0) {
+                  console.log("run=false");
+                  console.log("mode=selected");
+                } else {
+                  console.log("run=true");
+                  console.log("mode=selected");
+                  console.log("targets=" + mine.join(" "));
+                }
+              }
+            ' >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          SHARD: ${{ matrix.shard }}
+
+      - name: Start Postgres
+        if: steps.select.outputs.run == 'true'
         run: |
           (docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
             -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=postgres \
-            pgvector/pgvector:pg18 > /tmp/pg.log 2>&1 &)
+            pgvector/pgvector:pg18 -c max_connections=300 > /tmp/pg.log 2>&1 &)
 
-      - uses: ./.github/actions/setup
+      - name: Restore recorded e2e durations from default branch
+        if: steps.select.outputs.mode == 'full'
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/e2e-durations.json
+          key: e2e-durations-v1-${{ github.sha }}
+          restore-keys: |
+            e2e-durations-v1-
+
+      - name: Find the Playwright version
+        if: steps.select.outputs.run == 'true'
+        id: playwright
+        run: echo "version=$(bun -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        if: steps.select.outputs.run == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium
+        if: steps.select.outputs.run == 'true'
+        run: ./node_modules/.bin/playwright install --only-shell chromium
 
       - name: Wait for Postgres
+        if: steps.select.outputs.run == 'true'
         run: |
           for i in $(seq 1 120); do
             docker exec pg pg_isready -U ponder -h 127.0.0.1 > /dev/null 2>&1 && exit 0
@@ -111,53 +300,116 @@ jobs:
           done
           cat /tmp/pg.log; docker logs pg; exit 1
 
-      # On the service's own "postgres" database, which the e2e tests do not use (vitest.config.ts).
-      - name: Run the unit tests with Postgres and coverage
-        run: npm run test:coverage
-        env:
-          TEST_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/postgres
+      - name: Build Ponder
+        if: steps.select.outputs.run == 'true'
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            bun run build:coverage
+          else
+            bun run build
+          fi
 
-      - name: Find the Playwright version
-        id: playwright
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Run e2e shard ${{ matrix.shard }} of 6
+        if: steps.select.outputs.run == 'true'
+        run: |
+          mkdir -p .cache
+          if [ "${{ steps.select.outputs.mode }}" = "full" ]; then
+            TARGETS=$(bun e2e/shard.ts ${{ matrix.shard }} $SHARDS)
+          else
+            TARGETS="${{ steps.select.outputs.targets }}"
+          fi
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            PONDER_COVERAGE=1 bun scripts/check-budget.ts e2e-shard 110 -- ./node_modules/.bin/playwright test $TARGETS
+          else
+            bun scripts/check-budget.ts e2e-shard 110 -- ./node_modules/.bin/playwright test $TARGETS
+          fi
 
-      - name: Cache Chromium
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-
-      # Only the headless shell, which headless tests use. The runner image already has the
-      # system libraries that Chromium needs (it ships Google Chrome), so there is no apt step.
-      # Skips the download when the cache has it.
-      - name: Install Chromium
-        run: npx playwright install --only-shell chromium
-
-      - name: Build Ponder with coverage sourcemaps
-        run: npm run build:coverage
-
-      - name: Run the end-to-end tests with coverage
-        run: npm run e2e:coverage
-
-      - name: Merge coverage and enforce 95% threshold
-        run: npm run coverage:merge -- --min-lines 95 --min-statements 95
-
-      # The connector checks write to the database that the tests made, which has Ponder's tables.
-      - name: Run the connector checks
-        run: npx tsx server/mcp.check.ts
+      - name: Run connector checks
+        if: ${{ matrix.shard == 1 && steps.select.outputs.mode == 'full' }}
+        run: ./node_modules/.bin/tsx server/mcp.check.ts
         env:
           DATABASE_URL: ${{ env.E2E_DATABASE_URL }}
           BETTER_AUTH_SECRET: ci-secret-for-the-checks-0123456789abcdef
 
-      - name: Upload the test report
-        if: ${{ !cancelled() }}
+      - name: Upload shard coverage and timings
+        if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: shard-data-${{ matrix.shard }}
+          path: |
+            .coverage/e2e-browser/
+            .coverage/e2e-server/
+            .cache/playwright-results-${{ matrix.shard }}.json
+          retention-days: 1
+
+      - name: Upload built maps for coverage merge
+        if: ${{ github.event_name != 'pull_request' && matrix.shard == 1 }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-build
+          path: |
+            dist/
+            .output/server/
+          retention-days: 1
+
+      - name: Upload the test report
+        if: ${{ failure() && steps.select.outputs.run == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/
           retention-days: 14
+
+  # Full coverage merge (95% gate) + updated shard duration recording on merge_group and pushes.
+  coverage:
+    if: ${{ github.event_name != 'pull_request' }}
+    needs: [unit, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+
+      - name: Download unit coverage
+        uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-vitest-*
+          path: .coverage
+
+      - name: Download build maps
+        uses: actions/download-artifact@v7
+        with:
+          name: coverage-build
+          path: .
+
+      - name: Download shard coverage and timings
+        uses: actions/download-artifact@v7
+        with:
+          pattern: shard-data-*
+          merge-multiple: true
+          path: .
+
+      - name: Record updated e2e durations from this full run
+        run: |
+          mkdir -p .cache
+          bun e2e/shard.ts --update .cache/e2e-durations.json .cache/playwright-results-*.json
+
+      - name: Save updated e2e durations cache
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/e2e-durations.json
+          key: e2e-durations-v1-${{ github.sha }}
+
+      - name: Merge coverage and enforce 95% threshold
+        run: bun run coverage:merge -- --min-lines 95 --min-statements 95
 
       - name: Upload the coverage report
         if: ${{ !cancelled() }}
