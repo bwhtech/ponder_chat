@@ -46,7 +46,7 @@ jobs:
             "fmt=bun scripts/check-budget.ts fmt 2 -- bun run fmt:check" \
             "typecheck=bun scripts/check-budget.ts typecheck 5 -- bun run typecheck:ts" \
             "lint=bun scripts/check-budget.ts lint 30 -- bun run lint:ts" \
-            "shard-verify=E2E_WORKERS=4 bun e2e/shard.ts --verify 5" || FAIL=1
+            "shard-verify=E2E_WORKERS=4 bun e2e/shard.ts --verify 6" || FAIL=1
           bun scripts/check-budget.ts checks 35 -- bun run checks || FAIL=1
           exit $FAIL
 
@@ -195,24 +195,24 @@ jobs:
           path: .coverage/vitest-${{ matrix.shard }}/
           retention-days: 1
 
-  # End-to-end tests split into 5 time-balanced shards (e2e/shard.ts).
-  # Total PR jobs = 10 (fast-checks + vue-checks + build + 2 unit + 5 e2e), fitting 2
-  # concurrent PRs cleanly inside GitHub's 20-job free concurrency limit with zero queueing.
-  # On PRs, only specs reachable from the diff run; on merge_group/develop/main, all 5 shards run.
+  # End-to-end tests split into 6 time-balanced shards (e2e/shard.ts).
+  # Total PR jobs = 11 (fast-checks + vue-checks + build + 2 unit + 6 e2e), cutting
+  # concurrency nearly in half vs 20 jobs while keeping full-suite e2e under 2 minutes.
+  # On PRs, only specs reachable from the diff run; on merge_group/develop/main, all 6 shards run.
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
-    name: e2e (${{ matrix.shard }}/5)
+        shard: [1, 2, 3, 4, 5, 6]
+    name: e2e (${{ matrix.shard }}/6)
     env:
       E2E_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/ponder_e2e
       E2E_WORKERS: 4
       E2E_DURATIONS_FILE: .cache/e2e-durations.json
       E2E_JSON_REPORT: .cache/playwright-results-${{ matrix.shard }}.json
-      SHARDS: 5
+      SHARDS: 6
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
@@ -241,7 +241,7 @@ jobs:
                 console.log("run=true");
                 console.log("mode=full");
               } else {
-                const mine = plan.e2eFiles.filter((_, idx) => (idx % 5) + 1 === shard);
+                const mine = plan.e2eFiles.filter((_, idx) => (idx % 6) + 1 === shard);
                 if (mine.length === 0) {
                   console.log("run=false");
                   console.log("mode=selected");
@@ -309,7 +309,7 @@ jobs:
             bun run build
           fi
 
-      - name: Run e2e shard ${{ matrix.shard }} of 5
+      - name: Run e2e shard ${{ matrix.shard }} of 6
         if: steps.select.outputs.run == 'true'
         run: |
           mkdir -p .cache
