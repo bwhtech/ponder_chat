@@ -1,9 +1,10 @@
-# Checks every pull request and every push to develop and main: the types, the build, and the
-# end-to-end tests (e2e/README.md) on a real Postgres with a fake OpenRouter.
+# Checks every pull request, merge queue entry, and push to develop and main.
+# Required jobs run in parallel with no serial dependencies between them.
 name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - develop
@@ -12,17 +13,17 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run. On main, a run in progress is never cancelled.
+# A new push to a pull request cancels its older run. On develop, main, and merge queues,
+# a run in progress is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      # Blobless, not shallow: the whole history, with each file's content fetched when it is read.
       - name: Check out repo
         uses: actions/checkout@v7
         with:
@@ -32,59 +33,12 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      # Also with the browser's types only, without Node's (npm run typecheck:browser).
-      - name: Check the web app's types
-        run: npm run typecheck
-
-      - name: Check the server's types
-        run: npm run typecheck:server
-
-      - name: Check the tests' types
-        run: npm run typecheck:e2e
-
-      - name: Check the ops console's types
-        run: npm --prefix ops/web run typecheck
-
-      # No `any` in our TypeScript, and no comments that turn a check off (README.md, "No `any`").
       - name: Lint
         run: npm run lint -- --format github
 
-      # The tests that need Postgres skip here, without TEST_DATABASE_URL; the e2e job runs them.
-      - name: Run the server's unit tests
-        run: npm run test
-
-      - name: Check which pages web_fetch reads without asking
-        run: npx tsx server/trusted-pages.check.ts
-
-      - name: Check the connector catalog (search, signatures, input checks)
-        run: npx tsx server/connector-catalog.check.ts
-
-      - name: Check that web_fetch tidies a page in linear time
-        run: npx tsx server/fetch-page.check.ts
-
-      - name: Check that a PDF's text is read off the server's thread
-        run: npx tsx server/pdf-text.check.ts
-
-      - name: Check that no span carries content, and a reply is one trace
-        run: npx tsx server/tracing.check.ts
-
-      - name: Check how a long chat is summarized
-        run: npx tsx server/compaction.check.ts
-
-      - name: Check that a reply saves the same, and fast, with its tool input joined
-        run: npx tsx server/reply-save.check.ts
-
-      - name: Check a compaction run, its retries and a stopped run
-        run: npx tsx server/compaction-flow.check.ts
-
-      - name: Check the reply loop's retries, stream and approvals
-        run: npx tsx server/workflow/loop.check.ts
-
-  e2e:
+  typecheck:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      E2E_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/ponder_e2e
+    timeout-minutes: 5
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
@@ -93,8 +47,54 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      # In the background, so the image downloads while the dependencies install.
-      # Its data is in memory (tmpfs): nothing needs to outlive the job.
+      - uses: ./.github/actions/setup
+
+      - name: Typecheck all projects in parallel
+        run: npm run typecheck:all
+
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+
+      - name: Run standalone checks in parallel
+        run: npm run checks
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+
+      - name: Build Ponder (web + server in parallel)
+        run: npm run build
+
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
       - name: Start Postgres
         run: |
           (docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
@@ -111,11 +111,52 @@ jobs:
           done
           cat /tmp/pg.log; docker logs pg; exit 1
 
-      # On the service's own "postgres" database, which the e2e tests do not use (vitest.config.ts).
-      - name: Run the unit tests with Postgres and coverage
-        run: npm run test:coverage
+      - name: Run unit tests with Postgres
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            npm run test:coverage
+          else
+            npm run test
+          fi
         env:
           TEST_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/postgres
+
+      - name: Upload unit coverage
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-vitest
+          path: .coverage/vitest/
+          retention-days: 1
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      E2E_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/ponder_e2e
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Start Postgres
+        run: |
+          (docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
+            -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=postgres \
+            pgvector/pgvector:pg18 > /tmp/pg.log 2>&1 &)
+
+      - uses: ./.github/actions/setup
+
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 120); do
+            docker exec pg pg_isready -U ponder -h 127.0.0.1 > /dev/null 2>&1 && exit 0
+            sleep 0.5
+          done
+          cat /tmp/pg.log; docker logs pg; exit 1
 
       - name: Find the Playwright version
         id: playwright
@@ -127,30 +168,45 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
 
-      # Only the headless shell, which headless tests use. The runner image already has the
-      # system libraries that Chromium needs (it ships Google Chrome), so there is no apt step.
-      # Skips the download when the cache has it.
       - name: Install Chromium
         run: npx playwright install --only-shell chromium
 
-      - name: Build Ponder with coverage sourcemaps
-        run: npm run build:coverage
+      - name: Build Ponder
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            npm run build:coverage
+          else
+            npm run build
+          fi
 
-      - name: Run the end-to-end tests with coverage
-        run: npm run e2e:coverage
+      - name: Run the end-to-end tests
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            npm run e2e:coverage
+          else
+            npx playwright test
+          fi
 
-      - name: Merge coverage and enforce 95% threshold
-        run: npm run coverage:merge -- --min-lines 95 --min-statements 95
-
-      # The connector checks write to the database that the tests made, which has Ponder's tables.
       - name: Run the connector checks
         run: npx tsx server/mcp.check.ts
         env:
           DATABASE_URL: ${{ env.E2E_DATABASE_URL }}
           BETTER_AUTH_SECRET: ci-secret-for-the-checks-0123456789abcdef
 
+      - name: Upload e2e coverage
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-e2e
+          path: |
+            .coverage/e2e-browser/
+            .coverage/e2e-server/
+            dist/
+            .output/server/
+          retention-days: 1
+
       - name: Upload the test report
-        if: ${{ !cancelled() }}
+        if: ${{ failure() }}
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report
@@ -158,6 +214,37 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 14
+
+  # Full coverage merge & 95% threshold gate runs on merge_group and pushes to develop/main.
+  coverage:
+    if: ${{ github.event_name != 'pull_request' }}
+    needs: [unit, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+
+      - name: Download unit coverage
+        uses: actions/download-artifact@v7
+        with:
+          name: coverage-vitest
+          path: .coverage/vitest
+
+      - name: Download e2e coverage
+        uses: actions/download-artifact@v7
+        with:
+          name: coverage-e2e
+          path: .
+
+      - name: Merge coverage and enforce 95% threshold
+        run: npm run coverage:merge -- --min-lines 95 --min-statements 95
 
       - name: Upload the coverage report
         if: ${{ !cancelled() }}
