@@ -63,7 +63,7 @@ type Metrics = { lines: Metric; statements: Metric; branches: Metric; functions:
 
 // ---------------------------------------------------------------------------------------------
 
-const vitestFiles = globSync("vitest*/coverage-final.json", { cwd: root }).sort().map((rel) => path.join(root, rel));
+const vitestFiles = globSync("*vitest*/coverage-final.json", { cwd: root }).sort().map((rel) => path.join(root, rel));
 if (vitestFiles.length === 0) {
 	console.error(`coverage-merge: no ${path.relative(cwd, path.join(root, "vitest", "coverage-final.json"))}. Run bun run test:coverage first.`);
 	process.exit(1);

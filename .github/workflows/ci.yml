@@ -192,7 +192,7 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-vitest-${{ matrix.shard }}
+          name: vitest-${{ matrix.shard }}
           path: .coverage/vitest-${{ matrix.shard }}/
           retention-days: 1
 
@@ -382,7 +382,7 @@ jobs:
       - name: Download unit coverage
         uses: actions/download-artifact@v7
         with:
-          pattern: coverage-vitest-*
+          pattern: vitest-*
           path: .coverage
 
       - name: Download build maps
