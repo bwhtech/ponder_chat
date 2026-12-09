@@ -11,6 +11,8 @@ use POST    /_internal/drain  checkJson
     GET     /api/sign-in  [handler]
     GET     /api/auth/*  [handler]
     POST    /api/auth/*  [handler]
+use ALL     /api/*  csrf
+use ALL     /api/*  [middleware]
 use ALL     /api/*  [middleware]
     GET     /api/me  [handler]
 use ALL     /api/admin/me  requireAnyAdmin
