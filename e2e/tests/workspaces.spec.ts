@@ -1028,11 +1028,13 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 
 	await test.step("Pin moves it to the top, above every workspace, marked pinned, and it stays there after a reload", async () => {
 		await expect(row(oldest).locator('[data-slot="workspace-pin"]')).toHaveCount(0);
+		const pinSaved = page.waitForResponse((response) => response.url().endsWith("/pin") && response.request().method() === "PUT" && response.ok());
 		await page.getByRole("menuitem", { name: "Pin" }).click();
 		await expect.poll(async () => (await names())[0]).toBe(oldest);
 		await expect.poll(mine).toEqual([oldest, newest, middle]);
 		await expectPinned(page, oldest, true);
 		await expectPinned(page, newest, false);
+		await pinSaved;
 		await page.reload();
 		await expect.poll(async () => (await names())[0]).toBe(oldest);
 		await expect.poll(mine).toEqual([oldest, newest, middle]);
@@ -1043,9 +1045,11 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 		await row(oldest).hover();
 		await menuButton(oldest).click();
 		await expect(page.getByRole("menuitem")).toHaveText(["Unpin"]);
+		const unpinSaved = page.waitForResponse((response) => response.url().endsWith("/pin") && response.request().method() === "DELETE" && response.ok());
 		await page.getByRole("menuitem", { name: "Unpin" }).click();
 		await expect.poll(mine).toEqual([newest, middle, oldest]);
 		await expectPinned(page, oldest, false);
+		await unpinSaved;
 		await page.reload();
 		await expect.poll(mine).toEqual([newest, middle, oldest]);
 		await expectPinned(page, oldest, false);

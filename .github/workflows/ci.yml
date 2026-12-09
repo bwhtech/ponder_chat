@@ -44,7 +44,8 @@ jobs:
           bun scripts/run-parallel.ts \
             "no-suppressions=bun scripts/no-suppressions.ts" \
             "fmt=bun scripts/check-budget.ts fmt 2 -- bun run fmt:check" \
-            "typecheck=bun scripts/check-budget.ts typecheck 5 -- bun run typecheck:ts" \
+            "typecheck=bun scripts/check-budget.ts typecheck 5 -- bun run typecheck:ts" || FAIL=1
+          bun scripts/run-parallel.ts \
             "lint=bun scripts/check-budget.ts lint 30 -- bun run lint:ts" \
             "shard-verify=E2E_WORKERS=4 bun e2e/shard.ts --verify 6" || FAIL=1
           bun scripts/check-budget.ts checks 35 -- bun run checks || FAIL=1
@@ -191,7 +192,7 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-vitest-${{ matrix.shard }}
+          name: vitest-${{ matrix.shard }}
           path: .coverage/vitest-${{ matrix.shard }}/
           retention-days: 1
 
@@ -381,7 +382,7 @@ jobs:
       - name: Download unit coverage
         uses: actions/download-artifact@v7
         with:
-          pattern: coverage-vitest-*
+          pattern: vitest-*
           path: .coverage
 
       - name: Download build maps
