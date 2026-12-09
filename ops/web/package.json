@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "bun run typecheck && vite build",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
-    "format": "prettier --write \"src/**/*.{ts,tsx}\"",
+    "typecheck": "bun check --no-script -p tsconfig.json && bun check --no-script -p tsconfig.node.json",
+    "format": "bun fmt --no-script src",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -31,8 +31,6 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6",
-    "prettier": "^3.10.1",
-    "prettier-plugin-tailwindcss": "^0.8.1",
     "typescript": "~6.0.2",
     "vite": "^8"
   },

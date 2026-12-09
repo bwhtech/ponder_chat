@@ -34,9 +34,32 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           ops-web: "true"
+          node: "false"
 
-      - name: Lint
-        run: bun run lint
+      - name: No rule-suppression comments
+        run: bun scripts/no-suppressions.ts
+
+      - name: Lint TS/JS with bun lint (single pass, type-aware + no-any-casts)
+        run: bun run lint:ts
+
+      - name: Check formatting with bun fmt
+        run: bun run fmt:check
+
+  lint-vue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+
+      - name: Lint .vue files (ESLint + vue-eslint-parser; bun lint does not parse .vue <script>)
+        run: bun run lint:vue
 
   typecheck:
     runs-on: ubuntu-latest
@@ -52,9 +75,26 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           ops-web: "true"
+          node: "false"
 
-      - name: Typecheck all projects in parallel
-        run: bun run typecheck:all
+      - name: Typecheck TS projects with bun check (TS7)
+        run: bun run typecheck:ts
+
+  typecheck-vue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+
+      - name: Typecheck .vue SFCs in parallel (vue-tsc; bun check does not parse .vue templates)
+        run: bun run typecheck:vue
 
   checks:
     runs-on: ubuntu-latest
