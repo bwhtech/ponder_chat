@@ -160,12 +160,14 @@ const keyText = computed(() => {
 					<Skeleton v-if="form.loading" class="h-7 w-32 rounded-4" />
 					<div v-else-if="key" class="flex items-center gap-3">
 						<Badge v-if="keyMissing" theme="red" :label="key.unreadable ? 'Can\'t be read' : 'Missing'" />
+						<Badge v-else theme="green" label="Configured" variant="subtle" />
 						<Button :label="key.source === 'none' ? 'Add key' : 'Change'" @click="keyOpen = true" />
 					</div>
 				</SettingsRow>
 				<OpenRouterKeyDialog
 					v-model:open="keyOpen"
 					:title="key?.source === 'none' ? 'Add the OpenRouter key' : 'Change the OpenRouter key'"
+					:source="key?.source ?? 'none'"
 					@saved="(status) => (form.openRouterKey = status)"
 				/>
 			</section>
