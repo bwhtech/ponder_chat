@@ -10,7 +10,7 @@ import { admin, loadViewer, unwrap, type Settings, type Viewer } from "./api";
 export const viewer = ref<Viewer | null | undefined>(undefined);
 /** What the viewer reaches here: all of /admin ("org"), only the teams they admin ("team"), or nothing (null). */
 export const scope = computed(() => viewer.value?.user.adminScope ?? null);
-export const settings = reactive<Settings>({ defaultDailyCredits: 0, creditsPerUsd: 1000, pdfTextOnServer: true, compactionModel: "", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: DEFAULT_FILE_MB });
+export const settings = reactive<Settings>({ defaultDailyCredits: 0, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: DEFAULT_FILE_MB });
 export const counts = reactive({ pendingRequests: 0, invited: 0 });
 /** The settings dialog, on wider screens. Phones have the Settings page instead. */
 export const settingsOpen = ref(false);

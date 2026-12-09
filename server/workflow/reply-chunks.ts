@@ -1,6 +1,6 @@
 import { toUIMessageChunk, type ModelCallStreamPart } from "@ai-sdk/workflow";
 import type { UIMessageChunk } from "ai";
-import { COMPACTION_MARKER, SOURCE_ANSWER_MARKER } from "./stream-parts.ts";
+import { ANSWERED_BY_MARKER, COMPACTION_MARKER, SOURCE_ANSWER_MARKER } from "./stream-parts.ts";
 
 export { COMPACTION_MARKER } from "./stream-parts.ts";
 export const COMPACTION_PART = "data-compaction";
@@ -20,7 +20,7 @@ export function toUIChunks({ uiStartIndex = 0 } = {}) {
 			enqueue(controller, { type: "finish" });
 		},
 		transform: (part, controller) => {
-			const chunk = compactionChunk(part) ?? sourceAnswerChunk(part) ?? toUIMessageChunk(part);
+			const chunk = compactionChunk(part) ?? sourceAnswerChunk(part) ?? answeredByChunk(part) ?? toUIMessageChunk(part);
 			if (chunk) enqueue(controller, chunk);
 		},
 	});
@@ -32,6 +32,12 @@ function sourceAnswerChunk(part: ModelCallStreamPart): UIMessageChunk | undefine
 	const draft = (part.rawValue as Record<string, unknown> | null)?.[SOURCE_ANSWER_MARKER] as { toolCallId?: unknown; draft?: unknown } | undefined;
 	if (!draft || typeof draft.toolCallId !== "string") return undefined;
 	return { type: "tool-output-available", toolCallId: draft.toolCallId, output: { draft: draft.draft }, preliminary: true };
+}
+
+function answeredByChunk(part: ModelCallStreamPart): UIMessageChunk | undefined {
+	if (part.type !== "raw") return undefined;
+	const answeredBy = (part.rawValue as Record<string, unknown> | null)?.[ANSWERED_BY_MARKER];
+	return typeof answeredBy === "string" ? { type: "message-metadata", messageMetadata: { answeredBy } } : undefined;
 }
 
 function compactionChunk(part: ModelCallStreamPart): UIMessageChunk | undefined {

@@ -59,6 +59,10 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 			changed("Credits per US dollar", before.creditsPerUsd, after.creditsPerUsd),
 		].filter(Boolean),
 	}),
+	"set-org-daily-credits": (before, after) => ({
+		text: "Changed the daily credits for everyone",
+		details: [`${orgLimit(before.orgDailyCredits)} → ${orgLimit(after.orgDailyCredits)}`],
+	}),
 	"set-pdf-reading": (_, after) => ({
 		text: "Changed how PDFs are read",
 		details: [after.pdfTextOnServer ? "Ponder reads the text" : "OpenRouter reads each PDF"],
@@ -301,6 +305,10 @@ function value(raw: unknown) {
 	if (typeof raw === "boolean") return raw ? "Yes" : "No";
 	if (typeof raw === "number") return credits(raw);
 	return String(raw);
+}
+
+function orgLimit(raw: unknown) {
+	return raw === null || raw === undefined ? "No limit" : credits(Number(raw));
 }
 
 function limit(raw: unknown) {

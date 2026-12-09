@@ -4,6 +4,7 @@ type ConfirmArgs = { title: string; message: string; confirmLabel: string; onCon
 type Saved = {
 	defaultDailyCredits: number;
 	creditsPerUsd: number;
+	orgDailyCredits: number | null;
 	pdfTextOnServer: boolean;
 	compactionModel: string;
 	autoCostTier: "low" | "medium" | "high";
@@ -12,7 +13,7 @@ type Saved = {
 	maxFileMb: number;
 };
 
-const SAVED: Saved = { defaultDailyCredits: 100, creditsPerUsd: 1000, pdfTextOnServer: true, compactionModel: "m1", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: 10 };
+const SAVED: Saved = { defaultDailyCredits: 100, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: 10 };
 
 const mocks = vi.hoisted(() => {
 	const put = () => vi.fn((_input: { json: Record<string, unknown> }) => Promise.resolve({}));
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => {
 		tier: put(),
 		schedules: put(),
 		max: put(),
+		org: put(),
 	};
 });
 
@@ -45,6 +47,7 @@ vi.mock("../api", () => ({
 			"auto-cost-tier": { $put: mocks.tier },
 			schedules: { $put: mocks.schedules },
 			"max-schedules": { $put: mocks.max },
+			"org-daily-credits": { $put: mocks.org },
 		},
 	},
 }));
@@ -69,7 +72,7 @@ async function loadedForm(overrides: Partial<Saved> = {}) {
 }
 
 beforeEach(() => {
-	for (const fn of [mocks.put, mocks.pdf, mocks.model, mocks.tier, mocks.schedules, mocks.max]) fn.mockImplementation(({ json }) => Promise.resolve({ ...SAVED, ...echo(json) }));
+	for (const fn of [mocks.put, mocks.pdf, mocks.model, mocks.tier, mocks.schedules, mocks.max, mocks.org]) fn.mockImplementation(({ json }) => Promise.resolve({ ...SAVED, ...echo(json) }));
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -80,6 +83,7 @@ function echo(json: Record<string, unknown>): Partial<Saved> {
 	if ("tier" in json) return { autoCostTier: json.tier === "low" ? "low" : json.tier === "high" ? "high" : "medium" };
 	if ("enabled" in json) return { schedulesEnabled: json.enabled === true };
 	if ("max" in json) return { maxSchedulesPerUser: Number(json.max) };
+	if ("credits" in json) return { orgDailyCredits: json.credits === null ? null : Number(json.credits) };
 	return { defaultDailyCredits: Number(json.defaultDailyCredits), creditsPerUsd: Number(json.creditsPerUsd) };
 }
 
@@ -142,6 +146,17 @@ describe("the credit fields", () => {
 		expect(form.saving).toBe(false);
 		expect(form.defaultCredits).toBe("200");
 		expect(mocks.toast.success).toHaveBeenCalledWith("Settings saved");
+	});
+
+	it("saves the daily credits for everyone on their own route, empty for no limit", async () => {
+		const form = await loadedForm({ orgDailyCredits: 5000 });
+		expect(form.orgCredits).toBe("5000");
+		form.orgCredits = "";
+		form.save();
+		await flush();
+		expect(mocks.org).toHaveBeenCalledWith({ json: { credits: null } });
+		expect(mocks.put).not.toHaveBeenCalled();
+		expect(form.orgCredits).toBe("");
 	});
 
 	it("shows the error when saving fails", async () => {

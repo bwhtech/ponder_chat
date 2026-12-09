@@ -68,3 +68,8 @@ export const COMPACTION_MARKER = "ponderCompaction";
  * becomes the tool call's output so far, marked as not final. The final output replaces it.
  */
 export const SOURCE_ANSWER_MARKER = "ponderSourceAnswer";
+/**
+ * Under Auto, the model on the list that answered a model call (model-attempt.ts): a `raw` part too, which becomes
+ * the message's `answeredBy` metadata, so the page names that model, live and once saved.
+ */
+export const ANSWERED_BY_MARKER = "ponderAnsweredBy";
