@@ -22,9 +22,11 @@ import { bootPage, meOf, skillOptions } from "./boot-page.ts";
 import * as Credits from "./credits/Credits.ts";
 import { creditUsage } from "./credits/CreditUsage.ts";
 import * as Files from "./files.ts";
+import { admitChat, internalRoutes } from "./internal-routes.ts";
 import { fileHeaders, MAX_FILE_BYTES, refusalText } from "./files.ts";
 import * as Memory from "./memory.ts";
 import { memoryApi } from "./memory/routes.ts";
+import { schedulesApi } from "./schedules/routes.ts";
 import * as Models from "./models/Models.ts";
 import type { LimitName } from "./limits/RateLimits.ts";
 import { limitPerPerson } from "./rate-limit.ts";
@@ -33,6 +35,7 @@ import { searchThreads } from "./thread-search.ts";
 import * as Database from "./runtime/Database.ts";
 import { route } from "./runtime/route.ts";
 import { threadResponse } from "./thread-cache.ts";
+import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as Runs from "./telemetry/Runs.ts";
 import { validate } from "./validate.ts";
@@ -88,12 +91,24 @@ app.get("/health", (c) =>
 	}),
 );
 
+// ponder-ops's control on 127.0.0.1: /_internal/status, /_internal/drain and /health/deep (internal-routes.ts).
+// Outside /api: they take the ops secret, not a session. Caddy keeps them from the internet.
+app.route("/", internalRoutes);
+
 // The end of a connector's OAuth sign-in (mcp/routes.ts). It reads the session itself.
 app.get("/oauth/mcp/callback", oauthCallback);
 
-// The organisation's logo (branding/Branding.ts). Before the session check: the sign-in page shows it.
-// Which logos an admin set; the pages show Ponder's own (web/public/logo-*.svg) for the others (web/brand.ts).
-app.get("/api/brand", (c) => route(c, Effect.map(Branding.Branding.use((branding) => branding.versions), (logos) => c.json({ logos }))));
+// The organisation's branding (branding/Branding.ts). Before the session check: the sign-in page shows it.
+// Which logos an admin set, and the configured app name (default "Ponder Chat"). Both are cached in memory.
+app.get("/api/brand", (c) =>
+	route(
+		c,
+		Effect.map(
+			Branding.Branding.use((branding) => Effect.all({ logos: branding.versions, appName: branding.appName }, { concurrency: "unbounded" })),
+			(brand) => c.json(brand),
+		),
+	),
+);
 
 // A logo's image. Its address carries its version (?v=), so a browser keeps it for good; a new logo has a new address.
 app.get("/api/brand/logo/:theme", async (c) => {
@@ -150,6 +165,16 @@ const chatBody = z.object({ id: z.string(), messages: z.array(z.custom<UIMessage
 const streamQuery = z.object({ startIndex: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).catch(0) });
 const memoryQuery = z.object({ wait: z.string().optional().catch(undefined) });
 const usageQuery = z.object({ thread: z.string().optional().catch(undefined) });
+const feedbackBody = z.object({ rating: z.enum(ReplyFeedback.RATINGS) });
+
+/**
+ * A message and the thread it goes in, as the page sends them: the longest thread in use
+ * is about 1 MB as JSON. Files go in as links to uploads, not in the body.
+ */
+const chatLimit = bodyLimit({
+	maxSize: 8 * 1024 * 1024,
+	onError: (c) => c.text("This chat is too long to send. Start a new chat.", 413),
+});
 
 // Files attached in the chat. Each person sees only their own.
 const uploadLimit = bodyLimit({
@@ -256,10 +281,68 @@ const api = app
 
 	.get("/api/threads/:id", (c) => route(c, threadResponse(c, c.req.param("id"), userOf(c))))
 
+	// Opened: a schedule's chat is no longer unread. A POST, as GET /api/threads/:id may answer 304 from its cache.
+	.post("/api/threads/:id/read", (c) =>
+		route(
+			c,
+			Effect.map(
+				Threads.Threads.use((threads) => threads.markRead(c.req.param("id"), userOf(c))),
+				(marked) => (marked ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404)),
+			),
+		),
+	)
+
+	// Thumbs up / down on a chat's replies (threads/ReplyFeedback.ts). Separate from /api/threads/:id
+	// so voting never changes the saved thread or invalidates its cache on the person's device.
+	.get("/api/threads/:id/feedback", (c) =>
+		route(
+			c,
+			Effect.map(
+				ReplyFeedback.ReplyFeedback.use((feedback) => feedback.forThread(c.req.param("id"), userOf(c))),
+				(feedback) => c.json({ feedback }, 200, { "Cache-Control": "no-store" }),
+			),
+		),
+	)
+
+	.put("/api/threads/:id/feedback/:messageId", validate("json", feedbackBody), (c) => {
+		const threadId = c.req.param("id");
+		const messageId = c.req.param("messageId");
+		const owner = userOf(c);
+		const { rating } = c.req.valid("json");
+		return route(
+			c,
+			Effect.gen(function* () {
+				const feedback = yield* ReplyFeedback.ReplyFeedback;
+				let saved = yield* feedback.vote(threadId, messageId, owner, rating);
+				// A vote right as the stream ends can arrive a moment before the run's last step saves the reply.
+				if (!saved) {
+					const threadOwner = yield* Threads.Threads.use((threads) => threads.owner(threadId));
+					if (Option.isSome(threadOwner) && threadOwner.value === owner) {
+						yield* Replies.Replies.use((replies) => replies.whenFinished(threadId));
+						saved = yield* feedback.vote(threadId, messageId, owner, rating);
+					}
+				}
+				return saved ? c.json({ rating }) : c.json({ error: "Not found" }, 404);
+			}),
+		);
+	})
+
+	.delete("/api/threads/:id/feedback/:messageId", (c) =>
+		route(
+			c,
+			Effect.map(
+				ReplyFeedback.ReplyFeedback.use((feedback) => feedback.clear(c.req.param("id"), c.req.param("messageId"), userOf(c))),
+				(cleared) => (cleared ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404)),
+			),
+		),
+	)
+
 	// A run with no messages fails before it writes, and its stream would never close, so chatBody refuses it.
 	// The chat transport shows the response text as the error, so its errors are plain text.
 	// The chat routes answer a stream, so their type is Response, as it always was: the chat transport reads them.
-	.post("/api/chat", perPerson("chat", { plain: true }), validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
+	// While ponder-ops drains the server for an update, a new message is refused (internal-routes.ts); streams go on.
+	// admitChat is first, so a message admitted before the drain counts as a run until its start ends.
+	.post("/api/chat", admitChat, perPerson("chat", { plain: true }), chatLimit, validate("json", chatBody, { error: "Nothing to send.", plain: true }), (c): Promise<Response> => {
 		const body = c.req.valid("json");
 		return route(
 			c,
@@ -268,6 +351,7 @@ const api = app
 				(reply) => createUIMessageStreamResponse({ stream: reply.stream, headers: { "x-workflow-run-id": reply.runId } }),
 			),
 			{
+				MessageRefused: (error, c) => c.text(error.message, 400),
 				OutOfCredits: (error, c) => c.text(error.message, 402),
 				TooManyReplies: (error, c) => c.text(error.message, 429),
 				ThreadNotYours: (_, c) => c.json({ error: "Not found" }, 404),
@@ -304,6 +388,9 @@ const api = app
 			),
 		),
 	)
+
+	// Schedules (server/schedules/): the person's own prompts that run at a time or on a cadence.
+	.route("/api/schedules", schedulesApi)
 
 	// Memory (server/memory/routes.ts): what Ponder remembers about the person, and the decisions behind it.
 	.route("/api/memory", memoryApi)
@@ -390,8 +477,10 @@ app.notFound((c) => (c.req.path.startsWith("/api/") ? c.json({ error: "Not found
 
 // The sub-apps (admin, connectors, memory) have no handler of their own, so their errors end here too.
 app.onError((error, c) => {
-	// A refusal that a route or middleware threw carries its own answer.
-	if (error instanceof HTTPException) return error.getResponse();
+	// A refusal that a route or middleware threw carries its own answer. A 5xx one is a fault,
+	// such as an answer that does not fit its schema (defineHandler in hono/handler): logged and
+	// answered as any other.
+	if (error instanceof HTTPException && error.status < 500) return error.getResponse();
 	// The console, as Effect's logger writes it: Hono calls this without waiting, and the
 	// error may be the runtime's own, such as one that could not be built.
 	console.error(`request failed: ${c.req.method} ${c.req.path}:`, error);

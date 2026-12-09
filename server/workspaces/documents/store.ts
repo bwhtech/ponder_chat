@@ -16,11 +16,8 @@ import { sqlMessage } from "../../runtime/Database.ts";
  */
 export type DocumentStatus = "reading" | "ready" | "failed";
 
-/**
- * How far a Reading document's run is: the pages whose text is ready while a model reads a
- * PDF's picture pages, then the passages embedded. Null when there is nothing to count yet.
- */
-export type DocumentProgress = { phase: "pages"; done: number; total: number } | { phase: "embedding"; done: number; total: number };
+/** How far RAG Max is with a Reading document: a share from 0 to 1, and what it does now, in words. */
+export type DocumentProgress = { fraction: number; stage: string | null };
 
 /** A document as the workspace page lists it. */
 export type DocumentSummary = {
@@ -32,7 +29,9 @@ export type DocumentSummary = {
 	/** Why it failed, for the person; null unless failed. */
 	error: string | null;
 	createdAt: string;
-	/** Null unless it is Reading and there is something to count (progressOf). */
+	/** Its pages, once RAG Max counted them. */
+	pages: number | null;
+	/** Null unless it is Reading and RAG Max reported progress (progressOf). */
 	progress: DocumentProgress | null;
 };
 
@@ -50,76 +49,47 @@ const DocumentRow = Schema.Struct({
 	generation: Schema.Number,
 	added_by: Schema.String,
 	created_at: Schema.Date,
-	has_text: Schema.Boolean,
-	/** The Workflow run of this generation; null until it started. */
-	index_run_id: Schema.NullOr(Schema.String),
-	/** When this generation began. */
+	/** The document's source in RAG Max; null until RAG Max took the file. */
+	source_id: Schema.NullOr(Schema.String),
+	/** When this reading began. */
 	reading_since: Schema.Date,
+	page_count: Schema.NullOr(Schema.Number),
+	progress: Schema.NullOr(Schema.Number),
+	stage: Schema.NullOr(Schema.String),
 });
 export type DocumentRow = typeof DocumentRow.Type;
 
-/** The numbers progressOf reads (PROGRESS_COLUMNS). */
-export const ProgressFields = {
-	page_count: Schema.NullOr(Schema.Number),
-	model_pages: Schema.NullOr(Schema.Number),
-	pages_read: Schema.NullOr(Schema.Number),
-	passages: Schema.NullOr(Schema.Number),
-	embedded: Schema.NullOr(Schema.Number),
-};
-/** A document as the workspace lists it or finds it: its row and its progress. */
-const ListedRow = Schema.Struct({ ...DocumentRow.fields, ...ProgressFields });
-export type ListedRow = typeof ListedRow.Type;
-type ProgressRow = Pick<ListedRow, "status" | keyof typeof ProgressFields>;
-
 const BytesRow = Schema.Struct({ data: Schema.NullOr(Schema.Uint8Array) });
-const TextRow = Schema.Struct({ text: Schema.NullOr(Schema.String) });
 const GenerationRow = Schema.Struct({ generation: Schema.Number });
-const SizeRow = Schema.Struct({ id: Schema.String, name: Schema.String, chars: Schema.Number });
-const TextOfRow = Schema.Struct({ id: Schema.String, name: Schema.String, text: Schema.String });
+const WorkspaceRow = Schema.Struct({ workspace_id: Schema.String });
 
-const COLUMNS = "id, workspace_id, name, media_type, size, object_key, status, error, generation, added_by, created_at, text is not null as has_text, index_run_id, reading_since";
+/** The columns of a document's row, for a query that names the table `d`. */
+export const COLUMNS = "d.id, d.workspace_id, d.name, d.media_type, d.size, d.object_key, d.status, d.error, d.generation, d.added_by, d.created_at, d.source_id, d.reading_since, d.page_count, d.progress, d.stage";
 
-/**
- * The progress of a Reading document `d`, as numbers, in the query that lists it: a few
- * small reads by index for each Reading document, and none for the others. The pages a
- * model has read are its run's checkpoint rows (page-reads.ts), until its text is saved.
- * The passages are in its run's `chunked` and `embedded` log rows (log.ts). Never the text.
- */
-export const PROGRESS_COLUMNS = `d.page_count, d.model_pages,
-	case when d.status = 'reading' and d.text is null and d.model_pages > 0 then
-		(select count(*)::int from workspace_page_reads r where r.document_id = d.id and r.generation = d.generation) end as pages_read,
-	case when d.status = 'reading' then
-		(select (l.detail->>'passages')::int from workspace_document_log l where l.id = d.id || ':' || d.generation || ':chunked') end as passages,
-	case when d.status = 'reading' then
-		(select coalesce(sum((l.detail->>'passages')::int), 0)::int from workspace_document_log l
-		where l.document_id = d.id and l.generation = d.generation and l.step = 'embedded') end as embedded`;
+export type NewDocument = { id: string; workspaceId: string; name: string; mediaType: string; data: Uint8Array; addedBy: string; sourceId: string | null; pages: number | null };
 
-export type NewDocument = { id: string; workspaceId: string; name: string; mediaType: string; data: Uint8Array; addedBy: string };
+/** What RAG Max reported for a document that is still Reading. */
+export type Reported = { progress: number; stage: string | null; pages: number | null };
 
 export function documentStore(sql: PgClient.PgClient, objects: ObjectStore.ObjectStore["Service"]): DocumentStore {
 	const decoded = <A, E, R>(effect: Effect.Effect<A, E | Schema.SchemaError, R>) => effect.pipe(Effect.catchTags({ SchemaError: Effect.die }));
 
 	const findAll = SqlSchema.findAll({
 		Request: Schema.String,
-		Result: ListedRow,
-		execute: (workspaceId) => sql`
-			select ${sql.literal(COLUMNS)}, ${sql.literal(PROGRESS_COLUMNS)} from workspace_documents d
-			where workspace_id = ${workspaceId} order by created_at, id`,
+		Result: DocumentRow,
+		execute: (workspaceId) => sql`select ${sql.literal(COLUMNS)} from workspace_documents d where workspace_id = ${workspaceId} order by created_at, id`,
 	});
 	const findOne = SqlSchema.findOneOption({
 		Request: Schema.Struct({ workspaceId: Schema.String, documentId: Schema.String }),
-		Result: ListedRow,
-		execute: ({ workspaceId, documentId }) => sql`
-			select ${sql.literal(COLUMNS)}, ${sql.literal(PROGRESS_COLUMNS)} from workspace_documents d
-			where id = ${documentId} and workspace_id = ${workspaceId}`,
-	});
-	const findById = SqlSchema.findOneOption({
-		Request: Schema.String,
 		Result: DocumentRow,
-		execute: (documentId) => sql`select ${sql.literal(COLUMNS)} from workspace_documents where id = ${documentId}`,
+		execute: ({ workspaceId, documentId }) => sql`select ${sql.literal(COLUMNS)} from workspace_documents d where id = ${documentId} and workspace_id = ${workspaceId}`,
+	});
+	const findBySource = SqlSchema.findOneOption({
+		Request: Schema.Struct({ workspaceId: Schema.String, sourceId: Schema.String }),
+		Result: DocumentRow,
+		execute: ({ workspaceId, sourceId }) => sql`select ${sql.literal(COLUMNS)} from workspace_documents d where source_id = ${sourceId} and workspace_id = ${workspaceId}`,
 	});
 	const findBytes = SqlSchema.findOneOption({ Request: Schema.String, Result: BytesRow, execute: (id) => sql`select data from workspace_documents where id = ${id}` });
-	const findText = SqlSchema.findOneOption({ Request: Schema.String, Result: TextRow, execute: (id) => sql`select text from workspace_documents where id = ${id}` });
 	// The rows go, and their keys wait in workspace_object_deletions, in one statement: so a
 	// rollback keeps both, and a commit keeps the keys until their objects are deleted.
 	const deleteWhere = (where: Statement.Fragment) => sql<{ object_key: string }>`
@@ -134,43 +104,43 @@ export function documentStore(sql: PgClient.PgClient, objects: ObjectStore.Objec
 			select object_key from workspace_object_deletions
 			where added_at < now() - make_interval(secs => ${seconds}) order by added_at limit 100`,
 	});
-	const findSizes = SqlSchema.findAll({
-		Request: Schema.String,
-		Result: SizeRow,
-		execute: (workspaceId) => sql`
-			select id, name, length(text)::int as chars from workspace_documents
-			where workspace_id = ${workspaceId} and status = 'ready' and text is not null order by created_at, id`,
-	});
-	const findTexts = SqlSchema.findAll({
-		Request: Schema.Array(Schema.String),
-		Result: TextOfRow,
-		execute: (ids) => sql`select id, name, text from workspace_documents where id = any(${ids}) and text is not null order by created_at, id`,
-	});
 	const restartWhere = SqlSchema.findOneOption({
-		Request: Schema.Struct({ documentId: Schema.String, from: Schema.Array(StatusSchema), generation: Schema.NullOr(Schema.Number) }),
+		Request: Schema.String,
 		Result: GenerationRow,
-		execute: ({ documentId, from, generation }) => sql`
+		execute: (documentId) => sql`
 			update workspace_documents
-			set status = 'reading', error = null, generation = generation + 1, index_run_id = null, reading_since = now(), page_count = null, model_pages = null
-			where id = ${documentId} and status = any(${from}) and generation = coalesce(${generation}::int, generation)
+			set status = 'reading', error = null, generation = generation + 1, reading_since = now(), progress = null, stage = null
+			where id = ${documentId} and status = 'failed'
 			returning generation`,
 	});
-	// FOR NO KEY UPDATE: a restart and a delete wait for it, and the passages and log rows
-	// that the holder inserts (whose keys point here) do not.
-	const lockReading = SqlSchema.findOneOption({
-		Request: Schema.Struct({ documentId: Schema.String, generation: Schema.Number }),
+	const findUnsent = SqlSchema.findAll({
+		Request: Schema.Void,
 		Result: DocumentRow,
-		execute: ({ documentId, generation }) => sql`
-			select ${sql.literal(COLUMNS)} from workspace_documents
-			where id = ${documentId} and generation = ${generation} and status = 'reading'
-			for no key update`,
+		execute: () => sql`select ${sql.literal(COLUMNS)} from workspace_documents d where source_id is null order by created_at, id`,
 	});
-	const findReadingSince = SqlSchema.findAll({
-		Request: Schema.Number,
+	const reopenWhere = SqlSchema.findOneOption({
+		Request: Schema.String,
+		Result: GenerationRow,
+		execute: (documentId) => sql`
+			update workspace_documents
+			set status = 'reading', error = null, generation = generation + 1, reading_since = now(), progress = null, stage = null
+			where id = ${documentId} and source_id is null
+			returning generation`,
+	});
+	const findReading = SqlSchema.findAll({
+		Request: Schema.String,
 		Result: DocumentRow,
-		execute: (seconds) => sql`
-			select ${sql.literal(COLUMNS)} from workspace_documents
-			where status = 'reading' and reading_since < now() - make_interval(secs => ${seconds}) order by reading_since`,
+		execute: (workspaceId) => sql`select ${sql.literal(COLUMNS)} from workspace_documents d where workspace_id = ${workspaceId} and status = 'reading' order by created_at, id`,
+	});
+	const findReadingWorkspaces = SqlSchema.findAll({
+		Request: Schema.Void,
+		Result: WorkspaceRow,
+		execute: () => sql`select distinct workspace_id from workspace_documents where status = 'reading'`,
+	});
+	const findLeftKnowledgeBases = SqlSchema.findAll({
+		Request: Schema.Void,
+		Result: WorkspaceRow,
+		execute: () => sql`select workspace_id from workspace_knowledge_base_deletions order by added_at limit 100`,
 	});
 
 	/**
@@ -193,11 +163,12 @@ export function documentStore(sql: PgClient.PgClient, objects: ObjectStore.Objec
 
 	return {
 		list: (workspaceId: string) => decoded(findAll(workspaceId)).pipe(Effect.map((rows) => rows.map(summaryOf))),
+		rows: (workspaceId: string) => decoded(findAll(workspaceId)),
 		find: (workspaceId: string, documentId: string) => decoded(findOne({ workspaceId, documentId })),
-		byId: (documentId: string) => decoded(findById(documentId)),
+		bySource: (workspaceId: string, sourceId: string) => decoded(findBySource({ workspaceId, sourceId })),
 
 		/** Stores the bytes in the bucket, when one is set up, and gives their key. Before the row's transaction: no bucket call holds one open. */
-		putBytes: Effect.fnUntraced(function* (document: NewDocument) {
+		putBytes: Effect.fnUntraced(function* (document: Pick<NewDocument, "id" | "workspaceId" | "data" | "mediaType">) {
 			const key = objects.enabled ? `workspaces/${document.workspaceId}/${document.id}` : null;
 			if (key) yield* objects.put(key, document.data, document.mediaType);
 			return key;
@@ -206,61 +177,70 @@ export function documentStore(sql: PgClient.PgClient, objects: ObjectStore.Objec
 		/** The row, with the bytes when there is no bucket key. The caller adds the first log row in the same transaction. */
 		insert: (document: NewDocument, key: string | null) =>
 			sql`
-				insert into workspace_documents (id, workspace_id, name, media_type, size, object_key, data, added_by)
+				insert into workspace_documents (id, workspace_id, name, media_type, size, object_key, data, added_by, source_id, page_count)
 				values (${document.id}, ${document.workspaceId}, ${document.name}, ${document.mediaType}, ${document.data.length}, ${key},
-					${key ? null : document.data}, ${document.addedBy})`.pipe(Effect.asVoid),
+					${key ? null : document.data}, ${document.addedBy}, ${document.sourceId}, ${document.pages})`.pipe(Effect.asVoid),
 
-		bytes: Effect.fnUntraced(function* (row: DocumentRow) {
+		bytes: Effect.fnUntraced(function* (row: Pick<DocumentRow, "id" | "object_key">) {
 			if (row.object_key) return yield* objects.get(row.object_key);
 			const found = yield* decoded(findBytes(row.id));
 			return Option.flatMap(found, (bytes) => Option.fromNullOr(bytes.data)).pipe(Option.map((data) => Buffer.from(data)));
 		}),
 
-		text: (documentId: string) => decoded(findText(documentId)).pipe(Effect.map((row) => Option.flatMap(row, (found) => Option.fromNullOr(found.text)))),
-		saveText: (documentId: string, text: string) => sql`update workspace_documents set text = ${text} where id = ${documentId}`.pipe(Effect.asVoid),
+		/** "Try again": a failed document is Reading again, with a new generation. None when it is not failed. */
+		restart: (documentId: string) => decoded(restartWhere(documentId)).pipe(Effect.map(Option.map((row) => row.generation))),
 
-		/** A parsed PDF's pages, and how many of them a model reads: the run's progress counts them. */
-		savePages: (documentId: string, pageCount: number, modelPages: number) =>
-			sql`update workspace_documents set page_count = ${pageCount}, model_pages = ${modelPages} where id = ${documentId}`.pipe(Effect.asVoid),
+		/** The documents that RAG Max never took: the ones from before RAG Max read them (Documents.sendUnsent). */
+		unsent: decoded(findUnsent(undefined)),
+		/** A document that RAG Max never took is Reading again, with a new generation. None when it has a source by now. */
+		reopen: (documentId: string) => decoded(reopenWhere(documentId)).pipe(Effect.map(Option.map((row) => row.generation))),
 
-		/** The ready documents with text, and their length, oldest first. */
-		readySizes: (workspaceId: string) => decoded(findSizes(workspaceId)),
-		texts: (ids: ReadonlyArray<string>) => (ids.length ? decoded(findTexts(ids)) : Effect.succeed([])),
-
-		/**
-		 * Starts a new indexing run: "Reading", and its generation. None when the status is not
-		 * one of `from`, or, when `generation` is given, another run took over meanwhile.
-		 */
-		restart: (documentId: string, from: ReadonlyArray<DocumentStatus>, generation: number | null = null) =>
-			decoded(restartWhere({ documentId, from, generation })).pipe(Effect.map(Option.map((row) => row.generation))),
+		/** The document's source in RAG Max, once RAG Max took the file. False when the document is gone. */
+		setSource: (documentId: string, sourceId: string, pages: number | null) =>
+			sql<{ id: string }>`
+				update workspace_documents set source_id = ${sourceId}, page_count = coalesce(${pages}, page_count)
+				where id = ${documentId} returning id`.pipe(Effect.map((rows) => rows.length > 0)),
 
 		/**
-		 * Locks the document's row until the transaction ends, while `generation` is its latest
-		 * and it is Reading. None when a newer run took over, it is settled, or it is gone.
+		 * The sources of the workspace's Ready documents: the only ones a chat may search or ask. RAG Max can hold
+		 * a source that Ponder no longer knows (an upload cut short, a retry that met a delete), and such a source
+		 * must never answer.
 		 */
-		lockReading: (documentId: string, generation: number) => decoded(lockReading({ documentId, generation })),
+		readySources: (workspaceId: string) =>
+			sql<{ source_id: string }>`
+				select source_id from workspace_documents
+				where workspace_id = ${workspaceId} and status = 'ready' and source_id is not null order by source_id`.pipe(Effect.map((rows) => rows.map((row) => row.source_id))),
 
-		/** The generation's Workflow run, once it started. */
-		setRun: (documentId: string, generation: number, runId: string) =>
-			sql`update workspace_documents set index_run_id = ${runId} where id = ${documentId} and generation = ${generation}`.pipe(Effect.asVoid),
+		/** What RAG Max reports while it reads the document. Only while this generation is Reading. */
+		report: (documentId: string, generation: number, reported: Reported) =>
+			sql`
+				update workspace_documents set progress = ${reported.progress}, stage = ${reported.stage}, page_count = coalesce(${reported.pages}, page_count)
+				where id = ${documentId} and generation = ${generation} and status = 'reading'`.pipe(Effect.asVoid),
 
-		/** The documents Reading for longer than `seconds`, oldest first. */
-		readingFor: (seconds: number) => decoded(findReadingSince(seconds)),
-
-		/** The end of an indexing run, unless a newer run took over. */
+		/** The end of a reading, unless "Try again" started a newer one. True when this call settled it. */
 		settle: (documentId: string, generation: number, status: Exclude<DocumentStatus, "reading">, error: string | null) =>
-			sql`update workspace_documents set status = ${status}, error = ${error} where id = ${documentId} and generation = ${generation}`.pipe(Effect.asVoid),
+			sql<{ id: string }>`
+				update workspace_documents set status = ${status}, error = ${error}, progress = null, stage = null
+				where id = ${documentId} and generation = ${generation} and status = 'reading' returning id`.pipe(Effect.map((rows) => rows.length > 0)),
 
-		/** The row, then its object once the delete committed. Not inside another transaction. */
+		reading: (workspaceId: string) => decoded(findReading(workspaceId)),
+		readingWorkspaces: decoded(findReadingWorkspaces(undefined)).pipe(Effect.map((rows) => rows.map((row) => row.workspace_id))),
+
 		/** The document's rows, inside the caller's transaction. Gives the keys of its objects, for removeObjects after it commits. */
-		removeRows: (row: DocumentRow) => Effect.map(deleteWhere(sql`id = ${row.id}`), (keys) => keys.map((key) => key.object_key)),
+		removeRows: (row: Pick<DocumentRow, "id">) => Effect.map(deleteWhere(sql`id = ${row.id}`), (keys) => keys.map((key) => key.object_key)),
 
 		/**
-		 * All of a workspace's documents, with their passages and logs, inside the caller's
-		 * transaction. Gives the keys of their objects: the caller deletes them (removeObjects)
-		 * after it commits, so a rollback never leaves rows whose files are gone.
+		 * All of a workspace's documents, with their logs, inside the caller's transaction, and
+		 * a note that RAG Max still holds the workspace's knowledge base (Documents.ts removes it
+		 * after the commit, or the sweep does). Gives the keys of their objects: the caller
+		 * deletes them (removeObjects) after it commits, so a rollback never leaves rows whose
+		 * files are gone.
 		 */
-		removeAll: (workspaceId: string) => Effect.map(deleteWhere(sql`workspace_id = ${workspaceId}`), (keys) => keys.map((key) => key.object_key)),
+		removeAll: (workspaceId: string) =>
+			Effect.gen(function* () {
+				yield* sql`insert into workspace_knowledge_base_deletions (workspace_id) values (${workspaceId}) on conflict (workspace_id) do nothing`;
+				return (yield* deleteWhere(sql`workspace_id = ${workspaceId}`)).map((key) => key.object_key);
+			}),
 
 		removeObjects,
 
@@ -271,33 +251,38 @@ export function documentStore(sql: PgClient.PgClient, objects: ObjectStore.Objec
 				yield* removeObjects(keys);
 				return keys.length;
 			}),
+
+		leftKnowledgeBases: decoded(findLeftKnowledgeBases(undefined)).pipe(Effect.map((rows) => rows.map((row) => row.workspace_id))),
+		forgetKnowledgeBase: (workspaceId: string) => sql`delete from workspace_knowledge_base_deletions where workspace_id = ${workspaceId}`.pipe(Effect.asVoid),
 	};
 }
 
 export type DocumentStore = {
 	readonly list: (workspaceId: string) => Effect.Effect<DocumentSummary[], SqlError>;
-	readonly find: (workspaceId: string, documentId: string) => Effect.Effect<Option.Option<ListedRow>, SqlError>;
-	readonly byId: (documentId: string) => Effect.Effect<Option.Option<DocumentRow>, SqlError>;
-	readonly putBytes: (document: NewDocument) => Effect.Effect<string | null, ObjectStore.ObjectStoreError>;
+	readonly rows: (workspaceId: string) => Effect.Effect<ReadonlyArray<DocumentRow>, SqlError>;
+	readonly find: (workspaceId: string, documentId: string) => Effect.Effect<Option.Option<DocumentRow>, SqlError>;
+	readonly bySource: (workspaceId: string, sourceId: string) => Effect.Effect<Option.Option<DocumentRow>, SqlError>;
+	readonly putBytes: (document: Pick<NewDocument, "id" | "workspaceId" | "data" | "mediaType">) => Effect.Effect<string | null, ObjectStore.ObjectStoreError>;
 	readonly insert: (document: NewDocument, key: string | null) => Effect.Effect<void, SqlError>;
-	readonly bytes: (row: DocumentRow) => Effect.Effect<Option.Option<Buffer>, SqlError | ObjectStore.ObjectStoreError>;
-	readonly text: (documentId: string) => Effect.Effect<Option.Option<string>, SqlError>;
-	readonly saveText: (documentId: string, text: string) => Effect.Effect<void, SqlError>;
-	readonly savePages: (documentId: string, pageCount: number, modelPages: number) => Effect.Effect<void, SqlError>;
-	readonly readySizes: (workspaceId: string) => Effect.Effect<ReadonlyArray<typeof SizeRow.Type>, SqlError>;
-	readonly texts: (ids: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<typeof TextOfRow.Type>, SqlError>;
-	readonly restart: (documentId: string, from: ReadonlyArray<DocumentStatus>, generation?: number | null) => Effect.Effect<Option.Option<number>, SqlError>;
-	readonly lockReading: (documentId: string, generation: number) => Effect.Effect<Option.Option<DocumentRow>, SqlError>;
-	readonly setRun: (documentId: string, generation: number, runId: string) => Effect.Effect<void, SqlError>;
-	readonly readingFor: (seconds: number) => Effect.Effect<ReadonlyArray<DocumentRow>, SqlError>;
-	readonly settle: (documentId: string, generation: number, status: Exclude<DocumentStatus, "reading">, error: string | null) => Effect.Effect<void, SqlError>;
-	readonly removeRows: (row: DocumentRow) => Effect.Effect<ReadonlyArray<string>, SqlError>;
+	readonly bytes: (row: Pick<DocumentRow, "id" | "object_key">) => Effect.Effect<Option.Option<Buffer>, SqlError | ObjectStore.ObjectStoreError>;
+	readonly restart: (documentId: string) => Effect.Effect<Option.Option<number>, SqlError>;
+	readonly unsent: Effect.Effect<ReadonlyArray<DocumentRow>, SqlError>;
+	readonly reopen: (documentId: string) => Effect.Effect<Option.Option<number>, SqlError>;
+	readonly setSource: (documentId: string, sourceId: string, pages: number | null) => Effect.Effect<boolean, SqlError>;
+	readonly readySources: (workspaceId: string) => Effect.Effect<ReadonlyArray<string>, SqlError>;
+	readonly report: (documentId: string, generation: number, reported: Reported) => Effect.Effect<void, SqlError>;
+	readonly settle: (documentId: string, generation: number, status: Exclude<DocumentStatus, "reading">, error: string | null) => Effect.Effect<boolean, SqlError>;
+	readonly reading: (workspaceId: string) => Effect.Effect<ReadonlyArray<DocumentRow>, SqlError>;
+	readonly readingWorkspaces: Effect.Effect<ReadonlyArray<string>, SqlError>;
+	readonly removeRows: (row: Pick<DocumentRow, "id">) => Effect.Effect<ReadonlyArray<string>, SqlError>;
 	readonly removeAll: (workspaceId: string) => Effect.Effect<ReadonlyArray<string>, SqlError>;
 	readonly removeObjects: (keys: ReadonlyArray<string>) => Effect.Effect<void>;
 	readonly removeLeftObjects: (seconds: number) => Effect.Effect<number, SqlError>;
+	readonly leftKnowledgeBases: Effect.Effect<ReadonlyArray<string>, SqlError>;
+	readonly forgetKnowledgeBase: (workspaceId: string) => Effect.Effect<void, SqlError>;
 };
 
-export function summaryOf(row: ListedRow): DocumentSummary {
+export function summaryOf(row: Pick<DocumentRow, "id" | "name" | "media_type" | "size" | "status" | "error" | "created_at" | "page_count" | "progress" | "stage">): DocumentSummary {
 	return {
 		id: row.id,
 		name: row.name,
@@ -306,19 +291,13 @@ export function summaryOf(row: ListedRow): DocumentSummary {
 		status: row.status,
 		error: row.error,
 		createdAt: row.created_at.toISOString(),
+		pages: row.page_count,
 		progress: progressOf(row),
 	};
 }
 
-/**
- * A Reading document's progress (PROGRESS_COLUMNS). Once its passages are split, the ones
- * embedded. Before that, while a model reads a PDF's picture pages, the pages whose text is
- * ready: the text pages from the start, and each picture page once the model read it. Null
- * for a text document until it is split, and for a PDF until it is parsed.
- */
-export function progressOf(row: ProgressRow): DocumentProgress | null {
-	if (row.status !== "reading") return null;
-	if (row.passages !== null && row.passages > 0) return { phase: "embedding", done: Math.min(row.embedded ?? 0, row.passages), total: row.passages };
-	if (row.pages_read === null || row.page_count === null || row.model_pages === null) return null;
-	return { phase: "pages", done: Math.min(row.page_count - row.model_pages + row.pages_read, row.page_count), total: row.page_count };
+/** A Reading document's progress, as RAG Max last reported it. Null before its first report, and once it is settled. */
+export function progressOf(row: Pick<DocumentRow, "status" | "progress" | "stage">): DocumentProgress | null {
+	if (row.status !== "reading" || row.progress === null) return null;
+	return { fraction: Math.min(1, Math.max(0, row.progress)), stage: row.stage };
 }

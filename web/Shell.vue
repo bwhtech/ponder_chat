@@ -110,18 +110,21 @@ provideFileViewer(viewInPanel);
 // tab, or closed. It keeps no history of its own.
 addEventListener("popstate", () => {
 	const tab = settingsTabInUrl();
-	if (tab) openSettings(tab);
+	if (tab) openSettings(tab, scheduleInUrl());
 	else settings.open = false;
 	openWorkspaceKey.value = workspaceInUrl();
 	openOldMemoryLink();
 });
 // Open Settings puts its tab in the URL (?settings=usage), so a reload opens it there again.
+// A schedule's page too (?settings=schedules&schedule=<id>), so a link from an email opens it.
 watch(
-	() => settings.open && settings.tab,
-	(tab) => {
+	() => [settings.open && settings.tab, settings.open && settings.tab === "schedules" && settings.schedule] as const,
+	([tab, schedule]) => {
 		const url = new URL(location.href);
 		if (tab) url.searchParams.set("settings", tab);
 		else url.searchParams.delete("settings");
+		if (schedule) url.searchParams.set("schedule", schedule);
+		else url.searchParams.delete("schedule");
 		history.replaceState(history.state, "", url);
 	},
 );
@@ -161,6 +164,11 @@ function settingsTabInUrl() {
 	return SETTINGS_TABS.find(({ value }) => value === new URL(location.href).searchParams.get("settings"))?.value;
 }
 
+/** The schedule whose page Settings shows (?settings=schedules&schedule=<id>), or none. */
+function scheduleInUrl() {
+	return new URL(location.href).searchParams.get("schedule");
+}
+
 function pickWorkspace(slug: string) {
 	sheetOpen.value = false;
 	showWorkspace(slug);
@@ -187,7 +195,7 @@ function showSettings(tab: SettingsTab = "account") {
 	openSettings(tab);
 }
 
-// ?settings=<tab> opens Settings on that tab, as a reload left it.
+// ?settings=<tab> opens Settings on that tab, as a reload left it (and &schedule=<id> on that schedule).
 // Back from a connector's sign-in in this tab (a phone): /?settings=connectors&connector=<id>,
 // or &connector_error=<why> (server/mcp/routes.ts). Opens the connector, then tidies the URL.
 const back = new URL(location.href);
@@ -201,7 +209,7 @@ if (back.searchParams.get("settings") === "connectors") {
 	else if (id) void import("./connectors/api").then(({ loadConnectors }) => loadConnectors()).then(() => toast.success("Connected"));
 } else {
 	const tab = settingsTabInUrl();
-	if (tab) openSettings(tab);
+	if (tab) openSettings(tab, scheduleInUrl());
 }
 
 // Admin is its own page, which on a phone on a slow network takes seconds to start drawing. The
@@ -293,6 +301,17 @@ function onSaved() {
 								<BreadcrumbsStandIn v-else class="-ml-0.5 [&_a>span]:truncate [&_a]:min-w-0 [&_a]:max-w-[50%]" :parent="crumbs.parent" :current="crumbs.current" />
 							</nav>
 							<h1 v-else class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9" :class="{ 'md:sr-only': !currentThread }">{{ currentThread?.title ?? "New chat" }}</h1>
+							<!-- A schedule's run: the way back to the schedule that made this chat. -->
+							<Button
+								v-if="currentThread?.scheduleId"
+								class="touch-target shrink-0 !text-ink-gray-6 md:-mr-1.5 max-md:[@media(pointer:coarse)]:mr-2"
+								variant="ghost"
+								icon="lucide-calendar-clock"
+								aria-label="Open this chat's schedule"
+								title="Open schedule"
+								data-slot="chat-schedule"
+								@click="openSettings('schedules', currentThread.scheduleId)"
+							/>
 							<Button class="-mr-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-square-pen" aria-label="New chat" @click="newThread" />
 						</div>
 					</header>

@@ -1,0 +1,14 @@
+# /etc/sudoers.d/90-ponder-ops (root:root, 0440). Installed by deploy/provision.sh,
+# never by a release. ponder-ops may run the root-owned helper with these
+# subcommands, and nothing else as root. The helper checks every argument again.
+# sudo resets the environment (env_reset, the default), so the caller cannot pass any.
+# No NOPASSWD:ALL here: ponder-ops is not the deploy user.
+Cmnd_Alias PONDER_OPS_HELPER = \
+	/usr/local/libexec/ponder-ops-helper restart-app, \
+	/usr/local/libexec/ponder-ops-helper stop-app, \
+	/usr/local/libexec/ponder-ops-helper start-app, \
+	/usr/local/libexec/ponder-ops-helper apply-config *, \
+	/usr/local/libexec/ponder-ops-helper run-bootstrap *, \
+	/usr/local/libexec/ponder-ops-helper restore-test *
+
+ponder-ops ALL=(root) NOPASSWD: PONDER_OPS_HELPER

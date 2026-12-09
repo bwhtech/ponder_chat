@@ -1,7 +1,8 @@
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
-import type { WorkspaceSearchInput } from "../workspaces/prompt.ts";
+import type { ChatSourceTool, SourceToolScope } from "../workspaces/documents/source-tools.ts";
 import type { RunPythonInput } from "../python/schema.ts";
+import type { CreateScheduleInput } from "../schedules/tools.ts";
 import type { WebFetchInput, WebSearchInput } from "../search/schema.ts";
 
 /**
@@ -24,6 +25,8 @@ export type ToolOutcome = {
 	invalid?: boolean;
 	/** An approved call that did not run, such as one with a signature that is not valid. The page shows why. */
 	refused?: boolean;
+	/** ask_sources found an answer: the page shows it as it is, and the reply ends without another model call (loop.ts). */
+	completesReply?: boolean;
 	start: number;
 	end: number;
 };
@@ -41,8 +44,10 @@ export type StepCall =
 	| { tool: "web_search"; input: WebSearchInput }
 	| { tool: "web_fetch"; input: WebFetchInput }
 	| { tool: "run_python"; input: RunPythonInput }
-	| { tool: "workspace_search"; input: WorkspaceSearchInput; scope: { owner: string; workspaceId: string; threadId: string; documentIds: string[] } }
-	| { tool: "connector_call"; connectionId: string; toolName: string; input: unknown; approved: boolean };
+	| { tool: "sources"; name: ChatSourceTool; input: unknown; scope: SourceToolScope }
+	| { tool: "connector_call"; connectionId: string; toolName: string; input: unknown; approved: boolean }
+	| { tool: "list_schedules" }
+	| { tool: "create_schedule"; input: CreateScheduleInput };
 
 /** What a tool's `execute` gives for a call that runs in its own step. */
 export type StepRequest = { stepRequest: StepCall };

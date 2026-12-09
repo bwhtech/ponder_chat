@@ -1,6 +1,8 @@
 import { dirname, resolve } from "node:path";
 import { defineConfig } from "nitro";
 
+const coverage = process.env.PONDER_COVERAGE === "1";
+
 /**
  * The server build. Nitro bundles server/app.ts (the Hono app) and the workflow module
  * compiles "use workflow" and "use step" in server/workflow/. The web app is built by
@@ -20,10 +22,11 @@ export default defineConfig({
 	// Not lazy: Nitro then calls it with `next`, which it needs.
 	handlers: [{ route: "/.well-known/workflow/v1/flow", middleware: true, lazy: false, handler: "./server/tracing/flow-middleware.ts" }],
 	buildPlugins: [workerFiles()],
-	// LiteParse (workspace PDFs) loads its native core and starts its worker from files next
-	// to its own, which a bundle would not have. So it stays a package in .output/server/node_modules,
-	// copied whole ("*"), with its native build for this platform.
-	traceDeps: ["@llamaindex/liteparse*", "@llamaindex/liteparse-linux-x64-gnu*"],
+	// A coverage build (npm run build:coverage) writes .output/server/**/*.mjs.map, with the sources in
+	// them, for scripts/coverage-merge.ts to map the e2e server's coverage back to server/ and shared/.
+	// Nitro takes the sources out of the maps unless told not to.
+	sourcemap: coverage,
+	...(coverage && { experimental: { sourcemapMinify: false } }),
 });
 
 /**

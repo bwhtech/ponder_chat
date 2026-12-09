@@ -6,6 +6,8 @@ The design comes from the prototype at https://sketch.netchamp.dev/u/nagariahuss
 
 ## Status
 
+**Part 2 below is history.** Since December 2026, RAG Max reads, indexes and searches the documents and answers from them (README.md, "Workspaces"; `server/rag/Rag.ts`). Ponder's own reader, passages, embeddings, search and `workspace_search` are removed. The sections on documents below say how that part worked, and why its choices were made.
+
 Built. The three parts below ("Pull requests") are all in one pull request, #66.
 
 Part 1, workspaces and sharing: the tables, `accessOf`, the API, people search, `threads.workspace_id`, the instructions in the prompt (`server/workspaces/`), `Shell.vue`, the sidebar, the workspace page, the dialogs and the composer chip (`web/workspaces/`).

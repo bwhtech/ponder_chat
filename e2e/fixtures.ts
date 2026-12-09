@@ -1,10 +1,12 @@
-import { test as base, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test as base, expect, type APIRequestContext, type Browser, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import type { UIMessage } from "ai";
 import postgres from "postgres";
 import { e2e } from "./env.ts";
-import type { ChatScript, MemoryScript, PageScript, ReceivedCall, ReceivedSpan, ReceivedSummary, SearchScript, SentEmail, SummaryScript } from "./fake/script.ts";
+import type { ChatScript, MemoryScript, ReceivedCall, ReceivedSpan, ReceivedSummary, SearchScript, SentEmail, SummaryScript } from "./fake/script.ts";
 import { jsonBody } from "../server/test-json.ts";
+import { coverageDirectory, flushServerCoverage } from "./ponder.ts";
 
 /**
  * What the tests share:
@@ -32,16 +34,6 @@ export class Fake {
 
 	async memory(script: MemoryScript) {
 		await this.post("/__fake/memory", script);
-	}
-
-	/** How the page model reads a PDF page that holds `script.match` (pdfs.ts, scanPdf). */
-	async page(script: PageScript) {
-		await this.post("/__fake/page", script);
-	}
-
-	/** Lets `count` page reads of a script with `hold` go, in the order they came. */
-	async releasePage(match: string, count = 1) {
-		await this.post("/__fake/page/release", { match, count });
 	}
 
 	/** The summary of long chats whose transcript contains `match`. */
@@ -89,10 +81,115 @@ export class Fake {
 
 export type Person = { id: string; email: string };
 
-type Fixtures = { fake: Fake; person: Person; admin: Person };
-type WorkerFixtures = { db: postgres.Sql };
+/**
+ * Coverage (PONDER_COVERAGE=1, npm run e2e:coverage, on a build from npm run build:coverage).
+ * `browserCoverage` records the JavaScript that each page of a test ran, in Chromium, and writes
+ * it to e2e-browser/ in the coverage directory (ponder.ts) when the test ends. `serverCoverage`
+ * has the shared Ponder write its coverage when a worker ends (ponder.ts, flushServerCoverage).
+ * scripts/coverage-merge.ts reads both. Without PONDER_COVERAGE, neither does anything.
+ */
+const coverage = process.env.PONDER_COVERAGE === "1";
+
+/** One V8 script's coverage, as Chromium gives it, without its source: the merge reads that from dist/. */
+type ScriptCoverage = Omit<Awaited<ReturnType<Page["coverage"]["stopJSCoverage"]>>[number], "source">;
+
+/**
+ * Starts coverage on each page of each context that the test opens, the `page` fixture's and its
+ * own, and stops it just before a page or its context closes, when it can still be read.
+ */
+class BrowserCoverage {
+	private readonly started = new Map<Page, Promise<void>>();
+	private readonly scripts: ScriptCoverage[] = [];
+
+	/** Watches each context made from now on; the function it returns stops that. */
+	watch(browser: Browser) {
+		const newContext = browser.newContext.bind(browser);
+		browser.newContext = async (...options: Parameters<Browser["newContext"]>) => {
+			const context = await newContext(...options);
+			this.watchContext(context);
+			return context;
+		};
+		return () => {
+			browser.newContext = newContext;
+		};
+	}
+
+	/** Stops coverage on every page still open, and writes what the test's pages ran. */
+	async save(testInfo: TestInfo) {
+		await Promise.all([...this.started.keys()].map((page) => this.stop(page)));
+		if (this.scripts.length === 0) return;
+		const directory = `${coverageDirectory}/e2e-browser`;
+		mkdirSync(directory, { recursive: true });
+		const name = `${testInfo.testId}-${testInfo.retry}-${testInfo.workerIndex}.json`;
+		writeFileSync(`${directory}/${name}`, JSON.stringify(this.scripts));
+	}
+
+	private watchContext(context: BrowserContext) {
+		context.on("page", (page) => this.start(page));
+		const close = context.close.bind(context);
+		context.close = async (...options: Parameters<BrowserContext["close"]>) => {
+			await Promise.all(context.pages().map((page) => this.stop(page)));
+			return close(...options);
+		};
+	}
+
+	/** Called as the page is made, so coverage starts before the test can load anything in it. */
+	private start(page: Page) {
+		this.started.set(page, page.coverage.startJSCoverage({ resetOnNavigation: false }).catch(() => {}));
+		const close = page.close.bind(page);
+		page.close = async (...options: Parameters<Page["close"]>) => {
+			await this.stop(page);
+			return close(...options);
+		};
+	}
+
+	private async stop(page: Page) {
+		const started = this.started.get(page);
+		if (!started) return;
+		this.started.delete(page);
+		await started;
+		try {
+			for (const { url, scriptId, functions } of await page.coverage.stopJSCoverage()) {
+				if (isBuiltScript(url)) this.scripts.push({ url, scriptId, functions });
+			}
+		} catch {
+			// A page that crashed or closed already has no coverage to give.
+		}
+	}
+}
+
+/** Ponder's own built scripts, /assets/*.js, from any Ponder on this machine: not the fakes' pages or data: URLs. */
+function isBuiltScript(url: string) {
+	try {
+		const { hostname, pathname } = new URL(url);
+		return hostname === "127.0.0.1" && pathname.startsWith("/assets/") && pathname.endsWith(".js");
+	} catch {
+		return false;
+	}
+}
+
+type Fixtures = { fake: Fake; person: Person; admin: Person; browserCoverage: void };
+type WorkerFixtures = { db: postgres.Sql; serverCoverage: void };
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
+	// Auto only with PONDER_COVERAGE=1: otherwise no test asks for it, and it never runs.
+	browserCoverage: [
+		async ({ browser }, use, testInfo) => {
+			const recorder = new BrowserCoverage();
+			const unwatch = recorder.watch(browser);
+			await use();
+			unwatch();
+			await recorder.save(testInfo);
+		},
+		{ auto: coverage },
+	],
+	serverCoverage: [
+		async ({}, use) => {
+			await use();
+			await flushServerCoverage({ port: e2e.port });
+		},
+		{ scope: "worker", auto: true },
+	],
 	db: [
 		async ({}, use) => {
 			const sql = postgres(e2e.databaseUrl, { onnotice: () => {}, max: 2 });

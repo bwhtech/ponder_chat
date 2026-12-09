@@ -32,7 +32,7 @@ function workspace(changes: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 }
 
 function document(name: string, status: WorkspaceDocument["status"] = "ready"): WorkspaceDocument {
-	return { id: name, name, mediaType: "text/markdown", size: 120, status, error: null, createdAt: "2026-11-18T10:00:00.000Z", progress: null };
+	return { id: name, name, mediaType: "application/pdf", size: 120, status, error: null, createdAt: "2026-11-18T10:00:00.000Z", pages: null, progress: null };
 }
 
 describe("a new workspace's setup steps", () => {

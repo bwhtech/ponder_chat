@@ -23,6 +23,15 @@ export function describe(event: Activity): Described {
 	return describer ? describer(before, after) : { text: skillTitle(event.action), details: [] };
 }
 
+/** Why Ponder paused a Schedule (server/schedules/Schedules.ts, PauseCause). */
+const PAUSE_REASONS: Record<string, string> = {
+	workspace: "Its workspace was deleted, or they can no longer use it",
+	model: "Its model is no longer available",
+	account: "Their account is disabled",
+	timezone: "Its time zone is no longer known",
+	failures: "It failed too many times in a row",
+};
+
 const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> = {
 	"update-user": (before, after) => ({ text: updateText(before, after), details: userChanges(before, after) }),
 	"set-role": (before, after) => ({ text: roleText(before, after), details: [] }),
@@ -50,6 +59,10 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 			changed("Credits per US dollar", before.creditsPerUsd, after.creditsPerUsd),
 		].filter(Boolean),
 	}),
+	"set-org-daily-credits": (before, after) => ({
+		text: "Changed the daily credits for everyone",
+		details: [`${orgLimit(before.orgDailyCredits)} → ${orgLimit(after.orgDailyCredits)}`],
+	}),
 	"set-pdf-reading": (_, after) => ({
 		text: "Changed how PDFs are read",
 		details: [after.pdfTextOnServer ? "Ponder reads the text" : "OpenRouter reads each PDF"],
@@ -62,7 +75,23 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Changed what Auto may spend",
 		details: [`${tierName(before.autoCostTier)} → ${tierName(after.autoCostTier)}`],
 	}),
+	"set-schedules": (_, after) => ({ text: `Turned Schedules ${after.schedulesEnabled ? "on" : "off"}`, details: [] }),
+	"set-max-schedules": (before, after) => ({
+		text: "Changed the Schedules per person",
+		details: [`${before.maxSchedulesPerUser} → ${after.maxSchedulesPerUser}`],
+	}),
+	// A person's own Schedules (server/schedules/Schedules.ts): the actor and the target are the owner. The server keeps the id, never the title or prompt.
+	"schedule.created": () => ({ text: "Made a Schedule", details: [] }),
+	"schedule.paused": (_, after) => ({
+		text: after.by === "ponder" ? "Ponder paused their Schedule" : "Paused a Schedule",
+		details: after.by === "ponder" ? [PAUSE_REASONS[String(after.reason)] ?? "It could not run"] : [],
+	}),
+	"schedule.deleted": () => ({ text: "Deleted a Schedule", details: [] }),
 	"set-openrouter-key": () => ({ text: "Changed the OpenRouter key", details: [] }),
+	"set-app-name": (before, after) => ({
+		text: "Changed the app name",
+		details: before.appName && after.appName ? [`${before.appName} → ${after.appName}`] : [],
+	}),
 	"set-logo": (_, after) => ({ text: `Changed the logo for ${themeName(after.theme)}`, details: [] }),
 	"remove-logo": (before) => ({ text: `Removed the logo for ${themeName(before.theme)}`, details: [] }),
 	// Sign in with Microsoft (server/auth/microsoft.ts). The server says that the secret changed, never the secret.
@@ -80,6 +109,21 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	}),
 	"set-email-sign-in": (_, after) => ({ text: `Turned ${after.enabled ? "on" : "off"} sign-in by email`, details: [] }),
 	"unlink-microsoft": () => ({ text: "Unlinked their Microsoft account", details: [] }),
+	// Outgoing SMTP (server/email/EmailSettings.ts). The server never logs the password.
+	"set-email-smtp": (before, after) => ({
+		text: before.fromEmail ? `Changed the ${emailProviderName(after.provider)} email sender` : `Set up ${emailProviderName(after.provider)} to send email`,
+		details: [
+			changed("Provider", emailProviderName(before.provider), emailProviderName(after.provider)),
+			changed("Server", before.host, after.host),
+			changed("Email", before.fromEmail, after.fromEmail),
+			changed("Sender name", before.senderName || null, after.senderName || null),
+			after.passwordChanged ? "New password" : "",
+		].filter(Boolean),
+	}),
+	"remove-email-smtp": (before) => ({
+		text: "Removed the SMTP email sender",
+		details: [emailProviderName(before.provider), typeof before.fromEmail === "string" ? before.fromEmail : ""].filter(Boolean),
+	}),
 	"create-skill": (_, after) => ({ text: `Created the skill ${skillName(after)}`, details: [] }),
 	"update-skill": (before, after) => ({ text: `Edited the skill ${skillName(after)}`, details: skillChanges(before, after) }),
 	"enable-skill": (_, after) => ({ text: `Turned on the skill ${skillName(after)}`, details: [] }),
@@ -204,6 +248,13 @@ function themeName(theme: unknown) {
 	return theme === "dark" ? "dark mode" : "light mode";
 }
 
+function emailProviderName(provider: unknown) {
+	if (provider === "outlook") return "Outlook";
+	if (provider === "gmail") return "Gmail";
+	if (provider === "custom") return "Custom SMTP";
+	return "";
+}
+
 function updateText(before: Fields, after: Fields) {
 	const what = [before.email !== after.email && "the email", before.name !== after.name && "the name"].filter(Boolean);
 	return what.length ? `Changed ${what.join(" and ")}` : "Changed the account";
@@ -250,6 +301,10 @@ function value(raw: unknown) {
 	if (typeof raw === "boolean") return raw ? "Yes" : "No";
 	if (typeof raw === "number") return credits(raw);
 	return String(raw);
+}
+
+function orgLimit(raw: unknown) {
+	return raw === null || raw === undefined ? "No limit" : credits(Number(raw));
 }
 
 function limit(raw: unknown) {

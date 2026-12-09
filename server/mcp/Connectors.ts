@@ -10,12 +10,13 @@ import * as NetGuard from "../net/NetGuard.ts";
 import type { UnreadableSecret } from "../secrets/Secrets.ts";
 import * as Tracing from "../tracing/Tracing.ts";
 import type { ConnectorView } from "../../shared/connectors.ts";
-import type { CatalogConnector, CatalogData, CatalogTool, OffTool } from "./catalog.ts";
+import { SIGN_IN_AGAIN, type CatalogConnector, type CatalogData, type CatalogTool, type OffTool } from "./catalog.ts";
 import * as ConnectorOAuth from "./ConnectorOAuth.ts";
 import { CALLBACK_PATH } from "./ConnectorOAuth.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
 import type { AuthKind, Connection, Credentials, Rule, Transport } from "./ConnectorStore.ts";
 import { ConnectorFailed, ConnectorProblem, describeError, isTransient, NeedsSignIn } from "./errors.ts";
+import { fetchIcon } from "./icon.ts";
 import * as McpClients from "./McpClients.ts";
 import { modelToolName, resultText, ruleOf, slugFor } from "./tools.ts";
 
@@ -44,6 +45,7 @@ export function view(connection: Connection): ConnectorView {
 		lastError: connection.lastError,
 		toolsCheckedAt: connection.toolsCheckedAt?.toISOString() ?? null,
 		lastUsedAt: connection.lastUsedAt?.toISOString() ?? null,
+		icon: connection.icon,
 		createdAt: connection.createdAt.toISOString(),
 		tools: connection.tools.map((tool) => ({
 			name: tool.name,
@@ -184,7 +186,7 @@ const make = Effect.gen(function* () {
 			const draft = { name, url, transport: input.transport, oauthClientId: input.clientId || null };
 			return { authorizeUrl: yield* oauth.startSignIn({ userId, origin, url, connectionId: null, credentials, draft }) };
 		}
-		const { tools, serverInfo } = yield* clients.inspect({ url, transport: input.transport, headers: credentials.headers });
+		const { tools, serverInfo, icons } = yield* clients.inspect({ url, transport: input.transport, headers: credentials.headers });
 		const connection = yield* store.insertConnection({
 			userId,
 			name,
@@ -196,6 +198,7 @@ const make = Effect.gen(function* () {
 			credentials,
 			serverInfo,
 			tools,
+			icon: yield* fetchIcon(guard.fetch, url, icons),
 		});
 		if (Option.isNone(connection)) return yield* new ConnectorProblem({ reason: "duplicate" });
 		return { connector: view(connection.value) };
@@ -220,9 +223,9 @@ const make = Effect.gen(function* () {
 	 */
 	const refreshTools = Effect.fn("Connectors.refreshTools")(function* (connection: Connection, options: { background?: boolean } = {}) {
 		yield* clients.forget(connection.id);
-		yield* clients.targetFor(connection).pipe(
+		return yield* clients.targetFor(connection).pipe(
 			Effect.flatMap(clients.inspect),
-			Effect.flatMap(({ tools, serverInfo }) => store.saveTools(connection.id, tools, serverInfo)),
+			Effect.tap(({ tools, serverInfo }) => store.saveTools(connection.id, tools, serverInfo)),
 			Effect.tapError((error) => {
 				if (error instanceof NeedsSignIn) return Effect.void;
 				if (options.background && connection.status === "connected" && isTransient(error)) return store.setLastError(connection.id, describeError(error));
@@ -256,7 +259,7 @@ const make = Effect.gen(function* () {
 
 		const draft = result.draft!;
 		const provider = oauth.unsaved(result.credentials, CALLBACK_PATH);
-		const { tools, serverInfo } = yield* clients.inspect({ url: draft.url, transport: draft.transport, headers: result.credentials.headers, oauth: provider });
+		const { tools, serverInfo, icons } = yield* clients.inspect({ url: draft.url, transport: draft.transport, headers: result.credentials.headers, oauth: provider });
 		const connection = yield* store.insertConnection({
 			userId,
 			name: draft.name,
@@ -268,13 +271,18 @@ const make = Effect.gen(function* () {
 			credentials: provider.credentials,
 			serverInfo,
 			tools,
+			icon: yield* fetchIcon(guard.fetch, draft.url, icons),
 		});
 		if (Option.isNone(connection)) return yield* new ConnectorProblem({ reason: "duplicate" });
 		return { id: connection.value.id };
 	});
 
 	const refreshConnector = Effect.fn("Connectors.refreshConnector")(function* (userId: string, id: string) {
-		yield* refreshTools(yield* mine(userId, id));
+		const connection = yield* mine(userId, id);
+		const { icons } = yield* refreshTools(connection);
+		// A server that did not answer this time keeps the icon it had.
+		const icon = yield* fetchIcon(guard.fetch, connection.url, icons);
+		if (icon) yield* store.saveIcon(id, icon);
 		return view(yield* mine(userId, id));
 	});
 
@@ -475,4 +483,4 @@ const MAX_SERVER_TEXT = 200;
 const toolLabel = (tool: string) => (tool.length > 64 ? `${tool.slice(0, 64)}…` : tool);
 
 const needsSignIn = (connection: Connection) =>
-	`${connection.name} needs the person to sign in again, in Settings, Connectors. Tell them, and don't try its tools again in this reply.`;
+	`${connection.name} ${SIGN_IN_AGAIN} Tell them, and don't try its tools again in this reply.`;

@@ -1,6 +1,7 @@
 import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
 import type postgres from "postgres";
 import { e2e } from "./env.ts";
+import { textPdf } from "./pdfs.ts";
 import { expect, jsonOf, randomIp, signIn, uniqueEmail, type Fake, type Person } from "./fixtures.ts";
 
 /**
@@ -56,8 +57,10 @@ export async function documentOf(page: Page, workspaceId: string, idOrName: stri
 	return workspace.documents.find((document) => document.id === idOrName || document.name === idOrName);
 }
 
-export function textFile(name: string, text: string, mimeType = "text/markdown"): Upload {
-	return { name, mimeType, buffer: Buffer.from(text) };
+/** A PDF with each line of `text` on a page of its own: workspaces take PDFs only (RAG Max reads them). Headings lose their "#". */
+export function pdfFile(name: string, text: string): Upload {
+	const lines = text.split("\n").map((line) => line.replace(/^#+\s*/, "").trim()).filter(Boolean);
+	return { name, mimeType: "application/pdf", buffer: textPdf(lines) };
 }
 
 /**

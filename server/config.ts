@@ -128,6 +128,15 @@ export class PonderConfig extends Context.Service<
 		/** MCP_ALLOW_PRIVATE_NETWORKS === "1": connectors may reach private addresses, for the e2e tests (net/NetGuard.ts). */
 		readonly allowPrivateNetworks: boolean;
 
+		// --- Workspace documents
+		/**
+		 * RAG_URL and RAG_API_KEY: the RAG Max server that reads, indexes and searches workspace documents and answers
+		 * from them (rag/Rag.ts). Both must be set; without them a workspace takes no documents. The URL has no trailing slash.
+		 */
+		readonly rag: Option.Option<{ readonly url: string; readonly apiKey: Redacted.Redacted }>;
+		/** RAG_ANSWER_MODEL: the answer model to ask RAG Max for, in place of its measured one. It must be on that server's list. Empty = missing. */
+		readonly ragAnswerModel: Option.Option<string>;
+
 		// --- Background work and tracing
 		/** PONDER_SWEEP_SECONDS, default 60, at least 1 (workflow/sweep.ts). A bad value or 0 is the default. */
 		readonly sweepSeconds: number;
@@ -137,6 +146,15 @@ export class PonderConfig extends Context.Service<
 		readonly otelServiceName: string;
 		/** OTEL_BSP_SCHEDULE_DELAY in milliseconds, default 2000. A bad value or 0 is the default. */
 		readonly otelBatchDelayMs: number;
+
+		// --- The ops console (ponder-ops)
+		/**
+		 * PONDER_OPS_INTERNAL_SECRET: the secret that ponder-ops sends to /_internal/* on 127.0.0.1
+		 * (internal-control.ts). Without it those routes refuse everyone. Empty = missing.
+		 */
+		readonly opsInternalSecret: Option.Option<Redacted.Redacted>;
+		/** PONDER_RELEASE_VERSION: the release's tag. Without it /_internal/status says package.json's version. Empty = missing. */
+		readonly releaseVersion: Option.Option<string>;
 	}
 >()("ponder/config/PonderConfig") {}
 
@@ -203,10 +221,15 @@ const make = Effect.gen(function* () {
 		CLOUDFLARE_API_URL: raw("CLOUDFLARE_API_URL"),
 		NOTIFY_URL: raw("NOTIFY_URL"),
 		MCP_ALLOW_PRIVATE_NETWORKS: raw("MCP_ALLOW_PRIVATE_NETWORKS"),
+		RAG_URL: raw("RAG_URL"),
+		RAG_API_KEY: raw("RAG_API_KEY"),
+		RAG_ANSWER_MODEL: raw("RAG_ANSWER_MODEL"),
 		PONDER_SWEEP_SECONDS: raw("PONDER_SWEEP_SECONDS"),
 		OTEL_EXPORTER_OTLP_ENDPOINT: raw("OTEL_EXPORTER_OTLP_ENDPOINT"),
 		OTEL_SERVICE_NAME: raw("OTEL_SERVICE_NAME"),
 		OTEL_BSP_SCHEDULE_DELAY: raw("OTEL_BSP_SCHEDULE_DELAY"),
+		PONDER_OPS_INTERNAL_SECRET: raw("PONDER_OPS_INTERNAL_SECRET"),
+		PONDER_RELEASE_VERSION: raw("PONDER_RELEASE_VERSION"),
 	});
 
 	const port = env.PORT ?? "3500";
@@ -267,10 +290,16 @@ const make = Effect.gen(function* () {
 		notifyUrl: secret(env.NOTIFY_URL),
 		allowPrivateNetworks: env.MCP_ALLOW_PRIVATE_NETWORKS === "1",
 
+		rag: env.RAG_URL && env.RAG_API_KEY ? Option.some({ url: withoutTrailingSlash(env.RAG_URL), apiKey: Redacted.make(env.RAG_API_KEY) }) : Option.none(),
+		ragAnswerModel: nonEmpty(env.RAG_ANSWER_MODEL),
+
 		sweepSeconds: Math.max(1, Number(env.PONDER_SWEEP_SECONDS) || 60),
 		otlpEndpoint: nonEmpty(env.OTEL_EXPORTER_OTLP_ENDPOINT),
 		otelServiceName: env.OTEL_SERVICE_NAME || "ponder-chat",
 		otelBatchDelayMs: Number(env.OTEL_BSP_SCHEDULE_DELAY) || 2_000,
+
+		opsInternalSecret: secret(env.PONDER_OPS_INTERNAL_SECRET),
+		releaseVersion: nonEmpty(env.PONDER_RELEASE_VERSION),
 	});
 });
 

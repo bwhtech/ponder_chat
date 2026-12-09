@@ -6,7 +6,7 @@ import { creditValue, money } from "./format";
 
 /**
  * The General settings: the credit fields with their checks and Save, how PDFs are read,
- * Auto's cost level and the summary model (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
+ * Auto's cost level, the summary model and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
  * each make one, which loads the saved values. Reactive, so a template reads
  * `form.defaultCredits` and binds `v-model` to it.
  */
@@ -16,12 +16,17 @@ export function useSettingsForm() {
 	const openRouterKey = ref<KeyStatus | null>(null);
 	const defaultCredits = ref("");
 	const perUsd = ref("");
+	/** Empty for no limit. */
+	const orgCredits = ref("");
 	const pdfTextOnServer = ref(true);
 	const savingPdf = ref(false);
 	const compactionModel = ref("");
 	const savingModel = ref(false);
 	const autoCostTier = ref<AutoCostTier>("medium");
 	const savingTier = ref(false);
+	const schedulesEnabled = ref(true);
+	const maxSchedulesPerUser = ref(10);
+	const savingSchedules = ref(false);
 	const models = ref<{ label: string; value: string }[]>([]);
 	const saving = ref(false);
 	/** Until the saved values load, no control shows: a default there would read as the setting. */
@@ -47,16 +52,22 @@ export function useSettingsForm() {
 		saved.value = {
 			defaultDailyCredits: next.defaultDailyCredits,
 			creditsPerUsd: next.creditsPerUsd,
+			orgDailyCredits: next.orgDailyCredits,
 			pdfTextOnServer: next.pdfTextOnServer,
 			compactionModel: next.compactionModel,
 			autoCostTier: next.autoCostTier,
+			schedulesEnabled: next.schedulesEnabled,
+			maxSchedulesPerUser: next.maxSchedulesPerUser,
 		};
 		Object.assign(settings, saved.value);
+		schedulesEnabled.value = next.schedulesEnabled;
+		maxSchedulesPerUser.value = next.maxSchedulesPerUser;
 		pdfTextOnServer.value = next.pdfTextOnServer;
 		compactionModel.value = next.compactionModel;
 		autoCostTier.value = next.autoCostTier;
 		defaultCredits.value = String(next.defaultDailyCredits);
 		perUsd.value = String(next.creditsPerUsd);
+		orgCredits.value = next.orgDailyCredits === null ? "" : String(next.orgDailyCredits);
 	}
 
 	const wholeNumber = (value: string, min: number) => {
@@ -65,16 +76,22 @@ export function useSettingsForm() {
 	};
 	const defaultError = computed(() => (wholeNumber(defaultCredits.value, 0) ? "" : "Enter a whole number, 0 or more."));
 	const perUsdError = computed(() => (wholeNumber(perUsd.value, 1) ? "" : "Enter a whole number, 1 or more."));
+	const orgError = computed(() => (orgCredits.value.trim() === "" || wholeNumber(orgCredits.value, 0) ? "" : "Enter a whole number, or leave it empty."));
 
 	const valueChanged = computed(() => perUsd.value !== String(saved.value?.creditsPerUsd));
-	const changed = computed(() => defaultCredits.value !== String(saved.value?.defaultDailyCredits) || valueChanged.value);
-	const canSave = computed(() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value);
+	const creditsChanged = computed(() => defaultCredits.value !== String(saved.value?.defaultDailyCredits) || valueChanged.value);
+	const orgChanged = computed(() => orgCredits.value.trim() !== String(saved.value?.orgDailyCredits ?? ""));
+	const changed = computed(() => creditsChanged.value || orgChanged.value);
+	const canSave = computed(() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value && !orgError.value);
 
 	async function apply() {
 		saving.value = true;
 		try {
-			const body = { defaultDailyCredits: Number(defaultCredits.value), creditsPerUsd: Number(perUsd.value) };
-			show(await unwrap(admin.settings.$put({ json: body })));
+			// Shown once both are saved: a failed second one keeps the fields as typed, for Save again.
+			let next: Settings | undefined;
+			if (creditsChanged.value) next = await unwrap(admin.settings.$put({ json: { defaultDailyCredits: Number(defaultCredits.value), creditsPerUsd: Number(perUsd.value) } }));
+			if (orgChanged.value) next = await unwrap(admin.settings["org-daily-credits"].$put({ json: { credits: orgCredits.value.trim() === "" ? null : Number(orgCredits.value) } }));
+			if (next) show(next);
 			toast.success("Settings saved");
 		} finally {
 			saving.value = false;
@@ -155,6 +172,35 @@ export function useSettingsForm() {
 		}
 	}
 
+	/** Both save at once; a failure puts them back. */
+	async function saveSchedules(change: { enabled: boolean } | { max: number }) {
+		if (!saved.value) return;
+		const before = { enabled: saved.value.schedulesEnabled, max: saved.value.maxSchedulesPerUser };
+		if ("enabled" in change) schedulesEnabled.value = change.enabled;
+		else maxSchedulesPerUser.value = change.max;
+		savingSchedules.value = true;
+		try {
+			const next = await unwrap("enabled" in change ? admin.settings.schedules.$put({ json: change }) : admin.settings["max-schedules"].$put({ json: change }));
+			if (saved.value) Object.assign(saved.value, { schedulesEnabled: next.schedulesEnabled, maxSchedulesPerUser: next.maxSchedulesPerUser });
+			Object.assign(settings, { schedulesEnabled: next.schedulesEnabled, maxSchedulesPerUser: next.maxSchedulesPerUser });
+			schedulesEnabled.value = next.schedulesEnabled;
+			maxSchedulesPerUser.value = next.maxSchedulesPerUser;
+			toast.success("enabled" in change ? (change.enabled ? "Schedules are on" : "Schedules are off") : "Schedule limit saved");
+		} catch (e) {
+			schedulesEnabled.value = before.enabled;
+			maxSchedulesPerUser.value = before.max;
+			toast.error((e as Error).message);
+		} finally {
+			savingSchedules.value = false;
+		}
+	}
+
+	const setSchedulesEnabled = (enabled: boolean) => saveSchedules({ enabled });
+	function setMaxSchedulesPerUser(max: number) {
+		if (!saved.value || max === saved.value.maxSchedulesPerUser) return;
+		return saveSchedules({ max });
+	}
+
 	void load();
 	return reactive({
 		saved,
@@ -162,12 +208,16 @@ export function useSettingsForm() {
 		openRouterKey,
 		defaultCredits,
 		perUsd,
+		orgCredits,
 		pdfTextOnServer,
 		savingPdf,
 		compactionModel,
 		savingModel,
 		autoCostTier,
 		savingTier,
+		schedulesEnabled,
+		maxSchedulesPerUser,
+		savingSchedules,
 		models,
 		saving,
 		loading,
@@ -175,11 +225,14 @@ export function useSettingsForm() {
 		load,
 		defaultError,
 		perUsdError,
+		orgError,
 		canSave,
 		save,
 		setPdfReading,
 		setCompactionModel,
 		setAutoCostTier,
+		setSchedulesEnabled,
+		setMaxSchedulesPerUser,
 	});
 }
 
@@ -191,5 +244,12 @@ export const AUTO_COST_OPTIONS: { label: string; value: AutoCostTier }[] = [
 	{ label: "Medium", value: "medium" },
 	{ label: "High", value: "high" },
 ];
+
+/** The most Schedules a person may have (server/settings/Settings.ts allows 1 to 100); the saved one is added when it is not here. */
+const MAX_SCHEDULES_CHOICES = [1, 3, 5, 10, 20, 50, 100];
+export function maxSchedulesOptions(current: number) {
+	const values = MAX_SCHEDULES_CHOICES.includes(current) ? MAX_SCHEDULES_CHOICES : [...MAX_SCHEDULES_CHOICES, current].sort((a, b) => a - b);
+	return values.map((value) => ({ label: String(value), value: String(value) }));
+}
 
 export type SettingsForm = ReturnType<typeof useSettingsForm>;

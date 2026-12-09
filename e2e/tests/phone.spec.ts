@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
-import { addChats, createWorkspace, newPerson, share, textFile, uploadReady, workspacePage } from "../workspaces.ts";
+import { addChats, createWorkspace, newPerson, share, pdfFile, uploadReady, workspacePage } from "../workspaces.ts";
 
 const about = (page: Page) => page.locator('[data-slot="workspace-about"]');
 
@@ -21,8 +21,8 @@ test("on a phone, a workspace's message box sits where the chat's does: the page
 	const tag = person.id.slice(0, 6);
 	const question = `When is the exit site cleaned, ${tag}?`;
 	const { id, slug } = await createWorkspace(page, `Renal ward ${tag}`);
-	await uploadReady(page, id, textFile("Exit-site care.md", "# Exit-site care\n\nClean the exit site every second day."));
-	await uploadReady(page, id, textFile("Night handover.md", "# Night handover\n\nCheck the exit sites at 22:00."));
+	await uploadReady(page, id, pdfFile("Exit-site care.pdf", "# Exit-site care\n\nClean the exit site every second day."));
+	await uploadReady(page, id, pdfFile("Night handover.pdf", "# Night handover\n\nCheck the exit sites at 22:00."));
 	await addChats(db, person.id, id, 12);
 	await page.goto(`/?w=${slug}`);
 	const box = workspacePage.box(page);
@@ -37,7 +37,8 @@ test("on a phone, a workspace's message box sits where the chat's does: the page
 	const lastDocument = about(page).locator('[data-slot="document-name"]').last();
 	expect(await workspacePage.reachable(lastDocument)).toBe(true);
 	await lastDocument.click();
-	await expect(page.locator('[data-slot="side-panel"]')).toContainText("Check the exit sites at 22:00.");
+	// The PDF opens as its drawn pages.
+	await expect(page.locator('[data-slot="side-panel"]').getByRole("img", { name: "Page 1 of 2" })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(page.locator('[data-slot="side-panel"]')).toHaveCount(0);
 
@@ -54,8 +55,8 @@ test("on a phone, a new workspace's setup cards come first, over its sections, a
 	const tag = person.id.slice(0, 6);
 	const name = `Theatre lists ${tag}`;
 	const { id, slug } = await createWorkspace(page, name, "Answer from the theatre lists.");
-	await uploadReady(page, id, textFile("Monday list.md", "# Monday\n\nHip replacement at 09:00."));
-	await uploadReady(page, id, textFile("Tuesday list.md", "# Tuesday\n\nKnee arthroscopy at 10:30."));
+	await uploadReady(page, id, pdfFile("Monday list.pdf", "# Monday\n\nHip replacement at 09:00."));
+	await uploadReady(page, id, pdfFile("Tuesday list.pdf", "# Tuesday\n\nKnee arthroscopy at 10:30."));
 	await page.goto(`/?w=${slug}`);
 	const setup = page.locator('[data-slot="workspace-setup"]');
 	await expect(setup.locator('[data-slot="workspace-setup-count"]')).toHaveText("2 of 3 done");
@@ -190,6 +191,8 @@ test("on a phone, in dark mode, Share finds a team and adds it, its role can be 
 	await role.tap();
 	await page.getByRole("menuitem", { name: /^Can edit/ }).tap();
 	await expect(role).toHaveText("Can edit");
-	const saved = await jsonOf<{ workspace: { teams: { id: string; access: string }[] } }>(await page.request.get(`/api/workspaces/${slug}`));
-	expect(saved.workspace.teams).toEqual([expect.objectContaining({ id: team.id, access: "edit" })]);
+	// Share saves in the background, after the role shows.
+	await expect
+		.poll(async () => (await jsonOf<{ workspace: { teams: { id: string; access: string }[] } }>(await page.request.get(`/api/workspaces/${slug}`))).workspace.teams)
+		.toEqual([expect.objectContaining({ id: team.id, access: "edit" })]);
 });

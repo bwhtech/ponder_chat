@@ -40,6 +40,7 @@ const draft = (input: Partial<NewConnection> = {}): NewConnection => ({
 	credentials: {},
 	serverInfo: { name: "shop", title: "Shop Server" },
 	tools: [tool],
+	icon: null,
 	...input,
 });
 

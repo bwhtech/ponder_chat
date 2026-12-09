@@ -9,7 +9,9 @@ import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
 import * as Credits from "./credits/Credits.ts";
+import * as EmailSettings from "./email/EmailSettings.ts";
 import * as Files from "./files.ts";
+import * as InternalControl from "./internal-control.ts";
 import * as Invites from "./people/Invites.ts";
 import * as Memory from "./memory.ts";
 import * as Sandbox from "./python/pyodide.ts";
@@ -18,9 +20,11 @@ import * as ConnectorStore from "./mcp/ConnectorStore.ts";
 import * as CompactionStore from "./compaction/store.ts";
 import { pgCode, sqlMessage } from "./runtime/Database.ts";
 import { dispose, runPromise, runtime } from "./runtime/runtime.ts";
+import * as Schedules from "./schedules/Schedules.ts";
 import * as Secrets from "./secrets/Secrets.ts";
 import * as Skills from "./skills.ts";
 import { seedStandardSkills } from "./standard-skills.ts";
+import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as Telemetry from "./telemetry/Telemetry.ts";
 import * as Teams from "./teams/Teams.ts";
@@ -30,7 +34,6 @@ import * as ApprovalUses from "./workflow/approval-uses.ts";
 import * as ThreadRuns from "./workflow/runs.ts";
 import * as WebBuild from "./web-build.ts";
 import * as OpenRouter from "./openrouter/OpenRouter.ts";
-import * as Documents from "./workspaces/documents/Documents.ts";
 import * as Workspaces from "./workspaces/Workspaces.ts";
 
 /**
@@ -53,14 +56,9 @@ export async function startup() {
 	// The worker's lock is held on a connection of its own, until the stop below releases it.
 	const lock = await runPromise(Scope.make());
 	await runPromise(becomeTheOnlyWorker.pipe(Scope.provide(lock)));
+	// For /health/deep and ponder-ops (internal-control.ts): this process runs the worker now.
+	await runPromise(markWorkerLock(true));
 	await runPromise(releaseDeadWorkers);
-	// Before the worker resumes the runs a stop left: documents whose passages another embedding model made are
-	// indexed again with a new generation, so the run of a document that was Reading can't fail it (Documents.ts).
-	await runPromise(
-		Documents.Documents.use((documents) => documents.reindexOutdated).pipe(
-			Effect.catchTags({ SqlError: (error) => Effect.logError("workspace documents: could not check for documents to index again:", sqlMessage(error)) }),
-		),
-	);
 	const { getWorld } = await import("workflow/runtime");
 	const world = await getWorld();
 	await world.start?.();
@@ -69,13 +67,15 @@ export async function startup() {
 	const sweeping = runtime().runFork(sweeps);
 	stopCleanly(world, {
 		stopSweeps: () => runPromise(Fiber.interrupt(sweeping)),
-		releaseLock: () => runPromise(Scope.close(lock, Exit.void)),
+		releaseLock: () => runPromise(markWorkerLock(false).pipe(Effect.andThen(Scope.close(lock, Exit.void)))),
 	});
 	await runPromise(Effect.gen(function* () {
 		const python = yield* Sandbox.Sandbox.use((sandbox) => sandbox.ready);
 		yield* Effect.log(`Ponder Chat is ready. Python is ${python ? "on" : "off"}.`);
 	}));
 }
+
+const markWorkerLock = (held: boolean) => InternalControl.InternalControl.use((control) => control.markWorkerLockHeld(held));
 
 /**
  * The tables, one after another, in this order. It is the first effect the runtime runs,
@@ -91,6 +91,7 @@ const migrateAll = Effect.gen(function* () {
 	yield* Telemetry.Telemetry.use((telemetry) => telemetry.setup);
 	yield* threads.migrate;
 	// After threads: its tables reference them.
+	yield* ReplyFeedback.ReplyFeedback.use((feedback) => feedback.migrate);
 	yield* CompactionStore.CompactionStore.use((store) => store.migrate);
 	// Before Auth: Better Auth is made with the sign-in providers that are set up.
 	yield* SignInProviders.SignInProviders.use((providers) => providers.migrate);
@@ -104,6 +105,7 @@ const migrateAll = Effect.gen(function* () {
 	yield* Teams.Teams.use((teams) => teams.migrate);
 	yield* AdminEvents.AdminEvents.use((events) => events.migrate);
 	yield* Secrets.Secrets.use((secrets) => secrets.migrate);
+	yield* EmailSettings.EmailSettings.use((email) => email.migrate);
 	yield* Branding.Branding.use((branding) => branding.migrate);
 	yield* ConnectorStore.ConnectorStore.use((store) => store.migrate);
 	yield* Skills.Skills.use((skills) => skills.migrate);
@@ -113,6 +115,8 @@ const migrateAll = Effect.gen(function* () {
 	yield* PythonState.PythonState.use((states) => states.migrate);
 	yield* ThreadRuns.ThreadRuns.use((runs) => runs.migrate);
 	yield* ApprovalUses.ApprovalUses.use((uses) => uses.migrate);
+	// After Auth, Threads, Workspaces and ThreadRuns: it adds columns to users and threads, and references workspaces.
+	yield* Schedules.Schedules.use((schedules) => schedules.migrate);
 	yield* Memory.Memory.use((memory) => memory.setup);
 	yield* Sandbox.Sandbox.use((sandbox) => sandbox.check);
 });

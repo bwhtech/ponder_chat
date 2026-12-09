@@ -6,6 +6,7 @@ import { MAX_INSTRUCTIONS } from "../../shared/workspaces.ts";
 import type { SignedInEnv } from "../auth.ts";
 import { fileHeaders, MAX_FILE_BYTES } from "../files.ts";
 import * as Accounts from "../people/Accounts.ts";
+import type * as Rag from "../rag/Rag.ts";
 import { limitPerPerson } from "../rate-limit.ts";
 import { route } from "../runtime/route.ts";
 import { validate } from "../validate.ts";
@@ -58,6 +59,27 @@ const notFound = (_: Workspaces.WorkspaceNotFound | Documents.DocumentNotFound, 
 const refused = (error: Workspaces.WorkspaceRefused, c: Context) => c.json({ error: error.message }, 403);
 const sharingErrors = { WorkspaceNotFound: notFound, WorkspaceRefused: refused } as const;
 const documentErrors = { WorkspaceNotFound: notFound, WorkspaceRefused: refused, DocumentNotFound: notFound } as const;
+/** RAG Max, which reads and searches the documents, did not do it: its own words when the person can act on them, else that it is out of reach. */
+const ragFailed = (error: Rag.RagFailed, c: Context) =>
+	c.json({ error: error.code === "unavailable" ? "Documents can't be reached right now. Try again in a moment." : error.message }, error.retryable ? 503 : 400);
+/** A page number from the address: a whole number from 1. */
+const pageOf = (c: Context<Env>) => {
+	const page = Number(c.req.param("page"));
+	return Number.isInteger(page) && page >= 1 ? page : null;
+};
+const quoteQuery = z.object({ quote: z.string().max(2_000).default("").catch("") });
+
+/**
+ * The workspace as the person sees it. While one of its documents is Reading, what RAG Max reports of them is
+ * copied in first (Documents.refresh): the page asks again every few seconds until none is (web/workspaces/poller.ts).
+ */
+const detail = (actor: Workspaces.Actor, idOrSlug: string) =>
+	Effect.gen(function* () {
+		const workspace = yield* workspaces((service) => service.get(actor.id, idOrSlug));
+		if (!workspace.documents.some((document) => document.status === "reading")) return workspace;
+		yield* documents((service) => service.refresh(workspace.id));
+		return yield* workspaces((service) => service.get(actor.id, idOrSlug));
+	});
 
 export const workspacesApi = new Hono<Env>()
 	// The sidebar's list. Also in the chat page's boot data (boot-page.ts).
@@ -68,7 +90,7 @@ export const workspacesApi = new Hono<Env>()
 	)
 
 	.get("/:id", (c) =>
-		route(c, Effect.map(workspaces((service) => service.get(actorOf(c).id, c.req.param("id"))), (workspace) => c.json({ workspace })), {
+		route(c, Effect.map(detail(actorOf(c), c.req.param("id")), (workspace) => c.json({ workspace })), {
 			WorkspaceNotFound: notFound,
 		}),
 	)
@@ -129,7 +151,7 @@ export const workspacesApi = new Hono<Env>()
 		}),
 	)
 
-	// A document: the form's `file`, read and indexed in the background. Answers at once, with the document "reading".
+	// A document: the form's `file`, a PDF. RAG Max reads and indexes it in the background. Answers at once, with the document "reading".
 	// The upload is a form, read by the route: a form validator would turn "too large" (uploadLimit) into a 400.
 	.post("/:id/documents", perPerson, uploadLimit, async (c) => {
 		const form = await c.req.formData();
@@ -139,14 +161,42 @@ export const workspacesApi = new Hono<Env>()
 			WorkspaceNotFound: notFound,
 			WorkspaceRefused: refused,
 			DocumentRefused: (error, c) => c.json({ error: Documents.refusalText(file.name, error) }, 400),
+			RagFailed: ragFailed,
 		});
 	})
 
 	.delete("/:id/documents/:doc", (c) =>
-		route(c, Effect.map(documents((service) => service.remove(actorOf(c), c.req.param("id"), c.req.param("doc"))), () => c.json({ ok: true })), documentErrors),
+		route(c, Effect.map(documents((service) => service.remove(actorOf(c), c.req.param("id"), c.req.param("doc"))), () => c.json({ ok: true })), { ...documentErrors, RagFailed: ragFailed }),
 	)
 
-	// The indexing log, for the Details view: people who can edit only.
+	// A page of a document as a picture, for a citation of an answer: anyone who can ask. The document is named by
+	// its source, as the citation names it. Cached only to be checked again, as the file is.
+	.get("/:id/sources/:source/pages/:page/image", async (c) => {
+		const number = pageOf(c);
+		if (number === null) return c.json({ error: "Not found" }, 404);
+		return route(
+			c,
+			Effect.map(documents((service) => service.page(actorOf(c), c.req.param("id"), c.req.param("source"), number, "")), (page) =>
+				c.body(new Uint8Array(page.image), 200, { "Content-Type": page.mediaType, "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff" }),
+			),
+			{ ...documentErrors, RagFailed: ragFailed },
+		);
+	})
+
+	// Where a citation's quote stands on that page: rectangles, as shares of the page's width and height.
+	.get("/:id/sources/:source/pages/:page/highlight", validate("query", quoteQuery), async (c) => {
+		const number = pageOf(c);
+		if (number === null) return c.json({ error: "Not found" }, 404);
+		return route(
+			c,
+			Effect.map(documents((service) => service.page(actorOf(c), c.req.param("id"), c.req.param("source"), number, c.req.valid("query").quote)), (page) =>
+				c.json({ highlight: page.highlight }),
+			),
+			{ ...documentErrors, RagFailed: ragFailed },
+		);
+	})
+
+	// The document's log, for the Details view: people who can edit only.
 	.get("/:id/documents/:doc/log", (c) =>
 		route(c, Effect.map(documents((service) => service.log(actorOf(c), c.req.param("id"), c.req.param("doc"))), (log) => c.json(log)), documentErrors),
 	)

@@ -38,7 +38,8 @@ To use another Postgres, set `E2E_DATABASE_URL`. The database's name must end in
 2. Creates the workflow's tables (`npx bootstrap`).
 3. Starts the fake OpenRouter (`e2e/fake/server.ts`) on port 3598.
 4. Starts the test MCP servers (`e2e/mcp/server.ts`) on ports 3599 and 3600, and a stand-in for Microsoft's sign-in (`e2e/microsoft/server.ts`) on port 3601 (`E2E_MICROSOFT_PORT`). Ponder reaches it through `PONDER_MICROSOFT_AUTHORITY`, once a test sets up sign-in with Microsoft (`tests/microsoft-sign-in.spec.ts`).
-5. Starts Ponder's build on port 3597. Ponder sends every OpenRouter call and every email to the fake, through `OPENROUTER_BASE_URL` and `CLOUDFLARE_API_URL`. `MCP_ALLOW_PRIVATE_NETWORKS=1` lets connectors reach the test MCP servers on 127.0.0.1.
+5. Starts a stand-in for RAG Max (`server/rag/fake-rag-max.ts`) on port 3602 (`E2E_RAG_PORT`), which reads, searches and answers from workspace documents. It reads each PDF by itself in about a second. It fails the first reading of a PDF that holds `RAGMAX-FAIL`, keeps one that holds `RAGMAX-SLOW` Indexing, and finds no answer to a question that holds `RAGMAX-NOT-FOUND`. Its answer cites page 2 of the first ready document (`tests/workspaces-documents.spec.ts`).
+6. Starts Ponder's build on port 3597. Ponder sends every OpenRouter call and every email to the fake, through `OPENROUTER_BASE_URL` and `CLOUDFLARE_API_URL`, and its documents to the stand-in for RAG Max, through `RAG_URL` and `RAG_API_KEY`. `MCP_ALLOW_PRIVATE_NETWORKS=1` lets connectors reach the test MCP servers on 127.0.0.1.
 
 Tracing is on, and Ponder sends its traces to the fake, at `/v1/traces`. `fake.spans()` reads them (`tests/tracing.spec.ts`). To see the tests' traces in a local Jaeger instead, set `E2E_OTEL_ENDPOINT=http://127.0.0.1:4318` (README, "Tracing"). Then `tracing.spec.ts` fails, because the fake gets no spans.
 

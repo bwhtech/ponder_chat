@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PonderConfig from "../config.ts";
+import * as Branding from "../branding/Branding.ts";
 import * as Credits from "../credits/Credits.ts";
 import * as ExtraCredits from "../credits/ExtraCredits.ts";
 import * as Notify from "../notify/Notify.ts";
@@ -29,7 +30,7 @@ const url = base && `${base}${base.includes("?") ? "&" : "?"}options=${encodeURI
 const fromEnv = `env-${run}@example.invalid`;
 const invitesLayer = (env: Record<string, string>) =>
 	Layer.mergeAll(Invites.layer, Accounts.layer, Credits.layer).pipe(
-		Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer)),
+		Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer, Branding.defaults())),
 		Layer.provideMerge(Layer.mergeAll(Database.layer, Http.layer)),
 		Layer.provide(PonderConfig.layerFromEnv({ ...(url ? { DATABASE_URL: url } : {}), ...env })),
 	);
