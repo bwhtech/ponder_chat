@@ -11,7 +11,7 @@
     "typecheck:all": "bun scripts/run-parallel.ts \"web=bun run typecheck:web\" \"browser=bun run typecheck:browser\" \"server=bun run typecheck:server\" \"e2e=bun run typecheck:e2e\" \"ops-web=bun run --cwd ops/web typecheck\"",
     "typecheck:ts": "bun scripts/run-parallel.ts \"server=bun run typecheck:server\" \"e2e=bun run typecheck:e2e\" \"ops-web=bun run --cwd ops/web typecheck\"",
     "typecheck:vue": "bun scripts/run-parallel.ts \"web=bun run typecheck:web\" \"browser=bun run typecheck:browser\"",
-    "checks": "bun scripts/run-parallel.ts \"trusted-pages=tsx server/trusted-pages.check.ts\" \"connector-catalog=tsx server/connector-catalog.check.ts\" \"fetch-page=tsx server/fetch-page.check.ts\" \"pdf-text=tsx server/pdf-text.check.ts\" \"tracing=tsx server/tracing.check.ts\" \"compaction=tsx server/compaction.check.ts\" \"reply-save=tsx server/reply-save.check.ts\" \"compaction-flow=tsx server/compaction-flow.check.ts\" \"loop=tsx server/workflow/loop.check.ts\"",
+    "checks": "PARALLEL_WORKERS=2 bun scripts/run-parallel.ts \"trusted-pages=tsx server/trusted-pages.check.ts\" \"connector-catalog=tsx server/connector-catalog.check.ts\" \"fetch-page=tsx server/fetch-page.check.ts\" \"tracing=tsx server/tracing.check.ts\" \"compaction=tsx server/compaction.check.ts\" \"reply-save=tsx server/reply-save.check.ts\" \"compaction-flow=tsx server/compaction-flow.check.ts\" \"loop=tsx server/workflow/loop.check.ts\" \"pdf-text=tsx server/pdf-text.check.ts\"",
     "api-types": "tsc -p server/tsconfig.api-types.json",
     "lint": "bun scripts/no-suppressions.ts && bun scripts/run-parallel.ts \"ts=bun run lint:ts\" \"vue=bun run lint:vue\"",
     "lint:ts": "bun scripts/lint-ts.ts",

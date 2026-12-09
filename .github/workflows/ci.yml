@@ -1,5 +1,7 @@
 # Checks every pull request, merge queue entry, and push to develop and main.
-# Required jobs run in parallel with no serial dependencies between them.
+# Required PR jobs run in parallel with no serial dependencies between them.
+# On pull_request, scripts/select-tests.ts narrows feedback to tests reachable from the diff.
+# On merge_group and pushes to develop/main, the full suite + 95% coverage gate always runs.
 name: CI
 
 on:
@@ -58,7 +60,20 @@ jobs:
 
       - uses: ./.github/actions/setup
 
+      - name: Select scope
+        id: select
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --filter=blob:none origin "${{ github.base_ref }}" --depth=1 || true
+            PLAN=$(bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}")
+            echo "$PLAN"
+            echo "run=$(echo "$PLAN" | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).runLintVue)')" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Lint .vue files (ESLint + vue-eslint-parser; bun lint does not parse .vue <script>)
+        if: steps.select.outputs.run == 'true'
         run: bun run lint:vue
 
   typecheck:
@@ -93,7 +108,20 @@ jobs:
 
       - uses: ./.github/actions/setup
 
+      - name: Select scope
+        id: select
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --filter=blob:none origin "${{ github.base_ref }}" --depth=1 || true
+            PLAN=$(bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}")
+            echo "$PLAN"
+            echo "run=$(echo "$PLAN" | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).runTypecheckVue)')" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Typecheck .vue SFCs in parallel (vue-tsc; bun check does not parse .vue templates)
+        if: steps.select.outputs.run == 'true'
         run: bun run typecheck:vue
 
   checks:
@@ -149,16 +177,47 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - name: Start Postgres
-        run: |
-          (docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
-            -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=postgres \
-            pgvector/pgvector:pg18 -c max_connections=300 > /tmp/pg.log 2>&1 &)
-
       - uses: ./.github/actions/setup
 
-      - name: Wait for Postgres
+      - name: Select reachable unit tests
+        id: select
         run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --filter=blob:none origin "${{ github.base_ref }}" --depth=1 || true
+            bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}" > /tmp/plan.json
+            cat /tmp/plan.json
+            bun -e '
+              import { readFileSync } from "node:fs";
+              const plan = JSON.parse(readFileSync("/tmp/plan.json", "utf8"));
+              const shard = Number(process.env.SHARD);
+              if (plan.unitMode === "none") {
+                console.log("run=false");
+              } else if (plan.unitMode === "full") {
+                console.log("run=true");
+                console.log("args=--shard=" + shard + "/4");
+              } else {
+                const mine = plan.unitFiles.filter((_, idx) => (idx % 4) + 1 === shard);
+                if (mine.length === 0) {
+                  console.log("run=false");
+                } else {
+                  console.log("run=true");
+                  console.log("args=" + mine.join(" "));
+                }
+              }
+            ' >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "args=--shard=${{ matrix.shard }}/4" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          SHARD: ${{ matrix.shard }}
+
+      - name: Start Postgres
+        if: steps.select.outputs.run == 'true'
+        run: |
+          docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
+            -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=postgres \
+            pgvector/pgvector:pg18 -c max_connections=300 > /tmp/pg.log 2>&1
           for i in $(seq 1 120); do
             docker exec pg pg_isready -U ponder -h 127.0.0.1 > /dev/null 2>&1 && exit 0
             sleep 0.5
@@ -166,11 +225,12 @@ jobs:
           cat /tmp/pg.log; docker logs pg; exit 1
 
       - name: Run unit test shard ${{ matrix.shard }} of 4 with Postgres
+        if: steps.select.outputs.run == 'true'
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            ./node_modules/.bin/vitest run --coverage --shard=${{ matrix.shard }}/4
+            ./node_modules/.bin/vitest run --coverage ${{ steps.select.outputs.args }}
           else
-            ./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/4
+            ./node_modules/.bin/vitest run ${{ steps.select.outputs.args }}
           fi
         env:
           TEST_DATABASE_URL: postgres://ponder:ponder@127.0.0.1:5432/postgres
@@ -185,7 +245,7 @@ jobs:
           retention-days: 1
 
   # End-to-end tests split into 10 time-balanced shards (e2e/shard.ts).
-  # Each shard gets its own throwaway tmpfs Postgres and matches Playwright workers to CPU cores.
+  # On PRs, only specs reachable from the diff run; on merge_group/develop/main, all 10 shards run.
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -208,15 +268,53 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      - uses: ./.github/actions/setup
+
+      - name: Select reachable e2e specs
+        id: select
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --filter=blob:none origin "${{ github.base_ref }}" --depth=1 || true
+            bun scripts/select-tests.ts --base "origin/${{ github.base_ref }}" > /tmp/plan.json
+            cat /tmp/plan.json
+            bun -e '
+              import { readFileSync } from "node:fs";
+              const plan = JSON.parse(readFileSync("/tmp/plan.json", "utf8"));
+              const shard = Number(process.env.SHARD);
+              if (plan.e2eMode === "none") {
+                console.log("run=false");
+                console.log("mode=none");
+              } else if (plan.e2eMode === "full") {
+                console.log("run=true");
+                console.log("mode=full");
+              } else {
+                const mine = plan.e2eFiles.filter((_, idx) => (idx % 10) + 1 === shard);
+                if (mine.length === 0) {
+                  console.log("run=false");
+                  console.log("mode=selected");
+                } else {
+                  console.log("run=true");
+                  console.log("mode=selected");
+                  console.log("targets=" + mine.join(" "));
+                }
+              }
+            ' >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          SHARD: ${{ matrix.shard }}
+
       - name: Start Postgres
+        if: steps.select.outputs.run == 'true'
         run: |
           (docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
             -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=postgres \
             pgvector/pgvector:pg18 -c max_connections=300 > /tmp/pg.log 2>&1 &)
 
-      - uses: ./.github/actions/setup
-
       - name: Restore recorded e2e durations from default branch
+        if: steps.select.outputs.mode == 'full'
         uses: actions/cache/restore@v6
         with:
           path: .cache/e2e-durations.json
@@ -225,19 +323,23 @@ jobs:
             e2e-durations-v1-
 
       - name: Find the Playwright version
+        if: steps.select.outputs.run == 'true'
         id: playwright
         run: echo "version=$(bun -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium
+        if: steps.select.outputs.run == 'true'
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium
+        if: steps.select.outputs.run == 'true'
         run: ./node_modules/.bin/playwright install --only-shell chromium
 
       - name: Wait for Postgres
+        if: steps.select.outputs.run == 'true'
         run: |
           for i in $(seq 1 120); do
             docker exec pg pg_isready -U ponder -h 127.0.0.1 > /dev/null 2>&1 && exit 0
@@ -246,6 +348,7 @@ jobs:
           cat /tmp/pg.log; docker logs pg; exit 1
 
       - name: Build Ponder
+        if: steps.select.outputs.run == 'true'
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             bun run build:coverage
@@ -254,9 +357,14 @@ jobs:
           fi
 
       - name: Run e2e shard ${{ matrix.shard }} of 10
+        if: steps.select.outputs.run == 'true'
         run: |
           mkdir -p .cache
-          TARGETS=$(bun e2e/shard.ts ${{ matrix.shard }} $SHARDS)
+          if [ "${{ steps.select.outputs.mode }}" = "full" ]; then
+            TARGETS=$(bun e2e/shard.ts ${{ matrix.shard }} $SHARDS)
+          else
+            TARGETS="${{ steps.select.outputs.targets }}"
+          fi
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             PONDER_COVERAGE=1 ./node_modules/.bin/playwright test $TARGETS
           else
@@ -264,7 +372,7 @@ jobs:
           fi
 
       - name: Run connector checks
-        if: ${{ matrix.shard == 1 }}
+        if: ${{ matrix.shard == 1 && steps.select.outputs.mode == 'full' }}
         run: ./node_modules/.bin/tsx server/mcp.check.ts
         env:
           DATABASE_URL: ${{ env.E2E_DATABASE_URL }}
@@ -292,7 +400,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the test report
-        if: ${{ failure() }}
+        if: ${{ failure() && steps.select.outputs.run == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report-${{ matrix.shard }}
