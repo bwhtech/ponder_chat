@@ -4,6 +4,7 @@
  *
  * - `.output/server/cli/scripts/{invite,admin,credits,rag-backfill}.js` (shared ESM chunks)
  * - `.output/server/cli/bootstrap/dist/cli.mjs` + `src/drizzle/migrations/` (`@workflow/world-postgres`)
+ * - `.output/server/cli/world-postgres/index.mjs` (runtime world loaded via `WORKFLOW_TARGET_WORLD`)
  *
  * Placing them under `.output/server/cli/` lets Node resolve traced native addons (`sharp`,
  * `cbor-extract`) straight from `.output/server/node_modules/`.
@@ -33,13 +34,18 @@ export function buildCli(sourceDir: string): void {
 	const scriptsOut = join(cliRoot, "scripts");
 	const bootstrapDist = join(cliRoot, "bootstrap", "dist");
 	const bootstrapMigrations = join(cliRoot, "bootstrap", "src", "drizzle", "migrations");
+	const worldPostgresOut = join(cliRoot, "world-postgres");
 
 	const externals = readTracedExternals(root);
 	const bootstrapEntry = join(root, "node_modules", "@workflow", "world-postgres", "dist", "cli.js");
+	const worldPostgresEntry = join(root, "node_modules", "@workflow", "world-postgres", "dist", "index.js");
 	const migrationsSrc = join(root, "node_modules", "@workflow", "world-postgres", "src", "drizzle", "migrations");
 
 	if (!existsSync(bootstrapEntry)) {
 		throw new Error(`Missing ${bootstrapEntry}. Run bun install first.`);
+	}
+	if (!existsSync(worldPostgresEntry)) {
+		throw new Error(`Missing ${worldPostgresEntry}. Run bun install first.`);
 	}
 	if (!existsSync(migrationsSrc)) {
 		throw new Error(`Missing ${migrationsSrc}. Run bun install first.`);
@@ -48,6 +54,7 @@ export function buildCli(sourceDir: string): void {
 	rmSync(cliRoot, { recursive: true, force: true });
 	mkdirSync(scriptsOut, { recursive: true });
 	mkdirSync(bootstrapDist, { recursive: true });
+	mkdirSync(worldPostgresOut, { recursive: true });
 
 	const scriptEntries = CLI_SCRIPTS.map((name) => join(root, "scripts", `${name}.ts`));
 	const externalFlags = externals.flatMap((pkg) => ["--external", pkg]);
@@ -71,6 +78,12 @@ export function buildCli(sourceDir: string): void {
 			join(bootstrapDist, "cli.mjs"),
 			bootstrapEntry,
 		],
+		{ cwd: root, stdio: "inherit" },
+	);
+
+	execFileSync(
+		"bun",
+		["build", "--target=node", "--format=esm", "--minify", "--external", "typescript", ...externalFlags, "--outfile", join(worldPostgresOut, "index.mjs"), worldPostgresEntry],
 		{ cwd: root, stdio: "inherit" },
 	);
 
