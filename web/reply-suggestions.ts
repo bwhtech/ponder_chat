@@ -1,5 +1,6 @@
 import { ref } from "vue";
 import { client, unwrap } from "./api";
+import { isRecord } from "./json";
 
 export type Suggestions = { messageId: string; suggestions: string[] };
 
@@ -19,7 +20,12 @@ const apiClient: SuggestionsClient = {
 		for (let read = await reader.read(); !read.done; read = await reader.read()) {
 			const lines = (rest + read.value).split("\n");
 			rest = lines.pop() ?? "";
-			for (const line of lines) if (line) yield JSON.parse(line) as Suggestions;
+			for (const line of lines) {
+				if (!line) continue;
+				const found: unknown = JSON.parse(line);
+				// The server's own answer, as the typed client's are (server/reply-suggestions.ts).
+				if (isRecord(found)) yield found as Suggestions;
+			}
 		}
 	},
 };
