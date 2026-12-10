@@ -272,3 +272,12 @@ test("edit puts new text in place of the last message and asks again", async ({ 
 	await page.reload();
 	await expect(page.locator('[data-slot="message"][data-role="user"]')).toHaveText(/Edited question/);
 });
+
+test("a reply shows the time it ended, also after a reload", async ({ page }) => {
+	await chat.send(page, "What time is this reply?");
+	await chat.idle(page);
+	await expect(chat.reply(page).locator('[data-slot="reply-time"]')).toHaveText(/\d{1,2}:\d{2} (AM|PM)$/);
+
+	await page.reload();
+	await expect(chat.reply(page).locator('[data-slot="reply-time"]')).toHaveText(/\d{1,2}:\d{2} (AM|PM)$/);
+});
