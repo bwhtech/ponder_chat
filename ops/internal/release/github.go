@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +81,7 @@ type HTTPGitHub struct {
 	// Token is optional; it is sent as "Authorization: Bearer <token>".
 	Token string
 	HTTP  *http.Client
+	Now   func() time.Time
 
 	// mu guards pages, which caches ListReleases responses by ETag so
 	// conditional 304 Not Modified replies cost zero GitHub rate-limit quota.
@@ -240,12 +242,52 @@ func (g *HTTPGitHub) do(ctx context.Context, url, accept, ifNoneMatch string) (*
 	switch {
 	case (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) &&
 		resp.Header.Get("X-RateLimit-Remaining") == "0":
-		return nil, fmt.Errorf("%w (resets at %s)", ErrGitHubRateLimit, resp.Header.Get("X-RateLimit-Reset"))
+		now := time.Now
+		if g.Now != nil {
+			now = g.Now
+		}
+		if reset := formatRateLimitReset(resp.Header.Get("X-RateLimit-Reset"), now()); reset != "" {
+			return nil, fmt.Errorf("%w (%s)", ErrGitHubRateLimit, reset)
+		}
+		return nil, ErrGitHubRateLimit
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return nil, fmt.Errorf("%w: HTTP %d %s", ErrGitHubAuth, resp.StatusCode, detail)
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, fmt.Errorf("github: GET %s: HTTP 404 (no such repo, or it is private and the token cannot see it)", url)
 	default:
 		return nil, fmt.Errorf("github: GET %s: HTTP %d %s", url, resp.StatusCode, detail)
+	}
+}
+
+func formatRateLimitReset(raw string, now time.Time) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	ts, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || ts <= 0 {
+		return "resets at " + raw
+	}
+	resetAt := time.Unix(ts, 0).UTC()
+	clock := resetAt.Format("15:04 UTC")
+	rem := resetAt.Sub(now)
+	switch {
+	case rem >= time.Minute:
+		mins := int(rem.Round(time.Minute) / time.Minute)
+		if mins < 1 {
+			mins = 1
+		}
+		if mins >= 60 {
+			hours, remMins := mins/60, mins%60
+			if remMins == 0 {
+				return fmt.Sprintf("resets in %dh at %s", hours, clock)
+			}
+			return fmt.Sprintf("resets in %dh %dm at %s", hours, remMins, clock)
+		}
+		return fmt.Sprintf("resets in %dm at %s", mins, clock)
+	case rem > 0:
+		return fmt.Sprintf("resets in <1m at %s", clock)
+	default:
+		return fmt.Sprintf("resets at %s", clock)
 	}
 }
