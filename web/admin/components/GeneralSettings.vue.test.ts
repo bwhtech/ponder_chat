@@ -185,6 +185,11 @@ describe("GeneralSettings", () => {
 		expect(form.perUsd).toBe("2000");
 	});
 
+	it("shows the fallback model only while the chat's model suggests", () => {
+		expect(mountWith(makeForm()).find('[data-row="Fallback model"]').exists()).toBe(false);
+		expect(mountWith(makeForm({ suggestionsUseChatModel: true })).find('[data-row="Fallback model"]').exists()).toBe(true);
+	});
+
 	it("passes each switch and select change to the form", async () => {
 		const form = makeForm();
 		const wrapper = mountWith(form);
@@ -201,10 +206,10 @@ describe("GeneralSettings", () => {
 
 		await row(wrapper, "Title model").get("[data-select]").setValue("m2");
 		expect(form.setTitleModel).toHaveBeenCalledWith("m2");
-		await row(wrapper, "Suggestions model").get("[data-select]").setValue("m2");
-		expect(form.setSuggestionsModel).toHaveBeenCalledWith("m2");
 		await row(wrapper, "Use the chat's model for suggestions").get('[role="switch"]').trigger("click");
 		expect(form.setSuggestionsUseChatModel).toHaveBeenCalledWith(true);
+		await row(mountWith(makeForm({ suggestionsUseChatModel: true, setSuggestionsModel: form.setSuggestionsModel })), "Fallback model").get("[data-select]").setValue("m2");
+		expect(form.setSuggestionsModel).toHaveBeenCalledWith("m2");
 
 		await row(wrapper, "Allow schedules").get('[role="switch"]').trigger("click");
 		expect(form.setSchedulesEnabled).toHaveBeenCalledWith(false);
