@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import { z } from "zod";
+import { isAuto } from "../shared/auto-model.ts";
 import { privateRouting } from "./openrouter/OpenRouter.ts";
 import * as OpenRouterKey from "./openrouter/OpenRouterKey.ts";
 import { sqlMessage } from "./runtime/Database.ts";
@@ -20,8 +21,8 @@ import * as ThreadRuns from "./workflow/runs.ts";
 /**
  * Up to three prompts the person might send next, under the newest reply of a chat. The page
  * asks for them once it has watched a reply finish (POST), and gets each one as soon as the model
- * has written it; the page shows them together once all are in. A fast, cheap model
- * (the utility model, settings/Settings.ts) writes them with no thinking first, and they are kept, one row a chat, so a
+ * has written it; the page shows them together once all are in. The suggestions model, or the
+ * reply's own model when an admin says so (settings/Settings.ts), writes them with no thinking first, and they are kept, one row a chat, so a
  * reload shows them (GET). They are for the newest reply only: a row for an older one is not
  * shown. The app makes the call, not the person, so it costs no credits (Runs.SYSTEM_FUNCTION_IDS).
  *
@@ -152,7 +153,8 @@ const make = Effect.gen(function* () {
 		const run = yield* runs.latest(threadId);
 		if (Option.isNone(run) || !run.value.finished || run.value.cancelled || run.value.failed) return Option.none<Suggestions>();
 		if (Option.isSome(yield* threads.scheduleOf(threadId))) return Option.none<Suggestions>();
-		const { utilityModel: model } = yield* settings.get;
+		const { suggestionsModel, suggestionsUseChatModel } = yield* settings.get;
+		const model = (suggestionsUseChatModel && turn.chatModel) || suggestionsModel;
 		const failed = (problem: string) => Effect.as(Effect.logWarning(`reply suggestions (${model}):`, problem), [] as string[]);
 		const suggestions = yield* write(model, threadId, owner, turn, written).pipe(
 			Effect.catchTags({
@@ -170,7 +172,8 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(ReplySuggestions, make);
 
-type Turn = { messageId: string; asked: string; reply: string };
+/** `chatModel`: the model that wrote the reply; under Auto, the one Auto picked. Unknown when the reply does not say. */
+type Turn = { messageId: string; asked: string; reply: string; chatModel?: string };
 
 /**
  * The newest turn, when it gets suggestions: the chat ends with a reply that has text and waits
@@ -184,7 +187,9 @@ export function turnToSuggestFor(messages: UIMessage[]): Turn | null {
 	if (reply.parts.some(waitsOnPerson)) return null;
 	const asked = textOf(question);
 	const answer = textOf(reply);
-	return asked && answer ? { messageId: reply.id, asked, reply: answer } : null;
+	const { model, answeredBy } = (reply.metadata ?? {}) as { model?: unknown; answeredBy?: unknown };
+	const chatModel = typeof answeredBy === "string" ? answeredBy : typeof model === "string" && !isAuto(model) ? model : undefined;
+	return asked && answer ? { messageId: reply.id, asked, reply: answer, chatModel } : null;
 }
 
 /** One line each, without quotes or numbering, cut at a word; no blanks or repeats; at most three. */

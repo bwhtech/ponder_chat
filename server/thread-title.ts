@@ -12,7 +12,7 @@ import { runTelemetry, type RunContext } from "./telemetry/Telemetry.ts";
 
 /**
  * Names a new thread from the person's first message, with a cheap model
- * (the utility model, settings/Settings.ts), so the list reads "Trip plan for Goa" and not the message cut at
+ * (the title model, settings/Settings.ts), so the list reads "Trip plan for Goa" and not the message cut at
  * 60 characters. Runs beside the reply. A failure keeps the fallback name (the first
  * line, threads/Threads.ts), and a name the person gave meanwhile is never replaced.
  * Adapted from T3 Code's title prompt.
@@ -51,7 +51,7 @@ export const nameThread = Effect.fn("title.write")(function* (run: RunContext, m
 	if (!text) return;
 	const settings = yield* Settings.Settings;
 	const write = Effect.gen(function* () {
-		const { utilityModel: model } = yield* settings.get;
+		const { titleModel: model } = yield* settings.get;
 		const provider = yield* OpenRouterKey.OpenRouterKey.use((key) => key.provider);
 		// `output` is read inside the try: the SDK's getter throws when the model wrote no
 		// object (a content filter, the length limit), and that is a title not written.

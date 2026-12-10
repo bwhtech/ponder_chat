@@ -71,9 +71,17 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Changed the summary model",
 		details: [`${before.compactionModel} → ${after.compactionModel}`],
 	}),
-	"set-utility-model": (before, after) => ({
-		text: "Changed the utility model",
-		details: [`${before.utilityModel} → ${after.utilityModel}`],
+	"set-title-model": (before, after) => ({
+		text: "Changed the title model",
+		details: [`${before.titleModel} → ${after.titleModel}`],
+	}),
+	"set-suggestions-model": (before, after) => ({
+		text: "Changed the suggestions model",
+		details: [`${before.suggestionsModel} → ${after.suggestionsModel}`],
+	}),
+	"set-suggestions-chat-model": (_, after) => ({
+		text: after.suggestionsUseChatModel ? "Suggestions now use the chat's model" : "Suggestions now use the suggestions model",
+		details: [],
 	}),
 	"set-auto-cost-tier": (before, after) => ({
 		text: "Changed what Auto may spend",

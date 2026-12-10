@@ -127,22 +127,43 @@ const keyText = computed(() => {
 
 			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">Titles and suggestions</h2>
-				<SettingsRow
-					class="rounded-6 border border-outline-gray-2 px-4"
-					title="Utility model"
-					description="Names chats and suggests what to ask next. Costs no credits."
-				>
-					<Skeleton v-if="form.loading" class="h-7 w-48 rounded-4" />
-					<Select
-						v-else
-						:model-value="form.utilityModel"
-						:options="form.models"
-						:disabled="form.savingUtilityModel"
-						class="w-48"
-						aria-label="Utility model"
-						@update:model-value="(model) => form.setUtilityModel(String(model ?? ''))"
-					/>
-				</SettingsRow>
+				<div class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2 px-4">
+					<SettingsRow title="Title model" description="Names new chats. Costs no credits.">
+						<Skeleton v-if="form.loading" class="h-7 w-48 rounded-4" />
+						<Select
+							v-else
+							:model-value="form.titleModel"
+							:options="form.models"
+							:disabled="form.savingTitleModel"
+							class="w-48"
+							aria-label="Title model"
+							@update:model-value="(model) => form.setTitleModel(String(model ?? ''))"
+						/>
+					</SettingsRow>
+					<SettingsRow title="Suggestions model" description="Suggests what to ask next. Costs no credits.">
+						<Skeleton v-if="form.loading" class="h-7 w-48 rounded-4" />
+						<Select
+							v-else
+							:model-value="form.suggestionsModel"
+							:options="form.models"
+							:disabled="form.savingSuggestionsModel"
+							class="w-48"
+							aria-label="Suggestions model"
+							@update:model-value="(model) => form.setSuggestionsModel(String(model ?? ''))"
+						/>
+					</SettingsRow>
+					<SettingsRow title="Use the chat's model for suggestions" description="The model that wrote the reply suggests instead">
+						<Skeleton v-if="form.loading" class="h-5 w-8 rounded-full" />
+						<Switch
+							v-else
+							:model-value="form.suggestionsUseChatModel"
+							:disabled="form.savingSuggestionsChatModel"
+							aria-label="Use the chat's model for suggestions"
+							:class="SWITCH_TOUCH"
+							@update:model-value="form.setSuggestionsUseChatModel"
+						/>
+					</SettingsRow>
+				</div>
 			</section>
 
 			<section class="space-y-3">
