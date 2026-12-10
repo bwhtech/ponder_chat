@@ -589,8 +589,8 @@ func reuseLayer(kind, prevDir, extractDir string) error {
 				return err
 			}
 		}
-		if src := filepath.Join(prevDir, "node_modules", ".bin"); pathExists(src) {
-			if err := reuseTree(src, filepath.Join(extractDir, "node_modules", ".bin"), nil); err != nil {
+		if src := filepath.Join(prevDir, "node_modules"); pathExists(src) {
+			if err := reuseTree(src, filepath.Join(extractDir, "node_modules"), nil); err != nil {
 				return err
 			}
 		}
