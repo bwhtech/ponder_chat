@@ -52,8 +52,8 @@ export type AutoCostTier = (typeof AUTO_COST_TIERS)[number];
 /** Cheap, with a 1M-token window on every private (ZDR) endpoint. */
 export const DEFAULT_COMPACTION_MODEL = "deepseek/deepseek-v4.1-flash";
 
-/** Fast and cheap, with no thinking asked for; on a private (ZDR) endpoint. */
-export const DEFAULT_TITLE_MODEL = "z-ai/glm-5.3-flash";
+/** Fast and cheap, with no thinking asked for; on a private (ZDR) endpoint, and on the list an admin picks from (models/Models.ts). */
+export const DEFAULT_TITLE_MODEL = "z-ai/glm-5.3";
 export const DEFAULT_SUGGESTIONS_MODEL = "deepseek/deepseek-v4.1-flash";
 
 /** The most Schedules a person may have, until an admin changes it, and the range an admin may set. */
