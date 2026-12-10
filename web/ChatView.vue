@@ -244,7 +244,7 @@ const suggestions = computed(() => [
 // A long thread shows its latest messages first; older ones render only when asked for.
 // The start always falls on the person's message, so no turn is cut.
 const PAGE = 12;
-/** The newest reply keeps its copy button in view; older ones show it on hover. The model name always shows, except under Auto. */
+/** The newest reply keeps its actions and model name in view; older ones show them on hover. */
 const lastReplyId = computed(() => messages.value.findLast((message) => message.role === "assistant")?.id);
 const lastPromptId = computed(() => messages.value.findLast((message) => message.role === "user")?.id);
 /** Messages on screen when the thread opened: they do not animate in; later ones rise in (style.css). */
@@ -547,7 +547,7 @@ function sendEdited() {
 	void regenerate();
 }
 
-/** When the person sent a message, from the time the page stamped on it. None on messages sent before it did. */
+/** When the person sent a message (stamped by the page) or a reply ended (by the server, server/workflow/reply.ts). None on messages from before. */
 function sentAt(message: UIMessage) {
 	const at = (message.metadata as { sentAt?: unknown } | undefined)?.sentAt;
 	return typeof at === "string" ? at : undefined;
@@ -729,19 +729,25 @@ function replyModelId(message: UIMessage) {
 								<MessageActions
 									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
 									data-reply-actions
+									:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
 								>
-									<!-- The newest reply keeps its buttons in view; older ones fold them away (the model name moves up) and show them on hover or focus, and always on touch. -->
-									<span
-										data-slot="reply-buttons"
-										class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2"
-										:class="{ 'max-w-0 overflow-hidden opacity-0 transition-opacity duration-150 ease-out-strong focus-within:max-w-none focus-within:opacity-100 group-hover/message:max-w-none group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:max-w-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
-									>
+									<!-- The newest reply keeps its row in view; older ones show it on hover or focus, and always on touch. -->
+									<span data-slot="reply-buttons" class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2">
 										<MessageCopyAction :value="replyText(message)" />
 										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
 										<MessageAction v-if="canRetry(message)" label="Retry" icon="lucide-refresh-cw" data-slot="reply-retry" @click="regenerate()" />
 									</span>
 									<span v-if="replyModel(message)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
 									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" :class="{ 'ml-1': !replyModel(message) }" data-slot="reply-web"><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span>
+									<time
+										v-if="sentAt(message)"
+										:datetime="sentAt(message)"
+										:title="dayAndTime(sentAt(message)!)"
+										class="pr-1 text-p-sm text-ink-gray-6"
+										:class="{ 'ml-1': !replyModel(message) && !replyWeb(message) }"
+										data-slot="reply-time"
+										><span v-if="replyModel(message) || replyWeb(message)" aria-hidden="true">· </span>{{ clockTime(sentAt(message)!) }}</time
+									>
 								</MessageActions>
 								<div
 									v-for="{ save, operations } in remembered.get(message.id) ?? []"
