@@ -59,6 +59,7 @@ const SETTINGS: Settings.AppSettings = {
 	creditsPerUsd: 1000,
 	pdfTextOnServer: true,
 	compactionModel: Settings.DEFAULT_COMPACTION_MODEL,
+	utilityModel: Settings.DEFAULT_UTILITY_MODEL,
 	autoCostTier: "medium",
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
@@ -98,6 +99,7 @@ function install(stubs: Stubs = {}) {
 			setOrgDailyCredits: (_, credits) => Effect.as(called("setOrgDailyCredits", credits), { ...SETTINGS, orgDailyCredits: credits }),
 			setPdfReading: (_, onServer) => Effect.as(called("setPdfReading", onServer), { ...SETTINGS, pdfTextOnServer: onServer }),
 			setCompactionModel: (_, model) => Effect.as(called("setCompactionModel", model), { ...SETTINGS, compactionModel: model }),
+			setUtilityModel: (_, model) => Effect.as(called("setUtilityModel", model), { ...SETTINGS, utilityModel: model }),
 			setAutoCostTier: (_, tier) => Effect.as(called("setAutoCostTier", tier), { ...SETTINGS, autoCostTier: tier }),
 			setSchedulesEnabled: (_, on) => Effect.as(called("setSchedulesEnabled", on), { ...SETTINGS, schedulesEnabled: on }),
 			setMaxSchedulesPerUser: (_, max) => Effect.as(called("setMaxSchedulesPerUser", max), { ...SETTINGS, maxSchedulesPerUser: max }),
@@ -378,13 +380,14 @@ describe("the admin API", () => {
 			install();
 			assert.isFalse((await call<Settings.AppSettings>("PUT", "/settings/pdf-reading", { onServer: false })).body.pdfTextOnServer);
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/compaction-model", { model: "m/zdr" })).body.compactionModel, "m/zdr");
+			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/utility-model", { model: "m/zdr" })).body.utilityModel, "m/zdr");
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/auto-cost-tier", { tier: "low" })).body.autoCostTier, "low");
 			assert.isFalse((await call<Settings.AppSettings>("PUT", "/settings/schedules", { enabled: false })).body.schedulesEnabled);
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/max-schedules", { max: 5 })).body.maxSchedulesPerUser, 5);
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/org-daily-credits", { credits: 50_000 })).body.orgDailyCredits, 50_000);
 			assert.deepStrictEqual(
 				calls.map(([name]) => name),
-				["setPdfReading", "setCompactionModel", "setAutoCostTier", "setSchedulesEnabled", "setMaxSchedulesPerUser", "setOrgDailyCredits"],
+				["setPdfReading", "setCompactionModel", "setUtilityModel", "setAutoCostTier", "setSchedulesEnabled", "setMaxSchedulesPerUser", "setOrgDailyCredits"],
 			);
 		});
 
@@ -399,6 +402,11 @@ describe("the admin API", () => {
 		it("refuses a compaction model with no private endpoint", async () => {
 			install({ actions: { setCompactionModel: () => Effect.fail(new AdminActions.NoPrivateEndpoint()) } });
 			assert.deepStrictEqual(await call("PUT", "/settings/compaction-model", { model: "m/leaky" }), { status: 400, body: { error: "That model has no private endpoint now. Choose another." } });
+		});
+
+		it("refuses a utility model with no private endpoint", async () => {
+			install({ actions: { setUtilityModel: () => Effect.fail(new AdminActions.NoPrivateEndpoint()) } });
+			assert.deepStrictEqual(await call("PUT", "/settings/utility-model", { model: "m/leaky" }), { status: 400, body: { error: "That model has no private endpoint now. Choose another." } });
 		});
 
 		it("saves an OpenRouter key, and refuses a short one or one OpenRouter does not accept", async () => {

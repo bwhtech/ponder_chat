@@ -53,11 +53,12 @@ function summarizerWith(generate: Generate, { chosen = "small/summarizer", windo
 					Settings.Settings,
 					Settings.Settings.of({
 						migrate: Effect.void,
-						get: Effect.succeed({ defaultDailyCredits: 1000, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: chosen, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10 }),
+						get: Effect.succeed({ defaultDailyCredits: 1000, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: chosen, utilityModel: Settings.DEFAULT_UTILITY_MODEL, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10 }),
 						update: () => unused,
 						setOrgDailyCredits: () => unused,
 						setPdfTextOnServer: () => unused,
 						setCompactionModel: () => unused,
+						setUtilityModel: () => unused,
 						setAutoCostTier: () => unused,
 						setSchedulesEnabled: () => unused,
 						setMaxSchedulesPerUser: () => unused,

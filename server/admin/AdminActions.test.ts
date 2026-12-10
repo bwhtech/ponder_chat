@@ -89,6 +89,7 @@ function world(options: {
 			creditsPerUsd: 1000,
 			pdfTextOnServer: true,
 			compactionModel: Settings.DEFAULT_COMPACTION_MODEL,
+			utilityModel: Settings.DEFAULT_UTILITY_MODEL,
 			autoCostTier: "medium",
 			schedulesEnabled: true,
 			maxSchedulesPerUser: 10,
@@ -153,6 +154,7 @@ function world(options: {
 			update: (input) => settingsChange((on) => Object.assign(on, input)),
 			setPdfTextOnServer: (on) => settingsChange((settings) => (settings.pdfTextOnServer = on)),
 			setCompactionModel: (model) => settingsChange((settings) => (settings.compactionModel = model)),
+			setUtilityModel: (model) => settingsChange((settings) => (settings.utilityModel = model)),
 			setAutoCostTier: (tier) => settingsChange((settings) => (settings.autoCostTier = tier)),
 			setSchedulesEnabled: (on) => settingsChange((settings) => (settings.schedulesEnabled = on)),
 			setMaxSchedulesPerUser: (max) => settingsChange((settings) => (settings.maxSchedulesPerUser = max)),
@@ -549,6 +551,19 @@ describe("AdminActions", () => {
 			assert.instanceOf(error, AdminActions.NoPrivateEndpoint);
 			assert.strictEqual(error.message, "That model has no private endpoint now. Choose another.");
 			assert.strictEqual(state.settings.compactionModel, Settings.DEFAULT_COMPACTION_MODEL);
+			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("sets a utility model with a private endpoint", async () => {
+			const { state, run } = world();
+			assert.strictEqual((await run((actions) => actions.setUtilityModel(admin, "openai/gpt-zdr"))).utilityModel, "openai/gpt-zdr");
+			assert.deepInclude(state.events[0], { action: "set-utility-model", before: { utilityModel: Settings.DEFAULT_UTILITY_MODEL }, after: { utilityModel: "openai/gpt-zdr" } });
+		});
+
+		it("refuses a utility model with no private endpoint", async () => {
+			const { state, refusal } = world();
+			assert.instanceOf(await refusal((actions) => actions.setUtilityModel(admin, "open/leaky")), AdminActions.NoPrivateEndpoint);
+			assert.strictEqual(state.settings.utilityModel, Settings.DEFAULT_UTILITY_MODEL);
 			assert.deepStrictEqual(state.events, []);
 		});
 

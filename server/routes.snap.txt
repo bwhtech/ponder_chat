@@ -72,6 +72,8 @@ use PUT     /api/admin/settings/pdf-reading  checkJson
     PUT     /api/admin/settings/pdf-reading  [handler]
 use PUT     /api/admin/settings/compaction-model  checkJson
     PUT     /api/admin/settings/compaction-model  [handler]
+use PUT     /api/admin/settings/utility-model  checkJson
+    PUT     /api/admin/settings/utility-model  [handler]
 use PUT     /api/admin/settings/auto-cost-tier  checkJson
     PUT     /api/admin/settings/auto-cost-tier  [handler]
 use PUT     /api/admin/settings/schedules  checkJson

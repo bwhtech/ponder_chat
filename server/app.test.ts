@@ -83,6 +83,7 @@ const SETTINGS: Settings.AppSettings = {
 	creditsPerUsd: 1000,
 	pdfTextOnServer: true,
 	compactionModel: Settings.DEFAULT_COMPACTION_MODEL,
+	utilityModel: Settings.DEFAULT_UTILITY_MODEL,
 	autoCostTier: "medium",
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,

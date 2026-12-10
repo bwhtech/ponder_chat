@@ -47,12 +47,14 @@ describe.skipIf(!url)("Settings", () => {
 				yield* settings.setOrgDailyCredits(40_000, "test-admin");
 				yield* sql`update settings set compaction_model = null where id = 1`;
 				yield* settings.setCompactionModel("z-ai/glm-5.3", "test-admin");
+				yield* settings.setUtilityModel("openai/gpt-zdr", "test-admin");
 				assert.deepStrictEqual(yield* settings.get, {
 					defaultDailyCredits: 321,
 					creditsPerUsd: 1234,
 					orgDailyCredits: 40_000,
 					pdfTextOnServer: false,
 					compactionModel: "z-ai/glm-5.3",
+					utilityModel: "openai/gpt-zdr",
 					autoCostTier: "high",
 					schedulesEnabled: false,
 					maxSchedulesPerUser: 25,
@@ -77,6 +79,7 @@ describe.skipIf(!url)("Settings", () => {
 				yield* settings.setMaxSchedulesPerUser(before.maxSchedulesPerUser, "test-admin");
 				yield* settings.setOrgDailyCredits(before.orgDailyCredits, "test-admin");
 				yield* sql`update settings set compaction_model = ${before.compactionModel === Settings.DEFAULT_COMPACTION_MODEL ? null : before.compactionModel} where id = 1`;
+				yield* sql`update settings set utility_model = ${before.utilityModel === Settings.DEFAULT_UTILITY_MODEL ? null : before.utilityModel} where id = 1`;
 			}),
 		);
 	});

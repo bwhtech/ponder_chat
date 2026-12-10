@@ -75,6 +75,7 @@ describe("describe", () => {
 		expect(text("set-pdf-reading", null, { pdfTextOnServer: true }).details).toEqual(["Ponder reads the text"]);
 		expect(text("set-pdf-reading", null, { pdfTextOnServer: false }).details).toEqual(["OpenRouter reads each PDF"]);
 		expect(text("set-compaction-model", { compactionModel: "a" }, { compactionModel: "b" }).details).toEqual(["a → b"]);
+		expect(text("set-utility-model", { utilityModel: "a" }, { utilityModel: "b" })).toEqual({ text: "Changed the utility model", details: ["a → b"] });
 		expect(text("set-auto-cost-tier", { autoCostTier: "low" }, { autoCostTier: "high" }).details).toEqual(["Low → High"]);
 		expect(text("set-auto-cost-tier", {}, { autoCostTier: "weird" }).details).toEqual(["— → weird"]);
 		expect(text("set-schedules", null, { schedulesEnabled: true }).text).toBe("Turned Schedules on");
