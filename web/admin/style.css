@@ -32,7 +32,7 @@
   color: var(--ink-gray-7);
 }
 
-/* The suggestions' fallback row opens as reply suggestions arrive (frappe-ui-ai-elements, suggestion-in):
+/* The suggestions model's row opens as reply suggestions arrive (frappe-ui-ai-elements, suggestion-in):
    a critically damped spring as linear(), 600ms; it closes in 200ms. Reduced motion: a fade. */
 .settings-reveal-enter-active {
   transition:

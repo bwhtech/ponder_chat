@@ -20,10 +20,10 @@ const SWITCH_TOUCH =
 
 const props = defineProps<{ form: SettingsForm }>();
 
-/** Only a change made here opens or closes the fallback row with motion; loading the saved value does not. */
-const revealsFallback = ref(false);
+/** Only a change made here opens or closes the suggestions model row with motion; loading the saved value does not. */
+const revealsSuggestionsModel = ref(false);
 function setSuggestionsUseChatModel(on: boolean) {
-	revealsFallback.value = true;
+	revealsSuggestionsModel.value = true;
 	void props.form.setSuggestionsUseChatModel(on);
 }
 
@@ -162,16 +162,16 @@ const keyText = computed(() => {
 							@update:model-value="setSuggestionsUseChatModel"
 						/>
 					</SettingsRow>
-					<Transition :name="revealsFallback ? 'settings-reveal' : ''">
+					<Transition :name="revealsSuggestionsModel ? 'settings-reveal' : ''">
 						<div v-if="form.suggestionsUseChatModel" class="grid grid-rows-[1fr]">
 							<div class="min-h-0">
-								<SettingsRow class="border-t border-outline-gray-1" title="Fallback model" description="For a reply that does not name its model">
+								<SettingsRow class="border-t border-outline-gray-1" title="Suggestions model" description="For a reply that does not name its model">
 									<Select
 										:model-value="form.suggestionsModel"
 										:options="form.models"
 										:disabled="form.savingSuggestionsModel"
 										class="w-48"
-										aria-label="Fallback model"
+										aria-label="Suggestions model"
 										@update:model-value="(model) => form.setSuggestionsModel(String(model ?? ''))"
 									/>
 								</SettingsRow>

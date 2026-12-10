@@ -76,7 +76,7 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		details: [`${before.titleModel} → ${after.titleModel}`],
 	}),
 	"set-suggestions-model": (before, after) => ({
-		text: "Changed the fallback model for suggestions",
+		text: "Changed the suggestions model",
 		details: [`${before.suggestionsModel} → ${after.suggestionsModel}`],
 	}),
 	"set-suggestions-chat-model": (_, after) => ({

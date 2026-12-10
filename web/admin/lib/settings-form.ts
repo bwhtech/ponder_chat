@@ -195,7 +195,7 @@ export function useSettingsForm() {
 			if (saved.value) saved.value.suggestionsModel = next.suggestionsModel;
 			settings.suggestionsModel = next.suggestionsModel;
 			suggestionsModel.value = next.suggestionsModel;
-			toast.success("Fallback model saved");
+			toast.success("Suggestions model saved");
 		} catch (e) {
 			suggestionsModel.value = before;
 			toast.error((e as Error).message);
