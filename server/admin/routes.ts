@@ -309,6 +309,13 @@ export const adminApi = new Hono<Env>()
 		}),
 	)
 
+	// The model for the app's own small calls: chat titles and what to ask next. A model with a private (ZDR) endpoint.
+	.put("/settings/utility-model", body(z.object({ model: z.string() })), (c) =>
+		route(c, Effect.map(actions((service) => service.setUtilityModel(actorOf(c), c.req.valid("json").model)), (settings) => c.json(settings)), {
+			NoPrivateEndpoint: (error, c) => c.json({ error: error.message }, 400),
+		}),
+	)
+
 	// How much Auto may spend on a request (models/AutoRouter.ts).
 	.put("/settings/auto-cost-tier", body(z.object({ tier: z.enum(Settings.AUTO_COST_TIERS) })), (c) =>
 		route(c, Effect.map(actions((service) => service.setAutoCostTier(actorOf(c), c.req.valid("json").tier)), (settings) => c.json(settings))),

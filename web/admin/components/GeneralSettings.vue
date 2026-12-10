@@ -8,7 +8,7 @@ import OpenRouterKeyDialog from "./OpenRouterKeyDialog.vue";
 import EmptyState from "../../EmptyState.vue";
 
 /**
- * The General settings: credits, how PDFs are read, Auto, long chats, Schedules, the OpenRouter key and the admins. Save is the parent's,
+ * The General settings: credits, how PDFs are read, Auto, long chats, titles and suggestions, Schedules, the OpenRouter key and the admins. Save is the parent's,
  * from `form`. Skeletons stand in for the values until they load; if they can't, an alert offers Retry.
  */
 /**
@@ -121,6 +121,26 @@ const keyText = computed(() => {
 						class="w-48"
 						aria-label="Summary model"
 						@update:model-value="(model) => form.setCompactionModel(String(model ?? ''))"
+					/>
+				</SettingsRow>
+			</section>
+
+			<section class="space-y-3">
+				<h2 class="text-base-semibold text-ink-gray-9">Titles and suggestions</h2>
+				<SettingsRow
+					class="rounded-6 border border-outline-gray-2 px-4"
+					title="Utility model"
+					description="Names chats and suggests what to ask next. Costs no credits."
+				>
+					<Skeleton v-if="form.loading" class="h-7 w-48 rounded-4" />
+					<Select
+						v-else
+						:model-value="form.utilityModel"
+						:options="form.models"
+						:disabled="form.savingUtilityModel"
+						class="w-48"
+						aria-label="Utility model"
+						@update:model-value="(model) => form.setUtilityModel(String(model ?? ''))"
 					/>
 				</SettingsRow>
 			</section>

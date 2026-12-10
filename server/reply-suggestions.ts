@@ -8,10 +8,10 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import { z } from "zod";
-import * as PonderConfig from "./config.ts";
 import { privateRouting } from "./openrouter/OpenRouter.ts";
 import * as OpenRouterKey from "./openrouter/OpenRouterKey.ts";
 import { sqlMessage } from "./runtime/Database.ts";
+import * as Settings from "./settings/Settings.ts";
 import { SUGGESTIONS_FUNCTION_ID } from "./telemetry/Runs.ts";
 import { runTelemetry } from "./telemetry/Telemetry.ts";
 import * as Threads from "./threads/Threads.ts";
@@ -21,7 +21,7 @@ import * as ThreadRuns from "./workflow/runs.ts";
  * Up to three prompts the person might send next, under the newest reply of a chat. The page
  * asks for them once it has watched a reply finish (POST), and gets each one as soon as the model
  * has written it; the page shows them together once all are in. A fast, cheap model
- * (PONDER_SUGGESTIONS_MODEL) writes them with no thinking first, and they are kept, one row a chat, so a
+ * (the utility model, settings/Settings.ts) writes them with no thinking first, and they are kept, one row a chat, so a
  * reload shows them (GET). They are for the newest reply only: a row for an older one is not
  * shown. The app makes the call, not the person, so it costs no credits (Runs.SYSTEM_FUNCTION_IDS).
  *
@@ -71,7 +71,7 @@ const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
 	const threads = yield* Threads.Threads;
 	const runs = yield* ThreadRuns.ThreadRuns;
-	const config = yield* PonderConfig.PonderConfig;
+	const settings = yield* Settings.Settings;
 	const keys = yield* OpenRouterKey.OpenRouterKey;
 
 	const migrate = sql`
@@ -104,7 +104,7 @@ const make = Effect.gen(function* () {
 		);
 	});
 
-	const write = Effect.fnUntraced(function* (threadId: string, owner: string, turn: Turn, written?: (found: Suggestions) => void) {
+	const write = Effect.fnUntraced(function* (model: string, threadId: string, owner: string, turn: Turn, written?: (found: Suggestions) => void) {
 		const provider = yield* keys.provider;
 		// A streamed call hands its error to onError and then rejects with no output; the first is the cause to log.
 		let failure: unknown;
@@ -112,7 +112,7 @@ const make = Effect.gen(function* () {
 			try: async (abortSignal) => {
 				const result = streamText({
 					// No thinking first: it was most of the wait, and three short questions don't need it.
-					model: provider(config.suggestionsModel, { usage: { include: true }, provider: privateRouting, reasoning: { effort: "none" } }),
+					model: provider(model, { usage: { include: true }, provider: privateRouting, reasoning: { effort: "none" } }),
 					instructions: INSTRUCTIONS,
 					prompt: `<chat>\nuser: ${turn.asked.slice(0, MAX_TEXT)}\n\nai: ${turn.reply.slice(0, MAX_TEXT)}\n</chat>\n\nGiven the above, what are the next 3 best possible questions or actions the user can ask for? Don't write composite questions.`,
 					output: Output.object({ schema: z.object({ suggestions: z.array(z.string()) }) }),
@@ -152,8 +152,9 @@ const make = Effect.gen(function* () {
 		const run = yield* runs.latest(threadId);
 		if (Option.isNone(run) || !run.value.finished || run.value.cancelled || run.value.failed) return Option.none<Suggestions>();
 		if (Option.isSome(yield* threads.scheduleOf(threadId))) return Option.none<Suggestions>();
-		const failed = (problem: string) => Effect.as(Effect.logWarning(`reply suggestions (${config.suggestionsModel}):`, problem), [] as string[]);
-		const suggestions = yield* write(threadId, owner, turn, written).pipe(
+		const { utilityModel: model } = yield* settings.get;
+		const failed = (problem: string) => Effect.as(Effect.logWarning(`reply suggestions (${model}):`, problem), [] as string[]);
+		const suggestions = yield* write(model, threadId, owner, turn, written).pipe(
 			Effect.catchTags({
 				SuggestionsNotWritten: (error) => failed(error.cause instanceof Error ? error.cause.message : String(error.cause)),
 				NoOpenRouterKey: (error) => failed(error.message),

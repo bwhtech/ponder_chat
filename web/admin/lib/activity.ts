@@ -71,6 +71,10 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Changed the summary model",
 		details: [`${before.compactionModel} → ${after.compactionModel}`],
 	}),
+	"set-utility-model": (before, after) => ({
+		text: "Changed the utility model",
+		details: [`${before.utilityModel} → ${after.utilityModel}`],
+	}),
 	"set-auto-cost-tier": (before, after) => ({
 		text: "Changed what Auto may spend",
 		details: [`${tierName(before.autoCostTier)} → ${tierName(after.autoCostTier)}`],

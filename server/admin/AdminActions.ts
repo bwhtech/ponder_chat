@@ -56,7 +56,7 @@ export class SignedInAlready extends Schema.TaggedError<SignedInAlready>()("Sign
 	}
 }
 
-/** The compaction model must have a private (ZDR) endpoint. */
+/** The summary and utility models must have a private (ZDR) endpoint. */
 export class NoPrivateEndpoint extends Schema.TaggedError<NoPrivateEndpoint>()("NoPrivateEndpoint", {}) {
 	override get message() {
 		return "That model has no private endpoint now. Choose another.";
@@ -107,6 +107,7 @@ export class AdminActions extends Context.Service<
 		readonly setOrgDailyCredits: (actor: Actor, credits: number | null) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setPdfReading: (actor: Actor, onServer: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setCompactionModel: (actor: Actor, model: string) => Effect.Effect<Settings.AppSettings, NoPrivateEndpoint | SqlError>;
+		readonly setUtilityModel: (actor: Actor, model: string) => Effect.Effect<Settings.AppSettings, NoPrivateEndpoint | SqlError>;
 		readonly setAutoCostTier: (actor: Actor, tier: Settings.AutoCostTier) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** Schedules on or off for everyone (schedules/). */
 		readonly setSchedulesEnabled: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
@@ -307,6 +308,15 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
+	const setUtilityModel = Effect.fn("AdminActions.setUtilityModel")(function* (actor: Actor, model: string) {
+		const available = yield* models.privateModels;
+		if (!available.some((one) => one.id === model)) return yield* new NoPrivateEndpoint();
+		const before = { utilityModel: (yield* settings.get).utilityModel };
+		yield* settings.setUtilityModel(model, actor.id);
+		yield* record(actor, "set-utility-model", { before, after: { utilityModel: model } });
+		return yield* settings.get;
+	});
+
 	const setAutoCostTier = Effect.fn("AdminActions.setAutoCostTier")(function* (actor: Actor, tier: Settings.AutoCostTier) {
 		const before = { autoCostTier: (yield* settings.get).autoCostTier };
 		yield* settings.setAutoCostTier(tier, actor.id);
@@ -455,6 +465,7 @@ const make = Effect.gen(function* () {
 		setOrgDailyCredits,
 		setPdfReading,
 		setCompactionModel,
+		setUtilityModel,
 		setAutoCostTier,
 		setSchedulesEnabled,
 		setMaxSchedulesPerUser,

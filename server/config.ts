@@ -65,12 +65,8 @@ export class PonderConfig extends Context.Service<
 		readonly defaultModel: string;
 		/** CHAT_MAX_STEPS, default 10: model calls in one reply (workflow/replies.ts). Number(), so a bad value is NaN, as before. */
 		readonly maxSteps: number;
-		/** PONDER_TITLE_MODEL, default z-ai/glm-5.3-flash (thread-title.ts). */
-		readonly titleModel: string;
 		/** PONDER_SEARCH_MODEL, default z-ai/glm-5.3-flash (search/openrouter-search.ts). */
 		readonly searchModel: string;
-		/** PONDER_SUGGESTIONS_MODEL, default deepseek/deepseek-v4.1-flash (reply-suggestions.ts). */
-		readonly suggestionsModel: string;
 		/** SEARCH_BACKEND, default "openrouter" (search/backend.ts refuses an unknown one when it is used). */
 		readonly searchBackend: string;
 
@@ -195,9 +191,7 @@ const make = Effect.gen(function* () {
 		OPENROUTER_BASE_URL: raw("OPENROUTER_BASE_URL"),
 		CHAT_DEFAULT_MODEL: raw("CHAT_DEFAULT_MODEL"),
 		CHAT_MAX_STEPS: raw("CHAT_MAX_STEPS"),
-		PONDER_TITLE_MODEL: raw("PONDER_TITLE_MODEL"),
 		PONDER_SEARCH_MODEL: raw("PONDER_SEARCH_MODEL"),
-		PONDER_SUGGESTIONS_MODEL: raw("PONDER_SUGGESTIONS_MODEL"),
 		SEARCH_BACKEND: raw("SEARCH_BACKEND"),
 		PONDER_MEMORY: raw("PONDER_MEMORY"),
 		PONDER_MEMORY_INDEX: raw("PONDER_MEMORY_INDEX"),
@@ -256,9 +250,7 @@ const make = Effect.gen(function* () {
 		openRouterBaseUrl: withoutTrailingSlash(env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api"),
 		defaultModel: env.CHAT_DEFAULT_MODEL ?? AUTO_MODEL_ID,
 		maxSteps: Number(env.CHAT_MAX_STEPS ?? 10),
-		titleModel: env.PONDER_TITLE_MODEL ?? "z-ai/glm-5.3-flash",
 		searchModel: env.PONDER_SEARCH_MODEL ?? "z-ai/glm-5.3-flash",
-		suggestionsModel: env.PONDER_SUGGESTIONS_MODEL ?? "deepseek/deepseek-v4.1-flash",
 		searchBackend: env.SEARCH_BACKEND ?? "openrouter",
 
 		memoryEnabled: env.PONDER_MEMORY !== "off",

@@ -6,7 +6,7 @@ import { creditValue, money } from "./format";
 
 /**
  * The General settings: the credit fields with their checks and Save, how PDFs are read,
- * Auto's cost level, the summary model and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
+ * Auto's cost level, the summary and utility models and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
  * each make one, which loads the saved values. Reactive, so a template reads
  * `form.defaultCredits` and binds `v-model` to it.
  */
@@ -22,6 +22,8 @@ export function useSettingsForm() {
 	const savingPdf = ref(false);
 	const compactionModel = ref("");
 	const savingModel = ref(false);
+	const utilityModel = ref("");
+	const savingUtilityModel = ref(false);
 	const autoCostTier = ref<AutoCostTier>("medium");
 	const savingTier = ref(false);
 	const schedulesEnabled = ref(true);
@@ -55,6 +57,7 @@ export function useSettingsForm() {
 			orgDailyCredits: next.orgDailyCredits,
 			pdfTextOnServer: next.pdfTextOnServer,
 			compactionModel: next.compactionModel,
+			utilityModel: next.utilityModel,
 			autoCostTier: next.autoCostTier,
 			schedulesEnabled: next.schedulesEnabled,
 			maxSchedulesPerUser: next.maxSchedulesPerUser,
@@ -64,6 +67,7 @@ export function useSettingsForm() {
 		maxSchedulesPerUser.value = next.maxSchedulesPerUser;
 		pdfTextOnServer.value = next.pdfTextOnServer;
 		compactionModel.value = next.compactionModel;
+		utilityModel.value = next.utilityModel;
 		autoCostTier.value = next.autoCostTier;
 		defaultCredits.value = String(next.defaultDailyCredits);
 		perUsd.value = String(next.creditsPerUsd);
@@ -153,6 +157,26 @@ export function useSettingsForm() {
 	}
 
 	/** The select saves at once; a failure puts it back. */
+	async function setUtilityModel(model: string) {
+		if (!saved.value || !model || model === saved.value.utilityModel) return;
+		const before = saved.value.utilityModel;
+		utilityModel.value = model;
+		savingUtilityModel.value = true;
+		try {
+			const next = await unwrap(admin.settings["utility-model"].$put({ json: { model } }));
+			if (saved.value) saved.value.utilityModel = next.utilityModel;
+			settings.utilityModel = next.utilityModel;
+			utilityModel.value = next.utilityModel;
+			toast.success("Utility model saved");
+		} catch (e) {
+			utilityModel.value = before;
+			toast.error((e as Error).message);
+		} finally {
+			savingUtilityModel.value = false;
+		}
+	}
+
+	/** The select saves at once; a failure puts it back. */
 	async function setAutoCostTier(tier: AutoCostTier) {
 		if (!saved.value || tier === saved.value.autoCostTier) return;
 		const before = saved.value.autoCostTier;
@@ -213,6 +237,8 @@ export function useSettingsForm() {
 		savingPdf,
 		compactionModel,
 		savingModel,
+		utilityModel,
+		savingUtilityModel,
 		autoCostTier,
 		savingTier,
 		schedulesEnabled,
@@ -230,6 +256,7 @@ export function useSettingsForm() {
 		save,
 		setPdfReading,
 		setCompactionModel,
+		setUtilityModel,
 		setAutoCostTier,
 		setSchedulesEnabled,
 		setMaxSchedulesPerUser,
