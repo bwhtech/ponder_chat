@@ -207,6 +207,7 @@ export type Releases = {
   opsReleases: GitHubRelease[] | null
   githubError?: string
   githubAuthFailed?: boolean
+  githubSyncedAt?: string
 }
 
 export type DeployRequest = {

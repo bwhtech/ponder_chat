@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestGitHubListReleasesUsesETagCache(t *testing.T) {
@@ -93,5 +97,48 @@ func TestGitHubDownloadAssetPrefersDownloadURLWithoutToken(t *testing.T) {
 	}
 	if seenPath != "/api/assets/1" || seenAccept != "application/octet-stream" || seenAuth != "Bearer ghp_secret" {
 		t.Errorf("private request: path=%q accept=%q auth=%q", seenPath, seenAccept, seenAuth)
+	}
+}
+
+func TestGitHubRateLimitFormatsResetTime(t *testing.T) {
+	now := time.Date(2026, 12, 10, 7, 6, 0, 0, time.UTC)
+	resetAt := now.Add(28 * time.Minute)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(resetAt.Unix(), 10))
+		http.Error(w, `{"message":"API rate limit exceeded"}`, http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	c := NewGitHubClient("bwhtech/ponder_chat", "")
+	c.BaseURL = srv.URL
+	c.Now = func() time.Time { return now }
+
+	_, err := c.ListReleases(context.Background())
+	if !errors.Is(err, ErrGitHubRateLimit) {
+		t.Fatalf("err = %v, want ErrGitHubRateLimit", err)
+	}
+	want := "resets in 28m at 07:34 UTC"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %q, want substring %q", err.Error(), want)
+	}
+
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"sub-minute", strconv.FormatInt(now.Add(25*time.Second).Unix(), 10), "resets in <1m at 07:06 UTC"},
+		{"hours and minutes", strconv.FormatInt(now.Add(65*time.Minute).Unix(), 10), "resets in 1h 5m at 08:11 UTC"},
+		{"exact hour", strconv.FormatInt(now.Add(2*time.Hour).Unix(), 10), "resets in 2h at 09:06 UTC"},
+		{"past timestamp", strconv.FormatInt(now.Add(-time.Minute).Unix(), 10), "resets at 07:05 UTC"},
+		{"non-numeric", "soon", "resets at soon"},
+		{"empty", "", ""},
+	}
+	for _, tc := range cases {
+		if got := formatRateLimitReset(tc.raw, now); got != tc.want {
+			t.Errorf("%s: formatRateLimitReset(%q) = %q, want %q", tc.name, tc.raw, got, tc.want)
+		}
 	}
 }

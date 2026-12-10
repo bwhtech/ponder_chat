@@ -1027,6 +1027,19 @@ func TestUpdateCheckerKeepsAnswerWhenGitHubFails(t *testing.T) {
 	if got := c.Get(); got.PonderOps != "ops/v0.2.0" {
 		t.Errorf("after failures Get = %+v", got)
 	}
+	// A cached fallback list (GitHubSyncedAt set) refreshes the indicator even
+	// when GitHub errored (for instance, after a restart or a deploy).
+	syncedAt := now.Add(-10 * time.Minute)
+	c.Observe(&release.ReleaseList{
+		CurrentVersion: "1.2.1",
+		GitHubError:    "rate limited",
+		GitHubSyncedAt: &syncedAt,
+		PonderReleases: []release.ReleaseInfo{{Tag: "v1.3.1", Version: "1.3.1", HasAsset: true}},
+		OpsReleases:    []release.ReleaseInfo{{Tag: "ops/v0.2.4", Version: "0.2.4", HasAsset: true}},
+	})
+	if got := c.Get(); got.PonderChat != "v1.3.1" || got.PonderOps != "ops/v0.2.4" {
+		t.Errorf("after cached fallback Get = %+v", got)
+	}
 	c.Wait()
 }
 

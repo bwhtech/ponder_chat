@@ -61,7 +61,7 @@ func TestOpenSetsPragmasAndIsIdempotent(t *testing.T) {
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("runs after reopen = %v, %v", runs, err)
 	}
-	for _, table := range []string{"backup_runs", "restore_tests", "deploy_runs", "sentinel_checks", "sentinel_events"} {
+	for _, table := range []string{"backup_runs", "restore_tests", "deploy_runs", "sentinel_checks", "sentinel_events", "github_release_cache"} {
 		var n int
 		if err := s.db.QueryRowContext(ctx, "select count(*) from sqlite_master where type = 'table' and name = ?", table).Scan(&n); err != nil || n != 1 {
 			t.Errorf("table %s missing", table)
@@ -509,5 +509,50 @@ func TestSentinelEvents(t *testing.T) {
 	}
 	if err := s.RecordSentinelEvent(ctx, &SentinelEvent{}); err == nil {
 		t.Error("event without key accepted")
+	}
+}
+
+func TestGitHubReleaseCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	if _, _, err := s.LoadGitHubReleases(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty load = %v, want ErrNotFound", err)
+	}
+	if err := s.SaveGitHubReleases(ctx, nil, t0); err == nil {
+		t.Error("empty payload accepted")
+	}
+
+	first := []byte(`[{"tag_name":"v1.3.0"}]`)
+	if err := s.SaveGitHubReleases(ctx, first, t0); err != nil {
+		t.Fatal(err)
+	}
+	got, syncedAt, err := s.LoadGitHubReleases(ctx)
+	if err != nil || string(got) != string(first) || !syncedAt.Equal(t0) {
+		t.Fatalf("first load = %q, %v, %v", got, syncedAt, err)
+	}
+
+	second := []byte(`[{"tag_name":"v1.3.1"},{"tag_name":"v1.3.0"}]`)
+	t1 := t0.Add(15 * time.Minute)
+	if err := s.SaveGitHubReleases(ctx, second, t1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopening preserves the cached releases across restarts.
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, syncedAt, err = s.LoadGitHubReleases(ctx)
+	if err != nil || string(got) != string(second) || !syncedAt.Equal(t1) {
+		t.Fatalf("reopened load = %q, %v, %v", got, syncedAt, err)
 	}
 }

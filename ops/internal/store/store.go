@@ -161,6 +161,15 @@ where status = 'running';
 drop index if exists deploy_runs_one_running;
 create unique index deploy_runs_one_running on deploy_runs ((1)) where status = 'running';
 `,
+	// v4: persist the last synced GitHub Releases list so the console and
+	// deploys degrade gracefully when GitHub is rate-limited or unreachable.
+	`
+create table if not exists github_release_cache (
+	id integer primary key check (id = 1),
+	releases_json text not null,
+	synced_at text not null
+);
+`,
 }
 
 // migrate applies pending migrations, tracked in PRAGMA user_version.

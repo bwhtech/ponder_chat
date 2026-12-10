@@ -252,7 +252,7 @@ func (m *Manager) preflight(ctx context.Context, _ *tracker, p *deployPlan) (str
 	if free < m.opts.MinFreeBytes {
 		return "", fmt.Errorf("only %s free in %s; an update needs %s", gb(free), m.opts.RootDir, gb(m.opts.MinFreeBytes))
 	}
-	rel, err := m.opts.GitHub.ReleaseByTag(ctx, p.tag)
+	rel, err := m.releaseByTag(ctx, p.tag)
 	if err != nil {
 		return "", err
 	}

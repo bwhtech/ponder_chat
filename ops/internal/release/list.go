@@ -2,10 +2,13 @@ package release
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/bwhtech/ponder_chat/ops/internal/store"
 )
 
 // InstalledRelease is one directory under <root_dir>/releases.
@@ -45,10 +48,13 @@ type ReleaseList struct {
 	PonderReleases  []ReleaseInfo      `json:"ponderReleases"`
 	OpsReleases     []ReleaseInfo      `json:"opsReleases"`
 	// GitHubError is set when GitHub could not be read; installed releases
-	// are still listed.
+	// and any previously synced GitHub releases are still listed.
 	GitHubError string `json:"githubError,omitempty"`
 	// GitHubAuthFailed is true when GitHub rejected the token (ErrGitHubAuth).
 	GitHubAuthFailed bool `json:"githubAuthFailed,omitempty"`
+	// GitHubSyncedAt is when PonderReleases and OpsReleases were last synced
+	// from GitHub (present on live fetches and on cached fallbacks).
+	GitHubSyncedAt *time.Time `json:"githubSyncedAt,omitempty"`
 }
 
 // ListReleases returns the installed releases, the GitHub Releases on offer
@@ -93,8 +99,19 @@ func (m *Manager) ListReleases(ctx context.Context) (*ReleaseList, error) {
 	if err != nil {
 		list.GitHubError = err.Error()
 		list.GitHubAuthFailed = errors.Is(err, ErrGitHubAuth)
+		if cached, syncedAt, ok := m.loadReleaseCache(ctx); ok {
+			list.GitHubSyncedAt = &syncedAt
+			m.populateReleases(list, cached)
+		}
 		return list, nil
 	}
+	syncedAt := m.saveReleaseCache(ctx, releases)
+	list.GitHubSyncedAt = &syncedAt
+	m.populateReleases(list, releases)
+	return list, nil
+}
+
+func (m *Manager) populateReleases(list *ReleaseList, releases []GitHubRelease) {
 	for _, r := range releases {
 		switch {
 		case strings.HasPrefix(r.TagName, "ops/v"):
@@ -107,7 +124,100 @@ func (m *Manager) ListReleases(ctx context.Context) (*ReleaseList, error) {
 			}
 		}
 	}
-	return list, nil
+}
+
+func (m *Manager) saveReleaseCache(ctx context.Context, releases []GitHubRelease) time.Time {
+	syncedAt := m.opts.Now().UTC()
+	cloned := append([]GitHubRelease(nil), releases...)
+	m.mu.Lock()
+	m.cachedReleases = cloned
+	m.cachedAt = syncedAt
+	m.cacheLoaded = true
+	m.mu.Unlock()
+
+	raw, err := json.Marshal(cloned)
+	if err != nil {
+		m.log.Warn("marshal github release cache", "err", err)
+		return syncedAt
+	}
+	if err := m.opts.Store.SaveGitHubReleases(ctx, raw, syncedAt); err != nil {
+		m.log.Warn("save github release cache", "err", err)
+	}
+	return syncedAt
+}
+
+func (m *Manager) loadReleaseCache(ctx context.Context) ([]GitHubRelease, time.Time, bool) {
+	m.mu.Lock()
+	if m.cacheLoaded {
+		if m.cachedAt.IsZero() {
+			m.mu.Unlock()
+			return nil, time.Time{}, false
+		}
+		cloned := append([]GitHubRelease(nil), m.cachedReleases...)
+		syncedAt := m.cachedAt
+		m.mu.Unlock()
+		return cloned, syncedAt, true
+	}
+	m.mu.Unlock()
+
+	raw, syncedAt, err := m.opts.Store.LoadGitHubReleases(ctx)
+	if errors.Is(err, store.ErrNotFound) {
+		m.mu.Lock()
+		if !m.cacheLoaded {
+			m.cacheLoaded = true
+		}
+		m.mu.Unlock()
+		return nil, time.Time{}, false
+	}
+	if err != nil {
+		m.log.Warn("load github release cache", "err", err)
+		return nil, time.Time{}, false
+	}
+	var releases []GitHubRelease
+	if err := json.Unmarshal(raw, &releases); err != nil {
+		m.log.Warn("decode github release cache", "err", err)
+		return nil, time.Time{}, false
+	}
+
+	m.mu.Lock()
+	if !m.cacheLoaded {
+		m.cachedReleases = releases
+		m.cachedAt = syncedAt
+		m.cacheLoaded = true
+	}
+	if m.cachedAt.IsZero() {
+		m.mu.Unlock()
+		return nil, time.Time{}, false
+	}
+	cloned := append([]GitHubRelease(nil), m.cachedReleases...)
+	outTime := m.cachedAt
+	m.mu.Unlock()
+	return cloned, outTime, true
+}
+
+// releaseByTag queries GitHub for tag and falls back to the last synced release
+// cache on transient or rate-limit errors so deploys and self-updates can still
+// download public release assets directly.
+func (m *Manager) releaseByTag(ctx context.Context, tag string) (*GitHubRelease, error) {
+	rel, err := m.opts.GitHub.ReleaseByTag(ctx, tag)
+	if err == nil {
+		return rel, nil
+	}
+	if errors.Is(err, ErrReleaseNotFound) {
+		return nil, err
+	}
+	cached, _, ok := m.loadReleaseCache(ctx)
+	if !ok {
+		return nil, err
+	}
+	for i := range cached {
+		if cached[i].TagName == tag {
+			m.log.Warn("using cached github release metadata", "tag", tag, "err", err)
+			found := cached[i]
+			return &found, nil
+		}
+	}
+	return nil, err
 }
 
 func ponderReleaseInfo(r GitHubRelease, version string) ReleaseInfo {
