@@ -2,7 +2,11 @@ import { HugeiconsIcon } from "@hugeicons/react"
 
 import { useTheme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { Moon02Icon, Sun03Icon } from "@/lib/icons"
 
 function prefersDark() {
@@ -23,7 +27,10 @@ export function ThemeToggle() {
             aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
             onClick={() => setTheme(dark ? "light" : "dark")}
           >
-            <HugeiconsIcon icon={dark ? Sun03Icon : Moon02Icon} strokeWidth={2} />
+            <HugeiconsIcon
+              icon={dark ? Sun03Icon : Moon02Icon}
+              strokeWidth={2}
+            />
           </Button>
         }
       />

@@ -24,6 +24,7 @@ const Runs = await import("../telemetry/Runs.ts");
 const Workspaces = await import("../workspaces/Workspaces.ts");
 const Invites = await import("../people/Invites.ts");
 const Teams = await import("../teams/Teams.ts");
+const Settings = await import("../settings/Settings.ts");
 const Schedules = await import("./Schedules.ts");
 const { schedulesApi } = await import("./routes.ts");
 const { workspacesApi } = await import("../workspaces/routes.ts");
@@ -91,6 +92,7 @@ describe.skipIf(!base)("Schedules", () => {
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
 				yield* Invites.Invites.use((invites) => invites.migrate);
 				yield* Teams.Teams.use((teams) => teams.migrate);
+				yield* Settings.Settings.use((settings) => settings.migrate);
 				yield* Schedules.Schedules.use((schedules) => schedules.migrate);
 				// Twice, without a change.
 				yield* Schedules.Schedules.use((schedules) => schedules.migrate);
@@ -167,6 +169,13 @@ describe.skipIf(!base)("Schedules", () => {
 		const passed = await call<Preview>("ana", "POST", "/api/schedules/preview", { rule: { freq: "once", runAt: "2020-01-01T09:00" }, timezone: "UTC" });
 		assert.isNull(passed.body.preview.nextRunAt);
 		assert.strictEqual((await call("ana", "POST", "/api/schedules/preview", { rule: { freq: "daily", hour: 7, minute: 0 }, timezone: "+05:30" })).status, 400);
+	});
+
+	it("previews a chat's schedule with no zone in the browser's zone, and keeps it as the person's", async () => {
+		type Preview = { preview: { timezone: string; timezoneSource: string } };
+		const preview = await call<Preview>("ana", "POST", "/api/schedules/preview", { rule: { freq: "daily", hour: 7, minute: 0 }, browserTimezone: "Asia/Kolkata" });
+		assert.deepInclude(preview.body.preview, { timezone: "Asia/Kolkata", timezoneSource: "saved" });
+		assert.strictEqual((await call<List>("ana", "GET", "/api/schedules")).body.timezone, "Asia/Kolkata");
 	});
 
 	it("changes a schedule, and moves its next run when its rule or zone changes", async () => {

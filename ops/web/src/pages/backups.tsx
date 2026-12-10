@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { cn } from "cn"
 import { toast } from "sonner"
@@ -20,13 +27,34 @@ import {
 import { RunStatus, StatusText } from "@/components/console/status"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useConsole } from "@/hooks/use-console"
 import { useNow, useResource } from "@/hooks/use-resource"
-import { api, TIERS, type Backups, type BackupRun, type RestoreTest, type Tier } from "@/lib/api"
+import {
+  api,
+  TIERS,
+  type Backups,
+  type BackupRun,
+  type RestoreTest,
+  type Tier,
+} from "@/lib/api"
 import {
   ageSeconds,
   baseName,
@@ -45,7 +73,7 @@ import {
   stampOf,
   triggerLabel,
 } from "@/lib/format"
-import { DatabaseIcon, DatabaseRestoreIcon, Download04Icon, Search01Icon } from "@/lib/icons"
+import { DatabaseIcon, DatabaseRestoreIcon, Search01Icon } from "@/lib/icons"
 import { setQueryParam, useQueryChoice, useQueryParam } from "@/lib/router"
 
 type Op = "backup" | "restore"
@@ -63,7 +91,6 @@ type BackupRow = {
   encrypted: boolean
   key?: string
   path?: string
-  target: { key: string } | { localFilename: string }
 }
 
 const TIER_LABEL: Record<Tier, string> = {
@@ -92,7 +119,9 @@ type HistoryTab = (typeof HISTORY_TABS)[number]
 
 export function BackupsPage() {
   const [boost, setBoost] = useState(false)
-  const backups = useResource(api.backups, (data) => (boost || (data !== null && runningOf(data) !== null) ? 3_000 : 30_000))
+  const backups = useResource(api.backups, (data) =>
+    boost || (data !== null && runningOf(data) !== null) ? 3_000 : 30_000
+  )
   const { instance } = useConsole()
   const now = useNow()
   const [starting, setStarting] = useState<Op | null>(null)
@@ -106,13 +135,21 @@ export function BackupsPage() {
   useEffect(() => {
     const watched = watching.current
     if (!watched || !data) return
-    const item = watched.kind === "backup" ? (data.runs ?? []).find((run) => run.id === watched.id) : (data.restoreTests ?? []).find((test) => test.id === watched.id)
+    const item =
+      watched.kind === "backup"
+        ? (data.runs ?? []).find((run) => run.id === watched.id)
+        : (data.restoreTests ?? []).find((test) => test.id === watched.id)
     if (!item || item.status === "running") return
     watching.current = null
     const what = watched.kind === "backup" ? "Backup" : "Restore test"
     if (item.status === "ok") {
       toast.success(`${what} finished`, {
-        description: watched.kind === "restore" && "threadsCount" in item && item.threadsCount !== undefined ? `${plural(item.threadsCount, "thread")} restored.` : undefined,
+        description:
+          watched.kind === "restore" &&
+          "threadsCount" in item &&
+          item.threadsCount !== undefined
+            ? `${plural(item.threadsCount, "thread")} restored.`
+            : undefined,
       })
     } else {
       toast.error(`${what} failed`, { description: item.error })
@@ -127,43 +164,76 @@ export function BackupsPage() {
       if (kind === "backup") {
         const { run: started } = await api.runBackup()
         watching.current = { kind, id: started.id }
-        toast.success("Backup started", { description: "Follow it under History · Backup runs." })
+        toast.success("Backup started", {
+          description: "Follow it under History · Backup runs.",
+        })
       } else {
         const { test } = await api.runRestoreTest()
         watching.current = { kind, id: test.id }
-        toast.success("Restore test started", { description: "The latest backup is restored into a scratch database." })
+        toast.success("Restore test started", {
+          description: "The latest backup is restored into a scratch database.",
+        })
       }
       setBoost(true)
       window.setTimeout(() => setBoost(false), 15_000)
       await backups.refresh()
     } catch (error) {
-      toast.error(kind === "backup" ? "Could not start the backup" : "Could not start the restore test", {
-        description: error instanceof Error ? error.message : String(error),
-      })
+      toast.error(
+        kind === "backup"
+          ? "Could not start the backup"
+          : "Could not start the restore test",
+        {
+          description: error instanceof Error ? error.message : String(error),
+        }
+      )
     } finally {
       setStarting(null)
     }
   }
 
   const encryptLocal = instance.data?.config.backup.encryptLocal ?? null
-  const backupMaxAgeHours = instance.data?.config.sentinel.backupMaxAgeHours ?? 26
+  const backupMaxAgeHours =
+    instance.data?.config.sentinel.backupMaxAgeHours ?? 26
 
   return (
     <div className="space-y-8">
       <PageHeader
         title="Backups"
         description="Database backups and restore verification."
-        actions={data || !backups.error ? <BackupActions runningOp={runningOp} disabled={!data} onRun={(kind) => void run(kind)} /> : null}
+        actions={
+          data || !backups.error ? (
+            <BackupActions
+              runningOp={runningOp}
+              disabled={!data}
+              onRun={(kind) => void run(kind)}
+            />
+          ) : null
+        }
       />
       {data ? (
         <>
           <StaleNotice resource={backups} />
-          <ProtectionSummary data={data} encryptLocal={encryptLocal} backupMaxAgeHours={backupMaxAgeHours} now={now} />
+          <ProtectionSummary
+            data={data}
+            encryptLocal={encryptLocal}
+            backupMaxAgeHours={backupMaxAgeHours}
+            now={now}
+          />
           <BackupFiles data={data} now={now} />
-          <History runs={data.runs ?? []} tests={data.restoreTests ?? []} tab={tab} onTab={setTab} now={now} />
+          <History
+            runs={data.runs ?? []}
+            tests={data.restoreTests ?? []}
+            tab={tab}
+            onTab={setTab}
+            now={now}
+          />
         </>
       ) : backups.error ? (
-        <LoadError thing="Backups" error={backups.error} onRetry={() => void backups.refresh()} />
+        <LoadError
+          thing="Backups"
+          error={backups.error}
+          onRetry={() => void backups.refresh()}
+        />
       ) : (
         <PageSkeleton blocks={2} strip={4} />
       )}
@@ -173,16 +243,30 @@ export function BackupsPage() {
 
 function runningOf(data: Backups): Op | null {
   if ((data.runs ?? []).some((run) => run.status === "running")) return "backup"
-  if ((data.restoreTests ?? []).some((test) => test.status === "running")) return "restore"
+  if ((data.restoreTests ?? []).some((test) => test.status === "running"))
+    return "restore"
   return null
 }
 
 /** Two actions; only the one that is running shows a spinner. Both wait while either runs. */
-function BackupActions({ runningOp, disabled, onRun }: { runningOp: Op | null; disabled: boolean; onRun: (kind: Op) => void }) {
+function BackupActions({
+  runningOp,
+  disabled,
+  onRun,
+}: {
+  runningOp: Op | null
+  disabled: boolean
+  onRun: (kind: Op) => void
+}) {
   const blocked = disabled || runningOp !== null
   return (
     <>
-      <Button variant="outline" size="sm" disabled={blocked} onClick={() => onRun("restore")}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={blocked}
+        onClick={() => onRun("restore")}
+      >
         {runningOp === "restore" ? <Spinner data-icon="inline-start" /> : null}
         {runningOp === "restore" ? "Restore test running…" : "Run restore test"}
       </Button>
@@ -219,13 +303,22 @@ function ProtectionSummary({
   const latest = runs.find((run) => run.status !== "running") ?? null
   const latestAt = latest?.finishedAt ?? latest?.startedAt
   const running = runs.some((run) => run.status === "running")
-  const test = (data.restoreTests ?? []).find((item) => item.status !== "running") ?? null
+  const test =
+    (data.restoreTests ?? []).find((item) => item.status !== "running") ?? null
   const testAt = test?.finishedAt ?? test?.startedAt
   const dumps = data.localDumps ?? []
   const encryptedDumps = dumps.filter((dump) => dump.encrypted).length
-  const localEncrypted = dumps.length > 0 ? (encryptedDumps === dumps.length ? true : encryptedDumps === 0 ? false : null) : encryptLocal
+  const localEncrypted =
+    dumps.length > 0
+      ? encryptedDumps === dumps.length
+        ? true
+        : encryptedDumps === 0
+          ? false
+          : null
+      : encryptLocal
   const latestAge = ageSeconds(latestAt, now)
-  const backupOverdue = latestAge !== null && latestAge > backupMaxAgeHours * 3_600
+  const backupOverdue =
+    latestAge !== null && latestAge > backupMaxAgeHours * 3_600
   const testAge = ageSeconds(testAt, now)
   const testOverdue = testAge !== null && testAge > RESTORE_OVERDUE_SECONDS
 
@@ -233,7 +326,15 @@ function ProtectionSummary({
     <StatStrip>
       <StatCell
         label="Latest backup"
-        value={latest ? <span title={formatDateTime(latestAt)}>{formatAge(latestAt, now)}</span> : <span className="text-muted-foreground">Never</span>}
+        value={
+          latest ? (
+            <span title={formatDateTime(latestAt)}>
+              {formatAge(latestAt, now)}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">Never</span>
+          )
+        }
         hint={
           running ? (
             <StatusText tone="muted" spinning>
@@ -252,8 +353,14 @@ function ProtectionSummary({
         label="Last restore test"
         value={
           test ? (
-            <span title={formatDateTime(testAt)} className={test.status === "failed" ? "text-destructive" : undefined}>
-              {test.status === "ok" ? "Verified" : "Failed"} {formatAgeLower(testAt, now)}
+            <span
+              title={formatDateTime(testAt)}
+              className={
+                test.status === "failed" ? "text-destructive" : undefined
+              }
+            >
+              {test.status === "ok" ? "Verified" : "Failed"}{" "}
+              {formatAgeLower(testAt, now)}
             </span>
           ) : (
             <span className="text-muted-foreground">Not run yet</span>
@@ -275,7 +382,13 @@ function ProtectionSummary({
       />
       <StatCell
         label="On this server"
-        value={dumps.length === 0 ? <span className="text-muted-foreground">None</span> : plural(dumps.length, "backup")}
+        value={
+          dumps.length === 0 ? (
+            <span className="text-muted-foreground">None</span>
+          ) : (
+            plural(dumps.length, "backup")
+          )
+        }
         hint={
           localEncrypted === true ? (
             <StatusText tone="success">Age-encrypted</StatusText>
@@ -295,13 +408,20 @@ function ProtectionSummary({
 
 function RestoreCounts({ test }: { test: RestoreTest }) {
   const parts: string[] = []
-  if (test.threadsCount !== undefined) parts.push(plural(test.threadsCount, "thread"))
+  if (test.threadsCount !== undefined)
+    parts.push(plural(test.threadsCount, "thread"))
   if (test.usersCount !== undefined) parts.push(plural(test.usersCount, "user"))
-  if (test.workspacesCount !== undefined) parts.push(plural(test.workspacesCount, "workspace"))
-  if (test.memoriesCount !== undefined) parts.push(plural(test.memoriesCount, "memory", "memories"))
+  if (test.workspacesCount !== undefined)
+    parts.push(plural(test.workspacesCount, "workspace"))
+  if (test.memoriesCount !== undefined)
+    parts.push(plural(test.memoriesCount, "memory", "memories"))
   if (parts.length === 0) return <>Restored into a scratch database</>
   // No-break spaces keep "27 users" whole, and each middot stays on the line it follows.
-  return <span className="tabular-nums">{parts.map((part) => part.replace(/ /g, "\u00a0")).join("\u00a0· ")}</span>
+  return (
+    <span className="tabular-nums">
+      {parts.map((part) => part.replace(/ /g, "\u00a0")).join("\u00a0· ")}
+    </span>
+  )
 }
 
 function OffsiteCell({ data }: { data: Backups }) {
@@ -313,7 +433,11 @@ function OffsiteCell({ data }: { data: Backups }) {
         hint={
           <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
             <StatusText tone="warning">Not configured</StatusText>
-            <TextLink href="/instance?tab=config" className="whitespace-nowrap" title="Set backup.s3 in config.toml">
+            <TextLink
+              href="/instance?tab=config"
+              className="whitespace-nowrap"
+              title="Set backup.s3 in config.toml"
+            >
               View backup config
             </TextLink>
           </span>
@@ -330,12 +454,20 @@ function OffsiteCell({ data }: { data: Backups }) {
       />
     )
   }
-  const tiers = TIERS.map((tier) => [tier, tierCount(data, tier)] as const).filter(([, count]) => count > 0)
+  const tiers = TIERS.map(
+    (tier) => [tier, tierCount(data, tier)] as const
+  ).filter(([, count]) => count > 0)
   const total = tiers.reduce((sum, [, count]) => sum + count, 0)
   return (
     <StatCell
       label="Offsite S3"
-      value={total === 0 ? <span className="text-muted-foreground">No objects yet</span> : plural(total, "object")}
+      value={
+        total === 0 ? (
+          <span className="text-muted-foreground">No objects yet</span>
+        ) : (
+          plural(total, "object")
+        )
+      }
       hint={
         total === 0 ? (
           "The next scheduled backup uploads the first one"
@@ -367,10 +499,13 @@ function rowsOf(data: Backups): BackupRow[] {
     timestamp: object.lastModified,
     encrypted: object.key.endsWith(".age"),
     key: object.key,
-    target: { key: object.key },
   }))
   const local: BackupRow[] = (data.localDumps ?? []).map((dump) => {
-    const run = runs.find((item) => item.localPath === dump.path || baseName(item.localPath) === dump.filename)
+    const run = runs.find(
+      (item) =>
+        item.localPath === dump.path ||
+        baseName(item.localPath) === dump.filename
+    )
     const stamp = stampOf(dump.filename)
     return {
       id: `local:${dump.filename}`,
@@ -379,15 +514,22 @@ function rowsOf(data: Backups): BackupRow[] {
       tier: "local",
       sizeBytes: dump.sizeBytes,
       releaseVersion: run?.releaseVersion,
-      sha256: dump.encrypted ? undefined : run?.sha256 && !run.encryptedBytes ? run.sha256 : undefined,
+      sha256: dump.encrypted
+        ? undefined
+        : run?.sha256 && !run.encryptedBytes
+          ? run.sha256
+          : undefined,
       trigger: run?.trigger || dumpTrigger(dump.filename) || undefined,
-      timestamp: run?.startedAt ?? (stamp !== null ? new Date(stamp).toISOString() : dump.modifiedAt),
+      timestamp:
+        run?.startedAt ??
+        (stamp !== null ? new Date(stamp).toISOString() : dump.modifiedAt),
       encrypted: dump.encrypted,
       path: dump.path,
-      target: { localFilename: dump.filename },
     }
   })
-  return [...s3, ...local].sort((a, b) => (parseTime(b.timestamp) ?? 0) - (parseTime(a.timestamp) ?? 0))
+  return [...s3, ...local].sort(
+    (a, b) => (parseTime(b.timestamp) ?? 0) - (parseTime(a.timestamp) ?? 0)
+  )
 }
 
 function locationOf(row: BackupRow): string {
@@ -402,9 +544,11 @@ function friendlyName(row: BackupRow): string {
 /** One filter for where a file lives, so "Local" never appears in two controls. */
 function locationItems(rows: BackupRow[]): { value: string; label: string }[] {
   const items = [{ value: "all", label: "All locations" }]
-  if (rows.some((row) => row.source === "local")) items.push({ value: "local", label: "Local" })
+  if (rows.some((row) => row.source === "local"))
+    items.push({ value: "local", label: "Local" })
   for (const tier of TIERS) {
-    if (rows.some((row) => row.source === "s3" && row.tier === tier)) items.push({ value: `s3:${tier}`, label: `S3 · ${TIER_LABEL[tier]}` })
+    if (rows.some((row) => row.source === "s3" && row.tier === tier))
+      items.push({ value: `s3:${tier}`, label: `S3 · ${TIER_LABEL[tier]}` })
   }
   return items
 }
@@ -415,18 +559,28 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
   const [location, setLocation] = useQueryParam("location", "all")
   const [query, setQuery] = useQueryParam("q", "")
   const [open, setOpen] = useState<string | null>(null)
-  const [downloading, setDownloading] = useState<string | null>(null)
   const rows = useMemo(() => rowsOf(data), [data])
   const items = useMemo(() => locationItems(rows), [rows])
-  const showFilters = rows.length > 5 || data.s3Enabled || location !== "all" || query !== ""
+  const showFilters =
+    rows.length > 5 || data.s3Enabled || location !== "all" || query !== ""
   const showRelease = rows.some((row) => row.releaseVersion)
 
   const filtered = rows.filter((row) => {
     if (location === "local" && row.source !== "local") return false
-    if (location.startsWith("s3:") && (row.source !== "s3" || `s3:${row.tier}` !== location)) return false
+    if (
+      location.startsWith("s3:") &&
+      (row.source !== "s3" || `s3:${row.tier}` !== location)
+    )
+      return false
     if (query) {
       const needle = query.toLowerCase()
-      return [row.filename, row.releaseVersion ?? "", row.sha256 ?? "", row.tier, row.trigger ?? ""].some((field) => field.toLowerCase().includes(needle))
+      return [
+        row.filename,
+        row.releaseVersion ?? "",
+        row.sha256 ?? "",
+        row.tier,
+        row.trigger ?? "",
+      ].some((field) => field.toLowerCase().includes(needle))
     }
     return true
   })
@@ -442,25 +596,6 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
           ? `${plural(rows.length, "file")} in S3`
           : `${plural(rows.length, "file")} · ${s3Count} in S3 · ${localCount} local`
 
-  const download = async (row: BackupRow) => {
-    setDownloading(row.id)
-    try {
-      const { url, expiresAt } = await api.downloadBackup(row.target)
-      const link = document.createElement("a")
-      link.href = url
-      link.download = row.filename
-      link.rel = "noopener"
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      toast.success("Download started", { description: expiresAt ? `The link expires ${formatAgeLower(expiresAt)}.` : row.filename })
-    } catch (error) {
-      toast.error("Could not get a download link", { description: error instanceof Error ? error.message : String(error) })
-    } finally {
-      setDownloading(null)
-    }
-  }
-
   const columns = 6 + (showRelease ? 1 : 0)
 
   return (
@@ -468,14 +603,26 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
       <SectionHeading title="Backup files" subtitle={subtitle} />
       {rows.length === 0 ? (
         <Surface>
-          <EmptyState icon={DatabaseIcon} title="No backup files yet" body="Back up now to create the first snapshot." />
+          <EmptyState
+            icon={DatabaseIcon}
+            title="No backup files yet"
+            body="Back up now to create the first snapshot."
+          />
         </Surface>
       ) : (
         <div className="space-y-3">
           {showFilters ? (
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Select items={items} value={location} onValueChange={(value) => setLocation(value ?? "all")}>
-                <SelectTrigger size="sm" className="w-full max-sm:data-[size=sm]:h-10 sm:w-40" aria-label="Location">
+              <Select
+                items={items}
+                value={location}
+                onValueChange={(value) => setLocation(value ?? "all")}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full max-sm:data-[size=sm]:h-10 sm:w-40"
+                  aria-label="Location"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -528,14 +675,30 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
               <Table>
                 <TableHeader className="hidden sm:table-header-group">
                   <TableRow className="hover:bg-transparent">
-                    <TableHead className={cn(HEAD, "w-full pl-4")}>File</TableHead>
-                    <TableHead className={cn(HEAD, "hidden sm:table-cell")}>Location</TableHead>
-                    <TableHead className={cn(HEAD, "hidden lg:table-cell")}>Encryption</TableHead>
-                    {showRelease ? <TableHead className={cn(HEAD, "hidden md:table-cell")}>Release</TableHead> : null}
-                    <TableHead className={cn(HEAD, "hidden text-right sm:table-cell")}>Size</TableHead>
-                    <TableHead className={cn(HEAD, "hidden sm:table-cell")}>Created</TableHead>
-                    <TableHead className="pr-3 text-right">
-                      <span className="sr-only">Actions</span>
+                    <TableHead className={cn(HEAD, "w-full pl-4")}>
+                      File
+                    </TableHead>
+                    <TableHead className={cn(HEAD, "hidden sm:table-cell")}>
+                      Location
+                    </TableHead>
+                    <TableHead className={cn(HEAD, "hidden lg:table-cell")}>
+                      Encryption
+                    </TableHead>
+                    {showRelease ? (
+                      <TableHead className={cn(HEAD, "hidden md:table-cell")}>
+                        Release
+                      </TableHead>
+                    ) : null}
+                    <TableHead
+                      className={cn(HEAD, "hidden text-right sm:table-cell")}
+                    >
+                      Size
+                    </TableHead>
+                    <TableHead className={cn(HEAD, "hidden sm:table-cell")}>
+                      Created
+                    </TableHead>
+                    <TableHead className="w-10 pr-3">
+                      <span className="sr-only">Details</span>
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -546,57 +709,77 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
                     const detailsId = `file-${row.id.replace(/[^\w-]/g, "-")}`
                     return (
                       <Fragment key={row.id}>
-                        <TableRow className={cn("cursor-pointer", expanded && "border-b-0 bg-muted/40 hover:bg-muted/40")} onClick={toggle}>
+                        <TableRow
+                          className={cn(
+                            "cursor-pointer",
+                            expanded &&
+                              "border-b-0 bg-muted/40 hover:bg-muted/40"
+                          )}
+                          onClick={toggle}
+                        >
                           <TableCell className="w-full max-w-0 py-2 pl-4">
-                            <span className="hidden truncate font-mono text-[13px] sm:block" title={row.filename}>
+                            <span
+                              className="hidden truncate font-mono text-[13px] sm:block"
+                              title={row.filename}
+                            >
                               {row.filename}
                             </span>
                             <span className="flex min-w-0 flex-col gap-0.5 sm:hidden">
-                              <span className="truncate text-[13px] font-medium">{friendlyName(row)}</span>
+                              <span className="truncate text-[13px] font-medium">
+                                {friendlyName(row)}
+                              </span>
                               <span className="truncate text-xs text-muted-foreground tabular-nums">
-                                {[locationOf(row), row.encrypted ? "Encrypted" : "Unencrypted", formatBytes(row.sizeBytes), formatAge(row.timestamp, now)].join(
-                                  " · ",
-                                )}
+                                {[
+                                  locationOf(row),
+                                  row.encrypted ? "Encrypted" : "Unencrypted",
+                                  formatBytes(row.sizeBytes),
+                                  formatAge(row.timestamp, now),
+                                ].join(" · ")}
                               </span>
                             </span>
                           </TableCell>
-                          <TableCell className="hidden text-[13px] sm:table-cell">{locationOf(row)}</TableCell>
+                          <TableCell className="hidden text-[13px] sm:table-cell">
+                            {locationOf(row)}
+                          </TableCell>
                           <TableCell className="hidden text-[13px] lg:table-cell">
-                            {row.encrypted ? <StatusText tone="success">Age</StatusText> : <StatusText tone="muted">None</StatusText>}
+                            {row.encrypted ? (
+                              <StatusText tone="success">Age</StatusText>
+                            ) : (
+                              <StatusText tone="muted">None</StatusText>
+                            )}
                           </TableCell>
                           {showRelease ? (
-                            <TableCell className="hidden font-mono text-[13px] md:table-cell">{row.releaseVersion ?? "—"}</TableCell>
+                            <TableCell className="hidden font-mono text-[13px] md:table-cell">
+                              {row.releaseVersion ?? "—"}
+                            </TableCell>
                           ) : null}
-                          <TableCell className="hidden text-right text-[13px] tabular-nums sm:table-cell">{formatBytes(row.sizeBytes)}</TableCell>
-                          <TableCell className="hidden text-[13px] text-muted-foreground tabular-nums sm:table-cell" title={formatDateTime(row.timestamp)}>
+                          <TableCell className="hidden text-right text-[13px] tabular-nums sm:table-cell">
+                            {formatBytes(row.sizeBytes)}
+                          </TableCell>
+                          <TableCell
+                            className="hidden text-[13px] text-muted-foreground tabular-nums sm:table-cell"
+                            title={formatDateTime(row.timestamp)}
+                          >
                             {formatAge(row.timestamp, now)}
                           </TableCell>
                           <TableCell className="pr-3 text-right">
-                            <div className="flex items-center justify-end gap-3 sm:gap-1">
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                disabled={downloading !== null}
-                                aria-label={`Download ${row.filename}`}
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  void download(row)
-                                }}
-                              >
-                                {downloading === row.id ? (
-                                  <Spinner data-icon="inline-start" />
-                                ) : (
-                                  <HugeiconsIcon icon={Download04Icon} strokeWidth={2} data-icon="inline-start" className="size-4 sm:hidden" />
-                                )}
-                                <span className="hidden sm:inline">Download</span>
-                              </Button>
-                              <ExpandButton expanded={expanded} controls={detailsId} label={row.filename} onToggle={toggle} />
-                            </div>
+                            <ExpandButton
+                              expanded={expanded}
+                              controls={detailsId}
+                              label={row.filename}
+                              onToggle={toggle}
+                            />
                           </TableCell>
                         </TableRow>
                         {expanded ? (
-                          <TableRow id={detailsId} className="bg-muted/40 hover:bg-muted/40">
-                            <TableCell colSpan={columns} className="px-4 pt-0 pb-3 whitespace-normal">
+                          <TableRow
+                            id={detailsId}
+                            className="bg-muted/40 hover:bg-muted/40"
+                          >
+                            <TableCell
+                              colSpan={columns}
+                              className="px-4 pt-0 pb-3 whitespace-normal"
+                            >
                               <FileDetails row={row} />
                             </TableCell>
                           </TableRow>
@@ -608,7 +791,6 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
               </Table>
             )}
           </Surface>
-          {data.s3Enabled ? <p className="text-[13px] text-muted-foreground">S3 downloads use a presigned link that expires after 5 minutes.</p> : null}
         </div>
       )}
     </section>
@@ -616,7 +798,17 @@ function BackupFiles({ data, now }: { data: Backups; now: number }) {
 }
 
 /** The keyboard control for an expandable row: a down chevron that turns over when open. */
-function ExpandButton({ expanded, controls, label, onToggle }: { expanded: boolean; controls: string; label: string; onToggle: () => void }) {
+function ExpandButton({
+  expanded,
+  controls,
+  label,
+  onToggle,
+}: {
+  expanded: boolean
+  controls: string
+  label: string
+  onToggle: () => void
+}) {
   return (
     <Button
       size="icon-xs"
@@ -661,20 +853,34 @@ function FileDetails({ row }: { row: BackupRow }) {
       <Item label="Created">
         <span className="tabular-nums">{formatDateTime(row.timestamp)}</span>
       </Item>
-      <Item label="Trigger">{row.trigger ? triggerLabel(row.trigger) : "—"}</Item>
+      <Item label="Trigger">
+        {row.trigger ? triggerLabel(row.trigger) : "—"}
+      </Item>
       <Item label="Location">{locationOf(row)}</Item>
       <Item label="Size">
         <span className="tabular-nums">{formatBytes(row.sizeBytes)}</span>
       </Item>
       <Item label="Encryption">
-        {row.encrypted ? <StatusText tone="success">Encrypted with age</StatusText> : <StatusText tone="muted">Unencrypted</StatusText>}
+        {row.encrypted ? (
+          <StatusText tone="success">Encrypted with age</StatusText>
+        ) : (
+          <StatusText tone="muted">Unencrypted</StatusText>
+        )}
       </Item>
-      <Item label="Release">{row.releaseVersion ? <span className="font-mono">{row.releaseVersion}</span> : "—"}</Item>
+      <Item label="Release">
+        {row.releaseVersion ? (
+          <span className="font-mono">{row.releaseVersion}</span>
+        ) : (
+          "—"
+        )}
+      </Item>
       <Item label="SHA-256">
         {row.sha256 ? (
           <CopyText value={row.sha256} label="Copied SHA-256" wrap />
         ) : (
-          <span className="text-muted-foreground">{row.source === "local" ? "Not recorded for local dumps" : "—"}</span>
+          <span className="text-muted-foreground">
+            {row.source === "local" ? "Not recorded for local dumps" : "—"}
+          </span>
         )}
       </Item>
       {row.key ? (
@@ -718,10 +924,16 @@ function History({
           title="History"
           action={
             <TabsList className="h-8">
-              <TabsTrigger value="runs" className="touch-target px-2.5 text-[13px]">
+              <TabsTrigger
+                value="runs"
+                className="touch-target px-2.5 text-[13px]"
+              >
                 Backup runs
               </TabsTrigger>
-              <TabsTrigger value="restore" className="touch-target px-2.5 text-[13px]">
+              <TabsTrigger
+                value="restore"
+                className="touch-target px-2.5 text-[13px]"
+              >
                 Restore tests
               </TabsTrigger>
             </TabsList>
@@ -730,7 +942,11 @@ function History({
         <TabsContent value="runs">
           <Surface>
             {runs.length === 0 ? (
-              <EmptyState title="No backup runs yet" body="Scheduled backups run daily. Back up now to run one immediately." className="py-8" />
+              <EmptyState
+                title="No backup runs yet"
+                body="Scheduled backups run daily. Back up now to run one immediately."
+                className="py-8"
+              />
             ) : (
               <BackupRunsTable runs={runs} now={now} />
             )}
@@ -745,7 +961,11 @@ function History({
                 body="They run weekly, or now with “Run restore test”."
                 className="py-8"
                 action={
-                  <Button size="sm" variant="outline" onClick={() => setQueryParam("tab", null)}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setQueryParam("tab", null)}
+                  >
                     View backup runs
                   </Button>
                 }
@@ -769,9 +989,15 @@ function BackupRunsTable({ runs, now }: { runs: BackupRun[]; now: number }) {
           <TableHead className={cn(HEAD, "w-28 pl-4")}>Started</TableHead>
           <TableHead className={cn(HEAD, "w-32")}>Trigger</TableHead>
           <TableHead className={HEAD}>Status</TableHead>
-          <TableHead className={cn(HEAD, "hidden md:table-cell")}>Tiers</TableHead>
+          <TableHead className={cn(HEAD, "hidden md:table-cell")}>
+            Tiers
+          </TableHead>
           <TableHead className={cn(HEAD, "w-24 text-right")}>Size</TableHead>
-          <TableHead className={cn(HEAD, "hidden w-24 text-right sm:table-cell")}>Duration</TableHead>
+          <TableHead
+            className={cn(HEAD, "hidden w-24 text-right sm:table-cell")}
+          >
+            Duration
+          </TableHead>
           <TableHead className="w-10 pr-3">
             <span className="sr-only">Details</span>
           </TableHead>
@@ -784,35 +1010,74 @@ function BackupRunsTable({ runs, now }: { runs: BackupRun[]; now: number }) {
           const detailsId = `run-${run.id.replace(/[^\w-]/g, "-")}`
           return (
             <Fragment key={run.id}>
-              <TableRow className={cn("cursor-pointer", expanded && "border-b-0 bg-muted/40 hover:bg-muted/40")} onClick={toggle}>
-                <TableCell className="pl-4 text-[13px] tabular-nums" title={formatDateTime(run.startedAt)}>
+              <TableRow
+                className={cn(
+                  "cursor-pointer",
+                  expanded && "border-b-0 bg-muted/40 hover:bg-muted/40"
+                )}
+                onClick={toggle}
+              >
+                <TableCell
+                  className="pl-4 text-[13px] tabular-nums"
+                  title={formatDateTime(run.startedAt)}
+                >
                   {formatAge(run.startedAt, now)}
                 </TableCell>
-                <TableCell className="text-[13px]">{triggerLabel(run.trigger)}</TableCell>
+                <TableCell className="text-[13px]">
+                  {triggerLabel(run.trigger)}
+                </TableCell>
                 <TableCell className="text-[13px] lg:max-w-0">
                   <span className="flex min-w-0 items-center gap-2">
                     <RunStatus status={run.status} />
-                    {run.error ? <span className="hidden min-w-0 truncate text-xs text-muted-foreground lg:inline">{run.error}</span> : null}
+                    {run.error ? (
+                      <span className="hidden min-w-0 truncate text-xs text-muted-foreground lg:inline">
+                        {run.error}
+                      </span>
+                    ) : null}
                   </span>
                 </TableCell>
-                <TableCell className="hidden text-[13px] text-muted-foreground md:table-cell">{tiersLabel(run.tiers)}</TableCell>
-                <TableCell className="text-right text-[13px] tabular-nums">{formatBytes(run.encryptedBytes ?? run.unencryptedBytes)}</TableCell>
+                <TableCell className="hidden text-[13px] text-muted-foreground md:table-cell">
+                  {tiersLabel(run.tiers)}
+                </TableCell>
+                <TableCell className="text-right text-[13px] tabular-nums">
+                  {formatBytes(run.encryptedBytes ?? run.unencryptedBytes)}
+                </TableCell>
                 <TableCell className="hidden text-right text-[13px] text-muted-foreground tabular-nums sm:table-cell">
                   {formatElapsed(run.startedAt, run.finishedAt, now, true)}
                 </TableCell>
                 <TableCell className="pr-3 text-right">
-                  <ExpandButton expanded={expanded} controls={detailsId} label={`backup run ${formatDateTime(run.startedAt)}`} onToggle={toggle} />
+                  <ExpandButton
+                    expanded={expanded}
+                    controls={detailsId}
+                    label={`backup run ${formatDateTime(run.startedAt)}`}
+                    onToggle={toggle}
+                  />
                 </TableCell>
               </TableRow>
               {expanded ? (
-                <TableRow id={detailsId} className="bg-muted/40 hover:bg-muted/40">
-                  <TableCell colSpan={7} className="px-4 pt-0 pb-3 whitespace-normal">
+                <TableRow
+                  id={detailsId}
+                  className="bg-muted/40 hover:bg-muted/40"
+                >
+                  <TableCell
+                    colSpan={7}
+                    className="px-4 pt-0 pb-3 whitespace-normal"
+                  >
                     <Details>
                       <Item label="Started">
-                        <span className="tabular-nums">{formatDateTime(run.startedAt)}</span>
+                        <span className="tabular-nums">
+                          {formatDateTime(run.startedAt)}
+                        </span>
                       </Item>
                       <Item label="Duration">
-                        <span className="tabular-nums">{formatElapsed(run.startedAt, run.finishedAt, now, true)}</span>
+                        <span className="tabular-nums">
+                          {formatElapsed(
+                            run.startedAt,
+                            run.finishedAt,
+                            now,
+                            true
+                          )}
+                        </span>
                       </Item>
                       <Item label="Tiers">{tiersLabel(run.tiers)}</Item>
                       <Item label="Size">
@@ -822,18 +1087,47 @@ function BackupRunsTable({ runs, now }: { runs: BackupRun[]; now: number }) {
                             : formatBytes(run.unencryptedBytes)}
                         </span>
                       </Item>
-                      <Item label="Release">{run.releaseVersion ? <span className="font-mono">{run.releaseVersion}</span> : "—"}</Item>
+                      <Item label="Release">
+                        {run.releaseVersion ? (
+                          <span className="font-mono">
+                            {run.releaseVersion}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </Item>
                       {run.error ? (
                         <Item label="Error">
-                          <span className="whitespace-pre-wrap text-destructive">{run.error}</span>
+                          <span className="whitespace-pre-wrap text-destructive">
+                            {run.error}
+                          </span>
                         </Item>
                       ) : null}
-                      <Item label={run.encryptedBytes !== undefined ? "SHA-256 (age)" : "SHA-256"}>
-                        {run.sha256 ? <CopyText value={run.sha256} label="Copied SHA-256" wrap /> : "—"}
+                      <Item
+                        label={
+                          run.encryptedBytes !== undefined
+                            ? "SHA-256 (age)"
+                            : "SHA-256"
+                        }
+                      >
+                        {run.sha256 ? (
+                          <CopyText
+                            value={run.sha256}
+                            label="Copied SHA-256"
+                            wrap
+                          />
+                        ) : (
+                          "—"
+                        )}
                       </Item>
                       {run.localPath ? (
                         <Item label="Local file">
-                          <CopyText value={run.localPath} display={middleTruncate(run.localPath, 64)} label="Copied path" wrap />
+                          <CopyText
+                            value={run.localPath}
+                            display={middleTruncate(run.localPath, 64)}
+                            label="Copied path"
+                            wrap
+                          />
                         </Item>
                       ) : null}
                       {(run.s3Keys ?? []).map((key, index) => (
@@ -853,7 +1147,13 @@ function BackupRunsTable({ runs, now }: { runs: BackupRun[]; now: number }) {
   )
 }
 
-function RestoreTestsTable({ tests, now }: { tests: RestoreTest[]; now: number }) {
+function RestoreTestsTable({
+  tests,
+  now,
+}: {
+  tests: RestoreTest[]
+  now: number
+}) {
   const [open, setOpen] = useState<string | null>(null)
   return (
     <Table>
@@ -862,10 +1162,26 @@ function RestoreTestsTable({ tests, now }: { tests: RestoreTest[]; now: number }
           <TableHead className={cn(HEAD, "w-28 pl-4")}>Started</TableHead>
           <TableHead className={HEAD}>Status</TableHead>
           <TableHead className={cn(HEAD, "w-24 text-right")}>Threads</TableHead>
-          <TableHead className={cn(HEAD, "hidden w-24 text-right sm:table-cell")}>Users</TableHead>
-          <TableHead className={cn(HEAD, "hidden w-28 text-right md:table-cell")}>Workspaces</TableHead>
-          <TableHead className={cn(HEAD, "hidden w-28 text-right md:table-cell")}>Memories</TableHead>
-          <TableHead className={cn(HEAD, "hidden w-24 text-right sm:table-cell")}>Duration</TableHead>
+          <TableHead
+            className={cn(HEAD, "hidden w-24 text-right sm:table-cell")}
+          >
+            Users
+          </TableHead>
+          <TableHead
+            className={cn(HEAD, "hidden w-28 text-right md:table-cell")}
+          >
+            Workspaces
+          </TableHead>
+          <TableHead
+            className={cn(HEAD, "hidden w-28 text-right md:table-cell")}
+          >
+            Memories
+          </TableHead>
+          <TableHead
+            className={cn(HEAD, "hidden w-24 text-right sm:table-cell")}
+          >
+            Duration
+          </TableHead>
           <TableHead className="w-10 pr-3">
             <span className="sr-only">Details</span>
           </TableHead>
@@ -878,46 +1194,97 @@ function RestoreTestsTable({ tests, now }: { tests: RestoreTest[]; now: number }
           const detailsId = `test-${test.id.replace(/[^\w-]/g, "-")}`
           return (
             <Fragment key={test.id}>
-              <TableRow className={cn("cursor-pointer", expanded && "border-b-0 bg-muted/40 hover:bg-muted/40")} onClick={toggle}>
-                <TableCell className="pl-4 text-[13px] tabular-nums" title={formatDateTime(test.startedAt)}>
+              <TableRow
+                className={cn(
+                  "cursor-pointer",
+                  expanded && "border-b-0 bg-muted/40 hover:bg-muted/40"
+                )}
+                onClick={toggle}
+              >
+                <TableCell
+                  className="pl-4 text-[13px] tabular-nums"
+                  title={formatDateTime(test.startedAt)}
+                >
                   {formatAge(test.startedAt, now)}
                 </TableCell>
                 <TableCell className="text-[13px] lg:max-w-0">
                   <span className="flex min-w-0 items-center gap-2">
                     <RunStatus status={test.status} />
-                    {test.error ? <span className="hidden min-w-0 truncate text-xs text-muted-foreground lg:inline">{test.error}</span> : null}
+                    {test.error ? (
+                      <span className="hidden min-w-0 truncate text-xs text-muted-foreground lg:inline">
+                        {test.error}
+                      </span>
+                    ) : null}
                   </span>
                 </TableCell>
-                <TableCell className="text-right text-[13px] tabular-nums">{formatNumber(test.threadsCount)}</TableCell>
-                <TableCell className="hidden text-right text-[13px] tabular-nums sm:table-cell">{formatNumber(test.usersCount)}</TableCell>
-                <TableCell className="hidden text-right text-[13px] tabular-nums md:table-cell">{formatNumber(test.workspacesCount)}</TableCell>
-                <TableCell className="hidden text-right text-[13px] tabular-nums md:table-cell">{formatNumber(test.memoriesCount)}</TableCell>
+                <TableCell className="text-right text-[13px] tabular-nums">
+                  {formatNumber(test.threadsCount)}
+                </TableCell>
+                <TableCell className="hidden text-right text-[13px] tabular-nums sm:table-cell">
+                  {formatNumber(test.usersCount)}
+                </TableCell>
+                <TableCell className="hidden text-right text-[13px] tabular-nums md:table-cell">
+                  {formatNumber(test.workspacesCount)}
+                </TableCell>
+                <TableCell className="hidden text-right text-[13px] tabular-nums md:table-cell">
+                  {formatNumber(test.memoriesCount)}
+                </TableCell>
                 <TableCell className="hidden text-right text-[13px] text-muted-foreground tabular-nums sm:table-cell">
                   {formatElapsed(test.startedAt, test.finishedAt, now, true)}
                 </TableCell>
                 <TableCell className="pr-3 text-right">
-                  <ExpandButton expanded={expanded} controls={detailsId} label={`restore test ${formatDateTime(test.startedAt)}`} onToggle={toggle} />
+                  <ExpandButton
+                    expanded={expanded}
+                    controls={detailsId}
+                    label={`restore test ${formatDateTime(test.startedAt)}`}
+                    onToggle={toggle}
+                  />
                 </TableCell>
               </TableRow>
               {expanded ? (
-                <TableRow id={detailsId} className="bg-muted/40 hover:bg-muted/40">
-                  <TableCell colSpan={8} className="px-4 pt-0 pb-3 whitespace-normal">
+                <TableRow
+                  id={detailsId}
+                  className="bg-muted/40 hover:bg-muted/40"
+                >
+                  <TableCell
+                    colSpan={8}
+                    className="px-4 pt-0 pb-3 whitespace-normal"
+                  >
                     <Details>
                       <Item label="Started">
-                        <span className="tabular-nums">{formatDateTime(test.startedAt)}</span>
+                        <span className="tabular-nums">
+                          {formatDateTime(test.startedAt)}
+                        </span>
                       </Item>
                       <Item label="Duration">
-                        <span className="tabular-nums">{formatElapsed(test.startedAt, test.finishedAt, now, true)}</span>
+                        <span className="tabular-nums">
+                          {formatElapsed(
+                            test.startedAt,
+                            test.finishedAt,
+                            now,
+                            true
+                          )}
+                        </span>
                       </Item>
                       <Item label="Backup source">
-                        {test.backupSource ? <CopyText value={test.backupSource} label="Copied backup source" wrap /> : "Latest backup"}
+                        {test.backupSource ? (
+                          <CopyText
+                            value={test.backupSource}
+                            label="Copied backup source"
+                            wrap
+                          />
+                        ) : (
+                          "Latest backup"
+                        )}
                       </Item>
                       <Item label="Restored">
                         <RestoreCounts test={test} />
                       </Item>
                       {test.error ? (
                         <Item label="Error">
-                          <span className="whitespace-pre-wrap text-destructive">{test.error}</span>
+                          <span className="whitespace-pre-wrap text-destructive">
+                            {test.error}
+                          </span>
                         </Item>
                       ) : null}
                     </Details>

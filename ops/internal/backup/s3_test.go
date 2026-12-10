@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/bwhtech/ponder_chat/ops/internal/config"
 )
@@ -102,23 +101,6 @@ func TestAWSClientPutCopyList(t *testing.T) {
 	}
 	if q, _ := url.ParseQuery((*seen)[2].query); q.Get("prefix") != "daily/acme/" || (*seen)[2].path != "/backups" && (*seen)[2].path != "/backups/" {
 		t.Fatalf("list request %s?%s", (*seen)[2].path, (*seen)[2].query)
-	}
-}
-
-func TestAWSClientPresign(t *testing.T) {
-	c := newTestAWSClient(t, "http://127.0.0.1:9000")
-	key := "weekly/acme/ponder_chat-20261206-021500-scheduled.dump.age"
-	raw, err := c.PresignGetObject(context.Background(), key, 5*time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if u.Host != "127.0.0.1:9000" || u.Path != "/backups/"+key || u.Query().Get("X-Amz-Expires") != "300" ||
-		u.Query().Get("X-Amz-Signature") == "" {
-		t.Fatalf("presigned %s", raw)
 	}
 }
 

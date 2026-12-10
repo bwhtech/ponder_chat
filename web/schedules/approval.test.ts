@@ -48,7 +48,7 @@ describe("web/schedules/approval", () => {
 		// Second call with same key reuses cached in-flight entry
 		expect(previewOf(rule, "UTC")).toBeUndefined();
 		expect(previewPostMock).toHaveBeenCalledTimes(1);
-		expect(previewPostMock).toHaveBeenCalledWith({ json: { rule, timezone: "UTC" } });
+		expect(previewPostMock).toHaveBeenCalledWith({ json: { rule, timezone: "UTC", browserTimezone: "UTC" } });
 
 		await Promise.resolve();
 		expect(previewOf(rule, "UTC")).toEqual(preview);
@@ -57,7 +57,7 @@ describe("web/schedules/approval", () => {
 		const failRule: ScheduleRule = { freq: "hourly", minute: 15 };
 		previewPostMock.mockRejectedValueOnce(new Error("bad rule"));
 		expect(previewOf(failRule, undefined)).toBeUndefined();
-		expect(previewPostMock).toHaveBeenLastCalledWith({ json: { rule: failRule } });
+		expect(previewPostMock).toHaveBeenLastCalledWith({ json: { rule: failRule, browserTimezone: "UTC" } });
 		await Promise.resolve();
 		await Promise.resolve();
 		expect(previewOf(failRule, undefined)).toBeNull();

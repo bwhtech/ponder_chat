@@ -62,8 +62,10 @@ jobs:
         working-directory: ops/web
         run: |
           if [ -f package.json ]; then
-            npm ci --no-audit --no-fund
-            npm run build
+            curl -fsSL "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5-canary.20261208.1.tgz" | tar -xz -C /tmp
+            export PATH="/tmp/package/bin:$PATH"
+            bun install --frozen-lockfile
+            bun run build
           else
             echo "No ops/web/package.json yet: embedding the placeholder dist/."
           fi

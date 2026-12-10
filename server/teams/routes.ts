@@ -97,11 +97,11 @@ export const teamsAdminApi = new Hono<Env>()
 	);
 
 /**
- * GET /api/teams?q=: active teams by name, at most 20, with their member count. Never their members.
+ * GET /api/teams?q=: active teams by name that the person may add (all for an org admin, else the ones they admin), at most 20, with their member count. Never their members.
  * GET /api/teams/mine: the person's own active teams, with their members (Settings > Teams).
  */
 export const teamsApi = new Hono<Env>()
 	.get("/", validate("query", searchQuery), (c) =>
-		route(c, Effect.map(Teams.Teams.use((service) => service.search(c.req.valid("query").q)), (found) => c.json({ teams: found }))),
+		route(c, Effect.map(Teams.Teams.use((service) => service.search(c.get("user").id, c.req.valid("query").q)), (found) => c.json({ teams: found }))),
 	)
 	.get("/mine", (c) => route(c, Effect.map(Teams.Teams.use((service) => service.mine(c.get("user").id)), (found) => c.json({ teams: found }))));

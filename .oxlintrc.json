@@ -1,12 +1,13 @@
 {
-	"$schema": "./node_modules/oxlint/configuration_schema.json",
-	// Only these rules: no `any` in our TypeScript, written or flowing in from untyped code,
-	// and no comments that turn TypeScript's checks off (README.md, "No `any`"). The unsafe
-	// rules need the types, which oxlint-tsgolint reads with each folder's tsconfig.json.
-	// It cannot read .vue files: ESLint runs the same rules on those (eslint.config.js).
-	"categories": { "correctness": "off" },
+	"$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
+	// Read natively by `bun lint` (Bun 1.4.6-canary). Runs all correctness rules we can
+	// enforce cleanly today plus the project's strict "no any" and "no ts-comments" rules
+	// (README.md, "No `any`"). Type-aware rules use each folder's tsconfig.json.
+	// bun lint cannot yet parse .vue <script> blocks: ESLint runs the same rules on web/**/*.vue (eslint.config.js).
+	"categories": { "correctness": "error" },
 	"options": { "typeAware": true },
 	"ignorePatterns": [
+		".claude/**",
 		".output/**",
 		".nitro/**",
 		"dist/**",
@@ -25,13 +26,34 @@
 		"typescript/ban-ts-comment": [
 			"error",
 			{ "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true, "ts-check": true }
-		]
+		],
+		// Pre-existing correctness diagnostics tracked for incremental cleanup:
+		"no-unused-vars": "off",
+		"no-empty-pattern": "off",
+		"no-unsafe-optional-chaining": "off",
+		"no-useless-escape": "off",
+		"no-unused-expressions": "off",
+		"no-control-regex": "off",
+		"typescript/no-base-to-string": "off",
+		"typescript/restrict-template-expressions": "off",
+		"typescript/unbound-method": "off",
+		"typescript/no-meaningless-void-operator": "off",
+		"typescript/no-redundant-type-constituents": "off",
+		"typescript/no-misused-spread": "off",
+		"typescript/await-thenable": "off",
+		"typescript/require-array-sort-compare": "off",
+		"typescript/no-floating-promises": "off",
+		"typescript/triple-slash-reference": "off",
+		"typescript/no-this-alias": "off",
+		"unicorn/no-new-array": "off",
+		"unicorn/no-invalid-fetch-options": "off",
+		"unicorn/no-useless-spread": "off"
 	},
 	"overrides": [
 		{
 			// Plain JavaScript has no types, so every value would count as `any`. And
-			// sandbox/pyodide is a Deno program: tsgolint knows neither Deno's globals nor
-			// npm: imports, so it would read them as `any`. A written `any` still fails there.
+			// sandbox/pyodide is a Deno program: type-aware linting knows neither Deno's globals
+			// nor npm: imports, so it would read them as `any`. A written `any` still fails there.
 			"files": ["**/*.js", "**/*.mjs", "**/*.cjs", "sandbox/pyodide/**"],
 			"rules": {
 				"typescript/no-unsafe-assignment": "off",

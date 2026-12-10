@@ -94,7 +94,7 @@ async function started(scheduleId: string, end: End = {}) {
 	const threadId = `sched-${runId}`;
 	const workflowRunId = `wrun_${tag}_${n}`;
 	const startedAt = new Date(Date.now() - (end.startedAgo ?? 90_000));
-	const createdAt = new Date(Date.now() - (end.createdAgo ?? 90_000));
+	const createdAt = new Date(Date.now() - (end.createdAgo ?? 90_000) + (end.createdAgo === undefined ? n : 0));
 	await database((sql) =>
 		Effect.gen(function* () {
 			yield* sql`

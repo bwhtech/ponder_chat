@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -65,6 +67,11 @@ type GitHubClient interface {
 	DownloadAsset(ctx context.Context, asset GitHubAsset, w io.Writer) error
 }
 
+type cachedReleasePage struct {
+	etag     string
+	releases []GitHubRelease
+}
+
 // HTTPGitHub is the GitHub REST API client.
 type HTTPGitHub struct {
 	// BaseURL defaults to https://api.github.com.
@@ -74,6 +81,12 @@ type HTTPGitHub struct {
 	// Token is optional; it is sent as "Authorization: Bearer <token>".
 	Token string
 	HTTP  *http.Client
+	Now   func() time.Time
+
+	// mu guards pages, which caches ListReleases responses by ETag so
+	// conditional 304 Not Modified replies cost zero GitHub rate-limit quota.
+	mu    sync.Mutex
+	pages map[int]cachedReleasePage
 }
 
 // NewGitHubClient returns a client for repo ("owner/name"). An empty token
@@ -92,14 +105,16 @@ const githubPageSize = 100
 // githubMaxPages bounds the listing: 500 releases is far more than needed.
 const githubMaxPages = 5
 
-// ListReleases implements GitHubClient.
+// ListReleases implements GitHubClient. It caches each page's ETag and sends
+// If-None-Match so unchanged 304 Not Modified replies do not consume GitHub's
+// REST API rate limit.
 func (g *HTTPGitHub) ListReleases(ctx context.Context) ([]GitHubRelease, error) {
 	var all []GitHubRelease
 	for page := 1; page <= githubMaxPages; page++ {
 		url := fmt.Sprintf("%s/repos/%s/releases?per_page=%d&page=%d",
 			strings.TrimRight(g.base(), "/"), g.Repo, githubPageSize, page)
-		var batch []GitHubRelease
-		if err := g.getJSON(ctx, url, &batch); err != nil {
+		batch, err := g.getReleasesPage(ctx, page, url)
+		if err != nil {
 			return nil, err
 		}
 		for _, r := range batch {
@@ -112,6 +127,39 @@ func (g *HTTPGitHub) ListReleases(ctx context.Context) ([]GitHubRelease, error) 
 		}
 	}
 	return all, nil
+}
+
+func (g *HTTPGitHub) getReleasesPage(ctx context.Context, page int, url string) ([]GitHubRelease, error) {
+	g.mu.Lock()
+	cached, hasCached := g.pages[page]
+	g.mu.Unlock()
+
+	resp, err := g.do(ctx, url, "application/vnd.github+json", cached.etag)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotModified && hasCached {
+		return append([]GitHubRelease(nil), cached.releases...), nil
+	}
+
+	var batch []GitHubRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&batch); err != nil {
+		return nil, fmt.Errorf("github: decode %s: %w", url, err)
+	}
+	if etag := strings.TrimSpace(resp.Header.Get("ETag")); etag != "" {
+		g.mu.Lock()
+		if g.pages == nil {
+			g.pages = map[int]cachedReleasePage{}
+		}
+		g.pages[page] = cachedReleasePage{
+			etag:     etag,
+			releases: append([]GitHubRelease(nil), batch...),
+		}
+		g.mu.Unlock()
+	}
+	return batch, nil
 }
 
 // ReleaseByTag implements GitHubClient. It searches the listing instead of
@@ -129,17 +177,21 @@ func (g *HTTPGitHub) ReleaseByTag(ctx context.Context, tag string) (*GitHubRelea
 	return nil, fmt.Errorf("%w: %s", ErrReleaseNotFound, tag)
 }
 
-// DownloadAsset implements GitHubClient. Go drops the Authorization header
-// when GitHub redirects to its storage host.
+// DownloadAsset implements GitHubClient. For public repos without a token,
+// browser_download_url is preferred so asset fetches do not consume GitHub's
+// unauthenticated REST API rate limit; authenticated requests use the API URL
+// (Go drops Authorization when GitHub redirects to its storage host).
 func (g *HTTPGitHub) DownloadAsset(ctx context.Context, asset GitHubAsset, w io.Writer) error {
 	url, accept := asset.APIURL, "application/octet-stream"
-	if url == "" {
+	if g.Token == "" && asset.DownloadURL != "" {
+		url, accept = asset.DownloadURL, "*/*"
+	} else if url == "" {
 		url, accept = asset.DownloadURL, "*/*"
 	}
 	if url == "" {
 		return fmt.Errorf("github: asset %s has no download URL", asset.Name)
 	}
-	resp, err := g.do(ctx, url, accept)
+	resp, err := g.do(ctx, url, accept, "")
 	if err != nil {
 		return err
 	}
@@ -157,20 +209,9 @@ func (g *HTTPGitHub) base() string {
 	return g.BaseURL
 }
 
-func (g *HTTPGitHub) getJSON(ctx context.Context, url string, out any) error {
-	resp, err := g.do(ctx, url, "application/vnd.github+json")
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out); err != nil {
-		return fmt.Errorf("github: decode %s: %w", url, err)
-	}
-	return nil
-}
-
-// do sends a GET and returns the response only on 2xx; the caller closes it.
-func (g *HTTPGitHub) do(ctx context.Context, url, accept string) (*http.Response, error) {
+// do sends a GET and returns the response on 2xx (or 304 when ifNoneMatch was
+// sent); the caller closes it.
+func (g *HTTPGitHub) do(ctx context.Context, url, accept, ifNoneMatch string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("github: %w", err)
@@ -178,6 +219,9 @@ func (g *HTTPGitHub) do(ctx context.Context, url, accept string) (*http.Response
 	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "ponder-ops")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if ifNoneMatch != "" {
+		req.Header.Set("If-None-Match", ifNoneMatch)
+	}
 	if g.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+g.Token)
 	}
@@ -189,7 +233,7 @@ func (g *HTTPGitHub) do(ctx context.Context, url, accept string) (*http.Response
 	if err != nil {
 		return nil, fmt.Errorf("github: %w", err)
 	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+	if (resp.StatusCode >= 200 && resp.StatusCode < 300) || (ifNoneMatch != "" && resp.StatusCode == http.StatusNotModified) {
 		return resp, nil
 	}
 	defer resp.Body.Close()
@@ -198,12 +242,52 @@ func (g *HTTPGitHub) do(ctx context.Context, url, accept string) (*http.Response
 	switch {
 	case (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) &&
 		resp.Header.Get("X-RateLimit-Remaining") == "0":
-		return nil, fmt.Errorf("%w (resets at %s)", ErrGitHubRateLimit, resp.Header.Get("X-RateLimit-Reset"))
+		now := time.Now
+		if g.Now != nil {
+			now = g.Now
+		}
+		if reset := formatRateLimitReset(resp.Header.Get("X-RateLimit-Reset"), now()); reset != "" {
+			return nil, fmt.Errorf("%w (%s)", ErrGitHubRateLimit, reset)
+		}
+		return nil, ErrGitHubRateLimit
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return nil, fmt.Errorf("%w: HTTP %d %s", ErrGitHubAuth, resp.StatusCode, detail)
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, fmt.Errorf("github: GET %s: HTTP 404 (no such repo, or it is private and the token cannot see it)", url)
 	default:
 		return nil, fmt.Errorf("github: GET %s: HTTP %d %s", url, resp.StatusCode, detail)
+	}
+}
+
+func formatRateLimitReset(raw string, now time.Time) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	ts, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || ts <= 0 {
+		return "resets at " + raw
+	}
+	resetAt := time.Unix(ts, 0).UTC()
+	clock := resetAt.Format("15:04 UTC")
+	rem := resetAt.Sub(now)
+	switch {
+	case rem >= time.Minute:
+		mins := int(rem.Round(time.Minute) / time.Minute)
+		if mins < 1 {
+			mins = 1
+		}
+		if mins >= 60 {
+			hours, remMins := mins/60, mins%60
+			if remMins == 0 {
+				return fmt.Sprintf("resets in %dh at %s", hours, clock)
+			}
+			return fmt.Sprintf("resets in %dh %dm at %s", hours, remMins, clock)
+		}
+		return fmt.Sprintf("resets in %dm at %s", mins, clock)
+	case rem > 0:
+		return fmt.Sprintf("resets in <1m at %s", clock)
+	default:
+		return fmt.Sprintf("resets at %s", clock)
 	}
 }

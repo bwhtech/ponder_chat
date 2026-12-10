@@ -113,7 +113,7 @@ function build(pool: Pool, hosts: ReadonlyArray<string>, secret: string | undefi
 		secret,
 		database: pool,
 		baseURL: { allowedHosts: [...hosts] },
-		trustedOrigins: hosts.flatMap((host) => [`https://${host}`, `http://${host}`]),
+		trustedOrigins: trustedOrigins(hosts),
 		// Tailscale Serve, Caddy and the Cloudflare Worker in front pass on the host the person used.
 		// Cloudflare names the visitor in cf-connecting-ip; Caddy's x-forwarded-for holds Cloudflare's address.
 		// Better Auth turns its origin checks off under a test runner. On always, so the tests run what production runs.
@@ -438,6 +438,9 @@ export function originFor(hosts: ReadonlyArray<string>, headers: Headers) {
 	const proto = forwarded === "http" || forwarded === "https" ? forwarded : local ? "http" : "https";
 	return `${proto}://${host}`;
 }
+
+/** The origins a request to Ponder may come from: its pages on PONDER_HOSTS. */
+export const trustedOrigins = (hosts: ReadonlyArray<string>) => hosts.flatMap((host) => [`https://${host}`, `http://${host}`]);
 
 /** originFor with the hosts of PonderConfig. */
 export const appOrigin = (headers: Headers) => PonderConfig.PonderConfig.useSync((config) => originFor(config.hosts, headers));

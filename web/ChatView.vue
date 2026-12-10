@@ -4,6 +4,7 @@ import type { FileUIPart, UIMessage } from "ai";
 import { Button } from "frappe-ui";
 import { Alert, OutOfCredits } from "./lazy-alert";
 import { computed, getCurrentScope, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from "vue";
+import { clockTime, dayAndTime } from "./dates";
 import { me } from "./account";
 import { client } from "./api";
 import { appName } from "./brand";
@@ -27,6 +28,7 @@ import { isRecord } from "./json";
 import { preloadChat } from "./preload";
 import { useChatWorkspace, WorkspacePicker } from "./workspaces/chat-workspace";
 import { withCitationLinks } from "./citations";
+import { withoutRecoveredFailures } from "./recovered-steps";
 import { withScheduleCards } from "./schedules/approval";
 import { askedWith, offersWebSearch, savedWebChoice, useWebTools, webLabel, withWebOnce } from "./web-tools";
 import WebTools from "./WebTools.vue";
@@ -41,6 +43,7 @@ import {
 	ConversationScrollButton,
 	Loader,
 	Message,
+	MessageAction,
 	MessageActions,
 	MessageContent,
 	MessageCopyAction,
@@ -245,8 +248,9 @@ const suggestions = computed(() => [
 // A long thread shows its latest messages first; older ones render only when asked for.
 // The start always falls on the person's message, so no turn is cut.
 const PAGE = 12;
-/** The newest reply keeps its copy button in view; older ones show it on hover. The model name always shows, except under Auto. */
+/** The newest reply keeps its actions and model name in view; older ones show them on hover. */
 const lastReplyId = computed(() => messages.value.findLast((message) => message.role === "assistant")?.id);
+const lastPromptId = computed(() => messages.value.findLast((message) => message.role === "user")?.id);
 /** Messages on screen when the thread opened: they do not animate in; later ones rise in (style.css). */
 const shownAtStart = new Set(props.initialMessages.map((message) => message.id));
 const firstShown = ref(turnStart(props.initialMessages, props.initialMessages.length - PAGE));
@@ -528,12 +532,13 @@ function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued
 	// The first message: the thread shows in the list now, not once the reply ends.
 	if (!messages.value.some((message) => message.role === "user")) added(props.threadId, text || chosen.map(skillTitle).join(", ") || citationLabel(quoted[0]!), workspace.chosen.value ?? undefined);
 	// The web choice rides in the message's metadata, so it is saved with the thread (shared/web-mode.ts).
-	if (!chosen.length && !quoted.length) return sendMessage(files.length ? { text, files, metadata: web } : { text, metadata: web });
+	const metadata = { ...web, sentAt: new Date().toISOString() };
+	if (!chosen.length && !quoted.length) return sendMessage(files.length ? { text, files, metadata } : { text, metadata });
 	// The skills go first in the message, so their instructions come before the person's text (server/workflow/skills.ts).
 	// The quotes come next, so the text that follows can refer to them (server/workflow/citations.ts).
 	sendMessage({
 		parts: [...files, ...chosen.map(skillPart), ...quoted.map(citationPart), ...(text ? [{ type: "text" as const, text }] : [])],
-		metadata: web,
+		metadata,
 	});
 }
 
@@ -560,6 +565,34 @@ function replyWeb(message: UIMessage) {
  */
 function offersWeb(message: UIMessage) {
 	return message.id === lastReplyId.value && message === lastMessage.value && !busy.value && !outOfCredits.value && !workspace.lostAccess.value && offersWebSearch(message);
+}
+
+/** Retry under the newest reply: the same message again, for a new reply in its place. */
+function canRetry(message: UIMessage) {
+	return message.id === lastReplyId.value && message === lastMessage.value && !busy.value && !error.value && !failedBefore.value && !outOfCredits.value && !workspace.lostAccess.value;
+}
+
+/** Edit under the person's newest message: new text in its place, and a new reply. */
+function canEdit(message: UIMessage) {
+	return message.id === lastPromptId.value && !busy.value && !outOfCredits.value && !workspace.lostAccess.value;
+}
+
+const editing = ref<{ id: string; text: string }>();
+
+function sendEdited() {
+	const edit = editing.value;
+	if (!edit?.text.trim()) return;
+	messages.value = messages.value.map((message) =>
+		message.id === edit.id ? { ...message, parts: [...message.parts.filter((part) => part.type !== "text"), { type: "text" as const, text: edit.text.trim() }] } : message,
+	);
+	editing.value = undefined;
+	void regenerate();
+}
+
+/** When the person sent a message (stamped by the page) or a reply ended (by the server, server/workflow/reply.ts). None on messages from before. */
+function sentAt(message: UIMessage) {
+	const at = (message.metadata as { sentAt?: unknown } | undefined)?.sentAt;
+	return typeof at === "string" ? at : undefined;
 }
 
 /** "Search the web for this": the same question again, with one web search. The chat's own setting stays. */
@@ -694,12 +727,28 @@ function replyModelId(message: UIMessage) {
 								<!-- The text a person can quote with Cite: a finished reply's parts (cite/selection.ts). -->
 								<div class="contents" :data-cite-source="message.role === 'assistant' && !isStreaming(message) ? message.id : undefined">
 								<MessageParts
-									:message="withScheduleCards(withCitationLinks(message))"
+									v-if="editing?.id !== message.id"
+									:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1])))"
 									:streaming="isStreaming(message)"
 									@approve="answerApproval($event, true)"
 									@deny="answerApproval($event, false)"
 								/>
 								</div>
+								<form v-if="editing?.id === message.id" data-slot="prompt-edit" class="flex w-full flex-col gap-2 self-end rounded-7 border border-outline-gray-2 bg-surface-white p-3 sm:w-4/5" @submit.prevent="sendEdited">
+									<textarea
+										v-model="editing.text"
+										aria-label="Edit message"
+										rows="3"
+										class="field-sizing-content max-h-60 w-full resize-none border-0 bg-transparent p-0 text-p-base text-ink-gray-8 focus:ring-0"
+										@vue:mounted="({ el }: { el: HTMLTextAreaElement }) => el.focus()"
+										@keydown.enter.exact.prevent="sendEdited"
+										@keydown.esc="editing = undefined"
+									/>
+									<div class="flex justify-end gap-2">
+										<Button class="touch-target" @click="editing = undefined">Cancel</Button>
+										<Button type="submit" variant="solid" class="touch-target" :disabled="!editing.text.trim()">Send</Button>
+									</div>
+								</form>
 								<!-- After steps, "Thinking" is one more step line, so it takes their pitch, not the 10px between blocks. -->
 								<Loader
 									v-if="thinking && message === lastMessage && message.role === 'assistant'"
@@ -709,21 +758,38 @@ function replyModelId(message: UIMessage) {
 								<div v-if="offersWeb(message)" data-slot="offer-web-search">
 									<Button variant="outline" size="sm" icon-left="lucide-globe" class="touch-target" @click="searchWebOnce">Search the web for this</Button>
 								</div>
+								<!-- The person's message: when it was sent, Edit and Copy, on hover or focus, and always on touch. -->
+								<MessageActions
+									v-if="message.role === 'user' && editing?.id !== message.id && textOf(message)"
+									data-slot="prompt-actions"
+									class="!mr-0 self-end opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
+								>
+									<time v-if="sentAt(message)" :datetime="sentAt(message)" :title="dayAndTime(sentAt(message)!)" class="pr-1 text-xs text-ink-gray-5" data-slot="prompt-time">{{ clockTime(sentAt(message)!) }}</time>
+									<MessageAction v-if="canEdit(message)" label="Edit" icon="lucide-pencil" data-slot="prompt-edit-button" @click="editing = { id: message.id, text: textOf(message) }" />
+									<MessageCopyAction :value="textOf(message)" />
+								</MessageActions>
 								<MessageActions
 									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
 									data-reply-actions
+									:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
 								>
-									<!-- The newest reply keeps its buttons in view; older ones show them on hover or focus, and always on touch. -->
-									<span
-										data-slot="reply-buttons"
-										class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2"
-										:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
-									>
+									<!-- The newest reply keeps its row in view; older ones show it on hover or focus, and always on touch. -->
+									<span data-slot="reply-buttons" class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2">
 										<MessageCopyAction :value="replyText(message)" />
 										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
+										<MessageAction v-if="canRetry(message)" label="Retry" icon="lucide-refresh-cw" data-slot="reply-retry" @click="regenerate()" />
 									</span>
 									<span v-if="replyModel(message)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
 									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" :class="{ 'ml-1': !replyModel(message) }" data-slot="reply-web"><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span>
+									<time
+										v-if="sentAt(message)"
+										:datetime="sentAt(message)"
+										:title="dayAndTime(sentAt(message)!)"
+										class="pr-1 text-p-sm text-ink-gray-6"
+										:class="{ 'ml-1': !replyModel(message) && !replyWeb(message) }"
+										data-slot="reply-time"
+										><span v-if="replyModel(message) || replyWeb(message)" aria-hidden="true">· </span>{{ clockTime(sentAt(message)!) }}</time
+									>
 								</MessageActions>
 								<div
 									v-for="{ save, operations } in remembered.get(message.id) ?? []"

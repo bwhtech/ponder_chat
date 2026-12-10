@@ -9,11 +9,14 @@
 export type ScheduleRule =
 	/** One time, at a wall-clock time in the schedule's zone: "2026-12-08T19:00". */
 	| { freq: "once"; runAt: string }
-	| { freq: "hourly"; minute: number }
-	| { freq: "daily"; hour: number; minute: number }
-	| { freq: "weekly"; byweekday: number[]; hour: number; minute: number }
+	| ({ freq: "hourly"; minute: number } & Ends)
+	| ({ freq: "daily"; hour: number; minute: number } & Ends)
+	| ({ freq: "weekly"; byweekday: number[]; hour: number; minute: number } & Ends)
 	/** A day past the month's end runs on its last day (31 runs on 28 or 29 February). */
-	| { freq: "monthly"; bymonthday: number; hour: number; minute: number };
+	| ({ freq: "monthly"; bymonthday: number; hour: number; minute: number } & Ends);
+
+/** The last day a repeating rule runs, in the schedule's zone: "2026-12-18". Left out, it never stops. */
+type Ends = { until?: string };
 
 export type ScheduleFreq = ScheduleRule["freq"];
 
@@ -91,12 +94,16 @@ export type ScheduleRunView = {
 /** What the list shows as the schedule's state. */
 export type ScheduleState = "active" | "paused" | "needs-approval" | "done";
 
-export function scheduleState(schedule: Pick<ScheduleView, "enabled" | "rule" | "lastRunAt" | "lastRunStatus">): ScheduleState {
+export function scheduleState(schedule: Pick<ScheduleView, "enabled" | "rule" | "timezone" | "lastRunAt" | "lastRunStatus">): ScheduleState {
 	if (schedule.lastRunStatus === "needs_approval") return "needs-approval";
 	if (schedule.enabled) return "active";
 	if (schedule.rule.freq === "once" && schedule.lastRunAt) return "done";
+	if (schedule.rule.freq !== "once" && schedule.rule.until && schedule.lastRunAt && dateIn(schedule.lastRunAt, schedule.timezone) >= schedule.rule.until) return "done";
 	return "paused";
 }
+
+/** The date of an instant in the zone: "2026-12-18". */
+const dateIn = (instant: string, timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date(instant));
 
 const IANA_NAME = /^[A-Z][A-Za-z_-]+(?:\/[A-Z][A-Za-z0-9_+-]+)+$/;
 let knownZones: Set<string> | undefined;
@@ -160,8 +167,21 @@ function onceText(runAt: string): string {
 	return `${day} ${MONTH_NAMES[(month ?? 1) - 1]} ${year} at ${clockText(hour ?? 0, minute ?? 0)}`;
 }
 
-/** The rule in plain English, for the list, the form and the chat's approval card: "Every Monday at 9:00 AM". */
+/** "18 Dec 2026", from the rule's own date text. */
+function dateText(date: string): string {
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+	if (!match) return date;
+	const [, year, month, day] = match.map(Number);
+	return `${day} ${MONTH_NAMES[(month ?? 1) - 1]} ${year}`;
+}
+
+/** The rule in plain English, for the list, the form and the chat's approval card: "Every Monday at 9:00 AM, until 18 Dec 2026". */
 export function describeRule(rule: ScheduleRule): string {
+	const cadence = repeatText(rule);
+	return rule.freq !== "once" && rule.until ? `${cadence}, until ${dateText(rule.until)}` : cadence;
+}
+
+function repeatText(rule: ScheduleRule): string {
 	switch (rule.freq) {
 		case "once":
 			return `Once, on ${onceText(rule.runAt)}`;

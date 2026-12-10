@@ -47,7 +47,7 @@ export function fileHeaders(name: string, mediaType: string): Record<string, str
 		"Content-Type": mediaType,
 		"Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`,
 		"X-Content-Type-Options": "nosniff",
-		...(!inline && { "Content-Security-Policy": "default-src 'none'; sandbox" }),
+		...(!inline && { "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox" }),
 	};
 }
 

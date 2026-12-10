@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,14 @@ type DeployRequest struct {
 // maxDrainTimeout bounds timeoutSeconds.
 const maxDrainTimeout = time.Hour
 
+type plannedLayer struct {
+	kind      string // "server", "web", or "native"
+	hash      string
+	asset     GitHubAsset
+	sha256    string
+	reuseFrom string
+}
+
 // deployPlan is one deploy's fixed inputs and what its steps learn.
 type deployPlan struct {
 	version      string
@@ -47,8 +56,17 @@ type deployPlan struct {
 	drainTimeout time.Duration
 	forceAfter   bool
 
-	asset     GitHubAsset
-	sha256    string
+	// Legacy monolithic release fields (layered == false).
+	asset  GitHubAsset
+	sha256 string
+
+	// Layered release fields (layered == true).
+	layered     bool
+	manifest    *Manifest
+	manifestRaw []byte
+	layers      []plannedLayer
+	hostABI     string
+
 	backup    *store.BackupRun
 	draining  bool
 	extracted bool
@@ -215,7 +233,9 @@ func (p *deployPlan) skipReason() string {
 	return "skipped"
 }
 
-// preflight: free disk, host platform, and the release with its checksum.
+// preflight: free disk, host platform, and the release with its checksums.
+// Layered releases validate release-manifest.json and Node ABI here so bad
+// releases fail before any archive downloads.
 func (m *Manager) preflight(ctx context.Context, _ *tracker, p *deployPlan) (string, error) {
 	if m.opts.HostOS != "linux" || m.opts.HostArch != "amd64" {
 		return "", fmt.Errorf("Ponder Chat releases are built for linux-x64; this host is %s-%s", m.opts.HostOS, m.opts.HostArch)
@@ -232,34 +252,193 @@ func (m *Manager) preflight(ctx context.Context, _ *tracker, p *deployPlan) (str
 	if free < m.opts.MinFreeBytes {
 		return "", fmt.Errorf("only %s free in %s; an update needs %s", gb(free), m.opts.RootDir, gb(m.opts.MinFreeBytes))
 	}
-	rel, err := m.opts.GitHub.ReleaseByTag(ctx, p.tag)
+	rel, err := m.releaseByTag(ctx, p.tag)
 	if err != nil {
 		return "", err
 	}
+	sums, err := m.fetchChecksums(ctx, rel)
+	if err != nil {
+		return "", err
+	}
+
+	if mfAsset, ok := rel.Asset(ManifestFile); ok {
+		return m.preflightLayered(ctx, p, rel, mfAsset, sums, free)
+	}
+
 	asset, ok := rel.Asset(p.assetName)
 	if !ok {
 		return "", fmt.Errorf("release %s has no %s", p.tag, p.assetName)
 	}
-	sum, err := m.fetchChecksum(ctx, rel, p.assetName)
-	if err != nil {
-		return "", err
+	sum, ok := sums[p.assetName]
+	if !ok {
+		return "", fmt.Errorf("%s does not list %s", ChecksumsAsset, p.assetName)
 	}
 	p.asset, p.sha256 = asset, sum
 	return fmt.Sprintf("%s free; %s found (%s)", gb(free), p.assetName, mb(asset.Size)), nil
 }
 
-// fetchChecksum downloads the release's checksums.txt and returns the
-// sha256 listed for assetName.
-func (m *Manager) fetchChecksum(ctx context.Context, rel *GitHubRelease, assetName string) (string, error) {
+func (m *Manager) preflightLayered(ctx context.Context, p *deployPlan, rel *GitHubRelease, mfAsset GitHubAsset, sums map[string]string, free uint64) (string, error) {
+	wantSum, ok := sums[ManifestFile]
+	if !ok {
+		return "", fmt.Errorf("%s does not list %s", ChecksumsAsset, ManifestFile)
+	}
+	var buf bytes.Buffer
+	if err := m.opts.GitHub.DownloadAsset(ctx, mfAsset, &limitedWriter{w: &buf, n: 1 << 20}); err != nil {
+		return "", err
+	}
+	raw := buf.Bytes()
+	sumBytes := sha256.Sum256(raw)
+	if got := hex.EncodeToString(sumBytes[:]); got != wantSum {
+		return "", fmt.Errorf("%w: %s is %s, %s says %s", ErrChecksum, ManifestFile, got, ChecksumsAsset, wantSum)
+	}
+	var mf Manifest
+	if err := json.Unmarshal(raw, &mf); err != nil {
+		return "", fmt.Errorf("the release has no usable %s: %w", ManifestFile, err)
+	}
+	abi, err := m.validateManifest(ctx, &mf, p.version)
+	if err != nil {
+		return "", err
+	}
+	if mf.Layers == nil || mf.Layers.Server.Asset == "" || mf.Layers.Web.Asset == "" {
+		return "", fmt.Errorf("%s is missing required layer entries", ManifestFile)
+	}
+
+	prevDir := ""
+	var prevMF *Manifest
+	if p.previousName != "" {
+		prevDir = filepath.Join(m.releasesDir(), p.previousName)
+		if pm, err := readManifest(prevDir); err == nil {
+			prevMF = pm
+		}
+	}
+
+	specs := []struct {
+		kind  string
+		layer ReleaseLayer
+	}{
+		{"server", mf.Layers.Server},
+		{"web", mf.Layers.Web},
+	}
+	if mf.Layers.Native != nil && mf.Layers.Native.Asset != "" {
+		specs = append(specs, struct {
+			kind  string
+			layer ReleaseLayer
+		}{"native", *mf.Layers.Native})
+	}
+
+	var (
+		planned       []plannedLayer
+		downloadBytes int64
+		downloadCount int
+		reusedNames   []string
+	)
+	for _, spec := range specs {
+		pl := plannedLayer{kind: spec.kind, hash: spec.layer.Hash}
+		if prevDir != "" && canReuseLayer(prevDir, prevMF, &mf, spec.kind) {
+			pl.reuseFrom = prevDir
+			reusedNames = append(reusedNames, spec.kind)
+		} else {
+			asset, ok := rel.Asset(spec.layer.Asset)
+			if !ok {
+				return "", fmt.Errorf("release %s has no %s", p.tag, spec.layer.Asset)
+			}
+			sum, ok := sums[spec.layer.Asset]
+			if !ok {
+				return "", fmt.Errorf("%s does not list %s", ChecksumsAsset, spec.layer.Asset)
+			}
+			pl.asset, pl.sha256 = asset, sum
+			downloadBytes += asset.Size
+			downloadCount++
+		}
+		planned = append(planned, pl)
+	}
+
+	p.layered = true
+	p.manifest = &mf
+	p.manifestRaw = raw
+	p.layers = planned
+	p.hostABI = abi
+
+	if len(reusedNames) > 0 {
+		return fmt.Sprintf("%s free; %d of %d layers to download (%s; reusing %s)",
+			gb(free), downloadCount, len(planned), mb(downloadBytes), strings.Join(reusedNames, ", ")), nil
+	}
+	return fmt.Sprintf("%s free; %d layers to download (%s)", gb(free), downloadCount, mb(downloadBytes)), nil
+}
+
+func (m *Manager) validateManifest(ctx context.Context, mf *Manifest, wantVersion string) (string, error) {
+	if mf.Version != wantVersion {
+		return "", fmt.Errorf("%s says version %q, expected %q", ManifestFile, mf.Version, wantVersion)
+	}
+	if mf.Platform != "linux" || mf.Arch != "x64" {
+		return "", fmt.Errorf("the release is built for %s-%s, not linux-x64", mf.Platform, mf.Arch)
+	}
+	abi, err := m.opts.System.NodeABI(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read this VM's Node ABI: %w", err)
+	}
+	if mf.NodeABI != abi {
+		return "", fmt.Errorf("Node ABI mismatch: the release is built for ABI %s (Node %s), this VM's Node is ABI %s; refusing to install native modules that will not load",
+			mf.NodeABI, mf.NodeVersion, abi)
+	}
+	return abi, nil
+}
+
+func canReuseLayer(prevDir string, prevMF, targetMF *Manifest, kind string) bool {
+	if prevMF == nil || prevMF.Layers == nil || targetMF.Layers == nil {
+		return false
+	}
+	switch kind {
+	case "server":
+		if prevMF.Layers.Server.Hash == "" || prevMF.Layers.Server.Hash != targetMF.Layers.Server.Hash {
+			return false
+		}
+		return regularFileExists(filepath.Join(prevDir, ".output", "server", "index.mjs")) &&
+			pathExists(filepath.Join(prevDir, "node_modules", ".bin", "bootstrap"))
+	case "web":
+		if prevMF.Layers.Web.Hash == "" || prevMF.Layers.Web.Hash != targetMF.Layers.Web.Hash {
+			return false
+		}
+		return regularFileExists(filepath.Join(prevDir, "dist", "index.html"))
+	case "native":
+		if prevMF.Layers.Native == nil || targetMF.Layers.Native == nil {
+			return false
+		}
+		if prevMF.Layers.Native.Hash == "" || prevMF.Layers.Native.Hash != targetMF.Layers.Native.Hash {
+			return false
+		}
+		if prevMF.NodeABI != targetMF.NodeABI {
+			return false
+		}
+		info, err := os.Stat(filepath.Join(prevDir, ".output", "server", "node_modules"))
+		return err == nil && info.IsDir()
+	default:
+		return false
+	}
+}
+
+func pathExists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// fetchChecksums downloads and parses the release's checksums.txt.
+func (m *Manager) fetchChecksums(ctx context.Context, rel *GitHubRelease) (map[string]string, error) {
 	asset, ok := rel.Asset(ChecksumsAsset)
 	if !ok {
-		return "", fmt.Errorf("release %s has no %s", rel.TagName, ChecksumsAsset)
+		return nil, fmt.Errorf("release %s has no %s", rel.TagName, ChecksumsAsset)
 	}
 	var buf bytes.Buffer
 	if err := m.opts.GitHub.DownloadAsset(ctx, asset, &limitedWriter{w: &buf, n: 1 << 20}); err != nil {
-		return "", err
+		return nil, err
 	}
-	sums, err := parseChecksums(buf.Bytes())
+	return parseChecksums(buf.Bytes())
+}
+
+// fetchChecksum downloads the release's checksums.txt and returns the
+// sha256 listed for assetName.
+func (m *Manager) fetchChecksum(ctx context.Context, rel *GitHubRelease, assetName string) (string, error) {
+	sums, err := m.fetchChecksums(ctx, rel)
 	if err != nil {
 		return "", err
 	}
@@ -270,15 +449,23 @@ func (m *Manager) fetchChecksum(ctx context.Context, rel *GitHubRelease, assetNa
 	return sum, nil
 }
 
-// download: fetch into .staging (reusing a cached tarball whose sha256
-// matches), unpack safely, and check the manifest against this VM.
+// download: fetch into .staging (reusing cached archives whose sha256 matches),
+// unpack safely (reusing unchanged layers from disk in layered releases), and
+// check the manifest against this VM.
 func (m *Manager) download(ctx context.Context, _ *tracker, p *deployPlan) (string, error) {
+	if _, err := os.Stat(p.releaseDir); err == nil {
+		return "", fmt.Errorf("%s already exists", p.releaseDir)
+	}
+	if p.layered {
+		return m.downloadLayered(ctx, p)
+	}
+	return m.downloadMonolithic(ctx, p)
+}
+
+func (m *Manager) downloadMonolithic(ctx context.Context, p *deployPlan) (string, error) {
 	cached, err := m.downloadVerified(ctx, p.asset, p.sha256, p.stagingFile)
 	if err != nil {
 		return "", err
-	}
-	if _, err := os.Stat(p.releaseDir); err == nil {
-		return "", fmt.Errorf("%s already exists", p.releaseDir)
 	}
 	_ = os.RemoveAll(p.extractDir)
 	if err := extractTarGz(p.stagingFile, p.extractDir); err != nil {
@@ -293,19 +480,9 @@ func (m *Manager) download(ctx context.Context, _ *tracker, p *deployPlan) (stri
 	if err != nil {
 		return "", fmt.Errorf("the release has no usable %s: %w", ManifestFile, err)
 	}
-	if mf.Version != p.version {
-		return "", fmt.Errorf("%s says version %q, expected %q", ManifestFile, mf.Version, p.version)
-	}
-	if mf.Platform != "linux" || mf.Arch != "x64" {
-		return "", fmt.Errorf("the release is built for %s-%s, not linux-x64", mf.Platform, mf.Arch)
-	}
-	abi, err := m.opts.System.NodeABI(ctx)
+	abi, err := m.validateManifest(ctx, mf, p.version)
 	if err != nil {
-		return "", fmt.Errorf("read this VM's Node ABI: %w", err)
-	}
-	if mf.NodeABI != abi {
-		return "", fmt.Errorf("Node ABI mismatch: the release is built for ABI %s (Node %s), this VM's Node is ABI %s; refusing to install native modules that will not load",
-			mf.NodeABI, mf.NodeVersion, abi)
+		return "", err
 	}
 	if cached {
 		return fmt.Sprintf("reused cached archive (sha256 %s verified); unpacked to %s (Node ABI %s)", p.sha256[:12], p.releaseName, abi), nil
@@ -313,16 +490,139 @@ func (m *Manager) download(ctx context.Context, _ *tracker, p *deployPlan) (stri
 	return fmt.Sprintf("sha256 %s verified; unpacked to %s (Node ABI %s)", p.sha256[:12], p.releaseName, abi), nil
 }
 
+func (m *Manager) downloadLayered(ctx context.Context, p *deployPlan) (string, error) {
+	keep := map[string]bool{}
+	for _, layer := range p.layers {
+		if layer.reuseFrom == "" {
+			keep[layer.asset.Name] = true
+		}
+	}
+	pruneStagedArchivesKeep(m.stagingDir(), keep)
+
+	_ = os.RemoveAll(p.extractDir)
+	if err := os.MkdirAll(p.extractDir, 0o755); err != nil {
+		return "", err
+	}
+
+	var (
+		downloaded      []string
+		cachedNames     []string
+		reusedNames     []string
+		downloadedBytes int64
+	)
+	for _, layer := range p.layers {
+		if layer.reuseFrom != "" {
+			if err := reuseLayer(layer.kind, layer.reuseFrom, p.extractDir); err != nil {
+				return "", fmt.Errorf("reuse %s layer: %w", layer.kind, err)
+			}
+			reusedNames = append(reusedNames, layer.kind)
+			continue
+		}
+		dest := filepath.Join(m.stagingDir(), layer.asset.Name)
+		cached, err := m.downloadVerifiedKeep(ctx, layer.asset, layer.sha256, dest, keep)
+		if err != nil {
+			return "", err
+		}
+		if err := extractTarZstInto(dest, p.extractDir); err != nil {
+			return "", fmt.Errorf("unpack %s: %w", layer.asset.Name, err)
+		}
+		if cached {
+			cachedNames = append(cachedNames, layer.kind)
+		} else {
+			downloaded = append(downloaded, layer.kind)
+			downloadedBytes += layer.asset.Size
+		}
+	}
+
+	// Write the checksum-verified release-manifest.json so even a reused server
+	// layer carries the new version, commit, and layer metadata.
+	if err := os.WriteFile(filepath.Join(p.extractDir, ManifestFile), p.manifestRaw, 0o644); err != nil {
+		return "", fmt.Errorf("write %s: %w", ManifestFile, err)
+	}
+	if err := os.Rename(p.extractDir, p.releaseDir); err != nil {
+		return "", err
+	}
+	p.extracted = true
+
+	var parts []string
+	if len(downloaded) > 0 {
+		parts = append(parts, fmt.Sprintf("downloaded %s (%s)", strings.Join(downloaded, "+"), mb(downloadedBytes)))
+	}
+	if len(cachedNames) > 0 {
+		parts = append(parts, "reused cached "+strings.Join(cachedNames, "+"))
+	}
+	if len(reusedNames) > 0 {
+		parts = append(parts, "reused "+strings.Join(reusedNames, "+")+" from "+p.previousName)
+	}
+	parts = append(parts, fmt.Sprintf("unpacked to %s (Node ABI %s)", p.releaseName, p.hostABI))
+	return strings.Join(parts, "; "), nil
+}
+
+func reuseLayer(kind, prevDir, extractDir string) error {
+	switch kind {
+	case "web":
+		return reuseTree(filepath.Join(prevDir, "dist"), filepath.Join(extractDir, "dist"), nil)
+	case "native":
+		return reuseTree(
+			filepath.Join(prevDir, ".output", "server", "node_modules"),
+			filepath.Join(extractDir, ".output", "server", "node_modules"),
+			nil,
+		)
+	case "server":
+		if err := reuseTree(filepath.Join(prevDir, ".output"), filepath.Join(extractDir, ".output"), func(rel string) bool {
+			return rel == "server/node_modules" || strings.HasPrefix(rel, "server/node_modules/")
+		}); err != nil {
+			return err
+		}
+		for _, dir := range []string{"deploy", "scripts"} {
+			src := filepath.Join(prevDir, dir)
+			if pathExists(src) {
+				if err := reuseTree(src, filepath.Join(extractDir, dir), nil); err != nil {
+					return err
+				}
+			}
+		}
+		if src := filepath.Join(prevDir, "sandbox", "pyodide"); pathExists(src) {
+			if err := reuseTree(src, filepath.Join(extractDir, "sandbox", "pyodide"), func(rel string) bool {
+				return rel == "vendor" || rel == ".deno" || rel == "node_modules" || rel == ".hash"
+			}); err != nil {
+				return err
+			}
+		}
+		if src := filepath.Join(prevDir, "node_modules"); pathExists(src) {
+			if err := reuseTree(src, filepath.Join(extractDir, "node_modules"), nil); err != nil {
+				return err
+			}
+		}
+		if pkg := filepath.Join(prevDir, "package.json"); regularFileExists(pkg) {
+			info, err := os.Stat(pkg)
+			if err != nil {
+				return err
+			}
+			if err := linkOrCopyFile(pkg, filepath.Join(extractDir, "package.json"), info); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown layer %q", kind)
+	}
+}
+
 // downloadVerified reuses dest if it already exists with the expected sha256;
 // otherwise it streams asset to a temp file, checks its sha256, and renames it
 // into place. On checksum mismatch, the file is removed and the error wraps
 // ErrChecksum.
 func (m *Manager) downloadVerified(ctx context.Context, asset GitHubAsset, want, dest string) (bool, error) {
+	return m.downloadVerifiedKeep(ctx, asset, want, dest, map[string]bool{filepath.Base(dest): true})
+}
+
+func (m *Manager) downloadVerifiedKeep(ctx context.Context, asset GitHubAsset, want, dest string, keep map[string]bool) (bool, error) {
 	if got, err := fileSHA256(dest); err == nil && got == want {
 		return true, nil
 	}
 	_ = os.Remove(dest)
-	pruneStagedArchives(filepath.Dir(dest), filepath.Base(dest))
+	pruneStagedArchivesKeep(filepath.Dir(dest), keep)
 
 	part := dest + ".part"
 	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
@@ -367,27 +667,44 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// pruneStagedArchives removes cached release tarballs and partial downloads
-// from dir, keeping keepBase (when non-empty) so at most one failed release's
-// tarball stays cached on disk.
+// pruneStagedArchives removes cached release archives and partial downloads
+// from dir, keeping keepBase (when non-empty).
 func pruneStagedArchives(dir, keepBase string) {
+	keep := map[string]bool{}
+	if keepBase != "" {
+		keep[keepBase] = true
+	}
+	pruneStagedArchivesKeep(dir, keep)
+}
+
+func pruneStagedArchivesKeep(dir string, keep map[string]bool) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == keepBase {
+		if keep[name] {
 			continue
 		}
-		if strings.HasPrefix(name, "ponder-chat-") && (strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tar.gz.part")) {
+		if strings.HasPrefix(name, "ponder-chat-") && isStagedArchive(name) {
 			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}
 }
 
-// prepare: the Python sandbox (reused when its hash matches) and the
-// previous release's recent dist/assets.
+func isStagedArchive(name string) bool {
+	for _, suffix := range []string{".tar.gz", ".tar.gz.part", ".tar.zst", ".tar.zst.part"} {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// prepare: the Python sandbox (reused when its hash matches), precompressed
+// .br/.gz copies for new dist/ text files, and the previous release's recent
+// dist/assets.
 func (m *Manager) prepare(ctx context.Context, _ *tracker, p *deployPlan) (string, error) {
 	var notes []string
 	prevDir := ""
@@ -399,6 +716,13 @@ func (m *Manager) prepare(ctx context.Context, _ *tracker, p *deployPlan) (strin
 		return "", err
 	}
 	notes = append(notes, note)
+	reusedPre, compressedPre, err := precompressWeb(p.releaseDir, prevDir)
+	if err != nil {
+		return "", fmt.Errorf("precompress dist: %w", err)
+	}
+	if reusedPre > 0 || compressedPre > 0 {
+		notes = append(notes, fmt.Sprintf("web precompressed (%d new, %d reused)", compressedPre, reusedPre))
+	}
 	if prevDir != "" {
 		n, err := carryOverAssets(filepath.Join(prevDir, "dist", "assets"), filepath.Join(p.releaseDir, "dist", "assets"),
 			m.opts.AssetCarryover, m.opts.Now())

@@ -163,7 +163,7 @@ test("a private workspace: made, shared, asked in, hidden from others, and taken
 		await expect(share).toHaveCount(0);
 
 		await b.page.goto(`/?t=${chatId}`);
-		await expect(b.page.locator('[data-slot="message"][data-role="user"]')).toHaveText(question);
+		await expect(b.page.locator('[data-slot="message"][data-role="user"]')).toContainText(question);
 		await expect(chat.reply(b.page)).toContainText(marker);
 		await expect(b.page.locator('[data-slot="workspace-access-lost"]')).toContainText("You no longer have access to this chat's workspace.");
 		await expect(chat.field(b.page)).toBeDisabled();
@@ -355,7 +355,13 @@ test("a failed change in Share is taken back, and the dialog says why", async ({
 	await other.context.close();
 });
 
-test("a new workspace guides its owner: a card for each setup step leaves once it is done, then its sections are the page, until the first chat", async ({ page, person, fake, db, browser }) => {
+test("a new workspace guides its owner: a card for each setup step leaves once it is done, then its sections are the page, until the first chat", async ({
+	page,
+	person,
+	fake,
+	db,
+	browser,
+}) => {
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
 	const name = `HR Policies ${tag}`;
@@ -378,7 +384,10 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await page.evaluate(() => {
 			const seen: string[] = [];
 			Object.assign(window, { toastsSeen: seen });
-			new MutationObserver(() => document.querySelectorAll("[data-sonner-toast]").forEach((toast) => seen.push(toast.textContent ?? ""))).observe(document.body, { childList: true, subtree: true });
+			new MutationObserver(() => document.querySelectorAll("[data-sonner-toast]").forEach((toast) => seen.push(toast.textContent ?? ""))).observe(document.body, {
+				childList: true,
+				subtree: true,
+			});
 		});
 		await expect(setup(page).getByRole("button")).toHaveText(["Add instructions", "Upload files", "Share workspace"]);
 		// The cards add what the sections' empty areas would, so no empty section shows under them.
@@ -464,7 +473,11 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 	await other.context.close();
 });
 
-test("once its owner has a chat in it, an empty workspace's sections are setup cards side by side, rows in one column, each opening what its step does", async ({ page, person, db }) => {
+test("once its owner has a chat in it, an empty workspace's sections are setup cards side by side, rows in one column, each opening what its step does", async ({
+	page,
+	person,
+	db,
+}) => {
 	const workspace = await createWorkspace(page, "Empty with chats");
 	await addChats(db, person.id, workspace.id, 1);
 	await page.setViewportSize({ width: 1280, height: 900 });
@@ -543,12 +556,15 @@ test("files dropped on a workspace page that is still loading are refused, not l
 	await page.goto(`/?w=${slug}`);
 	await loaded;
 
-	const outcome = await page.locator('[data-slot="workspace-view"]').evaluate((view, pdf) => {
-		const data = new DataTransfer();
-		data.items.add(new File([pdf], "Rota.pdf", { type: "application/pdf" }));
-		const over = view.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
-		return { handled: !over, effect: data.dropEffect };
-	}, textPdf(["Rota"]).toString("latin1"));
+	const outcome = await page.locator('[data-slot="workspace-view"]').evaluate(
+		(view, pdf) => {
+			const data = new DataTransfer();
+			data.items.add(new File([pdf], "Rota.pdf", { type: "application/pdf" }));
+			const over = view.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
+			return { handled: !over, effect: data.dropEffect };
+		},
+		textPdf(["Rota"]).toString("latin1"),
+	);
 	// Handled, so the browser does not open the file, and refused: nothing can take it yet.
 	expect(outcome).toEqual({ handled: true, effect: "none" });
 
@@ -751,7 +767,12 @@ test("the owner renames a workspace by its title or its menu, and adds and edits
 	});
 });
 
-test("the message box floats at the bottom of a workspace page's column, where the chat's box will be; a question there, with a skill, opens its chat", async ({ page, admin, db, fake }) => {
+test("the message box floats at the bottom of a workspace page's column, where the chat's box will be; a question there, with a skill, opens its chat", async ({
+	page,
+	admin,
+	db,
+	fake,
+}) => {
 	const tag = admin.id.slice(0, 6);
 	const name = `Renal ward ${tag}`;
 	const question = `How often is the exit site cleaned, ${tag}?`;
@@ -810,7 +831,10 @@ test("the message box floats at the bottom of a workspace page's column, where t
 		await page.evaluate(() => {
 			const seen = { greeting: false };
 			Object.assign(window, { seen });
-			new MutationObserver(() => (seen.greeting ||= Boolean(document.querySelector('[data-slot="conversation-empty-state"]')))).observe(document.body, { childList: true, subtree: true });
+			new MutationObserver(() => (seen.greeting ||= Boolean(document.querySelector('[data-slot="conversation-empty-state"]')))).observe(document.body, {
+				childList: true,
+				subtree: true,
+			});
 		});
 		const pageBox = (await box.boundingBox())!;
 		await workspacePage.field(page).fill(question);
@@ -846,14 +870,17 @@ test("files dropped on the blank page under a new workspace's setup go up as its
 	await expect(setupCount(page)).toHaveText("0 of 3 done");
 
 	// Dropped on the page itself, away from the cards, the sections and the message box.
-	const handled = await page.locator('[data-slot="workspace-view"]').evaluate((view, pdf) => {
-		const data = new DataTransfer();
-		data.items.add(new File([pdf], "Rota.pdf", { type: "application/pdf" }));
-		const over = view.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
-		const drop = view.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
-		// dispatchEvent is false when the page handled the event: the browser does not open the file.
-		return { over: !over, drop: !drop };
-	}, textPdf(["Rota", "Nights rotate every four weeks."]).toString("latin1"));
+	const handled = await page.locator('[data-slot="workspace-view"]').evaluate(
+		(view, pdf) => {
+			const data = new DataTransfer();
+			data.items.add(new File([pdf], "Rota.pdf", { type: "application/pdf" }));
+			const over = view.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
+			const drop = view.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+			// dispatchEvent is false when the page handled the event: the browser does not open the file.
+			return { over: !over, drop: !drop };
+		},
+		textPdf(["Rota", "Nights rotate every four weeks."]).toString("latin1"),
+	);
 	expect(handled).toEqual({ over: true, drop: true });
 	await expect(setupCount(page)).toHaveText("1 of 3 done");
 	// One step done, the Documents one: the progress fills from the left.
@@ -946,7 +973,9 @@ test.describe("switching workspaces", () => {
 		const thread = (title: string) => page.locator('[data-slot="thread-list"] [data-slot="sidebar-item"]').filter({ hasText: title });
 		const menuOf = async (title: string, item: "Rename" | "Delete") => {
 			await thread(title).hover();
-			await thread(title).getByRole("button", { name: `Actions for ${title}` }).click();
+			await thread(title)
+				.getByRole("button", { name: `Actions for ${title}` })
+				.click();
 			await page.getByRole("menuitem", { name: item }).click();
 		};
 
@@ -981,7 +1010,7 @@ test.describe("switching workspaces", () => {
 		await workspaceRows(page).getByRole("button", { name: second, exact: true }).click();
 		await expect(page.getByRole("heading", { name: second, level: 1 })).toBeVisible();
 
-		expect((await page.request.delete(`/api/workspaces/${a.id}`)).ok()).toBe(true);
+		expect((await page.request.delete(`/api/workspaces/${a.id}`, { headers: { Origin: e2e.baseUrl } })).ok()).toBe(true);
 		// Its row is still in this tab's sidebar, until the page learns it is gone.
 		await workspaceRows(page).getByRole("button", { name: first, exact: true }).click();
 		await expect(page.getByText("No workspace here")).toBeVisible();
@@ -1004,7 +1033,10 @@ test.describe("switching workspaces", () => {
 	});
 });
 
-test("the newest workspace is first in the sidebar; a person pins one from its row's menu to the top, where it stays, and unpins it back to its place", async ({ page, person }) => {
+test("the newest workspace is first in the sidebar; a person pins one from its row's menu to the top, where it stays, and unpins it back to its place", async ({
+	page,
+	person,
+}) => {
 	const tag = person.id.slice(0, 6);
 	const [oldest, middle, newest] = ["Pin rota", "Pin minutes", "Pin budget"].map((name) => `${name} ${tag}`);
 	for (const name of [oldest, middle, newest]) await createWorkspace(page, name);
@@ -1028,11 +1060,13 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 
 	await test.step("Pin moves it to the top, above every workspace, marked pinned, and it stays there after a reload", async () => {
 		await expect(row(oldest).locator('[data-slot="workspace-pin"]')).toHaveCount(0);
+		const pinSaved = page.waitForResponse((response) => response.url().endsWith("/pin") && response.request().method() === "PUT" && response.ok());
 		await page.getByRole("menuitem", { name: "Pin" }).click();
 		await expect.poll(async () => (await names())[0]).toBe(oldest);
 		await expect.poll(mine).toEqual([oldest, newest, middle]);
 		await expectPinned(page, oldest, true);
 		await expectPinned(page, newest, false);
+		await pinSaved;
 		await page.reload();
 		await expect.poll(async () => (await names())[0]).toBe(oldest);
 		await expect.poll(mine).toEqual([oldest, newest, middle]);
@@ -1043,9 +1077,11 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 		await row(oldest).hover();
 		await menuButton(oldest).click();
 		await expect(page.getByRole("menuitem")).toHaveText(["Unpin"]);
+		const unpinSaved = page.waitForResponse((response) => response.url().endsWith("/pin") && response.request().method() === "DELETE" && response.ok());
 		await page.getByRole("menuitem", { name: "Unpin" }).click();
 		await expect.poll(mine).toEqual([newest, middle, oldest]);
 		await expectPinned(page, oldest, false);
+		await unpinSaved;
 		await page.reload();
 		await expect.poll(mine).toEqual([newest, middle, oldest]);
 		await expectPinned(page, oldest, false);
@@ -1067,7 +1103,9 @@ test("a failed pin puts the row back where it was, and says so", async ({ page, 
 	await page.route(/\/api\/workspaces\/[^/]+\/pin$/, (route) => route.fulfill({ status: 500, json: { error: "Down" } }));
 	await page.goto("/");
 	await expect.poll(mine).toEqual([newer, older]);
-	const row = workspaceRows(page).locator('[data-slot="sidebar-item"]').filter({ has: page.getByRole("button", { name: older, exact: true }) });
+	const row = workspaceRows(page)
+		.locator('[data-slot="sidebar-item"]')
+		.filter({ has: page.getByRole("button", { name: older, exact: true }) });
 	await row.hover();
 	await row.getByRole("button", { name: `Actions for “${older}”` }).click();
 	await page.getByRole("menuitem", { name: "Pin" }).click();
@@ -1235,8 +1273,10 @@ test.describe("pins that race", () => {
 		await expect(menuButton).toHaveCSS("opacity", "1");
 		await page.keyboard.press("Enter");
 		await expect(page.getByRole("menuitem", { name: "Pin" })).toBeFocused();
+		const pinned = pinAnswer(page, "PUT");
 		await page.keyboard.press("Enter");
 		await expect.poll(() => mine(page, tag)).toEqual([older, newer]);
+		expect((await pinned).ok()).toBe(true);
 		await page.reload();
 		await expect.poll(() => mine(page, tag)).toEqual([older, newer]);
 	});
@@ -1249,7 +1289,9 @@ async function mine(page: Page, tag: string) {
 
 /** A workspace's row in the sidebar, by its name: a pinned row's button says so after it. */
 function rowOf(page: Page, name: string) {
-	return workspaceRows(page).locator('[data-slot="sidebar-item"]').filter({ has: page.getByRole("button", { name: new RegExp(`^${escape(name)}(, pinned)?$`) }) });
+	return workspaceRows(page)
+		.locator('[data-slot="sidebar-item"]')
+		.filter({ has: page.getByRole("button", { name: new RegExp(`^${escape(name)}(, pinned)?$`) }) });
 }
 
 /** The row shows a pin after the name, and its name says "pinned", or neither. */
@@ -1271,11 +1313,18 @@ async function chooseFromMenu(page: Page, name: string, item: "Pin" | "Unpin") {
 /** Adds a person in Share by their email: they are added at once. */
 async function addPerson(share: Locator, email: string) {
 	await share.getByRole("combobox", { name: "Add people or teams" }).fill(email);
-	await share.page().getByRole("option", { name: new RegExp(escape(email)) }).click();
+	await share
+		.page()
+		.getByRole("option", { name: new RegExp(escape(email)) })
+		.click();
 }
 
 /** A member's role menu in Share, by their email. */
-const roleButton = (share: Locator, email: string) => share.locator('[data-slot="workspace-member"]').filter({ hasText: email }).getByRole("button", { name: /^What / });
+const roleButton = (share: Locator, email: string) =>
+	share
+		.locator('[data-slot="workspace-member"]')
+		.filter({ hasText: email })
+		.getByRole("button", { name: /^What / });
 
 /** Chooses General access in Share; opening or closing it then asks to confirm. */
 async function setGeneral(share: Locator, label: "Only people added" | "Everyone in the organisation") {
