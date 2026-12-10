@@ -26,7 +26,7 @@ const apiClient: SuggestionsClient = {
 
 /**
  * What to ask next under a chat's newest reply (server/reply-suggestions.ts): read with the chat,
- * and asked for once the page has watched a reply finish, each shown as soon as it is written. An
+ * and asked for once the page has watched a reply finish, shown together once all are written. An
  * answer for a reply that is no longer the newest is dropped, and a failure shows nothing: the chat
  * works the same without them.
  */
@@ -38,11 +38,13 @@ export function useReplySuggestions(threadId: string, newestId: () => string | u
 	}
 
 	async function ask() {
+		let written: Suggestions | null = null;
 		try {
-			for await (const found of transport.ask(threadId)) take(found);
+			for await (const found of transport.ask(threadId)) written = found;
 		} catch {
 			// The chat works the same without them.
 		}
+		take(written);
 	}
 
 	return {

@@ -292,6 +292,36 @@ function settleFooter(dx: number, dy: number) {
 	field.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 300, easing });
 }
 
+/** A tapped suggestion moves from where it sat under the reply into its place as your message. */
+function sendSuggestion(text: string) {
+	const from = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Ask next"] [data-slot="suggestion"]')).find((el) => el.textContent?.trim() === text)?.getBoundingClientRect();
+	const lastSent = () => messages.value.findLast((message) => message.role === "user")?.id;
+	const sentBefore = lastSent();
+	if (from && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+		const stop = watch(
+			lastSent,
+			(id) => {
+				if (id === sentBefore) return;
+				stop();
+				const bubble = Array.from(document.querySelectorAll<HTMLElement>('[data-role="user"] [data-slot="bubble-content"]')).at(-1);
+				if (!bubble) return;
+				const to = bubble.getBoundingClientRect();
+				const easing = getComputedStyle(document.documentElement).getPropertyValue("--ease-out-strong").trim() || "ease-out";
+				bubble.animate(
+					[
+						{ transform: `translate(${from.right - to.right}px, ${from.top - to.top}px) scale(${from.width / to.width})`, transformOrigin: "right top" },
+						{ transform: "none", transformOrigin: "right top" },
+					],
+					{ duration: 300, easing },
+				);
+			},
+			{ flush: "post" },
+		);
+		setTimeout(stop, 1000);
+	}
+	void send(text);
+}
+
 /** The greeting fades out where it stood, out of the layout, so it does not hold the field up. */
 function pinInPlace(element: Element) {
 	const el = element as HTMLElement;
@@ -728,19 +758,9 @@ function replyModelId(message: UIMessage) {
 									</button>
 									<span v-else-if="save.undoneAt" class="px-1 py-0.5 text-p-sm text-ink-gray-5">Undone</span>
 								</div>
-								<div v-if="nextPromptsFor(message).length" role="group" aria-label="Ask next" data-slot="reply-suggestions" class="-ml-1 flex flex-col items-start">
-									<button
-										v-for="text in nextPromptsFor(message)"
-										:key="text"
-										type="button"
-										data-slot="reply-suggestion"
-										class="flex w-fit max-w-full items-start gap-2 rounded-4 px-1 py-0.5 text-left text-p-sm text-ink-gray-6 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:items-center hover:bg-surface-gray-2 hover:text-ink-gray-8 active:bg-surface-gray-3"
-										@click="send(text)"
-									>
-										<span class="lucide-corner-down-right mt-0.5 size-4 shrink-0 text-ink-gray-4" aria-hidden="true" />
-										<span class="min-w-0">{{ text }}</span>
-									</button>
-								</div>
+								<Suggestions v-if="nextPromptsFor(message).length" layout="stack" role="group" aria-label="Ask next">
+									<Suggestion v-for="text in nextPromptsFor(message)" :key="text" :suggestion="text" @select="sendSuggestion" />
+								</Suggestions>
 							</MessageContent>
 						</Message>
 						<CompactionDivider v-if="message.id === summarized" />

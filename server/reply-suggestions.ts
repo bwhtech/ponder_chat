@@ -20,7 +20,7 @@ import * as ThreadRuns from "./workflow/runs.ts";
 /**
  * Up to three prompts the person might send next, under the newest reply of a chat. The page
  * asks for them once it has watched a reply finish (POST), and gets each one as soon as the model
- * has written it, so the first shows while the rest are still being written. A fast, cheap model
+ * has written it; the page shows them together once all are in. A fast, cheap model
  * (PONDER_SUGGESTIONS_MODEL) writes them with no thinking first, and they are kept, one row a chat, so a
  * reload shows them (GET). They are for the newest reply only: a row for an older one is not
  * shown. The app makes the call, not the person, so it costs no credits (Runs.SYSTEM_FUNCTION_IDS).
