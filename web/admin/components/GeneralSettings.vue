@@ -8,7 +8,7 @@ import OpenRouterKeyDialog from "./OpenRouterKeyDialog.vue";
 import EmptyState from "../../EmptyState.vue";
 
 /**
- * The General settings: credits, how PDFs are read, Auto, long chats, Schedules, the OpenRouter key and the admins. Save is the parent's,
+ * The General settings: credits, how PDFs are read, Auto, long chats, titles and suggestions, Schedules, the OpenRouter key and the admins. Save is the parent's,
  * from `form`. Skeletons stand in for the values until they load; if they can't, an alert offers Retry.
  */
 /**
@@ -19,6 +19,13 @@ const SWITCH_TOUCH =
 	"[&_[data-slot=control]]:relative [@media(pointer:coarse)]:[&_[data-slot=control]]:after:absolute [@media(pointer:coarse)]:[&_[data-slot=control]]:after:left-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:top-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:size-11 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:-translate-x-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:-translate-y-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:content-['']";
 
 const props = defineProps<{ form: SettingsForm }>();
+
+/** Only a change made here opens or closes the suggestions model row with motion; loading the saved value does not. */
+const revealsSuggestionsModel = ref(false);
+function setSuggestionsUseChatModel(on: boolean) {
+	revealsSuggestionsModel.value = true;
+	void props.form.setSuggestionsUseChatModel(on);
+}
 
 /** Keeps a description's line while there is no text for it, so nothing moves when it comes. */
 const NO_TEXT = "\u00a0";
@@ -123,6 +130,55 @@ const keyText = computed(() => {
 						@update:model-value="(model) => form.setCompactionModel(String(model ?? ''))"
 					/>
 				</SettingsRow>
+			</section>
+
+			<section class="space-y-3">
+				<h2 class="text-base-semibold text-ink-gray-9">Titles and suggestions</h2>
+				<div class="rounded-6 border border-outline-gray-2 px-4">
+					<SettingsRow title="Title model" description="Names new chats. Costs no credits.">
+						<Skeleton v-if="form.loading" class="h-7 w-48 rounded-4" />
+						<Select
+							v-else
+							:model-value="form.titleModel"
+							:options="form.models"
+							:disabled="form.savingTitleModel"
+							class="w-48"
+							aria-label="Title model"
+							@update:model-value="(model) => form.setTitleModel(String(model ?? ''))"
+						/>
+					</SettingsRow>
+					<SettingsRow
+						class="border-t border-outline-gray-1"
+						title="Use the chat's model for suggestions"
+						description="Off, DeepSeek V4.1 Flash suggests what to ask next. Costs no credits."
+					>
+						<Skeleton v-if="form.loading" class="h-5 w-8 rounded-full" />
+						<Switch
+							v-else
+							:model-value="form.suggestionsUseChatModel"
+							:disabled="form.savingSuggestionsChatModel"
+							aria-label="Use the chat's model for suggestions"
+							:class="SWITCH_TOUCH"
+							@update:model-value="setSuggestionsUseChatModel"
+						/>
+					</SettingsRow>
+					<Transition :name="revealsSuggestionsModel ? 'settings-reveal' : ''">
+						<div v-if="form.suggestionsUseChatModel" class="grid grid-rows-[1fr]">
+							<div class="min-h-0">
+								<SettingsRow class="border-t border-outline-gray-1" title="Suggestions model" description="For a reply that does not name its model">
+									<Select
+										:model-value="form.suggestionsModel"
+										:options="form.models"
+										:disabled="form.savingSuggestionsModel"
+										class="w-48"
+										aria-label="Suggestions model"
+										@update:model-value="(model) => form.setSuggestionsModel(String(model ?? ''))"
+									/>
+								</SettingsRow>
+							</div>
+						</div>
+					</Transition>
+				</div>
 			</section>
 
 			<section class="space-y-3">

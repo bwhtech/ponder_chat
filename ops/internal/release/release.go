@@ -142,10 +142,13 @@ type Manager struct {
 	opts Options
 	log  *slog.Logger
 
-	mu      sync.Mutex
-	subs    map[string]map[int]chan store.DeployRun
-	latest  map[string]store.DeployRun
-	nextSub int
+	mu             sync.Mutex
+	subs           map[string]map[int]chan store.DeployRun
+	latest         map[string]store.DeployRun
+	nextSub        int
+	cachedReleases []GitHubRelease
+	cachedAt       time.Time
+	cacheLoaded    bool
 
 	wg sync.WaitGroup
 }

@@ -81,10 +81,24 @@ func (c *UpdateChecker) Refresh(ctx context.Context) {
 	c.Observe(list)
 }
 
-// Observe updates the cache from a release list. A list without GitHub
-// releases (GitHub down) keeps the last answer and retries sooner.
+// Observe updates the cache from a release list. A list with a GitHub error
+// retries sooner; when it includes cached releases (GitHubSyncedAt != nil)
+// those still feed the update indicator, otherwise the previous answer is kept.
 func (c *UpdateChecker) Observe(list *release.ReleaseList) {
-	if list == nil || list.GitHubError != "" {
+	if list == nil {
+		c.failed()
+		return
+	}
+	if list.GitHubError != "" {
+		if list.GitHubSyncedAt != nil {
+			info := sysinfo.UpdateInfo{
+				PonderChat: newestAfter(list.PonderReleases, list.CurrentVersion),
+				PonderOps:  newestAfter(list.OpsReleases, c.opsVersion),
+			}
+			c.mu.Lock()
+			c.info = info
+			c.mu.Unlock()
+		}
 		c.failed()
 		return
 	}

@@ -43,6 +43,29 @@ test("the field is empty once the message is sent", async ({ page }) => {
 	await expect(chat.field(page)).toHaveValue("");
 });
 
+test("a finished reply suggests what to ask next, and a suggestion sends", async ({ page }) => {
+	await chat.send(page, "Tell me about tides");
+	await chat.idle(page);
+	const suggestion = chat.reply(page).getByRole("button", { name: "What are the trade-offs?" });
+	await expect(suggestion).toBeVisible();
+
+	await suggestion.click();
+	await expect(chat.reply(page)).toContainText("You said: What are the trade-offs?");
+	await chat.idle(page);
+	await expect(chat.messages(page)).toHaveCount(4);
+});
+
+test("the server sends each suggestion as soon as it is written", async ({ page }) => {
+	const asked = page.waitForResponse((response) => response.url().endsWith("/suggestions") && response.request().method() === "POST");
+	await chat.send(page, "Tell me about tides");
+	const lines = (await (await asked).text()).trim().split("\n");
+	expect(lines.map((line) => (JSON.parse(line) as { suggestions: string[] }).suggestions)).toEqual([
+		["Give me a worked example"],
+		["Give me a worked example", "What are the trade-offs?"],
+		["Give me a worked example", "What are the trade-offs?", "Explain it more simply"],
+	]);
+});
+
 test("a new chat starts on Auto, which picks from Ponder's models", async ({ page, fake }) => {
 	await expect(page.getByRole("button", { name: "Model: Auto" })).toBeVisible();
 	await chat.send(page, "Who answers this, auto test?");
@@ -271,4 +294,13 @@ test("edit puts new text in place of the last message and asks again", async ({ 
 
 	await page.reload();
 	await expect(page.locator('[data-slot="message"][data-role="user"]')).toHaveText(/Edited question/);
+});
+
+test("a reply shows the time it ended, also after a reload", async ({ page }) => {
+	await chat.send(page, "What time is this reply?");
+	await chat.idle(page);
+	await expect(chat.reply(page).locator('[data-slot="reply-time"]')).toHaveText(/\d{1,2}:\d{2} (AM|PM)$/);
+
+	await page.reload();
+	await expect(chat.reply(page).locator('[data-slot="reply-time"]')).toHaveText(/\d{1,2}:\d{2} (AM|PM)$/);
 });

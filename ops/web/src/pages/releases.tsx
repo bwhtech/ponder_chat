@@ -205,6 +205,7 @@ export function ReleasesPage() {
           <AvailableReleases
             data={data}
             repo={instance.data?.config.github.repo ?? ""}
+            now={now}
             busy={busy}
             busyReason={
               concurrencyUnknown
@@ -509,6 +510,7 @@ function SelfUpdate({
 function AvailableReleases({
   data,
   repo,
+  now,
   busy,
   busyReason,
   refreshing,
@@ -517,6 +519,7 @@ function AvailableReleases({
 }: {
   data: Releases
   repo: string
+  now: number
   busy: boolean
   busyReason?: string
   refreshing: boolean
@@ -527,6 +530,10 @@ function AvailableReleases({
   const [expanded, setExpanded] = useState<string | null>(null)
   const notesId = useId()
   const failed = data.githubAuthFailed || Boolean(data.githubError)
+  const showingCached = failed && releases.length > 0
+  const syncedLabel = data.githubSyncedAt
+    ? formatAgeLower(data.githubSyncedAt, now)
+    : null
   const newest = releases.find(
     (release) =>
       !sameVersion(release.tag, data.currentVersion) && release.hasAsset
@@ -537,7 +544,13 @@ function AvailableReleases({
       <SectionHeading
         title="Available"
         subtitle={
-          releases.length > 0 ? "Ponder Chat releases on GitHub" : undefined
+          showingCached
+            ? syncedLabel
+              ? `Showing releases synced ${syncedLabel}`
+              : "Showing previously synced releases"
+            : releases.length > 0
+              ? "Ponder Chat releases on GitHub"
+              : undefined
         }
         action={
           // The failed and empty states carry their own "Try again" / "Check again".
@@ -562,63 +575,43 @@ function AvailableReleases({
           ) : null
         }
       />
-      {failed ? (
-        <InlineNotice
-          icon={Alert02Icon}
-          tone="warning"
-          title="Could not check GitHub releases"
-          body={
-            data.githubAuthFailed
-              ? "GitHub rejected the token. Update github.token in config.toml, then try again."
-              : (data.githubError ?? "GitHub did not answer.")
-          }
-          action={
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={refreshing}
-              onClick={onRefresh}
-            >
-              {refreshing ? <Spinner data-icon="inline-start" /> : null}
-              Try again
-            </Button>
-          }
-        />
-      ) : releases.length === 0 ? (
-        <InlineNotice
-          icon={Rocket01Icon}
-          title="No releases found on GitHub"
-          body={
-            <>
-              A release needs a <span className="font-mono">v*</span> tag with a
-              packaged tarball asset. Private repositories also need{" "}
-              <span className="font-mono">github.token</span> in config.toml.
-            </>
-          }
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              {repo ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="max-sm:-ml-2.5"
-                  nativeButton={false}
-                  render={
-                    <a
-                      href={`https://github.com/${repo}/releases`}
-                      target="_blank"
-                      rel="noreferrer"
-                    />
-                  }
-                >
-                  Open on GitHub
-                  <HugeiconsIcon
-                    icon={LinkSquare02Icon}
-                    strokeWidth={2}
-                    data-icon="inline-end"
-                  />
-                </Button>
-              ) : null}
+      <div className="space-y-3">
+        {failed ? (
+          <InlineNotice
+            icon={Alert02Icon}
+            tone="warning"
+            title={
+              showingCached
+                ? "Could not refresh GitHub releases"
+                : "Could not check GitHub releases"
+            }
+            body={
+              <>
+                {data.githubAuthFailed
+                  ? "GitHub rejected the token. Update github.token in config.toml, then try again."
+                  : (data.githubError ?? "GitHub did not answer.")}
+                {showingCached ? (
+                  <>
+                    {" "}
+                    Showing previously synced releases
+                    {syncedLabel ? (
+                      <>
+                        {" "}
+                        from{" "}
+                        <span
+                          title={formatDateTime(data.githubSyncedAt)}
+                          className="tabular-nums"
+                        >
+                          {syncedLabel}
+                        </span>
+                      </>
+                    ) : null}
+                    . You can still deploy from this list.
+                  </>
+                ) : null}
+              </>
+            }
+            action={
               <Button
                 size="sm"
                 variant="outline"
@@ -626,141 +619,193 @@ function AvailableReleases({
                 onClick={onRefresh}
               >
                 {refreshing ? <Spinner data-icon="inline-start" /> : null}
-                Check again
+                Try again
               </Button>
-            </div>
-          }
-        />
-      ) : (
-        <Surface className="divide-y">
-          {releases.map((release) => {
-            const current = sameVersion(release.tag, data.currentVersion)
-            const open = expanded === release.tag
-            const id = `${notesId}-${release.tag}`
-            return (
-              <div key={release.tag}>
-                <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
-                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="font-mono text-sm font-semibold">
-                      {release.tag}
-                    </span>
-                    {current ? (
-                      <CurrentTag reachable={data.ponderReachable} />
-                    ) : null}
-                    {release.prerelease ? (
-                      <span className="text-[13px] text-muted-foreground">
-                        Pre-release
+            }
+          />
+        ) : null}
+        {releases.length > 0 ? (
+          <Surface className="divide-y">
+            {releases.map((release) => {
+              const current = sameVersion(release.tag, data.currentVersion)
+              const open = expanded === release.tag
+              const id = `${notesId}-${release.tag}`
+              return (
+                <div key={release.tag}>
+                  <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="font-mono text-sm font-semibold">
+                        {release.tag}
                       </span>
-                    ) : null}
-                    {release.name && release.name !== release.tag ? (
-                      <span className="min-w-0 truncate text-[13px] text-muted-foreground">
-                        {release.name}
-                      </span>
-                    ) : null}
-                    <span
-                      className="text-[13px] text-muted-foreground tabular-nums"
-                      title={formatDateTime(release.publishedAt)}
-                    >
-                      {formatShortDate(release.publishedAt)}
-                    </span>
-                    {!release.hasAsset ? (
-                      <StatusText tone="warning" className="text-[13px]">
-                        No tarball
-                      </StatusText>
-                    ) : null}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {release.body ? (
-                      <DisclosureButton
-                        open={open}
-                        onToggle={() => setExpanded(open ? null : release.tag)}
-                        controls={id}
-                        className="mr-1"
+                      {current ? (
+                        <CurrentTag reachable={data.ponderReachable} />
+                      ) : null}
+                      {release.prerelease ? (
+                        <span className="text-[13px] text-muted-foreground">
+                          Pre-release
+                        </span>
+                      ) : null}
+                      {release.name && release.name !== release.tag ? (
+                        <span className="min-w-0 truncate text-[13px] text-muted-foreground">
+                          {release.name}
+                        </span>
+                      ) : null}
+                      <span
+                        className="text-[13px] text-muted-foreground tabular-nums"
+                        title={formatDateTime(release.publishedAt)}
                       >
-                        Release notes
-                      </DisclosureButton>
-                    ) : null}
-                    {release.url ? (
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label={`Open ${release.tag} on GitHub`}
-                              nativeButton={false}
-                              render={
-                                <a
-                                  href={release.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                />
-                              }
-                            >
-                              <HugeiconsIcon
-                                icon={LinkSquare02Icon}
-                                strokeWidth={2}
-                              />
-                            </Button>
+                        {formatShortDate(release.publishedAt)}
+                      </span>
+                      {!release.hasAsset ? (
+                        <StatusText tone="warning" className="text-[13px]">
+                          No tarball
+                        </StatusText>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {release.body ? (
+                        <DisclosureButton
+                          open={open}
+                          onToggle={() =>
+                            setExpanded(open ? null : release.tag)
                           }
-                        />
-                        <TooltipContent>Open on GitHub</TooltipContent>
-                      </Tooltip>
-                    ) : null}
-                    {current
-                      ? null
-                      : (() => {
-                          const disabledReason = busy
-                            ? busyReason
-                            : !release.hasAsset
-                              ? "This release has no tarball asset"
-                              : undefined
-                          const deployButton = (
-                            <Button
-                              size="sm"
-                              variant={
-                                release === newest ? "default" : "outline"
-                              }
-                              disabled={disabledReason !== undefined}
-                              onClick={() => onDeploy(release)}
-                            >
-                              Deploy
-                            </Button>
-                          )
-                          return disabledReason ? (
-                            <Tooltip>
-                              <TooltipTrigger
+                          controls={id}
+                          className="mr-1"
+                        >
+                          Release notes
+                        </DisclosureButton>
+                      ) : null}
+                      {release.url ? (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={`Open ${release.tag} on GitHub`}
+                                nativeButton={false}
                                 render={
-                                  <span
-                                    tabIndex={0}
-                                    className="inline-flex rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                                  <a
+                                    href={release.url}
+                                    target="_blank"
+                                    rel="noreferrer"
                                   />
                                 }
                               >
-                                {deployButton}
-                                <span className="sr-only">
-                                  {" "}
-                                  (disabled: {disabledReason})
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent>{disabledReason}</TooltipContent>
-                            </Tooltip>
-                          ) : (
-                            deployButton
-                          )
-                        })()}
+                                <HugeiconsIcon
+                                  icon={LinkSquare02Icon}
+                                  strokeWidth={2}
+                                />
+                              </Button>
+                            }
+                          />
+                          <TooltipContent>Open on GitHub</TooltipContent>
+                        </Tooltip>
+                      ) : null}
+                      {current
+                        ? null
+                        : (() => {
+                            const disabledReason = busy
+                              ? busyReason
+                              : !release.hasAsset
+                                ? "This release has no tarball asset"
+                                : undefined
+                            const deployButton = (
+                              <Button
+                                size="sm"
+                                variant={
+                                  release === newest ? "default" : "outline"
+                                }
+                                disabled={disabledReason !== undefined}
+                                onClick={() => onDeploy(release)}
+                              >
+                                Deploy
+                              </Button>
+                            )
+                            return disabledReason ? (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <span
+                                      tabIndex={0}
+                                      className="inline-flex rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                                    />
+                                  }
+                                >
+                                  {deployButton}
+                                  <span className="sr-only">
+                                    {" "}
+                                    (disabled: {disabledReason})
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  {disabledReason}
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              deployButton
+                            )
+                          })()}
+                    </div>
                   </div>
+                  {open ? (
+                    <div id={id} className="border-t bg-muted/30 px-4 py-3">
+                      <ReleaseNotes body={release.body} />
+                    </div>
+                  ) : null}
                 </div>
-                {open ? (
-                  <div id={id} className="border-t bg-muted/30 px-4 py-3">
-                    <ReleaseNotes body={release.body} />
-                  </div>
+              )
+            })}
+          </Surface>
+        ) : !failed ? (
+          <InlineNotice
+            icon={Rocket01Icon}
+            title="No releases found on GitHub"
+            body={
+              <>
+                A release needs a <span className="font-mono">v*</span> tag with
+                a packaged tarball asset. Private repositories also need{" "}
+                <span className="font-mono">github.token</span> in config.toml.
+              </>
+            }
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                {repo ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="max-sm:-ml-2.5"
+                    nativeButton={false}
+                    render={
+                      <a
+                        href={`https://github.com/${repo}/releases`}
+                        target="_blank"
+                        rel="noreferrer"
+                      />
+                    }
+                  >
+                    Open on GitHub
+                    <HugeiconsIcon
+                      icon={LinkSquare02Icon}
+                      strokeWidth={2}
+                      data-icon="inline-end"
+                    />
+                  </Button>
                 ) : null}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={refreshing}
+                  onClick={onRefresh}
+                >
+                  {refreshing ? <Spinner data-icon="inline-start" /> : null}
+                  Check again
+                </Button>
               </div>
-            )
-          })}
-        </Surface>
-      )}
+            }
+          />
+        ) : null}
+      </div>
     </section>
   )
 }
