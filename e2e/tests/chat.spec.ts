@@ -55,7 +55,7 @@ test("a finished reply suggests what to ask next, and a suggestion sends", async
 	await expect(chat.messages(page)).toHaveCount(4);
 });
 
-test("each suggestion reaches the page as soon as it is written", async ({ page }) => {
+test("the server sends each suggestion as soon as it is written", async ({ page }) => {
 	const asked = page.waitForResponse((response) => response.url().endsWith("/suggestions") && response.request().method() === "POST");
 	await chat.send(page, "Tell me about tides");
 	const lines = (await (await asked).text()).trim().split("\n");
