@@ -37,13 +37,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # For the release check below, which runs bootstrap and scripts/invite.ts on the unpacked
-      # layers. Started in the background so the image downloads during the build (tmpfs data).
+      # For the release check below, which boots Ponder Chat and runs bootstrap + scripts/invite.ts
+      # on the unpacked layers. Started in the background so the image downloads during the build.
       - name: Start Postgres
         run: |
           (docker run -d --name pg --tmpfs /var/lib/postgresql -p 5432:5432 \
             -e POSTGRES_USER=ponder -e POSTGRES_PASSWORD=ponder -e POSTGRES_DB=ponder \
-            postgres:18 > /tmp/pg.log 2>&1 &)
+            pgvector/pgvector:pg18 > /tmp/pg.log 2>&1 &)
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -79,8 +79,10 @@ jobs:
             [ -n "$archive" ] && tar -I "zstd -d" -xf "$archive" -C "$dir"
           done
           for f in release-manifest.json .output/server/index.mjs .output/server/cli/bootstrap/dist/cli.mjs \
-            .output/server/cli/scripts/invite.js dist/index.html node_modules/.bin/bootstrap node_modules/.bin/tsx \
-            deploy/release.sh sandbox/pyodide/setup.sh scripts/invite.ts scripts/admin.ts package.json; do
+            .output/server/cli/world-postgres/index.mjs .output/server/cli/scripts/invite.js dist/index.html \
+            node_modules/.bin/bootstrap node_modules/.bin/tsx node_modules/@workflow/world-postgres/package.json \
+            node_modules/@workflow/world-postgres/index.mjs deploy/release.sh sandbox/pyodide/setup.sh \
+            scripts/invite.ts scripts/admin.ts package.json; do
             [ -e "$dir/$f" ] || { echo "Missing in unpacked release: $f"; exit 1; }
           done
           for f in sandbox/pyodide/vendor sandbox/pyodide/node_modules sandbox/pyodide/.deno \
@@ -117,6 +119,35 @@ jobs:
             node scripts/invite.ts list
           DATABASE_URL=postgres://ponder:ponder@127.0.0.1:5432/ponder BETTER_AUTH_SECRET=release-check-0123456789abcdef \
             node_modules/.bin/tsx scripts/invite.ts list
+          # Boot the server with WORKFLOW_TARGET_WORLD=@workflow/world-postgres and verify /health/deep
+          # (the exact readiness gate ponder-ops waits on after swapping the current symlink).
+          docker exec pg psql -U ponder -d ponder -c "CREATE EXTENSION IF NOT EXISTS vector" >/dev/null
+          PORT=3599 \
+            DATABASE_URL=postgres://ponder:ponder@127.0.0.1:5432/ponder \
+            WORKFLOW_POSTGRES_URL=postgres://ponder:ponder@127.0.0.1:5432/ponder \
+            WORKFLOW_TARGET_WORLD=@workflow/world-postgres \
+            WORKFLOW_POSTGRES_APPLICATION_MANAGED_SHUTDOWN=1 \
+            BETTER_AUTH_SECRET=release-check-0123456789abcdef \
+            node .output/server/index.mjs > /tmp/ponder-release-check.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill -TERM "$SERVER_PID" 2>/dev/null || true' EXIT
+          healthy=0
+          for i in $(seq 1 60); do
+            body=$(curl -fsS http://127.0.0.1:3599/health/deep 2>/dev/null || true)
+            if [ -n "$body" ] && node -e 'const h = JSON.parse(process.argv[1]); process.exit(h.ok && h.dbOk && h.webBuildPresent && h.workerLockHeld ? 0 : 1)' "$body"; then
+              echo "health/deep OK: $body"
+              healthy=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$healthy" != 1 ]; then
+            echo "Ponder Chat failed /health/deep on unpacked release:"
+            cat /tmp/ponder-release-check.log
+            exit 1
+          fi
+          kill -TERM "$SERVER_PID" 2>/dev/null || true
+          wait "$SERVER_PID" 2>/dev/null || true
 
       - name: Keep the dry run's release
         if: github.event_name == 'workflow_dispatch'

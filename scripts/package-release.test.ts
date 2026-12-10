@@ -62,6 +62,7 @@ function fixture(): string {
 	write(root, ".output/server/package.json", '{"name":"traced-node-modules","type":"module"}\n');
 	write(root, ".output/server/cli/bootstrap/dist/cli.mjs", "export async function setupDatabase() {}\n");
 	write(root, ".output/server/cli/bootstrap/src/drizzle/migrations/0000_init.sql", "select 1;\n");
+	write(root, ".output/server/cli/world-postgres/index.mjs", "export function createWorld() { return { ok: true }; }\n");
 	for (const name of CLI_SCRIPTS) {
 		write(root, `.output/server/cli/scripts/${name}.js`, `console.log("${name}");\n`);
 	}
@@ -215,6 +216,7 @@ describe("packageRelease", () => {
 			".output/server/index.mjs",
 			".output/server/cli/bootstrap/dist/cli.mjs",
 			".output/server/cli/bootstrap/src/drizzle/migrations/0000_init.sql",
+			".output/server/cli/world-postgres/index.mjs",
 			".output/server/cli/scripts/invite.js",
 			"deploy/release.sh",
 			"deploy/Caddyfile",
@@ -225,6 +227,8 @@ describe("packageRelease", () => {
 			"sandbox/pyodide/deno.json",
 			"node_modules/.bin/bootstrap",
 			"node_modules/.bin/tsx",
+			"node_modules/@workflow/world-postgres/package.json",
+			"node_modules/@workflow/world-postgres/index.mjs",
 			"scripts/invite.ts",
 			"scripts/admin.ts",
 			"scripts/credits.ts",
@@ -272,6 +276,12 @@ describe("packageRelease", () => {
 		expect(readFileSync(join(unpacked, "scripts/invite.ts"), "utf8")).toContain("../.output/server/cli/scripts/invite.js");
 		expect(execFileSync(join(unpacked, "node_modules/.bin/tsx"), [join(unpacked, "scripts/invite.ts")], { encoding: "utf8" }).trim()).toBe("invite");
 		execFileSync(join(unpacked, "node_modules/.bin/bootstrap"), [], { cwd: unpacked, encoding: "utf8" });
+		expect(
+			execFileSync("node", ["-e", 'import("@workflow/world-postgres").then((m) => console.log(typeof m.createWorld))'], {
+				cwd: unpacked,
+				encoding: "utf8",
+			}).trim(),
+		).toBe("function");
 	});
 
 	it("keeps unchanged layer hashes stable across frontend-only and backend-only edits", () => {

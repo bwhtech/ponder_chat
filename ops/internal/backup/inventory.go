@@ -3,25 +3,16 @@ package backup
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path"
 	"regexp"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/bwhtech/ponder_chat/ops/internal/store"
 )
 
-// PresignTTL is how long a download link works.
-const PresignTTL = 5 * time.Minute
-
 // ErrOffsiteDisabled is returned when S3 is not configured.
 var ErrOffsiteDisabled = errors.New("backup: offsite backups are not configured (backup.s3.bucket is empty)")
-
-// ErrForeignKey is returned by PresignDownload for a key that is not a
-// backup of this instance.
-var ErrForeignKey = errors.New("backup: not a backup of this instance")
 
 // BackupInventory is the GET /api/backups payload.
 type BackupInventory struct {
@@ -126,34 +117,3 @@ func summarizeTiers(inv *BackupInventory) {
 }
 
 var s3DumpFile = regexp.MustCompile(`^ponder_chat-\d{8}-\d{6}-(scheduled|manual|pre-update)\.dump\.age$`)
-
-// PresignDownload returns a short-lived GET URL for an offsite backup of
-// this instance. Keys outside <tier>/<instance_id>/ are refused, so the
-// console cannot be used to sign arbitrary bucket keys.
-func (m *Manager) PresignDownload(ctx context.Context, key string) (string, time.Time, error) {
-	if m.opts.S3 == nil {
-		return "", time.Time{}, ErrOffsiteDisabled
-	}
-	if !m.ownsKey(key) {
-		return "", time.Time{}, fmt.Errorf("%w: %q is not a backup of instance %q", ErrForeignKey, key, m.opts.InstanceID)
-	}
-	expires := m.opts.Now().UTC().Add(PresignTTL)
-	url, err := m.opts.S3.PresignGetObject(ctx, key, PresignTTL)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	return url, expires, nil
-}
-
-func (m *Manager) ownsKey(key string) bool {
-	parts := strings.Split(key, "/")
-	if len(parts) != 3 || parts[1] != m.opts.InstanceID || !s3DumpFile.MatchString(parts[2]) {
-		return false
-	}
-	for _, tier := range Tiers {
-		if parts[0] == tier {
-			return true
-		}
-	}
-	return false
-}

@@ -30,6 +30,7 @@ const REQUIRED = [
 	".output/server/index.mjs",
 	".output/server/cli/bootstrap/dist/cli.mjs",
 	".output/server/cli/bootstrap/src/drizzle/migrations",
+	".output/server/cli/world-postgres/index.mjs",
 	...CLI_SCRIPTS.map((name) => `.output/server/cli/scripts/${name}.js`),
 	"dist/index.html",
 	"deploy",
@@ -349,6 +350,16 @@ function writeCliShims(stage: string): void {
 	const tsxBin = join(binDir, "tsx");
 	writeFileSync(tsxBin, '#!/usr/bin/env bash\nexec node "$@"\n');
 	chmodSync(tsxBin, 0o755);
+
+	// workflow/runtime dynamically loads process.env.WORKFLOW_TARGET_WORLD ("@workflow/world-postgres")
+	// from the release root; shim it to the bundled ESM build so root node_modules stays empty.
+	const worldDir = join(stage, "node_modules", "@workflow", "world-postgres");
+	mkdirSync(worldDir, { recursive: true });
+	writeFileSync(
+		join(worldDir, "package.json"),
+		`${JSON.stringify({ name: "@workflow/world-postgres", type: "module", main: "./index.mjs", exports: { ".": "./index.mjs" } }, null, 2)}\n`,
+	);
+	writeFileSync(join(worldDir, "index.mjs"), 'export * from "../../../.output/server/cli/world-postgres/index.mjs";\n');
 
 	const scriptsDir = join(stage, "scripts");
 	mkdirSync(scriptsDir, { recursive: true });

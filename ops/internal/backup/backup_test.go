@@ -157,33 +157,6 @@ func TestRunFallsBackToPutWhenCopyFails(t *testing.T) {
 	}
 }
 
-func TestPresignDownload(t *testing.T) {
-	h := newHarness(t, utc("2026-12-08T02:15:00Z"), nil)
-	ctx := context.Background()
-	good := "weekly/acme/ponder_chat-20261206-021500-scheduled.dump.age"
-	url, expires, err := h.m.PresignDownload(ctx, good)
-	if err != nil || !strings.Contains(url, good) || !expires.Equal(h.now.Add(PresignTTL)) {
-		t.Fatalf("url %q expires %v err %v", url, expires, err)
-	}
-	for _, key := range []string{
-		"weekly/other/ponder_chat-20261206-021500-scheduled.dump.age",
-		"secrets/acme/ponder_chat-20261206-021500-scheduled.dump.age",
-		"daily/acme/../../etc/passwd",
-		"daily/acme/nested/ponder_chat-20261206-021500-scheduled.dump.age",
-		"daily/acme/ponder_chat-20261206-021500-scheduled.dump",
-		"daily/acme/notes.txt",
-		"acme/ponder_chat-20261206-021500-scheduled.dump.age",
-		"",
-	} {
-		if _, _, err := h.m.PresignDownload(ctx, key); err == nil {
-			t.Errorf("presigned %q", key)
-		}
-	}
-	if len(h.s3.presigns) != 1 {
-		t.Fatalf("presigned %v", h.s3.presigns)
-	}
-}
-
 func TestLocalRetentionPrunesOnlyOldDumps(t *testing.T) {
 	h := newHarness(t, utc("2026-12-08T02:15:00Z"), func(o *Options) { o.Backup.LocalKeep = 3 })
 	if err := os.MkdirAll(h.dir, 0o750); err != nil {
@@ -309,12 +282,5 @@ func TestOnResultReportsEveryRun(t *testing.T) {
 	if len(got) != 2 || got[0].status != store.StatusOK || got[0].err != nil ||
 		got[1].status != store.StatusFailed || got[1].err == nil {
 		t.Fatalf("OnResult calls = %+v", got)
-	}
-}
-
-func TestPresignDownloadRefusesForeignKeys(t *testing.T) {
-	h := newHarness(t, utc("2026-12-08T02:15:00Z"), nil)
-	if _, _, err := h.m.PresignDownload(context.Background(), "daily/other/ponder_chat-20261206-021500-scheduled.dump.age"); !errors.Is(err, ErrForeignKey) {
-		t.Fatalf("err = %v", err)
 	}
 }

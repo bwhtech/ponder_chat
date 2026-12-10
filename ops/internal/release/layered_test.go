@@ -143,7 +143,10 @@ func publishLayered(t *testing.T, e *testEnv, o layeredOpts) publishedLayered {
 	serverEntries := []tarEntry{
 		{name: ".output/server/index.mjs", body: o.serverCode},
 		{name: ".output/server/cli/bootstrap/dist/cli.mjs", body: "export async function setupDatabase() {}"},
+		{name: ".output/server/cli/world-postgres/index.mjs", body: "export function createWorld() {}"},
 		{name: "node_modules/.bin/bootstrap", body: "#!/usr/bin/env node\n", mode: 0o755},
+		{name: "node_modules/@workflow/world-postgres/package.json", body: `{"name":"@workflow/world-postgres","type":"module","main":"./index.mjs"}`},
+		{name: "node_modules/@workflow/world-postgres/index.mjs", body: `export * from "../../../.output/server/cli/world-postgres/index.mjs";`},
 		{name: "scripts/invite.ts", body: `import "../.output/server/cli/scripts/invite.js";`},
 		{name: "deploy/ponder-chat.service", body: "[Unit]\n"},
 		{name: "package.json", body: `{"name":"ponder-chat","type":"module"}`},
@@ -282,6 +285,10 @@ func TestLayeredDeployFreshThenIncrementalReuse(t *testing.T) {
 	// Precompress step reused vendor-111.js (.br/.gz) and compressed the 2 changed files (index.html, app-102.js).
 	if s := stepByName(t, run3, StepPrepare); !strings.Contains(s.Message, "2 new, 1 reused") {
 		t.Errorf("prepare step = %q, want '2 new, 1 reused'", s.Message)
+	}
+	// Reused server layer preserves root node_modules shims (bootstrap + @workflow/world-postgres).
+	if got := e.read(dir3 + "node_modules/@workflow/world-postgres/index.mjs"); !strings.Contains(got, "world-postgres/index.mjs") {
+		t.Errorf("world-postgres shim missing after server layer reuse: %q", got)
 	}
 }
 
