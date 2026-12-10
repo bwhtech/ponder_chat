@@ -37,7 +37,7 @@ function world(provider: Effect.Effect<OpenRouterProvider, OpenRouterKey.NoOpenR
 	const key = OpenRouterKey.OpenRouterKey.of({ key: unused, provider, status: unused, check: () => unused, save: () => unused });
 	// Nothing listens on port 9: a query fails at once, as a database that is down.
 	const config = PonderConfig.layerFromEnv({ DATABASE_URL: "postgres://nobody:nothing@127.0.0.1:9/none" });
-	const settings = Settings.Settings.of({ get: Effect.succeed({ utilityModel: "test/title" }) } as unknown as Settings.Settings["Service"]);
+	const settings = Settings.Settings.of({ get: Effect.succeed({ titleModel: "test/title" }) } as unknown as Settings.Settings["Service"]);
 	const layer = Layer.mergeAll(Layer.succeed(OpenRouterKey.OpenRouterKey, key), Layer.succeed(Settings.Settings, settings), Logger.layer([logger])).pipe(Layer.provideMerge(Database.layer), Layer.provideMerge(config));
 	return { logs, layer };
 }

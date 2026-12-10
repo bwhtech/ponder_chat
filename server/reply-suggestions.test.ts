@@ -22,4 +22,12 @@ describe("turnToSuggestFor", () => {
 		const waiting = message("assistant", [{ type: "tool-connector_call", toolCallId: "c1", state: "approval-requested", input: {}, approval: { id: "a1" } }] as UIMessage["parts"]);
 		assert.strictEqual(turnToSuggestFor([message("user", text("Create the issue")), waiting]), null);
 	});
+
+	it("names the model that wrote the reply; under Auto, the one Auto picked", () => {
+		const asked = message("user", text("Tell me about tides"));
+		const chatModel = (metadata: unknown) => turnToSuggestFor([asked, message("assistant", text("Tides follow the moon."), metadata)])?.chatModel;
+		assert.strictEqual(chatModel({ model: "z-ai/glm-5.3" }), "z-ai/glm-5.3");
+		assert.strictEqual(chatModel({ model: "openrouter/auto", answeredBy: "anthropic/claude-haiku-5.5" }), "anthropic/claude-haiku-5.5");
+		assert.strictEqual(chatModel({ model: "openrouter/auto" }), undefined);
+	});
 });

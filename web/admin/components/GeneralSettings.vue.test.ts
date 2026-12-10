@@ -83,7 +83,7 @@ vi.mock("./OpenRouterKeyDialog.vue", async () => {
 
 function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 	const form: SettingsForm = {
-		saved: { defaultDailyCredits: 50, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", utilityModel: "m1", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10 },
+		saved: { defaultDailyCredits: 50, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", titleModel: "m1", suggestionsModel: "m1", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10 },
 		admins: [{ id: "u/1", name: "Ana", email: "ana@example.org" }],
 		openRouterKey: { source: "settings", unreadable: false, updatedAt: "2026-12-01T10:00:00.000Z", updatedBy: "Ana" },
 		defaultCredits: "50",
@@ -93,8 +93,12 @@ function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 		savingPdf: false,
 		compactionModel: "m1",
 		savingModel: false,
-		utilityModel: "m1",
-		savingUtilityModel: false,
+		titleModel: "m1",
+		savingTitleModel: false,
+		suggestionsModel: "m1",
+		savingSuggestionsModel: false,
+		suggestionsUseChatModel: false,
+		savingSuggestionsChatModel: false,
 		autoCostTier: "medium",
 		savingTier: false,
 		schedulesEnabled: true,
@@ -112,7 +116,9 @@ function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 		save: vi.fn(() => undefined),
 		setPdfReading: vi.fn((_onServer: boolean) => Promise.resolve()),
 		setCompactionModel: vi.fn((_model: string) => Promise.resolve()),
-		setUtilityModel: vi.fn((_model: string) => Promise.resolve()),
+		setTitleModel: vi.fn((_model: string) => Promise.resolve()),
+		setSuggestionsModel: vi.fn((_model: string) => Promise.resolve()),
+		setSuggestionsUseChatModel: vi.fn((_on: boolean) => Promise.resolve()),
 		setAutoCostTier: vi.fn((_tier: AutoCostTier) => Promise.resolve()),
 		setSchedulesEnabled: vi.fn((_enabled: boolean) => Promise.resolve()),
 		setMaxSchedulesPerUser: vi.fn((_max: number) => Promise.resolve()),
@@ -193,8 +199,12 @@ describe("GeneralSettings", () => {
 		await row(wrapper, "Summary model").get("[data-select]").setValue("");
 		expect(form.setCompactionModel).toHaveBeenLastCalledWith("");
 
-		await row(wrapper, "Utility model").get("[data-select]").setValue("m2");
-		expect(form.setUtilityModel).toHaveBeenCalledWith("m2");
+		await row(wrapper, "Title model").get("[data-select]").setValue("m2");
+		expect(form.setTitleModel).toHaveBeenCalledWith("m2");
+		await row(wrapper, "Suggestions model").get("[data-select]").setValue("m2");
+		expect(form.setSuggestionsModel).toHaveBeenCalledWith("m2");
+		await row(wrapper, "Use the chat's model for suggestions").get('[role="switch"]').trigger("click");
+		expect(form.setSuggestionsUseChatModel).toHaveBeenCalledWith(true);
 
 		await row(wrapper, "Allow schedules").get('[role="switch"]').trigger("click");
 		expect(form.setSchedulesEnabled).toHaveBeenCalledWith(false);

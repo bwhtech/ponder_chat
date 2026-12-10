@@ -34,6 +34,23 @@ test("an admin sets how much Auto may spend, and the next reply asks for it", as
 	}
 });
 
+test("with the chat's model on, the model that wrote the reply suggests what to ask next", async ({ page, admin, db }) => {
+	try {
+		await page.goto("/admin/settings");
+		await page.getByRole("dialog").getByLabel("Use the chat's model for suggestions").click();
+		await expect(page.getByText("Suggestions use the chat's model")).toBeVisible();
+
+		await page.goto("/");
+		await chat.send(page, "Tell me about tides");
+		await chat.idle(page);
+		await expect(chat.reply(page).getByRole("button", { name: "What are the trade-offs?" })).toBeVisible();
+		// Auto answered as Claude Haiku 5.5 (e2e/fake/server.ts).
+		await expect.poll(async () => (await db<{ model: string }[]>`select model from runs where "user" = ${admin.id} and function_id = 'reply-suggestions'`).map((row) => row.model)).toEqual(["anthropic/claude-haiku-5.5"]);
+	} finally {
+		await page.request.put("/api/admin/settings/suggestions-chat-model", { data: { on: false }, headers: { Origin: e2e.baseUrl } });
+	}
+});
+
 test("the settings tell an admin where the OpenRouter key comes from, and no part of it", async ({ page, admin }) => {
 	void admin;
 	const { openRouterKey } = await jsonOf<{ openRouterKey: object }>(await page.request.get("/api/admin/settings"));

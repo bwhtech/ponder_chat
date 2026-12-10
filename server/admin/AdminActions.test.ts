@@ -89,7 +89,9 @@ function world(options: {
 			creditsPerUsd: 1000,
 			pdfTextOnServer: true,
 			compactionModel: Settings.DEFAULT_COMPACTION_MODEL,
-			utilityModel: Settings.DEFAULT_UTILITY_MODEL,
+			titleModel: Settings.DEFAULT_TITLE_MODEL,
+			suggestionsModel: Settings.DEFAULT_SUGGESTIONS_MODEL,
+			suggestionsUseChatModel: false,
 			autoCostTier: "medium",
 			schedulesEnabled: true,
 			maxSchedulesPerUser: 10,
@@ -154,7 +156,9 @@ function world(options: {
 			update: (input) => settingsChange((on) => Object.assign(on, input)),
 			setPdfTextOnServer: (on) => settingsChange((settings) => (settings.pdfTextOnServer = on)),
 			setCompactionModel: (model) => settingsChange((settings) => (settings.compactionModel = model)),
-			setUtilityModel: (model) => settingsChange((settings) => (settings.utilityModel = model)),
+			setTitleModel: (model) => settingsChange((settings) => (settings.titleModel = model)),
+			setSuggestionsModel: (model) => settingsChange((settings) => (settings.suggestionsModel = model)),
+			setSuggestionsUseChatModel: (on) => settingsChange((settings) => (settings.suggestionsUseChatModel = on)),
 			setAutoCostTier: (tier) => settingsChange((settings) => (settings.autoCostTier = tier)),
 			setSchedulesEnabled: (on) => settingsChange((settings) => (settings.schedulesEnabled = on)),
 			setMaxSchedulesPerUser: (max) => settingsChange((settings) => (settings.maxSchedulesPerUser = max)),
@@ -554,17 +558,27 @@ describe("AdminActions", () => {
 			assert.deepStrictEqual(state.events, []);
 		});
 
-		it("sets a utility model with a private endpoint", async () => {
+		it("sets a title and a suggestions model with a private endpoint", async () => {
 			const { state, run } = world();
-			assert.strictEqual((await run((actions) => actions.setUtilityModel(admin, "openai/gpt-zdr"))).utilityModel, "openai/gpt-zdr");
-			assert.deepInclude(state.events[0], { action: "set-utility-model", before: { utilityModel: Settings.DEFAULT_UTILITY_MODEL }, after: { utilityModel: "openai/gpt-zdr" } });
+			assert.strictEqual((await run((actions) => actions.setTitleModel(admin, "openai/gpt-zdr"))).titleModel, "openai/gpt-zdr");
+			assert.strictEqual((await run((actions) => actions.setSuggestionsModel(admin, "openai/gpt-zdr"))).suggestionsModel, "openai/gpt-zdr");
+			assert.deepInclude(state.events[0], { action: "set-title-model", before: { titleModel: Settings.DEFAULT_TITLE_MODEL }, after: { titleModel: "openai/gpt-zdr" } });
+			assert.deepInclude(state.events[1], { action: "set-suggestions-model", before: { suggestionsModel: Settings.DEFAULT_SUGGESTIONS_MODEL }, after: { suggestionsModel: "openai/gpt-zdr" } });
 		});
 
-		it("refuses a utility model with no private endpoint", async () => {
+		it("refuses a title or suggestions model with no private endpoint", async () => {
 			const { state, refusal } = world();
-			assert.instanceOf(await refusal((actions) => actions.setUtilityModel(admin, "open/leaky")), AdminActions.NoPrivateEndpoint);
-			assert.strictEqual(state.settings.utilityModel, Settings.DEFAULT_UTILITY_MODEL);
+			assert.instanceOf(await refusal((actions) => actions.setTitleModel(admin, "open/leaky")), AdminActions.NoPrivateEndpoint);
+			assert.instanceOf(await refusal((actions) => actions.setSuggestionsModel(admin, "open/leaky")), AdminActions.NoPrivateEndpoint);
+			assert.strictEqual(state.settings.titleModel, Settings.DEFAULT_TITLE_MODEL);
+			assert.strictEqual(state.settings.suggestionsModel, Settings.DEFAULT_SUGGESTIONS_MODEL);
 			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("sets suggestions to use the chat's model", async () => {
+			const { state, run } = world();
+			assert.isTrue((await run((actions) => actions.setSuggestionsUseChatModel(admin, true))).suggestionsUseChatModel);
+			assert.deepInclude(state.events[0], { action: "set-suggestions-chat-model", before: { suggestionsUseChatModel: false }, after: { suggestionsUseChatModel: true } });
 		});
 
 		it("sets Auto's cost tier", async () => {
