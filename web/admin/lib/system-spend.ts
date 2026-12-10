@@ -6,6 +6,7 @@ import type { SystemSpend } from "../api";
  */
 const LINES = [
 	{ functionId: "thread-title", label: "Chat names", what: "A name for each new chat" },
+	{ functionId: "reply-suggestions", label: "Suggested questions", what: "What to ask next, under each reply" },
 	{ functionId: "memory-embed", label: "Memory", what: "Embedding memories and memory searches" },
 	{ functionId: "workspace-index", label: "Workspace documents", what: "Reading and indexing each document" },
 	{ functionId: "workspace-search", label: "Workspace search", what: "Finding passages of documents for a reply" },

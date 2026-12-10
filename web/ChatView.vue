@@ -11,6 +11,7 @@ import { appName } from "./brand";
 import { useDraft } from "./drafts";
 import { canUndo, MEMORY_LABELS, useRememberedNotes } from "./remembered-notes";
 import { useReplyFeedback } from "./reply-feedback";
+import { useReplySuggestions } from "./reply-suggestions";
 import { closeOpenCalls, useMessageQueue, waitingOnPerson, type Queued } from "./message-queue";
 import { isAuto } from "../shared/auto-model";
 import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models } from "./models";
@@ -140,9 +141,10 @@ const { messages, sendMessage, addToolApprovalResponse, status, error, stop, reg
 		threadChanged = true;
 		if (isRecord(part.data) && part.data.unsent) unsent = textOf(messages.value.findLast((message) => message.role === "user"));
 	},
-	onFinish: () => {
+	onFinish: ({ isAbort, isDisconnect, isError }) => {
 		emit("saved");
 		void notes.load({ wait: true });
+		if (!isAbort && !isDisconnect && !isError) void nextPrompts.ask();
 	},
 	onError: () => {
 		emit("refused");
@@ -177,12 +179,14 @@ if (props.initialMessages.length) void loadTranscript().catch(() => undefined);
 const notes = useRememberedNotes(props.threadId);
 const { byMessage: remembered, fresh: newSaves, undo: undoRemembered } = notes;
 const feedback = useReplyFeedback(props.threadId);
+const nextPrompts = useReplySuggestions(props.threadId, () => lastMessage.value?.id);
 
 onMounted(() => {
 	// A new chat has no replies, so nothing was remembered or rated in it yet.
 	if (props.initialMessages.length) {
 		void notes.load();
 		void feedback.load();
+		void nextPrompts.load();
 	}
 	// The reply was still being written when the thread loaded (after a reload, say): follow it.
 	if (props.running) void resumeStream();
@@ -290,6 +294,36 @@ function settleFooter(dx: number, dy: number) {
 	if (!field || (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 	const easing = getComputedStyle(document.documentElement).getPropertyValue("--ease-out-strong").trim() || "ease-out";
 	field.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 300, easing });
+}
+
+/** A tapped suggestion moves from where it sat under the reply into its place as your message. */
+function sendSuggestion(text: string) {
+	const from = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Ask next"] [data-slot="suggestion"]')).find((el) => el.textContent?.trim() === text)?.getBoundingClientRect();
+	const lastSent = () => messages.value.findLast((message) => message.role === "user")?.id;
+	const sentBefore = lastSent();
+	if (from && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+		const stop = watch(
+			lastSent,
+			(id) => {
+				if (id === sentBefore) return;
+				stop();
+				const bubble = Array.from(document.querySelectorAll<HTMLElement>('[data-role="user"] [data-slot="bubble-content"]')).at(-1);
+				if (!bubble) return;
+				const to = bubble.getBoundingClientRect();
+				const easing = getComputedStyle(document.documentElement).getPropertyValue("--ease-out-strong").trim() || "ease-out";
+				bubble.animate(
+					[
+						{ transform: `translate(${from.right - to.right}px, ${from.top - to.top}px) scale(${from.width / to.width})`, transformOrigin: "right top" },
+						{ transform: "none", transformOrigin: "right top" },
+					],
+					{ duration: 300, easing },
+				);
+			},
+			{ flush: "post" },
+		);
+		setTimeout(stop, 1000);
+	}
+	void send(text);
 }
 
 /** The greeting fades out where it stood, out of the layout, so it does not hold the field up. */
@@ -492,6 +526,7 @@ async function send(text: string, files: File[] = []) {
 }
 
 function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued) {
+	nextPrompts.clear();
 	const closed = closeOpenCalls(messages.value);
 	if (closed) messages.value = closed;
 	// The first message: the thread shows in the list now, not once the reply ends.
@@ -510,6 +545,13 @@ function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued
 /** The text the person wrote in a message. */
 function textOf(message: UIMessage | undefined) {
 	return (message?.parts ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+}
+
+/** What to ask next, under the newest reply while nothing else is on its way. */
+function nextPromptsFor(message: UIMessage) {
+	const shown = nextPrompts.shown.value;
+	if (shown?.messageId !== message.id || message !== lastMessage.value || busy.value || queue.items.value.length) return [];
+	return outOfCredits.value || workspace.lostAccess.value ? [] : shown.suggestions;
 }
 
 /** What a reply used, for the line under it: "Sources only", "Sources + web" or "Deep research". */
@@ -782,6 +824,9 @@ function replyModelId(message: UIMessage) {
 									</button>
 									<span v-else-if="save.undoneAt" class="px-1 py-0.5 text-p-sm text-ink-gray-5">Undone</span>
 								</div>
+								<Suggestions v-if="nextPromptsFor(message).length" layout="stack" role="group" aria-label="Ask next">
+									<Suggestion v-for="text in nextPromptsFor(message)" :key="text" :suggestion="text" @select="sendSuggestion" />
+								</Suggestions>
 							</MessageContent>
 						</Message>
 						<CompactionDivider v-if="message.id === summarized" />

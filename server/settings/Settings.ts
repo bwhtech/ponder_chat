@@ -32,6 +32,12 @@ export type AppSettings = {
 	pdfTextOnServer: boolean;
 	/** The model that writes the summary when a chat gets too long (compaction/summarize.ts). */
 	compactionModel: string;
+	/** The model that names a new chat (thread-title.ts). */
+	titleModel: string;
+	/** With suggestionsUseChatModel on, the model that suggests what to ask next for a reply that does not name its own (reply-suggestions.ts). */
+	suggestionsModel: string;
+	/** On: the reply's own model suggests what to ask next. Off: DEFAULT_SUGGESTIONS_MODEL does. */
+	suggestionsUseChatModel: boolean;
 	/** How much Auto may spend on a request (models/AutoRouter.ts). */
 	autoCostTier: AutoCostTier;
 	/** Off: no one can make a Schedule or run one now, and the sweep starts none (schedules/). Schedules already made stay. */
@@ -45,6 +51,10 @@ export type AutoCostTier = (typeof AUTO_COST_TIERS)[number];
 
 /** Cheap, with a 1M-token window on every private (ZDR) endpoint. */
 export const DEFAULT_COMPACTION_MODEL = "deepseek/deepseek-v4.1-flash";
+
+/** Fast and cheap, with no thinking asked for; on a private (ZDR) endpoint, and on the list an admin picks from (models/Models.ts). */
+export const DEFAULT_TITLE_MODEL = "z-ai/glm-5.3";
+export const DEFAULT_SUGGESTIONS_MODEL = "deepseek/deepseek-v4.1-flash";
 
 /** The most Schedules a person may have, until an admin changes it, and the range an admin may set. */
 export const DEFAULT_MAX_SCHEDULES_PER_USER = 10;
@@ -60,6 +70,9 @@ const SettingsRow = Schema.Struct({
 	org_daily_credits: Schema.NullOr(Schema.Number),
 	pdf_text_on_server: Schema.Boolean,
 	compaction_model: Schema.NullOr(Schema.String),
+	title_model: Schema.NullOr(Schema.String),
+	suggestions_model: Schema.NullOr(Schema.String),
+	suggestions_use_chat_model: Schema.Boolean,
 	auto_cost_tier: Schema.Literals(AUTO_COST_TIERS),
 	schedules_enabled: Schema.Boolean,
 	max_schedules_per_user: Schema.Number,
@@ -76,6 +89,9 @@ export class Settings extends Context.Service<
 		readonly setOrgDailyCredits: (credits: number | null, by: string) => Effect.Effect<void, SqlError>;
 		readonly setPdfTextOnServer: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
 		readonly setCompactionModel: (model: string, by: string) => Effect.Effect<void, SqlError>;
+		readonly setTitleModel: (model: string, by: string) => Effect.Effect<void, SqlError>;
+		readonly setSuggestionsModel: (model: string, by: string) => Effect.Effect<void, SqlError>;
+		readonly setSuggestionsUseChatModel: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
 		readonly setAutoCostTier: (tier: AutoCostTier, by: string) => Effect.Effect<void, SqlError>;
 		readonly setSchedulesEnabled: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
 		/** Within MAX_SCHEDULES_RANGE: the route checks it. Schedules a person has above it stay. */
@@ -104,6 +120,9 @@ const make = Effect.gen(function* () {
 			on conflict (id) do nothing`;
 		yield* sql`alter table settings add column if not exists pdf_text_on_server boolean not null default true`;
 		yield* sql`alter table settings add column if not exists compaction_model text`;
+		yield* sql`alter table settings add column if not exists title_model text`;
+		yield* sql`alter table settings add column if not exists suggestions_model text`;
+		yield* sql`alter table settings add column if not exists suggestions_use_chat_model boolean not null default false`;
 		yield* sql`alter table settings add column if not exists auto_cost_tier text not null default 'medium'`;
 		yield* sql`alter table settings add column if not exists schedules_enabled boolean not null default true`;
 		yield* sql`alter table settings add column if not exists org_daily_credits integer`;
@@ -113,7 +132,7 @@ const make = Effect.gen(function* () {
 	const findSettings = SqlSchema.findOneOption({
 		Request: Schema.Void,
 		Result: SettingsRow,
-		execute: () => sql`select default_daily_credits, credits_per_usd, org_daily_credits, pdf_text_on_server, compaction_model, auto_cost_tier,
+		execute: () => sql`select default_daily_credits, credits_per_usd, org_daily_credits, pdf_text_on_server, compaction_model, title_model, suggestions_model, suggestions_use_chat_model, auto_cost_tier,
 			schedules_enabled, max_schedules_per_user from settings where id = 1`,
 	});
 
@@ -131,6 +150,9 @@ const make = Effect.gen(function* () {
 			orgDailyCredits: row.org_daily_credits,
 			pdfTextOnServer: row.pdf_text_on_server,
 			compactionModel: row.compaction_model ?? DEFAULT_COMPACTION_MODEL,
+			titleModel: row.title_model ?? DEFAULT_TITLE_MODEL,
+			suggestionsModel: row.suggestions_model ?? DEFAULT_SUGGESTIONS_MODEL,
+			suggestionsUseChatModel: row.suggestions_use_chat_model,
 			autoCostTier: row.auto_cost_tier,
 			schedulesEnabled: row.schedules_enabled,
 			maxSchedulesPerUser: row.max_schedules_per_user,
@@ -164,6 +186,21 @@ const make = Effect.gen(function* () {
 		yield* forget;
 	});
 
+	const setTitleModel = Effect.fn("Settings.setTitleModel")(function* (model: string, by: string) {
+		yield* sql`update settings set title_model = ${model}, updated_by = ${by}, updated_at = now() where id = 1`;
+		yield* forget;
+	});
+
+	const setSuggestionsModel = Effect.fn("Settings.setSuggestionsModel")(function* (model: string, by: string) {
+		yield* sql`update settings set suggestions_model = ${model}, updated_by = ${by}, updated_at = now() where id = 1`;
+		yield* forget;
+	});
+
+	const setSuggestionsUseChatModel = Effect.fn("Settings.setSuggestionsUseChatModel")(function* (on: boolean, by: string) {
+		yield* sql`update settings set suggestions_use_chat_model = ${on}, updated_by = ${by}, updated_at = now() where id = 1`;
+		yield* forget;
+	});
+
 	const setAutoCostTier = Effect.fn("Settings.setAutoCostTier")(function* (tier: AutoCostTier, by: string) {
 		yield* sql`update settings set auto_cost_tier = ${tier}, updated_by = ${by}, updated_at = now() where id = 1`;
 		yield* forget;
@@ -179,7 +216,7 @@ const make = Effect.gen(function* () {
 		yield* forget;
 	});
 
-	return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser });
+	return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setTitleModel, setSuggestionsModel, setSuggestionsUseChatModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser });
 });
 
 export const layer = Layer.effect(Settings, make);

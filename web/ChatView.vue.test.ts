@@ -18,7 +18,7 @@ type LazyOptions = {
 	id: string;
 	transport: { options: TransportOptions };
 	onData?: (part: { type: string; data?: unknown }) => void;
-	onFinish?: () => void;
+	onFinish?: (event: { isAbort: boolean; isDisconnect: boolean; isError: boolean }) => void;
 	onError?: (err: Error) => void;
 };
 
@@ -466,6 +466,10 @@ vi.mock("./remembered-notes", () => ({
 	useRememberedNotes: () => notesState,
 }));
 vi.mock("./reply-feedback", () => ({ useReplyFeedback: () => feedbackState }));
+vi.mock("./reply-suggestions", async () => {
+	const { ref } = await import("vue");
+	return { useReplySuggestions: () => ({ shown: ref(null), load: vi.fn(), ask: vi.fn(), clear: vi.fn() }) };
+});
 vi.mock("./workspaces/chat-workspace", () => ({
 	useChatWorkspace: (_threadId: string, saved: () => string | undefined, started: () => boolean) => {
 		queueMicrotask(() => {
@@ -880,7 +884,7 @@ describe("ChatView", () => {
 		const req = opts.transport.options.prepareSendMessagesRequest({ id: "t-send", messages: [] });
 		expect(req.body.id).toBe("t-send");
 
-		opts.onFinish?.();
+		opts.onFinish?.({ isAbort: false, isDisconnect: false, isError: false });
 		expect(wrapper.emitted("saved")).toHaveLength(1);
 		opts.onError?.(new Error("fail"));
 		expect(wrapper.emitted("refused")).toHaveLength(1);
