@@ -20,6 +20,13 @@ const SWITCH_TOUCH =
 
 const props = defineProps<{ form: SettingsForm }>();
 
+/** Only a change made here opens or closes the fallback row with motion; loading the saved value does not. */
+const revealsFallback = ref(false);
+function setSuggestionsUseChatModel(on: boolean) {
+	revealsFallback.value = true;
+	void props.form.setSuggestionsUseChatModel(on);
+}
+
 /** Keeps a description's line while there is no text for it, so nothing moves when it comes. */
 const NO_TEXT = "\u00a0";
 
@@ -127,7 +134,7 @@ const keyText = computed(() => {
 
 			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">Titles and suggestions</h2>
-				<div class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2 px-4">
+				<div class="rounded-6 border border-outline-gray-2 px-4">
 					<SettingsRow title="Title model" description="Names new chats. Costs no credits.">
 						<Skeleton v-if="form.loading" class="h-7 w-48 rounded-4" />
 						<Select
@@ -140,19 +147,11 @@ const keyText = computed(() => {
 							@update:model-value="(model) => form.setTitleModel(String(model ?? ''))"
 						/>
 					</SettingsRow>
-					<SettingsRow title="Suggestions model" description="Suggests what to ask next. Costs no credits.">
-						<Skeleton v-if="form.loading" class="h-7 w-48 rounded-4" />
-						<Select
-							v-else
-							:model-value="form.suggestionsModel"
-							:options="form.models"
-							:disabled="form.savingSuggestionsModel"
-							class="w-48"
-							aria-label="Suggestions model"
-							@update:model-value="(model) => form.setSuggestionsModel(String(model ?? ''))"
-						/>
-					</SettingsRow>
-					<SettingsRow title="Use the chat's model for suggestions" description="The model that wrote the reply suggests instead">
+					<SettingsRow
+						class="border-t border-outline-gray-1"
+						title="Use the chat's model for suggestions"
+						description="Off, DeepSeek V4.1 Flash suggests what to ask next. Costs no credits."
+					>
 						<Skeleton v-if="form.loading" class="h-5 w-8 rounded-full" />
 						<Switch
 							v-else
@@ -160,9 +159,25 @@ const keyText = computed(() => {
 							:disabled="form.savingSuggestionsChatModel"
 							aria-label="Use the chat's model for suggestions"
 							:class="SWITCH_TOUCH"
-							@update:model-value="form.setSuggestionsUseChatModel"
+							@update:model-value="setSuggestionsUseChatModel"
 						/>
 					</SettingsRow>
+					<Transition :name="revealsFallback ? 'settings-reveal' : ''">
+						<div v-if="form.suggestionsUseChatModel" class="grid grid-rows-[1fr]">
+							<div class="min-h-0">
+								<SettingsRow class="border-t border-outline-gray-1" title="Fallback model" description="For a reply that does not name its model">
+									<Select
+										:model-value="form.suggestionsModel"
+										:options="form.models"
+										:disabled="form.savingSuggestionsModel"
+										class="w-48"
+										aria-label="Fallback model"
+										@update:model-value="(model) => form.setSuggestionsModel(String(model ?? ''))"
+									/>
+								</SettingsRow>
+							</div>
+						</div>
+					</Transition>
 				</div>
 			</section>
 

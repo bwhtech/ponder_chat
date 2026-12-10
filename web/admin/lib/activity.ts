@@ -76,11 +76,11 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		details: [`${before.titleModel} → ${after.titleModel}`],
 	}),
 	"set-suggestions-model": (before, after) => ({
-		text: "Changed the suggestions model",
+		text: "Changed the fallback model for suggestions",
 		details: [`${before.suggestionsModel} → ${after.suggestionsModel}`],
 	}),
 	"set-suggestions-chat-model": (_, after) => ({
-		text: after.suggestionsUseChatModel ? "Suggestions now use the chat's model" : "Suggestions now use the suggestions model",
+		text: after.suggestionsUseChatModel ? "Suggestions now use the chat's model" : "Suggestions now use DeepSeek V4.1 Flash",
 		details: [],
 	}),
 	"set-auto-cost-tier": (before, after) => ({

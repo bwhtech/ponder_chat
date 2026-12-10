@@ -21,7 +21,7 @@ import * as ThreadRuns from "./workflow/runs.ts";
 /**
  * Up to three prompts the person might send next, under the newest reply of a chat. The page
  * asks for them once it has watched a reply finish (POST), and gets each one as soon as the model
- * has written it; the page shows them together once all are in. The suggestions model, or the
+ * has written it; the page shows them together once all are in. DeepSeek V4.1 Flash, or the
  * reply's own model when an admin says so (settings/Settings.ts), writes them with no thinking first, and they are kept, one row a chat, so a
  * reload shows them (GET). They are for the newest reply only: a row for an older one is not
  * shown. The app makes the call, not the person, so it costs no credits (Runs.SYSTEM_FUNCTION_IDS).
@@ -154,7 +154,7 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(run) || !run.value.finished || run.value.cancelled || run.value.failed) return Option.none<Suggestions>();
 		if (Option.isSome(yield* threads.scheduleOf(threadId))) return Option.none<Suggestions>();
 		const { suggestionsModel, suggestionsUseChatModel } = yield* settings.get;
-		const model = (suggestionsUseChatModel && turn.chatModel) || suggestionsModel;
+		const model = suggestionsUseChatModel ? (turn.chatModel ?? suggestionsModel) : Settings.DEFAULT_SUGGESTIONS_MODEL;
 		const failed = (problem: string) => Effect.as(Effect.logWarning(`reply suggestions (${model}):`, problem), [] as string[]);
 		const suggestions = yield* write(model, threadId, owner, turn, written).pipe(
 			Effect.catchTags({

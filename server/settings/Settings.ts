@@ -34,9 +34,9 @@ export type AppSettings = {
 	compactionModel: string;
 	/** The model that names a new chat (thread-title.ts). */
 	titleModel: string;
-	/** The model that suggests what to ask next (reply-suggestions.ts). */
+	/** With suggestionsUseChatModel on, the model that suggests what to ask next for a reply that does not name its own (reply-suggestions.ts). */
 	suggestionsModel: string;
-	/** On: the reply's own model suggests what to ask next, and suggestionsModel only when that model is unknown. */
+	/** On: the reply's own model suggests what to ask next. Off: DEFAULT_SUGGESTIONS_MODEL does. */
 	suggestionsUseChatModel: boolean;
 	/** How much Auto may spend on a request (models/AutoRouter.ts). */
 	autoCostTier: AutoCostTier;

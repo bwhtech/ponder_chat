@@ -195,7 +195,7 @@ export function useSettingsForm() {
 			if (saved.value) saved.value.suggestionsModel = next.suggestionsModel;
 			settings.suggestionsModel = next.suggestionsModel;
 			suggestionsModel.value = next.suggestionsModel;
-			toast.success("Suggestions model saved");
+			toast.success("Fallback model saved");
 		} catch (e) {
 			suggestionsModel.value = before;
 			toast.error((e as Error).message);
@@ -214,7 +214,7 @@ export function useSettingsForm() {
 			if (saved.value) saved.value.suggestionsUseChatModel = next.suggestionsUseChatModel;
 			settings.suggestionsUseChatModel = next.suggestionsUseChatModel;
 			suggestionsUseChatModel.value = next.suggestionsUseChatModel;
-			toast.success(on ? "Suggestions use the chat's model" : "Suggestions use the suggestions model");
+			toast.success(on ? "Suggestions use the chat's model" : "Suggestions use DeepSeek V4.1 Flash");
 		} catch (e) {
 			suggestionsUseChatModel.value = !on;
 			toast.error((e as Error).message);
