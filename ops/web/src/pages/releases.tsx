@@ -534,6 +534,9 @@ function AvailableReleases({
   const syncedLabel = data.githubSyncedAt
     ? formatAgeLower(data.githubSyncedAt, now)
     : null
+  const liveIndex = releases.findIndex((release) =>
+    sameVersion(release.tag, data.currentVersion)
+  )
   const newest = releases.find(
     (release) =>
       !sameVersion(release.tag, data.currentVersion) && release.hasAsset
@@ -626,8 +629,9 @@ function AvailableReleases({
         ) : null}
         {releases.length > 0 ? (
           <Surface className="divide-y">
-            {releases.map((release) => {
+            {releases.map((release, index) => {
               const current = sameVersion(release.tag, data.currentVersion)
+              const olderThanLive = liveIndex !== -1 && index > liveIndex
               const open = expanded === release.tag
               const id = `${notesId}-${release.tag}`
               return (
@@ -702,7 +706,7 @@ function AvailableReleases({
                           <TooltipContent>Open on GitHub</TooltipContent>
                         </Tooltip>
                       ) : null}
-                      {current
+                      {current || olderThanLive
                         ? null
                         : (() => {
                             const disabledReason = busy

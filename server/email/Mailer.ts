@@ -10,6 +10,23 @@ import { teamRoleName } from "../../shared/team-role.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as EmailSettings from "./EmailSettings.ts";
+import {
+	type BadgeTone,
+	emailAddress,
+	emailButton,
+	emailFallbackLink,
+	emailLabeledDivider,
+	emailLink,
+	emailMetaTable,
+	emailOtpBox,
+	emailParagraph,
+	emailReplyBlock,
+	emailSecurityNotice,
+	emailStrong,
+	escapeHtml,
+	hostOf,
+	renderEmail,
+} from "./layout.ts";
 import { DEFAULT_SENDER_NAME, type SmtpConfig } from "./smtp.ts";
 
 /**
@@ -118,36 +135,79 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(Mailer, make);
 
+const creditPlural = new Intl.PluralRules("en");
+
+function formatCredits(count: number): string {
+	return `${count.toLocaleString("en")} ${creditPlural.select(count) === "one" ? "credit" : "credits"}`;
+}
+
+function teamRoleLabel(role: string): string {
+	return role === "admin" ? "Team admin" : "Member";
+}
+
+function instanceFooter(app: string, url: string, prefix?: string): string {
+	const host = hostOf(url);
+	const parts = [prefix, app, host].filter((part): part is string => Boolean(part));
+	return parts.join(" · ");
+}
+
 /** A test email from /admin, Settings, Email, to check that sending works. */
 export function testEmail(to: string, senderName = DEFAULT_SENDER_NAME): Email {
-	return branded((app) => ({
-		to,
-		subject: `Test email from ${app}`,
-		text: `This is a test email from ${app}. Email sending is working.`,
-		html: `<p>This is a test email from ${escapeHtml(app)}.</p><p>Email sending is working.</p>`,
-	}), senderName);
+	return branded((app) => {
+		const subject = `Test email from ${app}`;
+		return {
+			to,
+			subject,
+			text: `This is a test email from ${app}. Email sending is working.`,
+			html: renderEmail({
+				appName: app,
+				title: subject,
+				preheader: `Email sending from ${app} is configured and working.`,
+				badge: { label: "Test email", tone: "success" },
+				heading: "Email sending is working",
+				bodyHtml: emailParagraph(
+					`This is a test email from ${emailStrong(app)}. Outbound email is configured and ready to send.`,
+					{ marginBottom: 0 },
+				),
+				footerText: `Sent from ${app} · Admin Settings\u00A0→\u00A0Email`,
+			}),
+		};
+	}, senderName);
 }
 
 /**
- * The sign-in email: a 6-digit code, large so it is easy to read, and the link below it.
- * A code asked for on its own (auth.ts) comes without the link.
+ * The sign-in email: a 6-digit code centered in an Espresso box as the primary visual focus,
+ * with a subtle Espresso sign-in button below when a magic link is included. A code asked
+ * for on its own (auth.ts) comes without the link.
  */
 export function signInEmail(to: string, code: string, url?: string, senderName = DEFAULT_SENDER_NAME): Email {
 	return branded((app) => {
+		const subject = `${code} is your OTP for ${app}.`;
 		const expiry = url ? "The code and the link expire in 15 minutes. Each works once." : "The code expires in 15 minutes and works once.";
-		const ignore = "If you did not ask to sign in, ignore this email.";
+		const security = "Do not share this code with anyone. Support will never ask you for it. If you did not ask to sign in, ignore this email.";
 		const linkText = url ? `\n\nOr open this link to sign in:\n\n${url}` : "";
-		const linkHtml = url ? `<p>Or open this link to sign in:</p><p><a href="${url}">Sign in to ${escapeHtml(app)}</a></p>` : "";
+		const otpCaption = url ? "Code and link expire in 15 minutes · Works\u00A0once" : "Expires in 15 minutes · Works\u00A0once";
+		const actionHtml = url
+			? emailLabeledDivider("or") +
+				emailButton("Sign in with a link", url, { align: "center", variant: "subtle", padTop: 14 })
+			: "";
 		return {
 			to,
 			// The code in the subject, so it shows in the notification without opening the email.
-			subject: `${code} is your OTP for ${app}.`,
-			text: `Your code to sign in to ${app}:\n\n${code}\n\nType it on the sign-in page.${linkText}\n\n${expiry} ${ignore}`,
-			html:
-				`<p>Your code to sign in to ${escapeHtml(app)}:</p>` +
-				`<p style="margin:16px 0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:32px;font-weight:600;letter-spacing:6px">${code}</p>` +
-				`<p>Type it on the sign-in page.</p>${linkHtml}` +
-				`<p style="color:#666">${expiry} ${ignore}</p>`,
+			subject,
+			text: `Your code to sign in to ${app}:\n\n${code}\n\nEnter this code on the sign-in page.${linkText}\n\n${expiry} ${security}`,
+			html: renderEmail({
+				appName: app,
+				title: subject,
+				preheader: `Your sign-in code is ${code}. Expires in 15 minutes.`,
+				heading: `Sign in to ${app}`,
+				centered: true,
+				bodyHtml:
+					emailParagraph("Enter this code on the sign-in page.", { align: "center", marginBottom: 0 }) +
+					emailOtpBox(code, otpCaption) +
+					actionHtml,
+				footerText: security,
+			}),
 		};
 	}, senderName);
 }
@@ -162,19 +222,42 @@ export type TeamNotice = { team: string; by: string };
  */
 export function inviteEmail(to: string, url: string, withMicrosoft = false, team?: TeamNotice, senderName = DEFAULT_SENDER_NAME): Email {
 	return branded((app) => {
-		const how = withMicrosoft ? `choose Sign in with Microsoft, and use your work account (${to}).` : `type this email address (${to}), and ${app} sends you a code to sign in.`;
-		const howHtml = withMicrosoft ? `choose Sign in with Microsoft, and use your work account (${to}).` : `type this email address (${to}), and ${escapeHtml(app)} sends you a code to sign in.`;
-		const note = withMicrosoft ? "You sign in as you do to Microsoft 365." : "You do not need a password.";
+		const subject = `You are invited to ${app}`;
+		const howText = withMicrosoft
+			? `Choose Sign in with Microsoft, and use your work account (${to}). You sign in as you do to Microsoft 365.`
+			: `Enter ${to} on the sign-in page, and ${app} sends you a code to sign in. You do not need a password.`;
 		const joins = team ? `${team.by} invited you to the team “${team.team}”. You join it when you first sign in.` : "";
+		const introHtml = team
+			? emailParagraph(`${emailStrong(team.by)} invited you to the team ${emailStrong(team.team)} on ${emailStrong(app)}. You join it when you first sign in.`)
+			: "";
+		const howBodyHtml = withMicrosoft
+			? emailParagraph(
+					`Choose ${emailStrong("Sign in with Microsoft")}, and use your work account (${emailAddress(to, { strong: true })}). You sign in as you do to Microsoft 365.`,
+					{ marginBottom: 2 },
+				)
+			: emailParagraph(
+					`Enter ${emailAddress(to, { strong: true })} on the sign-in page, and ${escapeHtml(app)} sends you a code to sign in. You do not need a password.`,
+					{ marginBottom: 2 },
+				);
+		const host = hostOf(url);
+		const footerHtml = `Sent to ${emailAddress(to)} because an admin invited you · ${escapeHtml(app)}${host ? ` · ${escapeHtml(host)}` : ""}`;
 		return {
 			to,
-			subject: `You are invited to ${app}`,
-			text: `You are invited to ${app}.${joins ? `\n\n${joins}` : ""}\n\nOpen ${url}, ${how}\n\n${note}`,
-			html:
-				`<p>You are invited to ${escapeHtml(app)}.</p>` +
-				(joins ? `<p>${escapeHtml(joins)}</p>` : "") +
-				`<p>Open <a href="${url}">${url}</a>, ${howHtml}</p>` +
-				`<p style="color:#666">${note}</p>`,
+			subject,
+			text: `You are invited to ${app}.${joins ? `\n\n${joins}` : ""}\n\nOpen ${url}.\n\n${howText}`,
+			html: renderEmail({
+				appName: app,
+				title: subject,
+				preheader: team ? `${team.by} invited you to ${team.team} on ${app}.` : `You are invited to ${app}.`,
+				badge: team ? { label: "Team invite", tone: "neutral" } : undefined,
+				heading: team ? `Join ${team.team} on ${app}` : `You are invited to ${app}`,
+				bodyHtml:
+					introHtml +
+					howBodyHtml +
+					emailButton(team ? `Join ${team.team}` : `Sign in to ${app}`, url, { padTop: 18 }) +
+					emailFallbackLink(url),
+				footerHtml,
+			}),
 		};
 	}, senderName);
 }
@@ -183,11 +266,30 @@ export function inviteEmail(to: string, url: string, withMicrosoft = false, team
 export function addedToTeamEmail(to: string, url: string, { team, by, role }: TeamNotice & { role: string }, senderName = DEFAULT_SENDER_NAME): Email {
 	return branded((app) => {
 		const added = `You were added to ${team} as ${teamRoleName(role)} by ${by}.`;
+		const subject = `You were added to ${team}`;
 		return {
 			to,
-			subject: `You were added to ${team}`,
+			subject,
 			text: `${added}\n\nOpen ${app}: ${url}`,
-			html: `<p>${escapeHtml(added)}</p><p><a href="${url}">Open ${escapeHtml(app)}</a></p>`,
+			html: renderEmail({
+				appName: app,
+				title: subject,
+				preheader: `${by} added you to ${team} as ${teamRoleName(role)}.`,
+				heading: `You were added to ${team}`,
+				bodyHtml:
+					emailParagraph(`You now have access to this team on ${escapeHtml(app)}.`) +
+					emailMetaTable(
+						[
+							{ label: "Team", value: team },
+							{ label: "Role", value: teamRoleLabel(role) },
+							{ label: "Added by", value: by },
+						],
+						{ padBottom: 4 },
+					) +
+					emailButton(`Open ${app}`, url, { padTop: 18 }) +
+					emailFallbackLink(url),
+				footerText: instanceFooter(app, url, "Team membership update"),
+			}),
 		};
 	}, senderName);
 }
@@ -195,15 +297,33 @@ export function addedToTeamEmail(to: string, url: string, { team, by, role }: Te
 /** An admin answered the person's request for more credits. */
 export function creditAnswerEmail(to: string, url: string, credits: number | null, senderName = DEFAULT_SENDER_NAME): Email {
 	return branded((app) => {
+		const formatted = credits ? formatCredits(credits) : "";
 		const answer = credits
-			? `An admin gave you ${credits} more credits for today. They are added to today's limit.`
-			: "An admin did not give you more credits today.";
+			? `An admin added ${formatted} to your limit for today.`
+			: "An admin did not add extra credits to your account today.";
 		const refill = "Your credits refill at midnight UTC as usual.";
+		const subject = credits ? "You have more credits for today" : "About your request for more credits";
 		return {
 			to,
-			subject: credits ? "You have more credits for today" : "About your request for more credits",
+			subject,
 			text: `${answer} ${refill}\n\nOpen ${app}: ${url}`,
-			html: `<p>${answer}</p><p>${refill}</p><p><a href="${url}">Open ${escapeHtml(app)}</a></p>`,
+			html: renderEmail({
+				appName: app,
+				title: subject,
+				preheader: credits ? `An admin added ${formatted} to your limit for today.` : "An admin responded to your request for more credits.",
+				badge: credits ? { label: "Approved", tone: "success" } : { label: "Not approved", tone: "neutral" },
+				heading: credits ? "Extra credits added for today" : "About your request for more credits",
+				bodyHtml:
+					emailParagraph(
+						credits
+							? `An admin added ${emailStrong(formatted)} to your limit for today.`
+							: "An admin did not add extra credits to your account today.",
+					) +
+					emailParagraph(escapeHtml(refill), { tone: "secondary", marginBottom: 2 }) +
+					emailButton(`Open ${app}`, url, { padTop: 18 }) +
+					emailFallbackLink(url),
+				footerText: instanceFooter(app, url, "Credit request update"),
+			}),
 		};
 	}, senderName);
 }
@@ -216,12 +336,31 @@ export function emailChangedEmail(to: string, newEmail: string, admin: string, s
 	return branded((app) => {
 		const changed = `An admin, ${admin}, changed the email of your ${app} account from ${to} to ${newEmail}.`;
 		const after = `You can no longer sign in with ${to}. Sign-in codes now go to ${newEmail}.`;
-		const contact = "If you did not expect this, contact the admin.";
+		const recoveryText = `Did not expect this change? Contact ${admin} or your organisation administrator right away.`;
+		const subject = `The email of your ${app} account changed`;
+		const adminAction = admin.includes("@")
+			? `Contact ${emailLink(admin, `mailto:${admin}`, { inheritColor: true })} or your organisation administrator right away.`
+			: `Contact ${emailStrong(admin)} or your organisation administrator right away.`;
 		return {
 			to,
-			subject: `The email of your ${app} account changed`,
-			text: `${changed}\n\n${after}\n\n${contact}`,
-			html: `<p>${escapeHtml(changed)}</p><p>${escapeHtml(after)}</p><p style="color:#666">${contact}</p>`,
+			subject,
+			text: `${changed}\n\n${after}\n\n${recoveryText}`,
+			html: renderEmail({
+				appName: app,
+				title: subject,
+				preheader: `${admin} changed your ${app} account email to ${newEmail}.`,
+				badge: { label: "Security notice", tone: "warning" },
+				heading: "Your account email changed",
+				bodyHtml:
+					emailParagraph(`${emailStrong(admin)}, an admin, changed the email address of your ${escapeHtml(app)} account.`) +
+					emailMetaTable([
+						{ label: "Previous email", value: to, noAutoLink: true },
+						{ label: "New email", value: newEmail, noAutoLink: true },
+					]) +
+					emailParagraph("You can no longer sign in with the previous email. Sign-in codes now go to the new address.", { marginBottom: 0 }) +
+					emailSecurityNotice("Did not expect this change?", adminAction),
+				footerText: `Security notice from ${app}`,
+			}),
 		};
 	}, senderName);
 }
@@ -245,6 +384,12 @@ export type ScheduleNotice = {
 };
 
 const SCHEDULE_STATUS = { done: "Finished", needs_approval: "Waiting for approval", failed: "Failed", paused: "Paused" } as const;
+const SCHEDULE_BADGE_TONE: Record<ScheduleNotice["status"], BadgeTone> = {
+	done: "success",
+	needs_approval: "warning",
+	failed: "danger",
+	paused: "neutral",
+};
 
 /** A scheduled run finished, waits for an approval, failed, or paused its schedule. */
 export function scheduleRunEmail(to: string, notice: ScheduleNotice, senderName = DEFAULT_SENDER_NAME): Email {
@@ -268,7 +413,22 @@ export function scheduleRunEmail(to: string, notice: ScheduleNotice, senderName 
 			["When", at],
 			...(reason ? [["Why", reason] satisfies [string, string]] : []),
 		];
+		const lead = {
+			done: "",
+			needs_approval: emailParagraph("This run waits for you to approve a tool call."),
+			failed: "",
+			paused: emailParagraph(`${escapeHtml(app)} paused this schedule. Open it to review and resume.`),
+		}[status];
 		const body = status === "done" && reply ? reply : undefined;
+		const detailsHtml = reason
+			? emailMetaTable(
+					[
+						{ label: "When", value: at },
+						{ label: "Why", value: reason, tone: status === "failed" ? "danger" : "default" },
+					],
+					{ padBottom: body ? 14 : 4 },
+				)
+			: emailParagraph(`Ran ${escapeHtml(at)}`, { tone: "muted", marginBottom: body ? 14 : 4 });
 		return {
 			to,
 			subject,
@@ -276,16 +436,20 @@ export function scheduleRunEmail(to: string, notice: ScheduleNotice, senderName 
 				facts.map(([name, value]) => `${name}: ${value}`).join("\n") +
 				(body ? `\n\nThe reply:\n\n${body}` : "") +
 				`\n\n${next[1]}\n\n${url}`,
-			html:
-				`<p>${facts.map(([name, value]) => `<strong>${name}:</strong> ${escapeHtml(value)}`).join("<br>")}</p>` +
-				(body ? `<p>The reply:</p><div style="white-space:pre-wrap;border-left:3px solid #ddd;padding-left:12px;margin:12px 0">${escapeHtml(body)}</div>` : "") +
-				`<p><a href="${escapeHtml(url)}">${next[0]}</a></p>` +
-				`<p style="color:#666">You get this email because of the schedule's notification setting. Change it in Settings, Schedules.</p>`,
+			html: renderEmail({
+				appName: app,
+				title: subject,
+				preheader: `${SCHEDULE_STATUS[status]} · ${title} (${at})`,
+				badge: { label: SCHEDULE_STATUS[status], tone: SCHEDULE_BADGE_TONE[status] },
+				heading: title,
+				bodyHtml:
+					lead +
+					detailsHtml +
+					(body ? emailReplyBlock("Reply", body) : "") +
+					emailButton(next[0], url, { padTop: 18 }) +
+					emailFallbackLink(url),
+				footerText: instanceFooter(app, url, "Sent because of this schedule's notification setting. Change it in Settings\u00A0→\u00A0Schedules"),
+			}),
 		};
 	}, senderName);
-}
-
-/** For text that a person can choose, such as an admin's name or sender name. */
-function escapeHtml(text: string) {
-	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
