@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  build-site:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -57,9 +57,9 @@ jobs:
         with:
           path: site/dist
 
-  deploy:
+  deploy-site:
     if: github.event_name != 'pull_request'
-    needs: build
+    needs: build-site
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment:
