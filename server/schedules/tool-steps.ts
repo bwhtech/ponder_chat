@@ -47,19 +47,17 @@ export const listSchedulesForChat = Effect.fn("Schedules.listForChat")(function*
 	const schedules = yield* Schedules.use((service) => service.list(owner));
 	const saved = yield* Schedules.use((service) => service.userTimezone(owner));
 	return {
-		schedules: schedules.map(
-			(schedule): ChatSchedule => ({
-				id: schedule.id,
-				title: schedule.title,
-				cadence: describeRule(schedule.rule),
-				timezone: schedule.timezone,
-				enabled: schedule.enabled,
-				pausedReason: schedule.pausedReason,
-				nextRunAt: schedule.nextRunAt,
-				lastRunAt: schedule.lastRunAt,
-				latestRunStatus: schedule.lastRunStatus,
-			}),
-		),
+		schedules: schedules.map((schedule): ChatSchedule => ({
+			id: schedule.id,
+			title: schedule.title,
+			cadence: describeRule(schedule.rule),
+			timezone: schedule.timezone,
+			enabled: schedule.enabled,
+			pausedReason: schedule.pausedReason,
+			nextRunAt: schedule.nextRunAt,
+			lastRunAt: schedule.lastRunAt,
+			latestRunStatus: schedule.lastRunStatus,
+		})),
 		timezone: Option.getOrNull(saved),
 		manage: MANAGE,
 	};
@@ -68,6 +66,7 @@ export const listSchedulesForChat = Effect.fn("Schedules.listForChat")(function*
 /** create_schedule, after the person approved it: saves the Schedule as the card showed it. */
 export const createScheduleFromChat = Effect.fn("Schedules.createFromChat")(function* (owner: string, input: CreateScheduleInput) {
 	const { timezone } = yield* zoneFor(owner, input.timezone);
+	const notify = input.notify ?? "every_run";
 	const schedule = yield* Schedules.use((service) =>
 		service.create(owner, {
 			title: input.title,
@@ -77,8 +76,8 @@ export const createScheduleFromChat = Effect.fn("Schedules.createFromChat")(func
 			model: input.model ?? AUTO_MODEL_ID,
 			web: input.web ?? "off",
 			workspaceId: input.workspaceId ?? null,
-			notify: input.notify ?? "every_run",
-			includeReplyEmail: false,
+			notify,
+			includeReplyEmail: notify === "every_run" && Boolean(input.includeReplyEmail),
 		}),
 	);
 	return {
@@ -87,6 +86,7 @@ export const createScheduleFromChat = Effect.fn("Schedules.createFromChat")(func
 		cadence: describeRule(schedule.rule),
 		timezone: schedule.timezone,
 		nextRunAt: schedule.nextRunAt,
+		includeReplyEmail: schedule.includeReplyEmail,
 		manage: MANAGE,
 	};
 });
