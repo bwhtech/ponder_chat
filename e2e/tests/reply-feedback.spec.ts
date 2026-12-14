@@ -1,13 +1,7 @@
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, randomIp, signIn, test, uniqueEmail } from "../fixtures.ts";
 
-test("rates replies with thumbs up/down, persists across reload without busting thread cache, and deletes votes with the chat", async ({
-	page,
-	person,
-	fake,
-	db,
-	browser,
-}) => {
+test("rates replies with thumbs up/down, persists across reload without busting thread cache, and deletes votes with the chat", async ({ page, person, fake, db, browser }) => {
 	void person;
 	await page.goto("/");
 
@@ -39,9 +33,16 @@ test("rates replies with thumbs up/down, persists across reload without busting 
 	expect(Math.abs(copyBox!.y + copyBox!.height / 2 - (upBox!.y + upBox!.height / 2))).toBeLessThanOrEqual(1);
 	expect(Math.abs(upBox!.y + upBox!.height / 2 - (downBox!.y + downBox!.height / 2))).toBeLessThanOrEqual(1);
 
-	// Wait for the saved thread and record its ETag.
-	await expect.poll(async () => (await page.request.get(`/api/threads/${threadId}`)).headers()["etag"]).toBeTruthy();
-	const etag = (await page.request.get(`/api/threads/${threadId}`)).headers()["etag"]!;
+	// Wait for the run to finish saving the thread, then record its settled ETag.
+	let etag = "";
+	await expect
+		.poll(async () => {
+			const response = await page.request.get(`/api/threads/${threadId}`);
+			const body = await jsonOf<{ running?: boolean; messages: unknown[] }>(response);
+			etag = response.headers()["etag"] ?? "";
+			return !body.running && body.messages.length === 2 && Boolean(etag);
+		})
+		.toBe(true);
 
 	// Vote thumbs up -> active, persists across reload, and leaves thread ETag returning 304.
 	const voteSaved = page.waitForResponse((r) => r.url().includes(`/api/threads/${threadId}/feedback/`) && r.request().method() === "PUT");
