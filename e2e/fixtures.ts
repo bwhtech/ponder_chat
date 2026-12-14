@@ -6,7 +6,7 @@ import postgres from "postgres";
 import { e2e } from "./env.ts";
 import type { ChatScript, MemoryScript, ReceivedCall, ReceivedSpan, ReceivedSummary, SearchScript, SentEmail, SummaryScript } from "./fake/script.ts";
 import { jsonBody } from "../server/test-json.ts";
-import { coverageDirectory, flushServerCoverage } from "./ponder.ts";
+import { coverageDirectory } from "./ponder.ts";
 
 /**
  * What the tests share:
@@ -84,8 +84,8 @@ export type Person = { id: string; email: string };
 /**
  * Coverage (PONDER_COVERAGE=1, npm run e2e:coverage, on a build from npm run build:coverage).
  * `browserCoverage` records the JavaScript that each page of a test ran, in Chromium, and writes
- * it to e2e-browser/ in the coverage directory (ponder.ts) when the test ends. `serverCoverage`
- * has the shared Ponder write its coverage when a worker ends (ponder.ts, flushServerCoverage).
+ * it to e2e-browser/ in the coverage directory (ponder.ts) when the test ends. The shared Ponder's
+ * coverage is flushed once in globalTeardown (e2e/global-teardown.ts) after all workers finish.
  * scripts/coverage-merge.ts reads both. Without PONDER_COVERAGE, neither does anything.
  */
 const coverage = process.env.PONDER_COVERAGE === "1";
@@ -172,7 +172,7 @@ function isBuiltScript(url: string) {
 }
 
 type Fixtures = { fake: Fake; person: Person; admin: Person; browserCoverage: void };
-type WorkerFixtures = { db: postgres.Sql; serverCoverage: void };
+type WorkerFixtures = { db: postgres.Sql };
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
 	// Auto only with PONDER_COVERAGE=1: otherwise no test asks for it, and it never runs.
@@ -185,13 +185,6 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 			await recorder.save(testInfo);
 		},
 		{ auto: coverage },
-	],
-	serverCoverage: [
-		async ({}, use) => {
-			await use();
-			await flushServerCoverage({ port: e2e.port });
-		},
-		{ scope: "worker", auto: true },
 	],
 	db: [
 		async ({}, use) => {

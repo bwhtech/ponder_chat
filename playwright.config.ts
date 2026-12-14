@@ -22,6 +22,7 @@ export default defineConfig({
 	workers,
 	timeout: 30_000,
 	expect: { timeout: 10_000 },
+	globalTeardown: "./e2e/global-teardown.ts",
 	reporter: reporters,
 	use: {
 		baseURL: e2e.baseUrl,
