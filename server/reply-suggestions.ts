@@ -9,7 +9,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import { z } from "zod";
 import { isAuto } from "../shared/auto-model.ts";
-import { privateRouting } from "./openrouter/OpenRouter.ts";
+import { canDisableReasoning, isMandatoryReasoningError, rememberMandatoryReasoning, utilityModelSettings } from "./openrouter/OpenRouter.ts";
 import * as OpenRouterKey from "./openrouter/OpenRouterKey.ts";
 import { sqlMessage } from "./runtime/Database.ts";
 import * as Settings from "./settings/Settings.ts";
@@ -107,34 +107,46 @@ const make = Effect.gen(function* () {
 
 	const write = Effect.fnUntraced(function* (model: string, threadId: string, owner: string, turn: Turn, written?: (found: Suggestions) => void) {
 		const provider = yield* keys.provider;
-		// A streamed call hands its error to onError and then rejects with no output; the first is the cause to log.
-		let failure: unknown;
-		const output = yield* Effect.tryPromise({
-			try: async (abortSignal) => {
-				const result = streamText({
-					// No thinking first: it was most of the wait, and three short questions don't need it.
-					model: provider(model, { usage: { include: true }, provider: privateRouting, reasoning: { effort: "none" } }),
-					instructions: INSTRUCTIONS,
-					prompt: `<chat>\nuser: ${turn.asked.slice(0, MAX_TEXT)}\n\nai: ${turn.reply.slice(0, MAX_TEXT)}\n</chat>\n\nGiven the above, what are the next 3 best possible questions or actions the user can ask for? Don't write composite questions.`,
-					output: Output.object({ schema: z.object({ suggestions: z.array(z.string()) }) }),
-					abortSignal,
-					onError: ({ error }) => {
-						failure ??= error;
-					},
-					...runTelemetry({ threadId, user: owner }, SUGGESTIONS_FUNCTION_ID),
-				});
-				// The last one of a partial list may still be cut mid-word; the ones before it are done.
-				let shown = 0;
-				for await (const partial of result.partialOutputStream) {
-					const done = sanitizeSuggestions((partial.suggestions ?? []).slice(0, -1).filter((each) => typeof each === "string"));
-					if (done.length > shown) written?.({ messageId: turn.messageId, suggestions: done });
-					shown = Math.max(shown, done.length);
-				}
-				// Rejects when the model wrote no object.
-				return await result.output;
-			},
-			catch: (cause) => new SuggestionsNotWritten({ cause: failure ?? cause }),
-		});
+		const ask = (disableReasoning: boolean) => {
+			// A streamed call hands its error to onError and then rejects with no output; the first is the cause to log.
+			let failure: unknown;
+			return Effect.tryPromise({
+				try: async (abortSignal) => {
+					const result = streamText({
+						// No thinking first: it was most of the wait, unless the endpoint requires reasoning.
+						model: provider(model, utilityModelSettings(disableReasoning)),
+						instructions: INSTRUCTIONS,
+						prompt: `<chat>\nuser: ${turn.asked.slice(0, MAX_TEXT)}\n\nai: ${turn.reply.slice(0, MAX_TEXT)}\n</chat>\n\nGiven the above, what are the next 3 best possible questions or actions the user can ask for? Don't write composite questions.`,
+						output: Output.object({ schema: z.object({ suggestions: z.array(z.string()) }) }),
+						abortSignal,
+						onError: ({ error }) => {
+							failure ??= error;
+						},
+						...runTelemetry({ threadId, user: owner }, SUGGESTIONS_FUNCTION_ID),
+					});
+					// The last one of a partial list may still be cut mid-word; the ones before it are done.
+					let shown = 0;
+					for await (const partial of result.partialOutputStream) {
+						const done = sanitizeSuggestions((partial.suggestions ?? []).slice(0, -1).filter((each) => typeof each === "string"));
+						if (done.length > shown) written?.({ messageId: turn.messageId, suggestions: done });
+						shown = Math.max(shown, done.length);
+					}
+					// Rejects when the model wrote no object.
+					return await result.output;
+				},
+				catch: (cause) => new SuggestionsNotWritten({ cause: failure ?? cause }),
+			});
+		};
+		const withoutReasoning = canDisableReasoning(model);
+		const output = yield* ask(withoutReasoning).pipe(
+			Effect.catchIf(
+				(error) => withoutReasoning && isMandatoryReasoningError(error.cause),
+				() => {
+					rememberMandatoryReasoning(model);
+					return ask(false);
+				},
+			),
+		);
 		const suggestions = sanitizeSuggestions(output.suggestions);
 		yield* sql`
 			insert into reply_suggestions (thread_id, message_id, suggestions)
@@ -149,7 +161,8 @@ const make = Effect.gen(function* () {
 		const { messages, saved } = found.value;
 		const turn = turnToSuggestFor(messages);
 		if (!turn) return Option.none<Suggestions>();
-		if (Option.isSome(saved) && saved.value.message_id === turn.messageId) return Option.some<Suggestions>({ messageId: turn.messageId, suggestions: [...saved.value.suggestions] });
+		if (Option.isSome(saved) && saved.value.message_id === turn.messageId)
+			return Option.some<Suggestions>({ messageId: turn.messageId, suggestions: [...saved.value.suggestions] });
 		const run = yield* runs.latest(threadId);
 		if (Option.isNone(run) || !run.value.finished || run.value.cancelled || run.value.failed) return Option.none<Suggestions>();
 		if (Option.isSome(yield* threads.scheduleOf(threadId))) return Option.none<Suggestions>();
@@ -196,7 +209,12 @@ export function turnToSuggestFor(messages: UIMessage[]): Turn | null {
 export function sanitizeSuggestions(raw: readonly string[]): string[] {
 	const kept: string[] = [];
 	for (const each of raw) {
-		const line = (each.split("\n").map((part) => part.trim()).find(Boolean) ?? "")
+		const line = (
+			each
+				.split("\n")
+				.map((part) => part.trim())
+				.find(Boolean) ?? ""
+		)
 			.replace(/^(\d+[.)]|[-*•])\s+/, "")
 			.replace(/^["'“‘`]+|["'”’`]+$/g, "")
 			.trim();
