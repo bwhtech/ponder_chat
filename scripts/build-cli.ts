@@ -24,10 +24,6 @@ const TracedPackage = z.object({
 
 const DEFAULT_EXTERNALS = ["sharp", "cbor-extract"];
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-	buildCli(process.cwd());
-}
-
 // Whitespace-only minification: both --minify-identifiers and --minify-syntax rename or drop
 // pg's `class BoundPool extends Pool` name, breaking drizzle-orm's `constructor.name.includes("Pool")`
 // check when two copies of `pg` are bundled (sending BEGIN/queries/COMMIT to different pool connections).
@@ -113,4 +109,8 @@ function readTracedExternals(root: string): string[] {
 		for (const name of Object.keys(parsed.dependencies ?? {})) names.add(name);
 	}
 	return [...names].sort();
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+	buildCli(process.cwd());
 }
