@@ -49,6 +49,7 @@ import {
 	MessageCopyAction,
 	MessageParts,
 	loadTranscript,
+	PromptRail,
 	ReplyFeedback,
 	SkillChip,
 	ToolContext,
@@ -258,6 +259,14 @@ const shownMessages = computed(() => messages.value.slice(firstShown.value));
 
 function showEarlier() {
 	firstShown.value = turnStart(messages.value, firstShown.value - PAGE);
+}
+
+/** Renders the person's message `id` when it is above the messages on screen. True when it was. */
+function revealMessage(id: string) {
+	const at = messages.value.findIndex((message) => message.id === id);
+	if (at < 0 || at >= firstShown.value) return false;
+	firstShown.value = turnStart(messages.value, at);
+	return true;
 }
 
 /** The index of the person's message that starts the turn holding `index`; 0 at the top. */
@@ -846,6 +855,7 @@ function replyModelId(message: UIMessage) {
 					</ConversationItem>
 				</ConversationContent>
 				<ConversationScrollButton />
+				<PromptRail :messages="messages" :reveal="revealMessage" />
 			</Conversation>
 		</ToolContext>
 	</div>
