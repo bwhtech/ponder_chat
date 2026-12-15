@@ -1,5 +1,6 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import entry from "../../server/entry.ts";
 import { MODELS } from "../../server/models/Models.ts";
 import { RESEARCH_MODEL } from "../../shared/web-mode.ts";
 import { jsonBody, parseJson } from "../../server/test-json.ts";
@@ -164,7 +165,9 @@ export function fakeApp() {
 export const FAKE_KEY = "sk-or-fake";
 
 export function startFake(port: number) {
-	return serve({ fetch: fakeApp().fetch, port, hostname: "127.0.0.1" });
+	// Ponder's keep-alive (server/entry.ts): with Node's 5 s default, a test that asks for the
+	// spans again after more than 5 s can reuse a socket the fake just closed (ECONNRESET).
+	return serve({ fetch: fakeApp().fetch, port, hostname: "127.0.0.1", serverOptions: entry.node });
 }
 
 // --- Chat replies -------------------------------------------------------------
