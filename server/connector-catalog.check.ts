@@ -47,12 +47,12 @@ const data: CatalogData = {
 };
 const catalog = new Catalog(data);
 const names = (list: { name: string }[]) => list.map((each) => each.name);
-// Time budgets count CPU time, not wall time: other work on a busy CI runner stretches
-// wall time, but not the CPU time the work itself takes.
+// Time budgets count this thread's CPU time, not wall time: other work on a busy CI runner
+// stretches wall time, and Vitest's other worker threads add to the whole process's CPU time.
 const cpuMs = <T>(work: () => T): [T, number] => {
-	const before = process.cpuUsage();
+	const before = process.threadCpuUsage();
 	const value = work();
-	const { user, system } = process.cpuUsage(before);
+	const { user, system } = process.threadCpuUsage(before);
 	return [value, (user + system) / 1000];
 };
 
