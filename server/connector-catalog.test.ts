@@ -48,6 +48,14 @@ const data: CatalogData = {
 };
 const catalog = new Catalog(data);
 const names = (list: { name: string }[]) => list.map((each) => each.name);
+// Time budgets count CPU time, not wall time: other work on a busy CI runner stretches
+// wall time, but not the CPU time the work itself takes.
+const cpuMs = <T>(work: () => T): [T, number] => {
+	const before = process.cpuUsage();
+	const value = work();
+	const { user, system } = process.cpuUsage(before);
+	return [value, (user + system) / 1000];
+};
 const bigSchema = { type: "object", properties: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`field_${i}`, { type: "string", description: "d".repeat(100) }])) };
 const thread: ModelMessage[] = [
 	{ role: "user", content: "first" },
@@ -305,18 +313,15 @@ describe("the connector catalog", () => {
 		assert.ok(JSON.stringify(denseTools).length > 1_900_000, String(JSON.stringify(denseTools).length));
 		const denseCatalog = new Catalog({ ...data, tools: denseTools });
 		const nothing = Array.from({ length: 16 }, (_, i) => `z${i}`).join(" ");
-		let started = performance.now();
-		denseCatalog.search(nothing);
-		const cold = performance.now() - started;
-		started = performance.now();
-		for (let i = 0; i < 5; i++) denseCatalog.search(nothing);
-		const warm = (performance.now() - started) / 5;
+		const [, cold] = cpuMs(() => denseCatalog.search(nothing));
+		const [, warmFive] = cpuMs(() => {
+			for (let i = 0; i < 5; i++) denseCatalog.search(nothing);
+		});
+		const warm = warmFive / 5;
 		assert.ok(cold < 500, `a cold search of a 2 MB catalog took ${Math.round(cold)} ms`);
 		assert.ok(warm < 100, `a warm search of a 2 MB catalog took ${Math.round(warm)} ms`);
 		for (const huge of [Array.from({ length: 2_000 }, (_, i) => `word${i}`).join(" "), "a".repeat(100_000), `${"shop_".repeat(20_000)}__x`]) {
-			const started = performance.now();
-			crowd.search(huge);
-			const took = performance.now() - started;
+			const [, took] = cpuMs(() => crowd.search(huge));
 			assert.ok(took < 500, `a ${huge.length}-character query took ${Math.round(took)} ms`);
 		}
 		const searched = expected<{ results: { tool: string }[] }>(await search.execute!({ query: "find order" }, options));
@@ -430,16 +435,17 @@ describe("the connector catalog", () => {
 		// that grows with its square, so runs are cut before Ponder normalizes, and names and
 		// titles are cut before they are ranked. Before, this title held up a search for 12.8 s.
 		const marks = `a${"\u0301".repeat(50_000)}${"\u0323".repeat(50_000)}`;
-		const started = performance.now();
-		const markWords = words(marks);
-		const markCatalog = new Catalog({
-			...data,
-			tools: [
-				{ ...tool({ slug: "mark", name: marks, server: marks }, "x", marks, { type: "object", properties: { [marks]: { type: "string", description: marks } } }), title: marks },
-			],
+		const [markWords, markTook] = cpuMs(() => {
+			const markWords = words(marks);
+			const markCatalog = new Catalog({
+				...data,
+				tools: [
+					{ ...tool({ slug: "mark", name: marks, server: marks }, "x", marks, { type: "object", properties: { [marks]: { type: "string", description: marks } } }), title: marks },
+				],
+			});
+			markCatalog.search(wordsBefore(16));
+			return markWords;
 		});
-		markCatalog.search(wordsBefore(16));
-		const markTook = performance.now() - started;
 		assert.ok(markTook < 1_000, `a title of 100,000 combining marks took ${Math.round(markTook)} ms`);
 		assert.ok(Array.from(markWords[0]!).length <= 9, "a letter keeps at most eight marks");
 	});
@@ -448,11 +454,12 @@ describe("the connector catalog", () => {
 		// A long name the model writes, such as a run of capitals, is refused or cut before it is
 		// split into words, ranked or repeated: it can't hold up the server.
 		const capitals = "A".repeat(100_000);
-		const started = performance.now();
-		words(capitals);
-		const checkedLong = catalog.check({ tool: capitals, input: {} });
-		closestNames(capitals, tools);
-		const longTook = performance.now() - started;
+		const [checkedLong, longTook] = cpuMs(() => {
+			words(capitals);
+			const checked = catalog.check({ tool: capitals, input: {} });
+			closestNames(capitals, tools);
+			return checked;
+		});
 		assert.ok(longTook < 200, `a 100,000-capital name took ${Math.round(longTook)} ms`);
 		assert.ok("problem" in checkedLong && checkedLong.problem.length < 200, "the error does not repeat the name");
 		assert.ok("problem" in catalog.check({ tool: `${"A".repeat(150)}__x`, input: {} }) && !(catalog.check({ tool: `${"A".repeat(150)}__x`, input: {} }) as { problem: string }).problem.includes("A".repeat(101)));
