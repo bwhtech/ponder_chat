@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { z } from "zod";
 import { ARTIFACT_CDNS } from "../shared/cdns.ts";
+import { isTimeZone } from "../shared/schedules.ts";
 import { adminApi } from "./admin/routes.ts";
 import { connectorsApi, oauthCallback } from "./mcp/routes.ts";
 import type { SignedInEnv } from "./auth.ts";
@@ -211,7 +212,8 @@ const searchQuery = z.object({ q: z.string().default("").catch("").transform((q)
 const threadTitle = z.object({ title: z.string().optional().transform((title) => (title ?? "").slice(0, 120)) });
 // The messages are the AI SDK's UIMessages, which the workflow reads; only the shape is checked here.
 // workspaceId is read on a new chat's first message only (workflow/replies.ts).
-const chatBody = z.object({ id: z.string(), messages: z.array(z.custom<UIMessage>()).min(1), model: z.string().optional(), workspaceId: z.string().max(200).optional() });
+// timezone is the browser's; one this runtime does not know is dropped, and the message still goes.
+const chatBody = z.object({ id: z.string(), messages: z.array(z.custom<UIMessage>()).min(1), model: z.string().optional(), workspaceId: z.string().max(200).optional(), timezone: z.string().max(100).refine(isTimeZone).optional().catch(undefined) });
 const streamQuery = z.object({ startIndex: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).catch(0) });
 const memoryQuery = z.object({ wait: z.string().optional().catch(undefined) });
 const usageQuery = z.object({ thread: z.string().optional().catch(undefined) });
@@ -441,7 +443,7 @@ const api = app
 		return route(
 			c,
 			Effect.map(
-				Replies.Replies.use((replies) => replies.start({ threadId: body.id, owner: userOf(c), messages: body.messages, model: body.model, workspaceId: body.workspaceId })),
+				Replies.Replies.use((replies) => replies.start({ threadId: body.id, owner: userOf(c), messages: body.messages, model: body.model, workspaceId: body.workspaceId, timezone: body.timezone })),
 				(reply) => createUIMessageStreamResponse({ stream: reply.stream, headers: { "x-workflow-run-id": reply.runId } }),
 			),
 			{

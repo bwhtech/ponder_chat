@@ -181,8 +181,8 @@ const WEB_GUIDANCE: Record<WebMode, string> = {
 };
 
 /** The research model's prompt: no tools, so none of the tool guidance; how the report is written and cited. */
-function researchInstructions({ today, workspaceId }: ChatTurn) {
-	return `You are Ponder's deep research. Today is ${today}. The person asked for deep research on their latest message.
+function researchInstructions({ today, timezone, workspaceId }: ChatTurn) {
+	return `You are Ponder's deep research. Today is ${today}.${timeZoneLine(timezone)} The person asked for deep research on their latest message.
 
 Search the web widely and read the best sources, then write a report: the answer in two or three sentences first, then sections with headings for its parts, and at the end what you could not find or confirm. Make it as long as the question needs; most reports fit in 800 to 1,500 words. Use Markdown. Never write an em dash (—): use a comma, a colon, parentheses or a new sentence instead.
 
@@ -195,9 +195,12 @@ This chat is in a workspace. Start from the passages of its documents that come 
 	}`;
 }
 
-function instructions({ model, today, python, web }: ChatTurn) {
+/** The person's time zone, which says roughly where they are: a model asked about prices or travel starts from there. */
+const timeZoneLine = (timezone: string | undefined) => (timezone ? ` The person's time zone is ${timezone}, a hint at where they are.` : "");
+
+function instructions({ model, today, timezone, python, web }: ChatTurn) {
 	const runsOn = isAuto(model.id) ? "a model that OpenRouter's Auto Router picks for each message" : model.name;
-	return `You are Ponder, a helpful assistant. You run on ${runsOn}. Today is ${today}.
+	return `You are Ponder, a helpful assistant. You run on ${runsOn}. Today is ${today}.${timeZoneLine(timezone)}
 
 Answer clearly and directly. Use Markdown when it helps: lists, tables, and code blocks with a language. Keep answers as short as the question allows. If you are not sure, say so. Never write an em dash (—): use a comma, a colon, parentheses or a new sentence instead.
 
