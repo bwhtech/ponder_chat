@@ -92,6 +92,7 @@ const SETTINGS: Settings.AppSettings = {
 	maxSchedulesPerUser: 10,
 	orgDailyCredits: null,
 	maxFileMb: 10,
+	maxDocumentMb: 10,
 };
 const MODELS: Models.Pickable = { models: [{ id: "m/one", name: "One", provider: "p", description: "d", readsPdf: true }], defaultModel: "m/one" };
 const LOGO = { data: Buffer.from("<svg/>"), mediaType: "image/svg+xml", version: 4 };
@@ -297,7 +298,7 @@ describe("the app", () => {
 
 		it("answers the features, the models and the skills, without the instructions", async () => {
 			install();
-			assert.deepStrictEqual((await call("GET", "/api/features")).body, { python: true, maxFileMb: 10 });
+			assert.deepStrictEqual((await call("GET", "/api/features")).body, { python: true, maxFileMb: 10, maxDocumentMb: 10 });
 			assert.deepStrictEqual((await call("GET", "/api/models")).body, MODELS);
 			assert.deepStrictEqual((await call("GET", "/api/skills")).body, { skills: [{ name: "tone", description: "Write plainly." }] });
 		});

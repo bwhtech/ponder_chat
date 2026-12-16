@@ -97,6 +97,7 @@ function world(options: {
 			maxSchedulesPerUser: 10,
 			orgDailyCredits: null,
 			maxFileMb: 10,
+			maxDocumentMb: 10,
 		} satisfies Settings.AppSettings as Settings.AppSettings,
 		emailOn: options.emailOn ?? true,
 		microsoft: options.microsoft ?? MICROSOFT_OFF,

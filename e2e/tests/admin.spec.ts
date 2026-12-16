@@ -35,7 +35,7 @@ test("an admin sets how much Auto may spend, and the next reply asks for it", as
 	}
 });
 
-test("an admin sets the largest upload, and chat and Sources refuse a file over it", async ({ page, admin, playwright }) => {
+test("an admin sets the largest chat file and workspace PDF, and each refuses a file over its own limit", async ({ page, admin, playwright }) => {
 	void admin;
 	const megabyte = 1024 * 1024;
 	const headers = { Origin: e2e.baseUrl };
@@ -44,7 +44,8 @@ test("an admin sets the largest upload, and chat and Sources refuse a file over 
 	try {
 		await page.goto("/admin/settings");
 		const settings = page.getByRole("dialog");
-		await settings.getByLabel("Largest file, in MB").fill("1");
+		await settings.getByLabel("Largest chat file, in MB").fill("1");
+		await settings.getByLabel("Largest workspace PDF, in MB").fill("2");
 		await settings.getByRole("button", { name: "Save" }).click();
 		await expect(page.getByText("Settings saved")).toBeVisible();
 
@@ -65,12 +66,13 @@ test("an admin sets the largest upload, and chat and Sources refuse a file over 
 
 		const { id, slug } = await createWorkspace(page, `Ward manuals ${admin.id.slice(0, 6)}`);
 		await page.goto(`/?w=${slug}`);
-		await page.locator('[data-slot="document-picker"]').first().setInputFiles(pdf("dialysis-manual.pdf", megabyte + 1));
-		await expect(page.getByRole("alert").filter({ hasText: "“dialysis-manual.pdf” is larger than 1 MB." })).toBeVisible();
-		const refused = await page.request.post(`/api/workspaces/${id}/documents`, { multipart: { file: pdf("dialysis-manual.pdf", megabyte + 1) }, headers });
-		expect(await jsonOf(refused)).toEqual({ error: "“dialysis-manual.pdf” is larger than 1 MB." });
+		await page.locator('[data-slot="document-picker"]').first().setInputFiles(pdf("dialysis-manual.pdf", 2 * megabyte + 1));
+		await expect(page.getByRole("alert").filter({ hasText: "“dialysis-manual.pdf” is larger than 2 MB." })).toBeVisible();
+		const refused = await page.request.post(`/api/workspaces/${id}/documents`, { multipart: { file: pdf("dialysis-manual.pdf", 2 * megabyte + 1) }, headers });
+		expect(await jsonOf(refused)).toEqual({ error: "“dialysis-manual.pdf” is larger than 2 MB." });
 	} finally {
 		await page.request.put("/api/admin/settings/max-file-size", { data: { mb: 10 }, headers });
+		await page.request.put("/api/admin/settings/max-document-size", { data: { mb: 10 }, headers });
 	}
 });
 

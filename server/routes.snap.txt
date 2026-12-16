@@ -86,6 +86,8 @@ use PUT     /api/admin/settings/max-schedules  checkJson
     PUT     /api/admin/settings/max-schedules  [handler]
 use PUT     /api/admin/settings/max-file-size  checkJson
     PUT     /api/admin/settings/max-file-size  [handler]
+use PUT     /api/admin/settings/max-document-size  checkJson
+    PUT     /api/admin/settings/max-document-size  [handler]
 use PUT     /api/admin/settings/openrouter-key  checkJson
     PUT     /api/admin/settings/openrouter-key  [handler]
 use PUT     /api/admin/branding/app-name  checkJson
@@ -149,7 +151,7 @@ use PUT     /api/workspaces/:id/access  checkJson
     DELETE  /api/workspaces/:id/pin  [handler]
     DELETE  /api/workspaces/:id  [handler]
 use POST    /api/workspaces/:id/documents  [middleware]
-use POST    /api/workspaces/:id/documents  uploadLimit
+use POST    /api/workspaces/:id/documents  documentUploadLimit
     POST    /api/workspaces/:id/documents  [handler]
     DELETE  /api/workspaces/:id/documents/:doc  [handler]
     GET     /api/workspaces/:id/sources/:source/pages/:page/image  [handler]

@@ -50,7 +50,7 @@ describe.skipIf(!url)("Settings", () => {
 				yield* settings.setTitleModel("openai/gpt-zdr", "test-admin");
 				yield* settings.setSuggestionsModel("z-ai/glm-5.3", "test-admin");
 				yield* settings.setSuggestionsUseChatModel(true, "test-admin");
-				const { maxFileMb: _, ...changed } = yield* settings.get;
+				const { maxFileMb: _, maxDocumentMb: __, ...changed } = yield* settings.get;
 				assert.deepStrictEqual(changed, {
 					defaultDailyCredits: 321,
 					creditsPerUsd: 1234,
