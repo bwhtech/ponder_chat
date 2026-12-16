@@ -1,6 +1,6 @@
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
-import { isStepCount, jsonSchema, streamText, tool, wrapLanguageModel, type TextStreamPart, type ToolSet } from "ai";
+import { isStepCount, jsonSchema, streamText, tool, wrapLanguageModel, type ProviderMetadata, type TextStreamPart, type ToolSet } from "ai";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -28,7 +28,7 @@ import type { ModelCall, ModelResponse, ModelToolCall } from "./model-call.ts";
 import { classifyModelError, FIRST_CHUNK_MS, ModelStalledError, NEXT_CHUNK_MS, RESEARCH_FIRST_CHUNK_MS, RESEARCH_NEXT_CHUNK_MS } from "./model-errors.ts";
 import * as ChatModels from "./model.ts";
 import { CoalescingWriter } from "./coalesce.ts";
-import { ANSWERED_BY_MARKER, RESET_STEP, storedPart, toolCallOf } from "./stream-parts.ts";
+import { ANSWERED_BY_MARKER, RESET_STEP, storedPart, timedReasoningEnd, toolCallOf } from "./stream-parts.ts";
 import * as WorkflowRuns from "./WorkflowRuns.ts";
 
 /**
@@ -178,6 +178,7 @@ const modelStream = Effect.fnUntraced(
 		// The model's small pieces are joined before they are written (coalesce.ts).
 		const out = new CoalescingWriter(writer);
 		const toolCalls: ModelToolCall[] = [];
+		const reasoning = new Map<string, { at: number; providerMetadata?: ProviderMetadata }>();
 		const stall = stallDeadline(since, call.research ? { first: RESEARCH_FIRST_CHUNK_MS, next: RESEARCH_NEXT_CHUNK_MS } : { first: FIRST_CHUNK_MS, next: NEXT_CHUNK_MS });
 		// Per part: no span for each one.
 		const take = Effect.fnUntraced(function* (part: TextStreamPart<ToolSet>) {
@@ -185,10 +186,13 @@ const modelStream = Effect.fnUntraced(
 			if (part.type === "abort") seen.error ??= signal.reason;
 			if (part.type === "finish-step") seen.finish = part;
 			if (part.type === "tool-call") toolCalls.push(toolCallOf(part));
-			const stored = storedPart(part);
+			const now = yield* Clock.currentTimeMillis;
+			if (part.type === "reasoning-start") reasoning.set(part.id, { at: now, providerMetadata: part.providerMetadata });
+			const start = part.type === "reasoning-end" ? reasoning.get(part.id) : undefined;
+			const stored = part.type === "reasoning-end" && start ? timedReasoningEnd(part, start, now) : storedPart(part);
 			if (!stored) return;
 			// Only the model's output counts: streamText sends its own start parts at once.
-			stall.moved(yield* Clock.currentTimeMillis);
+			stall.moved(now);
 			yield* Effect.tryPromise({ try: () => out.write(stored), catch: (cause) => new AttemptBroke({ cause }) });
 		});
 		// The deadline is watched on its own, so a write that waits (the durable stream)

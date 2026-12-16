@@ -1,5 +1,5 @@
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
-import type { TextStreamPart, ToolSet } from "ai";
+import type { ProviderMetadata, TextStreamPart, ToolSet } from "ai";
 import type { ModelToolCall } from "./model-call.ts";
 
 /**
@@ -38,6 +38,19 @@ export function storedPart(part: TextStreamPart<ToolSet>): ModelCallStreamPart |
 		default:
 			return undefined;
 	}
+}
+
+/**
+ * A reasoning part's end, with how long the model thought (`ponder.reasoningMs`), so the page
+ * shows the time after a reload too (web/ChatView.vue). The AI SDK gives the part the
+ * end's metadata in place of the start's, so the start's carries on when the end has none.
+ */
+export function timedReasoningEnd(
+	part: Extract<TextStreamPart<ToolSet>, { type: "reasoning-end" }>,
+	start: { at: number; providerMetadata?: ProviderMetadata },
+	now: number,
+): ModelCallStreamPart {
+	return { ...part, providerMetadata: { ...(part.providerMetadata ?? start.providerMetadata), ponder: { reasoningMs: now - start.at } } } as ModelCallStreamPart;
 }
 
 /** A tool call as the loop gets it. An invalid call keeps the SDK's reason, and the input the assistant message has ({}). */
