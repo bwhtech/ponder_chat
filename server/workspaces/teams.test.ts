@@ -49,31 +49,41 @@ describe.skipIf(!base)("team grants on workspaces", () => {
 	beforeAll(setUp);
 	afterAll(tearDown);
 
-	it("finds active teams by name for anyone, without case, at most 20, with their member count and never their members", async () => {
+	it("finds active teams by name for an org admin, without case, at most 20, with their member count and never their members", async () => {
 		const hr = await team(`HR ${tag}`, "ana", ["bob", "cy"]);
 		const gone = await team(`HR old ${tag}`, "ana");
 		await archive(gone);
 		for (let n = 0; n < 22; n++) await team(`Many ${n} ${tag}`, "dan");
 
-		const found = await search("fay", `hr ${tag}`);
+		const found = await search("boss", `hr ${tag}`);
 		assert.strictEqual(found.status, 200);
 		assert.deepStrictEqual(found.body.teams, [{ id: hr, name: `HR ${tag}`, memberCount: 3 }], "the archived team is not found");
-		assert.lengthOf((await search("fay", `many`)).body.teams, 20);
-		assert.deepStrictEqual((await search("fay", "%")).body.teams, [], "% is not a wildcard");
-		assert.notInclude(JSON.stringify((await search("fay", "")).body), who.bob);
+		assert.lengthOf((await search("boss", `many`)).body.teams, 20);
+		assert.deepStrictEqual((await search("boss", "%")).body.teams, [], "% is not a wildcard");
+		assert.notInclude(JSON.stringify((await search("boss", "")).body), who.bob);
+	});
+
+	it("finds only the teams a person admins, and refuses a team they don't admin", async () => {
+		const mine = await team(`Admined ${tag}`, "gus", ["fay"]);
+		const theirs = await team(`Not admined ${tag}`, "bob", ["gus"]);
+		assert.deepStrictEqual((await search("gus", `admined ${tag}`)).body.teams.map((each) => each.id), [mine]);
+		assert.deepStrictEqual((await search("fay", `admined ${tag}`)).body.teams, []);
+
+		const notes = await create("gus", "Admined notes");
+		const refused = await setTeam("gus", notes, theirs, "ask");
+		assert.deepStrictEqual([refused.status, refused.body], [403, { error: "Only the team's admins can add it to a workspace." }] as unknown[]);
 	});
 
 	it("gives every member of a team the access the team was added with, and shows the team to people who can share", async () => {
-		const ops = await team(`Ops ${tag}`, "bob", ["cy"]);
+		const ops = await team(`Ops ${tag}`, "ana", ["bob", "cy"]);
 		const notes = await create("ana", "Ops notes");
 		assert.strictEqual(await access("cy", notes), "none");
 
 		const added = await setTeam("ana", notes, ops, "ask");
 		assert.strictEqual(added.status, 200, JSON.stringify(added.body));
-		assert.deepStrictEqual(added.body.workspace.teams, [{ id: ops, name: `Ops ${tag}`, memberCount: 2, access: "ask", archived: false }]);
+		assert.deepStrictEqual(added.body.workspace.teams, [{ id: ops, name: `Ops ${tag}`, memberCount: 3, access: "ask", archived: false }]);
 		assert.deepInclude(added.body.workspace, { teamCount: 1, memberCount: 0, members: [] });
-		assert.strictEqual(await access("bob", notes), "ask", "a team admin is a member of the team");
-		assert.strictEqual(await access("cy", notes), "ask");
+				assert.strictEqual(await access("cy", notes), "ask");
 		assert.strictEqual(await access("dan", notes), "none");
 		assert.strictEqual((await call<One>("cy", "GET", `/api/workspaces/${notes}`)).body.workspace.teams, null, "a person who can only ask does not see the teams");
 
@@ -103,7 +113,7 @@ describe.skipIf(!base)("team grants on workspaces", () => {
 	});
 
 	it("takes a team's access away when the grant is removed", async () => {
-		const ops = await team(`Removed ${tag}`, "bob");
+		const ops = await team(`Removed ${tag}`, "ana", ["bob"]);
 		const notes = await create("ana", "Removed notes");
 		await setTeam("ana", notes, ops, "edit");
 		const removed = await removeTeam("ana", notes, ops);
@@ -114,8 +124,8 @@ describe.skipIf(!base)("team grants on workspaces", () => {
 	});
 
 	it("is live: a person added to the team gets access at once, and one removed loses it, unless a grant of their own or another team's keeps it", async () => {
-		const hr = await team(`Live HR ${tag}`, "bob");
-		const tfss = await team(`Live TFSS ${tag}`, "bob");
+		const hr = await team(`Live HR ${tag}`, "ana");
+		const tfss = await team(`Live TFSS ${tag}`, "ana");
 		const notes = await create("ana", "Live notes");
 		await setTeam("ana", notes, hr, "edit");
 		await setTeam("ana", notes, tfss, "ask");
@@ -137,7 +147,7 @@ describe.skipIf(!base)("team grants on workspaces", () => {
 	});
 
 	it("gives nothing from an archived team, keeps its grant, lets it be changed or removed, and refuses to add it", async () => {
-		const old = await team(`Archived ${tag}`, "bob", ["cy"]);
+		const old = await team(`Archived ${tag}`, "ana", ["cy"]);
 		const notes = await create("ana", "Archived notes");
 		const other = await create("ana", "Other notes");
 		await setTeam("ana", notes, old, "ask");
@@ -168,7 +178,7 @@ describe.skipIf(!base)("team grants on workspaces", () => {
 	});
 
 	it("lists the workspaces of a person's active teams, with the access the teams give and the count of teams", async () => {
-		const sales = await team(`Sales ${tag}`, "bob", ["dan"]);
+		const sales = await team(`Sales ${tag}`, "ana", ["dan"]);
 		const notes = await create("ana", "Sales notes");
 		await setTeam("ana", notes, sales, "ask");
 		const listOf = async (person: Who) => (await call<List>(person, "GET", "/api/workspaces")).body.workspaces.find((workspace) => workspace.id === notes);
@@ -201,8 +211,8 @@ describe.skipIf(!base)("team grants on workspaces", () => {
 	it("waits for a removal from the team that gives the sharer their access, then refuses them", async () => {
 		const editors = await team(`Race editors ${tag}`, "ana", ["cy"]);
 		const other = await team(`Race other ${tag}`, "bob");
-		const workspace = await create("dan", `Race ${tag}`);
-		assert.strictEqual((await call("dan", "PUT", `/api/workspaces/${workspace}/teams/${editors}`, { access: "edit" })).status, 200);
+		const workspace = await create("ana", `Race ${tag}`);
+		assert.strictEqual((await call("ana", "PUT", `/api/workspaces/${workspace}/teams/${editors}`, { access: "edit" })).status, 200);
 
 		// A removal of cy from the team, as Teams.removeMember makes it, held open.
 		const removal = await holdOpen((sql) =>
@@ -215,12 +225,12 @@ describe.skipIf(!base)("team grants on workspaces", () => {
 		await removal.waiting([share]);
 		await removal.release();
 		assert.strictEqual((await share).status, 404, "removed before the share could change anything");
-		const detail = await call<One>("dan", "GET", `/api/workspaces/${workspace}`);
+		const detail = await call<One>("ana", "GET", `/api/workspaces/${workspace}`);
 		assert.notInclude(detail.body.workspace.teams?.map((each) => each.id) ?? [], other);
 	});
 
 	it("deletes a workspace with its team grants", async () => {
-		const ops = await team(`Deleted ${tag}`, "bob");
+		const ops = await team(`Deleted ${tag}`, "ana", ["bob"]);
 		const notes = await create("ana", "Deleted notes");
 		await setTeam("ana", notes, ops, "ask");
 		assert.strictEqual((await call("ana", "DELETE", `/api/workspaces/${notes}`)).status, 200);

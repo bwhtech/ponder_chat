@@ -1,0 +1,8 @@
+# Matches the previous ops/web/.prettierrc style (Prettier removed in favor of bun fmt).
+[fmt]
+useTabs = false
+tabWidth = 2
+semi = false
+singleQuote = false
+printWidth = 80
+trailingComma = "es5"

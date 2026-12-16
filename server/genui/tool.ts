@@ -1,5 +1,5 @@
 import { createParser, type ParseResult } from "@openuidev/lang-core";
-import { tool } from "ai";
+import { tool, type Tool } from "ai";
 import { z } from "zod";
 import { genuiLibrary, genuiPrompt, SHOW_UI } from "../../shared/genui.ts";
 
@@ -34,7 +34,7 @@ export const GENUI_GUIDANCE = `You can draw a card in the reply with ${SHOW_UI}.
 
 ${genuiPrompt(library)}`;
 
-export function genuiTools() {
+export function genuiTools(): Record<typeof SHOW_UI, Tool<{ title: string; code: string }, { shown: true; title: string }>> {
 	return {
 		[SHOW_UI]: tool({
 			description: DESCRIPTION,

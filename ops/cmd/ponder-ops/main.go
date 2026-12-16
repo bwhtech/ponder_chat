@@ -152,7 +152,7 @@ func serve(ctx context.Context, logger *slog.Logger, configPath, listen, devWeb 
 	srv := &http.Server{
 		Handler:           app.handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		// SSE streams and dump downloads clear their own write deadline.
+		// SSE streams clear their own write deadline.
 		WriteTimeout:   2 * time.Minute,
 		IdleTimeout:    2 * time.Minute,
 		MaxHeaderBytes: 64 << 10,

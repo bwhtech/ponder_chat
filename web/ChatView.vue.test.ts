@@ -18,7 +18,7 @@ type LazyOptions = {
 	id: string;
 	transport: { options: TransportOptions };
 	onData?: (part: { type: string; data?: unknown }) => void;
-	onFinish?: () => void;
+	onFinish?: (event: { isAbort: boolean; isDisconnect: boolean; isError: boolean }) => void;
 	onError?: (err: Error) => void;
 };
 
@@ -240,6 +240,37 @@ const {
 			vue.h("button", { type: "button", "data-stub": "reply-feedback", onClick: () => emit("vote", "up") }),
 	});
 
+	// A button per person's message that asks the chat to render it, and shows the answer.
+	const PromptRail = vue.defineComponent({
+		name: "PromptRail",
+		props: {
+			messages: { type: Array as unknown as import("vue").PropType<{ id: string; role: string }[]>, required: true },
+			reveal: { type: Function as unknown as import("vue").PropType<(id: string) => boolean>, required: true },
+		},
+		setup(props) {
+			const answers = vue.ref<Record<string, string>>({});
+			return () =>
+				vue.h(
+					"div",
+					{ "data-stub": "PromptRail" },
+					props.messages
+						.filter((message) => message.role === "user")
+						.map((message) =>
+							vue.h(
+								"button",
+								{
+									type: "button",
+									"data-rail-reveal": message.id,
+									"data-revealed": answers.value[message.id],
+									onClick: () => (answers.value = { ...answers.value, [message.id]: String(props.reveal(message.id)) }),
+								},
+								message.id,
+							),
+						),
+				);
+		},
+	});
+
 	const Loader = vue.defineComponent({
 		name: "Loader",
 		props: { text: String },
@@ -367,8 +398,10 @@ const {
 			ConversationContent: slotted("ConversationContent"),
 			ConversationItem: slotted("ConversationItem"),
 			ConversationScrollButton: slotted("ConversationScrollButton"),
+			PromptRail,
 			Loader,
 			Message: slotted("Message"),
+			MessageAction: slotted("MessageAction"),
 			MessageActions: slotted("MessageActions"),
 			MessageContent: slotted("MessageContent"),
 			MessageCopyAction: slotted("MessageCopyAction"),
@@ -465,6 +498,10 @@ vi.mock("./remembered-notes", () => ({
 	useRememberedNotes: () => notesState,
 }));
 vi.mock("./reply-feedback", () => ({ useReplyFeedback: () => feedbackState }));
+vi.mock("./reply-suggestions", async () => {
+	const { ref } = await import("vue");
+	return { useReplySuggestions: () => ({ shown: ref(null), load: vi.fn(), ask: vi.fn(), clear: vi.fn() }) };
+});
 vi.mock("./workspaces/chat-workspace", () => ({
 	useChatWorkspace: (_threadId: string, saved: () => string | undefined, started: () => boolean) => {
 		queueMicrotask(() => {
@@ -531,8 +568,10 @@ vi.mock("./transcript-parts", () => ({
 	ConversationContent: transcriptStubs.ConversationContent,
 	ConversationItem: transcriptStubs.ConversationItem,
 	ConversationScrollButton: transcriptStubs.ConversationScrollButton,
+	PromptRail: transcriptStubs.PromptRail,
 	Loader: transcriptStubs.Loader,
 	Message: transcriptStubs.Message,
+	MessageAction: transcriptStubs.MessageAction,
 	MessageActions: transcriptStubs.MessageActions,
 	MessageContent: transcriptStubs.MessageContent,
 	MessageCopyAction: transcriptStubs.MessageCopyAction,
@@ -878,7 +917,7 @@ describe("ChatView", () => {
 		const req = opts.transport.options.prepareSendMessagesRequest({ id: "t-send", messages: [] });
 		expect(req.body.id).toBe("t-send");
 
-		opts.onFinish?.();
+		opts.onFinish?.({ isAbort: false, isDisconnect: false, isError: false });
 		expect(wrapper.emitted("saved")).toHaveLength(1);
 		opts.onError?.(new Error("fail"));
 		expect(wrapper.emitted("refused")).toHaveLength(1);
@@ -938,6 +977,35 @@ describe("ChatView", () => {
 		wrapper.unmount();
 		expect(threadMocks.remember).toHaveBeenCalledWith("t-send", expect.objectContaining({ running: true }));
 		expect(threadMocks.chatBusy.value).toBe(false);
+	});
+
+	it("renders a message the prompt rail asks for when it is above the messages on screen", async () => {
+		const initial: UIMessage[] = [];
+		for (let i = 0; i < 8; i++) initial.push(userMsg(`u${i}`, `Question ${i}`), assistantMsg(`a${i}`, [{ type: "text", text: `Answer ${i}` }]));
+		const wrapper = mount(ChatView, { props: { threadId: "t-rail", initialMessages: initial }, attachTo: document.body });
+		await flushPromises();
+		const rendered = () => wrapper.findAll("[message-id]").map((item) => item.attributes("message-id"));
+		const ask = async (id: string) => {
+			await wrapper.get(`[data-rail-reveal='${id}']`).trigger("click");
+			await nextTick();
+			return wrapper.get(`[data-rail-reveal='${id}']`).attributes("data-revealed");
+		};
+
+		// 16 messages: the newest 12 show, from u2. The rail lists all eight prompts.
+		expect(rendered()).not.toContain("u1");
+		expect(wrapper.findAll("[data-rail-reveal]")).toHaveLength(8);
+
+		// On screen already: nothing changes.
+		expect(await ask("u5")).toBe("false");
+		expect(rendered()).not.toContain("u1");
+
+		// Above the messages on screen: its turn and every one after it render.
+		expect(await ask("u1")).toBe("true");
+		expect(rendered()).toContain("u1");
+		expect(rendered()).not.toContain("u0");
+		expect(wrapper.text()).toContain("Show earlier messages (2)");
+
+		wrapper.unmount();
 	});
 
 	it("handles workspace firstMessage handover on mount and Retry alert on failedBefore", async () => {

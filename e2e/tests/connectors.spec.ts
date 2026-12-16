@@ -372,7 +372,7 @@ test("an old card answered after the chat was deleted runs nothing, and the chat
 	const order = orderNumber();
 	const other = await askInTwoTabs(page, fake, order, [{ toolCalls: [call("shop__add_note", { order, note: "Gift wrap" })] }, { text: "I added the note." }]);
 	const thread = new URL(page.url()).searchParams.get("t")!;
-	expect((await page.request.delete(`/api/threads/${thread}`)).ok()).toBe(true);
+	expect((await page.request.delete(`/api/threads/${thread}`, { headers: { Origin: e2e.baseUrl } })).ok()).toBe(true);
 
 	await other.getByRole("button", { name: "Allow once" }).click();
 	await chat.idle(other);

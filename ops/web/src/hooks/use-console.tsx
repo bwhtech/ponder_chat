@@ -21,7 +21,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const overview = useResource(api.overview, 15_000)
   const me = useResource(api.me)
   const instance = useResource(api.instance, 300_000)
-  return <ConsoleContext.Provider value={{ overview, me, instance }}>{children}</ConsoleContext.Provider>
+  return (
+    <ConsoleContext.Provider value={{ overview, me, instance }}>
+      {children}
+    </ConsoleContext.Provider>
+  )
 }
 
 export function useConsole(): ConsoleState {

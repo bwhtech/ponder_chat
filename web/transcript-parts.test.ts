@@ -8,6 +8,7 @@ const parts = vi.hoisted(() => {
 		"ConversationScrollButton",
 		"Loader",
 		"Message",
+		"MessageAction",
 		"MessageActions",
 		"MessageContent",
 		"MessageCopyAction",

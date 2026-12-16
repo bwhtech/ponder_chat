@@ -126,7 +126,7 @@ function copyUrl() {
 	<PanelBody>
 		<div class="space-y-6 pb-6 pt-6">
 			<div class="flex flex-wrap items-center gap-x-4 gap-y-3">
-				<ConnectorAvatar :name="c.name" size="2xl" />
+				<ConnectorAvatar :name="c.name" :icon="c.icon" size="2xl" />
 				<div class="min-w-0 flex-1 basis-48 space-y-1">
 					<h2 class="truncate text-xl-semibold text-ink-gray-9">{{ c.name }}</h2>
 					<p class="text-p-sm text-ink-gray-6">{{ c.host }} · {{ status }} · {{ c.toolsCheckedAt ? `Tools checked ${when(c.toolsCheckedAt)}` : "Tools never checked" }}</p>

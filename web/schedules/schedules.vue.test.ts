@@ -41,7 +41,12 @@ vi.mock("frappe-ui", async () => {
 			name: "Button",
 			inheritAttrs: false,
 			setup(_, { attrs }) {
-				return () => h("button", { type: "button", "data-stub": "Button", "data-label": String(attrs.label ?? ""), onClick: (event: Event) => call(attrs.onClick, event) }, String(attrs.label ?? ""));
+				return () =>
+					h(
+						"button",
+						{ type: "button", "data-stub": "Button", "data-label": String(attrs.label ?? ""), onClick: (event: Event) => call(attrs.onClick, event) },
+						String(attrs.label ?? ""),
+					);
 			},
 		}),
 	};
@@ -62,7 +67,10 @@ vi.mock("frappe-ui-ai-elements", async () => {
 				return () =>
 					h(
 						"div",
-						{ "data-stub": name, ...Object.fromEntries(props.map((prop) => [`data-${prop}`, typeof attrs[prop] === "string" ? attrs[prop] : JSON.stringify(attrs[prop] ?? null)])) },
+						{
+							"data-stub": name,
+							...Object.fromEntries(props.map((prop) => [`data-${prop}`, typeof attrs[prop] === "string" ? attrs[prop] : JSON.stringify(attrs[prop] ?? null)])),
+						},
 						allSlots(slots),
 					);
 			},
@@ -123,11 +131,30 @@ function makeSchedule(over: Partial<ScheduleView> = {}): ScheduleView {
 	};
 }
 function makeWorkspace(id: string, name: string): WorkspaceSummary {
-	return { id, slug: id, orgAccess: "none", name, description: "", icon: null, access: "owner", memberCount: 0, teamCount: 0, pinned: false, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" };
+	return {
+		id,
+		slug: id,
+		orgAccess: "none",
+		name,
+		description: "",
+		icon: null,
+		access: "owner",
+		memberCount: 0,
+		teamCount: 0,
+		pinned: false,
+		createdAt: "2026-12-01T00:00:00Z",
+		updatedAt: "2026-12-01T00:00:00Z",
+	};
 }
 const preview = (over: Partial<SchedulePreview> = {}): SchedulePreview => ({ timezone: ZONE, timezoneSource: "saved", nextRunAt: "2026-12-07T09:00:00.000Z", ...over });
 
-const asked = (input: Record<string, unknown>): ToolMessagePart => ({ type: "tool-create_schedule", toolCallId: "call-1", state: "approval-requested", input, approval: { id: "ap-1" } });
+const asked = (input: Record<string, unknown>): ToolMessagePart => ({
+	type: "tool-create_schedule",
+	toolCallId: "call-1",
+	state: "approval-requested",
+	input,
+	approval: { id: "ap-1" },
+});
 
 type Wrapper = VueWrapper | ReturnType<VueWrapper["find"]>;
 async function click(wrapper: Wrapper, selector: string) {
@@ -142,7 +169,10 @@ beforeEach(() => {
 	savedTimezone.value = ZONE;
 	schedules.value = undefined;
 	schedulesError.value = "";
-	models.value = [{ id: AUTO_MODEL_ID, name: "Auto" }, { id: "openai/gpt", name: "GPT" }];
+	models.value = [
+		{ id: AUTO_MODEL_ID, name: "Auto" },
+		{ id: "openai/gpt", name: "GPT" },
+	];
 	workspaces.value = [makeWorkspace("w1", "HR")];
 	Object.assign(settings, { open: false, tab: "account", connector: null, schedule: null });
 });
@@ -153,7 +183,16 @@ describe("CreateSchedulePart, while it waits for the person", () => {
 	it("asks about the schedule, says when it runs and what it does, and answers", async () => {
 		const wrapper = mount(CreateSchedulePart, {
 			props: {
-				part: asked({ title: " Tea facts ", prompt: "Tell me a tea fact.", rule: daily, timezone: ZONE, web: "search", workspaceId: "w1", model: "openai/gpt", notify: "failures_only" }),
+				part: asked({
+					title: " Tea facts ",
+					prompt: "Tell me a tea fact.",
+					rule: daily,
+					timezone: ZONE,
+					web: "search",
+					workspaceId: "w1",
+					model: "openai/gpt",
+					notify: "failures_only",
+				}),
 			},
 		});
 		expect(previewOf).toHaveBeenCalledWith(daily, ZONE);
@@ -215,6 +254,20 @@ describe("CreateSchedulePart, while it waits for the person", () => {
 
 		const auto = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, model: AUTO_MODEL_ID }) } });
 		expect(auto.find('[data-slot="schedule-options"]').exists()).toBe(false);
+	});
+
+	it("shows when the email will carry the answer, and hides it when finished runs are not emailed", () => {
+		const included = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, includeReplyEmail: true }) } });
+		expect(included.find('[data-slot="schedule-options"]').text()).toBe("· Includes the answer in the email");
+
+		const explicit = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, notify: "every_run", includeReplyEmail: true }) } });
+		expect(explicit.find('[data-slot="schedule-options"]').text()).toBe("· Includes the answer in the email");
+
+		const failuresOnly = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, notify: "failures_only", includeReplyEmail: true }) } });
+		expect(failuresOnly.find('[data-slot="schedule-options"]').text()).toBe("· Emails when a run needs you");
+
+		const off = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, notify: "off", includeReplyEmail: true }) } });
+		expect(off.find('[data-slot="schedule-options"]').text()).toBe("· No emails");
 	});
 });
 

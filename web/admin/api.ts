@@ -89,6 +89,8 @@ export type OrgWorkspace = {
 	owner: { id: string; name: string; email: string };
 	/** The people added to it. */
 	memberCount: number;
+	/** The active teams added to it. */
+	teamCount: number;
 	createdAt: string;
 	updatedAt: string;
 	documents: OrgDocument[];

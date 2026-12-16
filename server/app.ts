@@ -3,10 +3,14 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
+import { csrf } from "hono/csrf";
 import { createMiddleware } from "hono/factory";
 import { etag } from "hono/etag";
+import { timing } from "hono/timing";
 import type { hc } from "hono/client";
+import type { RequestIdVariables } from "hono/request-id";
 import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
 import { createUIMessageStreamResponse, type UIMessage } from "ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -18,6 +22,7 @@ import type { SignedInEnv } from "./auth.ts";
 import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
+import * as PonderConfig from "./config.ts";
 import { bootPage, meOf, skillOptions } from "./boot-page.ts";
 import * as Credits from "./credits/Credits.ts";
 import { creditUsage } from "./credits/CreditUsage.ts";
@@ -35,6 +40,7 @@ import { searchThreads } from "./thread-search.ts";
 import * as Database from "./runtime/Database.ts";
 import { route } from "./runtime/route.ts";
 import { threadResponse } from "./thread-cache.ts";
+import * as ReplySuggestions from "./reply-suggestions.ts";
 import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as Runs from "./telemetry/Runs.ts";
@@ -49,8 +55,18 @@ import { peopleApi, workspacesApi } from "./workspaces/routes.ts";
  * ("use workflow", "use step") and serves the workflow's internal flow route. Start-up
  * work (migrations, the Postgres World's worker) is in server/plugins/startup.ts.
  */
-type Env = SignedInEnv;
+type Env = { Variables: SignedInEnv["Variables"] & RequestIdVariables };
 const app = new Hono<Env>();
+
+// Only our own ID, never the visitor's X-Request-Id, so an ID in a bug report names one request
+// we served. Cloudflare's cf-ray finds it in Cloudflare's logs too; without Cloudflare in front,
+// anyone can send that header, so it must look like one.
+app.use("*", async (c, next) => {
+	const ray = c.req.header("cf-ray");
+	c.set("requestId", ray && /^[\w-]{1,64}$/.test(ray) ? ray : crypto.randomUUID());
+	await next();
+	c.res.headers.set("X-Request-Id", c.var.requestId);
+});
 
 /**
  * What the app's pages may load. A reply is Markdown, and a Markdown image loads by
@@ -71,9 +87,23 @@ const PAGE_POLICY = [
 	"media-src 'self' data: blob:",
 	"object-src 'none'",
 	"frame-src 'none'",
+	"frame-ancestors 'none'",
 	"form-action 'self'",
 	"base-uri 'self'",
 ].join("; ");
+
+// Cloudflare sends HSTS and Referrer-Policy. An HTML artifact's frame has no origin of its own (web/artifacts/html.ts), so a same-origin CORP would block what it loads from here.
+// A same-origin COOP would cut the connector sign-in popup off once it reaches the provider (web/connectors/sign-in.ts).
+app.use(
+	"*",
+	secureHeaders({
+		xFrameOptions: "DENY",
+		crossOriginOpenerPolicy: "same-origin-allow-popups",
+		strictTransportSecurity: false,
+		referrerPolicy: false,
+		crossOriginResourcePolicy: false,
+	}),
+);
 
 // The API's files set their own policy (/api/files/:id), and JSON needs none.
 app.use("*", async (c, next) => {
@@ -139,8 +169,28 @@ app.get("/api/sign-in", (c) =>
 	route(c, Effect.map(SignInProviders.SignInProviders.use((providers) => providers.active), (active) => c.json({ microsoft: Option.isSome(active.microsoft), email: active.email }))),
 );
 
+// Server-Timing, for the network panel to tell server time from network time. Before the session check, so the
+// total counts it. Not on the chat's streams: the header leaves before the reply ends. The chat page streams too,
+// so its total ends when the page's head goes out, before its boot data is read (boot-page.ts).
+app.use("/", timing());
+app.use("/api/threads", timing());
+app.use("/api/threads/:id", timing());
+
 // Sign-in (auth.ts): magic links, sessions. Every other /api route needs a signed-in person.
 app.on(["GET", "POST"], "/api/auth/*", (c) => route(c, Auth.Auth.use((auth) => auth.handler(c.req.raw))));
+// The session cookie is SameSite=Lax, which a sibling subdomain still counts as same-site, so a change comes only from Ponder's own pages.
+app.use(
+	"/api/*",
+	csrf({
+		origin: (origin, c) => route(c, PonderConfig.PonderConfig.useSync((config) => Auth.trustedOrigins(config.hosts).includes(origin))),
+		secFetchSite: "same-origin",
+	}),
+	createMiddleware<Env>(async (c, next) => {
+		const site = c.req.header("sec-fetch-site");
+		if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && (site === "cross-site" || site === "same-site")) return c.text("Forbidden", 403);
+		await next();
+	}),
+);
 // createMiddleware: an inline handler here would type its input as `any`.
 app.use(
 	"/api/*",
@@ -337,6 +387,50 @@ const api = app
 		),
 	)
 
+	// What to ask next, under a chat's newest reply (reply-suggestions.ts). The page asks for them (POST) once it
+	// has watched a reply finish, which is a moment before the run's last step saves it. The POST answers a line of
+	// JSON each time the model finishes one, then the whole list, so the page shows each as it comes.
+	.get("/api/threads/:id/suggestions", (c) =>
+		route(
+			c,
+			Effect.map(ReplySuggestions.ReplySuggestions.use((suggestions) => suggestions.latest(c.req.param("id"), userOf(c))), (found) =>
+				c.json(Option.getOrElse(found, (): ReplySuggestions.Suggestions => ({ messageId: "", suggestions: [] })), 200, { "Cache-Control": "no-store" }),
+			),
+		),
+	)
+
+	.post("/api/threads/:id/suggestions", (c) => {
+		const threadId = c.req.param("id");
+		const owner = userOf(c);
+		const encoder = new TextEncoder();
+		let closed = false;
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				const send = (found: ReplySuggestions.Suggestions) => {
+					if (!closed) controller.enqueue(encoder.encode(`${JSON.stringify(found)}\n`));
+				};
+				void route(
+					c,
+					Effect.gen(function* () {
+						const threadOwner = yield* Threads.Threads.use((threads) => threads.owner(threadId));
+						if (Option.isSome(threadOwner) && threadOwner.value === owner) yield* Replies.Replies.use((replies) => replies.whenFinished(threadId));
+						const found = yield* ReplySuggestions.ReplySuggestions.use((suggestions) => suggestions.suggest(threadId, owner, send));
+						send(Option.getOrElse(found, (): ReplySuggestions.Suggestions => ({ messageId: "", suggestions: [] })));
+					}).pipe(Effect.tapCause((cause) => Effect.logError("reply suggestions:", cause))),
+				)
+					.catch(() => undefined)
+					.finally(() => {
+						if (!closed) controller.close();
+						closed = true;
+					});
+			},
+			cancel() {
+				closed = true;
+			},
+		});
+		return c.body(body, 200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+	})
+
 	// A run with no messages fails before it writes, and its stream would never close, so chatBody refuses it.
 	// The chat transport shows the response text as the error, so its errors are plain text.
 	// The chat routes answer a stream, so their type is Response, as it always was: the chat transport reads them.
@@ -483,10 +577,11 @@ app.onError((error, c) => {
 	if (error instanceof HTTPException && error.status < 500) return error.getResponse();
 	// The console, as Effect's logger writes it: Hono calls this without waiting, and the
 	// error may be the runtime's own, such as one that could not be built.
-	console.error(`request failed: ${c.req.method} ${c.req.path}:`, error);
+	const id = c.var.requestId;
+	console.error(`request failed: ${c.req.method} ${c.req.path} [${id}]:`, error);
 	const message = "Something went wrong. Try again.";
-	if (isChat(c.req.path)) return c.text(message, 500);
-	return c.req.path.startsWith("/api/") ? c.json({ error: message }, 500) : c.text("Internal Server Error", 500);
+	if (isChat(c.req.path)) return c.text(`${message} (${id})`, 500);
+	return c.req.path.startsWith("/api/") ? c.json({ error: message, requestId: id }, 500) : c.text("Internal Server Error", 500);
 });
 
 export default app;

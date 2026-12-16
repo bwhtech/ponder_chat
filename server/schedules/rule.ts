@@ -41,15 +41,18 @@ const Once = Schema.Struct({
 	freq: Schema.Literal("once"),
 	runAt: Schema.String.check(Schema.makeFilter((text: string) => parseWallTime(text) !== undefined || "Pick a date and time.")),
 });
-const Hourly = Schema.Struct({ freq: Schema.Literal("hourly"), minute: Minute });
-const Daily = Schema.Struct({ freq: Schema.Literal("daily"), hour: Hour, minute: Minute });
+/** The last day a repeating rule runs: "2026-12-18", a date that exists. */
+const Until = Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => parseWallTime(`${text}T00:00`) !== undefined || "Pick an end date.")));
+const Hourly = Schema.Struct({ freq: Schema.Literal("hourly"), minute: Minute, until: Until });
+const Daily = Schema.Struct({ freq: Schema.Literal("daily"), hour: Hour, minute: Minute, until: Until });
 const Weekly = Schema.Struct({
 	freq: Schema.Literal("weekly"),
 	byweekday: Schema.mutable(Schema.Array(between(0, 6))).check(Schema.isMinLength(1, { message: "Pick at least one day." })),
 	hour: Hour,
 	minute: Minute,
+	until: Until,
 });
-const Monthly = Schema.Struct({ freq: Schema.Literal("monthly"), bymonthday: between(1, 31), hour: Hour, minute: Minute });
+const Monthly = Schema.Struct({ freq: Schema.Literal("monthly"), bymonthday: between(1, 31), hour: Hour, minute: Minute, until: Until });
 
 /** A valid rule. */
 export const Rule = Schema.Union([Once, Hourly, Daily, Weekly, Monthly]);
@@ -107,16 +110,20 @@ function* candidates(rule: ScheduleRule, from: Wall): Generator<Wall> {
 	}
 }
 
+const dateOf = (wall: Wall) => `${wall.year}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`;
+
 /**
  * The first run of the rule strictly after `after`, in the zone; none for a one-time rule
- * whose time has passed, or a zone this runtime does not know.
+ * whose time has passed, a rule past its last day, or a zone this runtime does not know.
  */
 export function nextRun(rule: ScheduleRule, timeZone: string, after: DateTime.Utc): Option.Option<DateTime.Utc> {
 	const zone = DateTime.zoneMakeNamed(timeZone);
 	if (Option.isNone(zone)) return Option.none();
 	const local = DateTime.toParts(DateTime.setZone(after, zone.value));
 	const from: Wall = { year: local.year, month: local.month, day: local.day, hour: local.hour, minute: local.minute };
+	const until = rule.freq === "once" ? undefined : rule.until;
 	for (const wall of candidates(rule, from)) {
+		if (until !== undefined && dateOf(wall) > until) return Option.none();
 		const instant = DateTime.makeZoned(wall, { timeZone: zone.value, adjustForTimeZone: true, disambiguation: "compatible" });
 		if (Option.isSome(instant) && DateTime.isGreaterThan(instant.value, after)) return Option.some(DateTime.toUtc(instant.value));
 	}

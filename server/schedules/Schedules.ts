@@ -736,8 +736,8 @@ const make = Effect.gen(function* () {
 						on conflict (schedule_id, scheduled_for) do nothing
 						returning id`;
 					const starts = !missed && inserted.length > 0;
-					// No next run: a one-time schedule is done; any other has a zone this runtime lost.
-					const lost = next === null && row.rule.freq !== "once";
+					// No next run: a one-time schedule, or one past its last day, is done; any other has a zone this runtime lost.
+					const lost = next === null && row.rule.freq !== "once" && !row.rule.until;
 					yield* sql`
 						update schedules set next_run_at = ${next}, enabled = ${next !== null},
 							paused_reason = ${lost ? "Its time zone is no longer known. Pick another." : sql`paused_reason`},

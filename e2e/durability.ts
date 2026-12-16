@@ -17,24 +17,46 @@ import { chat, expect, jsonOf, signIn, test, uniqueEmail, type Fake, type Person
  * one server holds the workflow worker of a database. So a file's tests run one at a time,
  * and the files run side by side, each on its own `slot` (env.ts).
  */
+const DURABILITY_LOCK_ID = 7042001;
+
+/**
+ * Serializes durability servers sharing the same Postgres instance so a 4-core runner
+ * never runs 3+ Ponder servers + Graphile Workers + 4 Chromium workers at once.
+ * Uses a Postgres session advisory lock so any crash releases the lock automatically.
+ */
+async function acquireDurabilityLock(databaseUrl: string): Promise<postgres.Sql> {
+	const adminUrl = new URL(databaseUrl);
+	adminUrl.pathname = "/postgres";
+	const lockConn = postgres(adminUrl.href, { onnotice: () => {}, max: 1 });
+	await lockConn`select pg_advisory_lock(${DURABILITY_LOCK_ID})`;
+	return lockConn;
+}
+
 export function durableServer(slot: number, name: string) {
 	const { port, databaseUrl } = e2e.durability(slot, name);
 	const server = new PonderServer(port, databaseUrl);
 	let db: postgres.Sql;
+	let lockConn: postgres.Sql | undefined;
 
 	test.describe.configure({ mode: "serial", timeout: 120_000 });
 	test.use({ baseURL: server.url });
 
 	test.beforeAll(async () => {
 		test.setTimeout(120_000);
+		lockConn = await acquireDurabilityLock(databaseUrl);
 		await newDatabase(databaseUrl);
 		db = postgres(databaseUrl, { onnotice: () => {}, max: 2 });
 		await server.start();
 	});
 
 	test.afterAll(async () => {
-		await server.stop();
-		await db?.end();
+		try {
+			await server.stop();
+			await db?.end();
+		} finally {
+			await lockConn?.end();
+			lockConn = undefined;
+		}
 	});
 
 	/** A signed-in person, and a reply that streams for about 15 seconds: it has written its first words. */

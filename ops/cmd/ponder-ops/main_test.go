@@ -148,16 +148,15 @@ func TestRunServesTheWiredAPIAndShutsDownOnSignal(t *testing.T) {
 
 	base := "http://" + addr
 	for path, want := range map[string]string{
-		"/api/me":                       `"authMode":"token"`,
-		"/api/instance":                 `"drChecklist"`,
-		"/api/backups":                  `"localDumps":[]`,
-		"/api/deploys":                  `"deploys":[]`,
-		"/api/sentinel/events":          `"events":[]`,
-		"/api/does-not-exist":           `"error":"not found"`,
-		"/api/deploys/nope/stream":      `"error":"no such deploy"`,
-		"/api/logs/stream?unit=sshd":    `unit not allowed`,
-		"/api/backups/local/..%2Fx.txt": `not a dump file name`,
-		"/":                             "ponder-ops",
+		"/api/me":                    `"authMode":"token"`,
+		"/api/instance":              `"drChecklist"`,
+		"/api/backups":               `"localDumps":[]`,
+		"/api/deploys":               `"deploys":[]`,
+		"/api/sentinel/events":       `"events":[]`,
+		"/api/does-not-exist":        `"error":"not found"`,
+		"/api/deploys/nope/stream":   `"error":"no such deploy"`,
+		"/api/logs/stream?unit=sshd": `unit not allowed`,
+		"/":                          "ponder-ops",
 	} {
 		resp, body := authedGet(t, base+path)
 		if !strings.Contains(body, want) {

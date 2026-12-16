@@ -6,7 +6,7 @@ import postgres from "postgres";
 import { e2e } from "./env.ts";
 import type { ChatScript, MemoryScript, ReceivedCall, ReceivedSpan, ReceivedSummary, SearchScript, SentEmail, SummaryScript } from "./fake/script.ts";
 import { jsonBody } from "../server/test-json.ts";
-import { coverageDirectory, flushServerCoverage } from "./ponder.ts";
+import { coverageDirectory } from "./ponder.ts";
 
 /**
  * What the tests share:
@@ -84,8 +84,8 @@ export type Person = { id: string; email: string };
 /**
  * Coverage (PONDER_COVERAGE=1, npm run e2e:coverage, on a build from npm run build:coverage).
  * `browserCoverage` records the JavaScript that each page of a test ran, in Chromium, and writes
- * it to e2e-browser/ in the coverage directory (ponder.ts) when the test ends. `serverCoverage`
- * has the shared Ponder write its coverage when a worker ends (ponder.ts, flushServerCoverage).
+ * it to e2e-browser/ in the coverage directory (ponder.ts) when the test ends. The shared Ponder's
+ * coverage is flushed once in globalTeardown (e2e/global-teardown.ts) after all workers finish.
  * scripts/coverage-merge.ts reads both. Without PONDER_COVERAGE, neither does anything.
  */
 const coverage = process.env.PONDER_COVERAGE === "1";
@@ -120,7 +120,7 @@ class BrowserCoverage {
 		if (this.scripts.length === 0) return;
 		const directory = `${coverageDirectory}/e2e-browser`;
 		mkdirSync(directory, { recursive: true });
-		const name = `${testInfo.testId}-${testInfo.retry}-${testInfo.workerIndex}.json`;
+		const name = `${testInfo.testId}-${testInfo.retry}-${testInfo.workerIndex}-${randomBytes(4).toString("hex")}.json`;
 		writeFileSync(`${directory}/${name}`, JSON.stringify(this.scripts));
 	}
 
@@ -135,7 +135,10 @@ class BrowserCoverage {
 
 	/** Called as the page is made, so coverage starts before the test can load anything in it. */
 	private start(page: Page) {
-		this.started.set(page, page.coverage.startJSCoverage({ resetOnNavigation: false }).catch(() => {}));
+		this.started.set(
+			page,
+			page.coverage.startJSCoverage({ resetOnNavigation: false }).catch(() => {}),
+		);
 		const close = page.close.bind(page);
 		page.close = async (...options: Parameters<Page["close"]>) => {
 			await this.stop(page);
@@ -169,7 +172,7 @@ function isBuiltScript(url: string) {
 }
 
 type Fixtures = { fake: Fake; person: Person; admin: Person; browserCoverage: void };
-type WorkerFixtures = { db: postgres.Sql; serverCoverage: void };
+type WorkerFixtures = { db: postgres.Sql };
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
 	// Auto only with PONDER_COVERAGE=1: otherwise no test asks for it, and it never runs.
@@ -182,13 +185,6 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 			await recorder.save(testInfo);
 		},
 		{ auto: coverage },
-	],
-	serverCoverage: [
-		async ({}, use) => {
-			await use();
-			await flushServerCoverage({ port: e2e.port });
-		},
-		{ scope: "worker", auto: true },
 	],
 	db: [
 		async ({}, use) => {
@@ -234,7 +230,11 @@ export function randomIp() {
 
 /** An address no other test uses, readable in the logs. */
 export function uniqueEmail(title: string) {
-	const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
+	const slug = title
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-|-$/g, "")
+		.slice(0, 30);
 	return `${slug}-${randomBytes(3).toString("hex")}@example.com`;
 }
 

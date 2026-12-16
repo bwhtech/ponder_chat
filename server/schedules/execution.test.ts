@@ -227,6 +227,13 @@ describe.skipIf(!base)("schedule runs", () => {
 		assert.deepInclude(await stateOf(once), { enabled: false, next_run_at: null, paused_reason: null });
 	});
 
+	it("turns a schedule off once its last day has run", async () => {
+		const ended = await schedule("ana", { rule: { freq: "daily", hour: 9, minute: 0, until: "2026-01-01" } });
+		const [claim] = await run(Schedules.Schedules.use((s) => s.claimDue));
+		assert.strictEqual(claim?.scheduleId, ended);
+		assert.deepInclude(await stateOf(ended), { enabled: false, next_run_at: null, paused_reason: null });
+	});
+
 	it("starts a due schedule in a new unread chat, titled by its day, with the schedule's model, web mode and workspace", async () => {
 		const workspace = await runPromise(Workspaces.Workspaces.use((workspaces) => workspaces.create({ id: who.ana, email: `${who.ana}@example.invalid` }, { name: `Notes ${tag}`, description: "", instructions: "", icon: null })));
 		const model = "anthropic/claude-haiku-5.5";

@@ -115,7 +115,7 @@ describe("closeOpenCalls", () => {
 });
 
 describe("Schedules", () => {
-	const view = (fields: Partial<ScheduleView>) => ({ enabled: true, rule: { freq: "daily" as const, hour: 9, minute: 0 }, lastRunAt: null, lastRunStatus: null, ...fields });
+	const view = (fields: Partial<ScheduleView>) => ({ enabled: true, rule: { freq: "daily" as const, hour: 9, minute: 0 }, timezone: "Asia/Kolkata", lastRunAt: null, lastRunStatus: null, ...fields });
 
 	it("says a schedule's state", () => {
 		expect(scheduleState(view({ lastRunStatus: "needs_approval" }))).toBe("needs-approval");
@@ -123,6 +123,8 @@ describe("Schedules", () => {
 		expect(scheduleState(view({ enabled: false, rule: { freq: "once", runAt: "2026-12-08T19:00" }, lastRunAt: "2026-12-08T13:30:00Z" }))).toBe("done");
 		expect(scheduleState(view({ enabled: false, rule: { freq: "once", runAt: "2026-12-08T19:00" } }))).toBe("paused");
 		expect(scheduleState(view({ enabled: false }))).toBe("paused");
+		expect(scheduleState(view({ enabled: false, rule: { freq: "daily", hour: 10, minute: 0, until: "2026-12-18" }, lastRunAt: "2026-12-18T04:30:00Z" }))).toBe("done");
+		expect(scheduleState(view({ enabled: false, rule: { freq: "daily", hour: 10, minute: 0, until: "2026-12-18" }, lastRunAt: "2026-12-12T04:30:00Z" }))).toBe("paused");
 	});
 
 	it("knows IANA zones, and refuses offsets and abbreviations", () => {

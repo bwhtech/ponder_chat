@@ -1,14 +1,27 @@
 /**
- * The release tarball (scripts/package-release.ts): the sandbox hash is the one deploy/release.sh
- * computes, the manifest names this Node and machine, and a package of a small fixture holds the
- * right files, leaves out the sandbox's installed packages, and matches its checksums.txt.
+ * The layered release packager (scripts/package-release.ts): verifies sandbox, web, native, and
+ * server hashes, ensures each `.tar.zst` layer holds the right entries (excluding root
+ * `node_modules`, `.br`/`.gz` duplicates, musl binaries, and sandbox caches), and checks that
+ * `checksums.txt` and `release-manifest.json` match the unpacked tree.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildReleaseManifest, computePyodideHash, computeSha256, packageRelease, parseManifest, tarballName } from "./package-release.ts";
+import { CLI_SCRIPTS } from "./build-cli.ts";
+import {
+	buildReleaseManifest,
+	computeNativeHash,
+	computePyodideHash,
+	computeSha256,
+	computeWebHash,
+	nativeTarballName,
+	packageRelease,
+	parseManifest,
+	serverTarballName,
+	webTarballName,
+} from "./package-release.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -35,12 +48,33 @@ function shellHash(root: string): string {
 	}).trim();
 }
 
-/** A checkout after `npm run build`, small: the files a release needs and the ones it leaves out. */
+function tarListZst(tarball: string): string[] {
+	return execFileSync("tar", ["-I", "zstd -d", "-tf", tarball], { encoding: "utf8" })
+		.split("\n")
+		.filter(Boolean)
+		.map((entry) => entry.replace(/^\.\//, "").replace(/\/$/, ""));
+}
+
+/** A checkout after `bun run build`, small: the files a release needs and the ones it leaves out. */
 function fixture(): string {
 	const root = tempDir();
 	write(root, ".output/server/index.mjs", "export {};\n");
+	write(root, ".output/server/package.json", '{"name":"traced-node-modules","type":"module"}\n');
+	write(root, ".output/server/cli/bootstrap/dist/cli.mjs", "export async function setupDatabase() {}\n");
+	write(root, ".output/server/cli/bootstrap/src/drizzle/migrations/0000_init.sql", "select 1;\n");
+	write(root, ".output/server/cli/world-postgres/index.mjs", "export function createWorld() { return { ok: true }; }\n");
+	for (const name of CLI_SCRIPTS) {
+		write(root, `.output/server/cli/scripts/${name}.js`, `console.log("${name}");\n`);
+	}
+	write(root, ".output/server/node_modules/sharp/index.js", "module.exports = {};\n");
+	write(root, ".output/server/node_modules/@img/sharp-linux-x64/sharp.node", "glibc-bin");
+	write(root, ".output/server/node_modules/@img/sharp-linuxmusl-x64/sharp.node", "musl-bin");
 	write(root, "dist/index.html", "<!doctype html>\n");
+	write(root, "dist/index.html.br", "fake-br");
+	write(root, "dist/index.html.gz", "fake-gz");
 	write(root, "dist/assets/main-abc123.js", "console.log(1);\n");
+	write(root, "dist/assets/main-abc123.js.br", "fake-br");
+	write(root, "dist/assets/main-abc123.js.gz", "fake-gz");
 	write(root, "deploy/release.sh", "#!/usr/bin/env bash\n");
 	write(root, "deploy/Caddyfile", "{$DOMAIN} {}\n");
 	write(root, "sandbox/pyodide/package-lock.json", '{"lockfileVersion":3}\n');
@@ -52,22 +86,13 @@ function fixture(): string {
 	write(root, "sandbox/pyodide/.deno/cache", "cache\n");
 	write(root, "sandbox/pyodide/node_modules/pyodide/index.js", "module\n");
 	write(root, "sandbox/pyodide/.hash", "0123456789abcdef\n");
-	write(root, "scripts/invite.ts", "// invite\n");
-	write(root, "package.json", '{"name":"ponder-chat"}\n');
-	write(root, "package-lock.json", '{"lockfileVersion":3}\n');
-	write(root, "node_modules/@workflow/world-postgres/bin/bootstrap.js", "#!/usr/bin/env node\n");
-	mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
-	symlinkSync("../@workflow/world-postgres/bin/bootstrap.js", join(root, "node_modules/.bin/bootstrap"));
-	write(root, "node_modules/.cache/junk", "junk\n");
-	// The scripts import the server's source.
-	write(root, "server/app.ts", "// source\n");
-	write(root, "shared/replies.ts", "// source\n");
-	// Not part of a release.
-	write(root, "server/people/Invites.test.ts", "// test\n");
-	write(root, "server/workflow/loop.check.ts", "// check\n");
-	write(root, "shared/replies.test.ts", "// test\n");
-	write(root, "scripts/package-release.test.ts", "// test\n");
-	write(root, "web/main.ts", "// source\n");
+	write(root, "scripts/invite.ts", "// raw source\n");
+	write(root, "package.json", '{"name":"ponder-chat","type":"module"}\n');
+	write(root, "bun.lock", "{}\n");
+	write(root, "node_modules/huge-pkg/index.js", "// should never be packaged\n");
+	write(root, "server/app.ts", "// raw server source\n");
+	write(root, "shared/replies.ts", "// raw shared source\n");
+	write(root, "web/main.ts", "// web source\n");
 	return root;
 }
 
@@ -88,6 +113,35 @@ describe("computePyodideHash", () => {
 		const before = computePyodideHash(root);
 		write(root, "sandbox/pyodide/packages.ts", "export const PACKAGES = ['numpy'];\n");
 		expect(computePyodideHash(root)).not.toBe(before);
+	});
+});
+
+describe("layer hashes", () => {
+	it("computeWebHash ignores .br/.gz files and changes when raw dist changes", () => {
+		const root = fixture();
+		const before = computeWebHash(root);
+		expect(before).toMatch(/^[0-9a-f]{16}$/);
+		write(root, "dist/assets/main-abc123.js.br", "changed-br");
+		expect(computeWebHash(root)).toBe(before);
+		write(root, "dist/assets/main-abc123.js", "console.log(2);\n");
+		expect(computeWebHash(root)).not.toBe(before);
+	});
+
+	it("computeNativeHash ignores linuxmusl files and reflects ABI and native file changes", () => {
+		const root = fixture();
+		const before = computeNativeHash(root, "linux", "x64", "137");
+		expect(before).toMatch(/^[0-9a-f]{16}$/);
+		write(root, ".output/server/node_modules/@img/sharp-linuxmusl-x64/sharp.node", "changed-musl");
+		expect(computeNativeHash(root, "linux", "x64", "137")).toBe(before);
+		expect(computeNativeHash(root, "linux", "x64", "141")).not.toBe(before);
+		write(root, ".output/server/node_modules/@img/sharp-linux-x64/sharp.node", "new-glibc-bin");
+		expect(computeNativeHash(root, "linux", "x64", "137")).not.toBe(before);
+	});
+
+	it("computeNativeHash returns null when .output/server/node_modules is absent", () => {
+		const root = fixture();
+		rmSync(join(root, ".output/server/node_modules"), { recursive: true });
+		expect(computeNativeHash(root, "linux", "x64", "137")).toBeNull();
 	});
 });
 
@@ -130,29 +184,40 @@ describe("buildReleaseManifest", () => {
 });
 
 describe("packageRelease", () => {
-	it("makes the tarball and checksums.txt, with the release's files and without the sandbox's installed packages", () => {
+	it("packs split zstd layers, manifest, and checksums.txt without root node_modules, .br/.gz, or musl binaries", () => {
 		const root = fixture();
 		const out = join(tempDir(), "out");
 		const result = packageRelease({ sourceDir: root, outDir: out, version: "v0.4.0", commit: "abc123", breakingWorkflowSteps: true });
 
-		const name = tarballName("0.4.0", process.platform, process.arch);
-		expect(name).toBe(`ponder-chat-0.4.0-${process.platform}-${process.arch}.tar.gz`);
-		expect(result.tarball).toBe(join(out, name));
-		expect(result.checksums).toBe(join(out, "checksums.txt"));
-		expect(result.sha256).toBe(computeSha256(result.tarball));
-		expect(readFileSync(result.checksums, "utf8")).toBe(`${result.sha256}  ${name}\n`);
-		// sha256sum -c agrees.
-		expect(execFileSync("sha256sum", ["-c", "checksums.txt"], { cwd: out, encoding: "utf8" })).toContain(`${name}: OK`);
+		expect(result.manifest.layers).toBeDefined();
+		const layers = result.manifest.layers!;
+		const wantServer = serverTarballName("0.4.0", process.platform, process.arch);
+		const wantWeb = webTarballName(layers.web.hash);
+		const wantNative = nativeTarballName(layers.native!.hash, process.platform, process.arch);
 
-		const entries = execFileSync("tar", ["-tzf", result.tarball], { encoding: "utf8" })
-			.split("\n")
-			.filter(Boolean)
-			.map((entry) => entry.replace(/^\.\//, "").replace(/\/$/, ""));
+		expect(layers.server.asset).toBe(wantServer);
+		expect(layers.web.asset).toBe(wantWeb);
+		expect(layers.native?.asset).toBe(wantNative);
+		expect(result.serverTarball).toBe(join(out, wantServer));
+		expect(result.webTarball).toBe(join(out, wantWeb));
+		expect(result.nativeTarball).toBe(join(out, wantNative));
+
+		// sha256sum -c agrees on every published file.
+		const verifyOut = execFileSync("sha256sum", ["-c", "checksums.txt"], { cwd: out, encoding: "utf8" });
+		for (const file of ["release-manifest.json", wantServer, wantWeb, wantNative]) {
+			expect(verifyOut).toContain(`${file}: OK`);
+			expect(result.sha256s[file]).toBe(computeSha256(join(out, file)));
+		}
+
+		// Server layer contents: bundled server + CLIs + shims, no root node_modules packages, no dist, no native.
+		const serverEntries = tarListZst(result.serverTarball);
 		for (const expected of [
 			"release-manifest.json",
 			".output/server/index.mjs",
-			"dist/index.html",
-			"dist/assets/main-abc123.js",
+			".output/server/cli/bootstrap/dist/cli.mjs",
+			".output/server/cli/bootstrap/src/drizzle/migrations/0000_init.sql",
+			".output/server/cli/world-postgres/index.mjs",
+			".output/server/cli/scripts/invite.js",
 			"deploy/release.sh",
 			"deploy/Caddyfile",
 			"sandbox/pyodide/package-lock.json",
@@ -160,31 +225,82 @@ describe("packageRelease", () => {
 			"sandbox/pyodide/setup.sh",
 			"sandbox/pyodide/runner.ts",
 			"sandbox/pyodide/deno.json",
-			"scripts/invite.ts",
-			"server/app.ts",
-			"shared/replies.ts",
-			"package.json",
-			"package-lock.json",
-			"node_modules/@workflow/world-postgres/bin/bootstrap.js",
 			"node_modules/.bin/bootstrap",
+			"node_modules/.bin/tsx",
+			"node_modules/@workflow/world-postgres/package.json",
+			"node_modules/@workflow/world-postgres/index.mjs",
+			"scripts/invite.ts",
+			"scripts/admin.ts",
+			"scripts/credits.ts",
+			"scripts/rag-backfill.ts",
+			"package.json",
 		]) {
-			expect(entries).toContain(expected);
+			expect(serverEntries).toContain(expected);
 		}
-		for (const left of ["sandbox/pyodide/vendor", "sandbox/pyodide/.deno", "sandbox/pyodide/node_modules", "sandbox/pyodide/.hash", "node_modules/.cache", "web"]) {
-			expect(entries.filter((entry) => entry === left || entry.startsWith(`${left}/`))).toEqual([]);
+		for (const left of [
+			".output/server/node_modules",
+			"dist",
+			"node_modules/huge-pkg",
+			"server",
+			"shared",
+			"bun.lock",
+			"web",
+			"sandbox/pyodide/vendor",
+			"sandbox/pyodide/.deno",
+			"sandbox/pyodide/node_modules",
+			"sandbox/pyodide/.hash",
+		]) {
+			expect(serverEntries.filter((entry) => entry === left || entry.startsWith(`${left}/`))).toEqual([]);
 		}
-		expect(entries.filter((entry) => /\.(test|check)\.ts$/.test(entry))).toEqual([]);
 
-		// Unpacked: the manifest is the one returned, and node_modules/.bin keeps its link.
+		// Web layer contents: raw dist/ only, no .br/.gz.
+		const webEntries = tarListZst(result.webTarball);
+		expect(webEntries).toContain("dist/index.html");
+		expect(webEntries).toContain("dist/assets/main-abc123.js");
+		expect(webEntries.filter((entry) => entry.endsWith(".br") || entry.endsWith(".gz"))).toEqual([]);
+
+		// Native layer contents: glibc only, no linuxmusl.
+		const nativeEntries = tarListZst(result.nativeTarball!);
+		expect(nativeEntries).toContain(".output/server/node_modules/sharp/index.js");
+		expect(nativeEntries).toContain(".output/server/node_modules/@img/sharp-linux-x64/sharp.node");
+		expect(nativeEntries.filter((entry) => entry.includes("linuxmusl"))).toEqual([]);
+
+		// Unpacking all 3 layers produces a complete release with runnable CLI shims.
 		const unpacked = tempDir();
-		execFileSync("tar", ["-xzf", result.tarball, "-C", unpacked]);
+		for (const archive of [result.serverTarball, result.webTarball, result.nativeTarball!]) {
+			execFileSync("tar", ["-I", "zstd -d", "-xf", archive, "-C", unpacked]);
+		}
 		const manifest = parseManifest(readFileSync(join(unpacked, "release-manifest.json"), "utf8"));
 		expect(manifest).toEqual(result.manifest);
-		expect(manifest.version).toBe("0.4.0");
-		expect(manifest.commit).toBe("abc123");
 		expect(manifest.pyodideHash).toBe(shellHash(root));
-		expect(manifest.breakingWorkflowSteps).toBe(true);
-		expect(readFileSync(join(unpacked, "node_modules/.bin/bootstrap"), "utf8")).toBe("#!/usr/bin/env node\n");
+		expect(readFileSync(join(unpacked, "scripts/invite.ts"), "utf8")).toContain("../.output/server/cli/scripts/invite.js");
+		expect(execFileSync(join(unpacked, "node_modules/.bin/tsx"), [join(unpacked, "scripts/invite.ts")], { encoding: "utf8" }).trim()).toBe("invite");
+		execFileSync(join(unpacked, "node_modules/.bin/bootstrap"), [], { cwd: unpacked, encoding: "utf8" });
+		expect(
+			execFileSync("node", ["-e", 'import("@workflow/world-postgres").then((m) => console.log(typeof m.createWorld))'], {
+				cwd: unpacked,
+				encoding: "utf8",
+			}).trim(),
+		).toBe("function");
+	});
+
+	it("keeps unchanged layer hashes stable across frontend-only and backend-only edits", () => {
+		const root = fixture();
+		const first = packageRelease({ sourceDir: root, outDir: join(tempDir(), "out1"), version: "v1.0.0", commit: "aaa" });
+
+		// Frontend-only change: server and native hashes stay identical.
+		write(root, "dist/assets/main-abc123.js", "console.log('frontend-edit');\n");
+		const webOnly = packageRelease({ sourceDir: root, outDir: join(tempDir(), "out2"), version: "v1.0.1", commit: "bbb" });
+		expect(webOnly.manifest.layers!.web.hash).not.toBe(first.manifest.layers!.web.hash);
+		expect(webOnly.manifest.layers!.server.hash).toBe(first.manifest.layers!.server.hash);
+		expect(webOnly.manifest.layers!.native!.hash).toBe(first.manifest.layers!.native!.hash);
+
+		// Backend-only change: web and native hashes stay identical.
+		write(root, ".output/server/index.mjs", "export const v = 2;\n");
+		const serverOnly = packageRelease({ sourceDir: root, outDir: join(tempDir(), "out3"), version: "v1.0.2", commit: "ccc" });
+		expect(serverOnly.manifest.layers!.server.hash).not.toBe(webOnly.manifest.layers!.server.hash);
+		expect(serverOnly.manifest.layers!.web.hash).toBe(webOnly.manifest.layers!.web.hash);
+		expect(serverOnly.manifest.layers!.native!.hash).toBe(webOnly.manifest.layers!.native!.hash);
 	});
 
 	it("refuses a checkout that was not built", () => {

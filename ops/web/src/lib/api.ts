@@ -39,7 +39,8 @@ export type RestoreTest = {
   error?: string
 }
 
-export type DeployStepStatus = "pending" | "running" | "ok" | "failed" | "skipped"
+export type DeployStepStatus =
+  "pending" | "running" | "ok" | "failed" | "skipped"
 
 export type DeployStep = {
   name: string
@@ -206,6 +207,7 @@ export type Releases = {
   opsReleases: GitHubRelease[] | null
   githubError?: string
   githubAuthFailed?: boolean
+  githubSyncedAt?: string
 }
 
 export type DeployRequest = {
@@ -309,7 +311,12 @@ export class ApiError extends Error {
 
 /** Reads `{ "error": "..." }` from a failed response, or falls back to the status text. */
 function errorMessage(body: unknown, response: Response): string {
-  if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") {
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "error" in body &&
+    typeof body.error === "string"
+  ) {
     return body.error
   }
   return `${response.status} ${response.statusText || "request failed"}`
@@ -330,11 +337,18 @@ async function readBody(response: Response): Promise<unknown> {
  * Sends one request and returns the decoded JSON body. A 401 in token mode
  * means the session cookie expired: send the browser to the login page.
  */
-async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown
+): Promise<T> {
   const response = await fetch(path, {
     method,
     credentials: "same-origin",
-    headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
+    headers:
+      body === undefined
+        ? { Accept: "application/json" }
+        : { Accept: "application/json", "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const decoded = await readBody(response)
@@ -365,25 +379,39 @@ export const api = {
   backups: () => request<Backups>("GET", "/api/backups"),
   runBackup: () => request<{ run: BackupRun }>("POST", "/api/backups/run"),
   runRestoreTest: (source?: string) =>
-    request<{ test: RestoreTest }>("POST", "/api/backups/restore-test", source ? { source } : {}),
-  downloadBackup: (target: { key: string } | { localFilename: string }) =>
-    request<{ url: string; expiresAt?: string }>("POST", "/api/backups/download", target),
+    request<{ test: RestoreTest }>(
+      "POST",
+      "/api/backups/restore-test",
+      source ? { source } : {}
+    ),
 
   releases: () => request<Releases>("GET", "/api/releases"),
-  deploy: (body: DeployRequest) => request<{ deployRun: DeployRun }>("POST", "/api/releases/deploy", body),
+  deploy: (body: DeployRequest) =>
+    request<{ deployRun: DeployRun }>("POST", "/api/releases/deploy", body),
   rollback: (releaseName?: string) =>
     request<{ deployRun: DeployRun; migrationWarning?: string }>(
       "POST",
       "/api/releases/rollback",
-      releaseName ? { releaseName } : {},
+      releaseName ? { releaseName } : {}
     ),
-  selfUpdate: (version: string) => request<{ deployRun: DeployRun }>("POST", "/api/releases/self-update", { version }),
+  selfUpdate: (version: string) =>
+    request<{ deployRun: DeployRun }>("POST", "/api/releases/self-update", {
+      version,
+    }),
 
-  deploys: () => request<{ deploys: DeployRun[] | null }>("GET", "/api/deploys"),
+  deploys: () =>
+    request<{ deploys: DeployRun[] | null }>("GET", "/api/deploys"),
 
   sentinelEvents: () =>
-    request<{ events: SentinelEvent[] | null; checks: SentinelCheck[] | null }>("GET", "/api/sentinel/events"),
-  testAlert: () => request<{ ok: boolean; notified: boolean; message: string }>("POST", "/api/sentinel/test-alert"),
+    request<{ events: SentinelEvent[] | null; checks: SentinelCheck[] | null }>(
+      "GET",
+      "/api/sentinel/events"
+    ),
+  testAlert: () =>
+    request<{ ok: boolean; notified: boolean; message: string }>(
+      "POST",
+      "/api/sentinel/test-alert"
+    ),
 
   instance: () => request<Instance>("GET", "/api/instance"),
 
@@ -392,7 +420,10 @@ export const api = {
     const response = await fetch("/healthz", { cache: "no-store" })
     const body = await readBody(response)
     if (typeof body !== "object" || body === null) return { ok: false }
-    const version = "version" in body && typeof body.version === "string" ? body.version : undefined
+    const version =
+      "version" in body && typeof body.version === "string"
+        ? body.version
+        : undefined
     return { ok: response.ok, version }
   },
 }
@@ -421,7 +452,10 @@ export type StreamOptions<T> = {
  * on HTTP errors; this re-opens it with exponential back-off. Returns a
  * function that closes the stream.
  */
-export function subscribe<T>(url: string, options: StreamOptions<T>): () => void {
+export function subscribe<T>(
+  url: string,
+  options: StreamOptions<T>
+): () => void {
   const maxDelay = options.maxDelayMs ?? 15_000
   let source: EventSource | null = null
   let timer: number | undefined
@@ -489,13 +523,19 @@ export function subscribe<T>(url: string, options: StreamOptions<T>): () => void
 
 /** Narrows an SSE payload to a record. Values come from our own Go encoder. */
 export function asRecord<T>(data: unknown): T | null {
-  if (typeof data !== "object" || data === null || Array.isArray(data)) return null
+  if (typeof data !== "object" || data === null || Array.isArray(data))
+    return null
   return data as T
 }
 
-export const deployStreamUrl = (id: string) => `/api/deploys/${encodeURIComponent(id)}/stream`
+export const deployStreamUrl = (id: string) =>
+  `/api/deploys/${encodeURIComponent(id)}/stream`
 
-export function logStreamUrl(unit: string, priority: string, lines = 200): string {
+export function logStreamUrl(
+  unit: string,
+  priority: string,
+  lines = 200
+): string {
   const params = new URLSearchParams({ unit, lines: String(lines) })
   if (priority !== "all") params.set("priority", priority)
   return `/api/logs/stream?${params.toString()}`

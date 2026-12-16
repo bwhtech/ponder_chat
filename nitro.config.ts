@@ -14,6 +14,7 @@ const coverage = process.env.PONDER_COVERAGE === "1";
  */
 export default defineConfig({
 	serverDir: "./server",
+	serverEntry: "./server/entry.ts",
 	modules: ["workflow/nitro"],
 	// Tracing first: its tracer must be registered before startup starts the worker.
 	plugins: ["./server/plugins/tracing.ts", "./server/plugins/startup.ts"],

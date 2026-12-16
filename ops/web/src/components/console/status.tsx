@@ -30,13 +30,31 @@ const TEXT: Record<Tone, string> = {
 }
 
 /** A 6px status dot. */
-export function Dot({ tone, pulse = false, className }: { tone: Tone; pulse?: boolean; className?: string }) {
+export function Dot({
+  tone,
+  pulse = false,
+  className,
+}: {
+  tone: Tone
+  pulse?: boolean
+  className?: string
+}) {
   return (
-    <span aria-hidden className={cn("relative inline-flex size-1.5 shrink-0", className)}>
+    <span
+      aria-hidden
+      className={cn("relative inline-flex size-1.5 shrink-0", className)}
+    >
       {pulse ? (
-        <span className={cn("absolute inline-flex size-full animate-ping rounded-full opacity-60 motion-reduce:hidden", DOT[tone])} />
+        <span
+          className={cn(
+            "absolute inline-flex size-full animate-ping rounded-full opacity-60 motion-reduce:hidden",
+            DOT[tone]
+          )}
+        />
       ) : null}
-      <span className={cn("relative inline-flex size-1.5 rounded-full", DOT[tone])} />
+      <span
+        className={cn("relative inline-flex size-1.5 rounded-full", DOT[tone])}
+      />
     </span>
   )
 }
@@ -60,8 +78,18 @@ export function StatusText({
   className?: string
 }) {
   return (
-    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap", TEXT[tone], className)}>
-      {spinning ? <Spinner className="size-3 text-muted-foreground" /> : <Dot tone={tone} pulse={pulse} />}
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 whitespace-nowrap",
+        TEXT[tone],
+        className
+      )}
+    >
+      {spinning ? (
+        <Spinner className="size-3 text-muted-foreground" />
+      ) : (
+        <Dot tone={tone} pulse={pulse} />
+      )}
       {children}
     </span>
   )
@@ -80,10 +108,20 @@ const RUN_STATUS: Record<string, { tone: Tone; label: string }> = {
 }
 
 /** A run's status (backups, restore tests, deploys) as StatusText. */
-export function RunStatus({ status, className }: { status: string; className?: string }) {
+export function RunStatus({
+  status,
+  className,
+}: {
+  status: string
+  className?: string
+}) {
   const known = RUN_STATUS[status]
   return (
-    <StatusText tone={known?.tone ?? "muted"} spinning={status === "running"} className={className}>
+    <StatusText
+      tone={known?.tone ?? "muted"}
+      spinning={status === "running"}
+      className={className}
+    >
       {known?.label ?? status}
     </StatusText>
   )
@@ -106,8 +144,9 @@ export function Chip({
         tone === "neutral" && "border-border bg-muted/60 text-foreground",
         tone === "success" && "border-success/30 bg-success/8 text-success",
         tone === "warning" && "border-warning/30 bg-warning/8 text-warning",
-        tone === "destructive" && "border-destructive/30 bg-destructive/8 text-destructive",
-        className,
+        tone === "destructive" &&
+          "border-destructive/30 bg-destructive/8 text-destructive",
+        className
       )}
     >
       {children}
@@ -121,16 +160,52 @@ export function StepIcon({ status }: { status: string }) {
     case "running":
       return <Spinner className="text-muted-foreground" />
     case "ok":
-      return <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-4 text-success" />
+      return (
+        <HugeiconsIcon
+          icon={CheckmarkCircle02Icon}
+          strokeWidth={2}
+          className="size-4 text-success"
+        />
+      )
     case "failed":
-      return <HugeiconsIcon icon={CancelCircleIcon} strokeWidth={2} className="size-4 text-destructive" />
+      return (
+        <HugeiconsIcon
+          icon={CancelCircleIcon}
+          strokeWidth={2}
+          className="size-4 text-destructive"
+        />
+      )
     case "skipped":
-      return <HugeiconsIcon icon={MinusSignCircleIcon} strokeWidth={2} className="size-4 text-muted-foreground" />
+      return (
+        <HugeiconsIcon
+          icon={MinusSignCircleIcon}
+          strokeWidth={2}
+          className="size-4 text-muted-foreground"
+        />
+      )
     case "rolled_back":
-      return <HugeiconsIcon icon={ArrowTurnBackwardIcon} strokeWidth={2} className="size-4 text-warning" />
+      return (
+        <HugeiconsIcon
+          icon={ArrowTurnBackwardIcon}
+          strokeWidth={2}
+          className="size-4 text-warning"
+        />
+      )
     case "pending":
-      return <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} className="size-4 text-muted-foreground" />
+      return (
+        <HugeiconsIcon
+          icon={Clock01Icon}
+          strokeWidth={2}
+          className="size-4 text-muted-foreground"
+        />
+      )
     default:
-      return <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} className="size-4 text-muted-foreground" />
+      return (
+        <HugeiconsIcon
+          icon={AlertCircleIcon}
+          strokeWidth={2}
+          className="size-4 text-muted-foreground"
+        />
+      )
   }
 }

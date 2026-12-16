@@ -35,6 +35,8 @@ export type OrgWorkspace = {
 	owner: { id: string; name: string; email: string };
 	/** The people added to it, who keep their roles if it is closed to everyone again. */
 	memberCount: number;
+	/** The active teams added to it. */
+	teamCount: number;
 	createdAt: string;
 	updatedAt: string;
 	/** Oldest first. */
@@ -73,6 +75,7 @@ const OrgRow = Schema.Struct({
 	owner_name: Schema.String,
 	owner_email: Schema.String,
 	member_count: Schema.Number,
+	team_count: Schema.Number,
 });
 
 const OrgDocumentRow = Schema.Struct({
@@ -119,7 +122,8 @@ const make = Effect.gen(function* () {
 		execute: () => sql`
 			select w.id, w.slug, w.name, w.description, w.icon, w.created_at, w.updated_at, w.owner_id,
 				coalesce(u.name, '') as owner_name, coalesce(u.email, '') as owner_email,
-				(select count(*)::int from workspace_members m where m.workspace_id = w.id) as member_count
+				(select count(*)::int from workspace_members m where m.workspace_id = w.id) as member_count,
+				(select count(*)::int from workspace_teams g join teams t on t.id = g.team_id where g.workspace_id = w.id and t.archived_at is null) as team_count
 			from workspaces w left join users u on u.id = w.owner_id
 			where w.org_access <> 'none' and w.deleted_at is null
 			order by lower(w.name), w.id`,
@@ -203,6 +207,7 @@ function orgWorkspace(row: typeof OrgRow.Type, documents: ReadonlyArray<typeof O
 		icon: row.icon,
 		owner: { id: row.owner_id, name: row.owner_name, email: row.owner_email },
 		memberCount: row.member_count,
+		teamCount: row.team_count,
 		createdAt: row.created_at.toISOString(),
 		updatedAt: row.updated_at.toISOString(),
 		documents: documents.map((document) => ({

@@ -7,7 +7,7 @@ import { admin, unwrap, type KeyStatus } from "../api";
  * Add or change the OpenRouter key. The server checks the key with OpenRouter before it
  * saves it encrypted, and never sends it back, so the field starts empty.
  */
-defineProps<{ title: string }>();
+defineProps<{ title: string; source: KeyStatus["source"] }>();
 const open = defineModel<boolean>("open", { default: false });
 const emit = defineEmits<{ saved: [status: KeyStatus] }>();
 
@@ -48,6 +48,8 @@ async function save() {
 				:error="error"
 			/>
 			<p class="text-p-sm text-ink-gray-5">
+				<template v-if="source === 'settings'">A key is saved and in use. A new one replaces it. </template>
+				<template v-else-if="source === 'environment'">The server's key is in use. One saved here replaces it. </template>
 				Make a key at
 				<a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer" class="text-ink-gray-7 underline">openrouter.ai/settings/keys</a>.
 			</p>

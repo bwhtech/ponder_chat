@@ -15,7 +15,10 @@ export type Health = {
   opsUpdate: string | undefined
 }
 
-export function serviceNamed(data: Overview, name: string): ServiceState | undefined {
+export function serviceNamed(
+  data: Overview,
+  name: string
+): ServiceState | undefined {
   return data.services.find((service) => service.name === name)
 }
 

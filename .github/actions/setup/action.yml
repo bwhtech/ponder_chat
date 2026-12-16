@@ -1,12 +1,47 @@
-# Node.js and the installed dependencies, for every job (.github/workflows/ci.yml).
-# node_modules itself is cached, by the lockfile: a hit skips `npm ci`. Runs on main
-# save the cache, and every pull request can read main's caches.
+# Pinned Bun canary (1.4.5-canary.20261208.1, rev 1.4.6-canary.1+2afc49586) + Node 24
+# and cached node_modules. Runs on develop/main seed the caches so PR hits stay >95%.
 name: Set up
-description: Node.js 24 and node_modules
+description: Pinned Bun canary, Node.js 24, and cached node_modules
+inputs:
+  ops-web:
+    description: Also restore/install ops/web/node_modules (needed only for lint and typecheck)
+    required: false
+    default: "false"
+  node:
+    description: Also set up Node.js 24 (needed for Nitro, Playwright, vue-tsc, ESLint)
+    required: false
+    default: "true"
 runs:
   using: composite
   steps:
+    - name: Restore pinned Bun canary
+      id: bun-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.bun-pinned
+        key: bun-bin-${{ runner.os }}-${{ runner.arch }}-1.4.5-canary.20261208.1
+
+    - name: Install pinned Bun canary
+      if: steps.bun-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p ~/.bun-pinned/bin
+        case "${{ runner.os }}-${{ runner.arch }}" in
+          Linux-X64) pkg="@oven/bun-linux-x64"; name="bun-linux-x64" ;;
+          Linux-ARM64) pkg="@oven/bun-linux-aarch64"; name="bun-linux-aarch64" ;;
+          *) echo "Unsupported runner: ${{ runner.os }}-${{ runner.arch }}"; exit 1 ;;
+        esac
+        curl -fsSL "https://registry.npmjs.org/${pkg}/-/${name}-1.4.5-canary.20261208.1.tgz" \
+          | tar -xz -C ~/.bun-pinned --strip-components=1
+        ~/.bun-pinned/bin/bun --revision
+
+    - name: Add Bun to PATH
+      shell: bash
+      run: echo "$HOME/.bun-pinned/bin" >> "$GITHUB_PATH"
+
     - name: Set up Node.js
+      if: inputs.node == 'true'
       uses: actions/setup-node@v7
       with:
         node-version: 24
@@ -16,21 +51,26 @@ runs:
       uses: actions/cache@v6
       with:
         path: node_modules
-        key: node-modules-${{ runner.os }}-node24-${{ hashFiles('package.json', 'package-lock.json') }}
+        key: bun-modules-${{ runner.os }}-${{ runner.arch }}-1.4.5-canary.20261208.1-${{ hashFiles('package.json', 'bun.lock') }}
+        restore-keys: |
+          bun-modules-${{ runner.os }}-${{ runner.arch }}-1.4.5-canary.20261208.1-
 
     - name: Install dependencies
       if: steps.modules.outputs.cache-hit != 'true'
       shell: bash
-      run: npm ci --no-audit --no-fund
+      run: bun install --frozen-lockfile
 
     - name: Restore ops/web node_modules
+      if: inputs.ops-web == 'true'
       id: ops-web-modules
       uses: actions/cache@v6
       with:
         path: ops/web/node_modules
-        key: ops-web-node-modules-${{ runner.os }}-node24-${{ hashFiles('ops/web/package.json', 'ops/web/package-lock.json') }}
+        key: bun-ops-web-modules-${{ runner.os }}-${{ runner.arch }}-1.4.5-canary.20261208.1-${{ hashFiles('ops/web/package.json', 'ops/web/bun.lock') }}
+        restore-keys: |
+          bun-ops-web-modules-${{ runner.os }}-${{ runner.arch }}-1.4.5-canary.20261208.1-
 
     - name: Install ops/web dependencies
-      if: steps.ops-web-modules.outputs.cache-hit != 'true'
+      if: inputs.ops-web == 'true' && steps.ops-web-modules.outputs.cache-hit != 'true'
       shell: bash
-      run: npm --prefix ops/web ci --no-audit --no-fund
+      run: bun install --frozen-lockfile --cwd ops/web

@@ -40,6 +40,8 @@ export type ConnectorView = {
 	lastError: string | null;
 	toolsCheckedAt: string | null;
 	lastUsedAt: string | null;
+	/** The server's icon as a data URL, fetched once by the server. Null: the letter shows. */
+	icon: string | null;
 	createdAt: string;
 	tools: ConnectorTool[];
 };

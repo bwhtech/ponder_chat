@@ -6,7 +6,7 @@ import { creditValue, money } from "./format";
 
 /**
  * The General settings: the credit fields with their checks and Save, how PDFs are read,
- * Auto's cost level, the summary model and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
+ * Auto's cost level, the summary, title and suggestions models and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
  * each make one, which loads the saved values. Reactive, so a template reads
  * `form.defaultCredits` and binds `v-model` to it.
  */
@@ -22,6 +22,12 @@ export function useSettingsForm() {
 	const savingPdf = ref(false);
 	const compactionModel = ref("");
 	const savingModel = ref(false);
+	const titleModel = ref("");
+	const savingTitleModel = ref(false);
+	const suggestionsModel = ref("");
+	const savingSuggestionsModel = ref(false);
+	const suggestionsUseChatModel = ref(false);
+	const savingSuggestionsChatModel = ref(false);
 	const autoCostTier = ref<AutoCostTier>("medium");
 	const savingTier = ref(false);
 	const schedulesEnabled = ref(true);
@@ -55,6 +61,9 @@ export function useSettingsForm() {
 			orgDailyCredits: next.orgDailyCredits,
 			pdfTextOnServer: next.pdfTextOnServer,
 			compactionModel: next.compactionModel,
+			titleModel: next.titleModel,
+			suggestionsModel: next.suggestionsModel,
+			suggestionsUseChatModel: next.suggestionsUseChatModel,
 			autoCostTier: next.autoCostTier,
 			schedulesEnabled: next.schedulesEnabled,
 			maxSchedulesPerUser: next.maxSchedulesPerUser,
@@ -64,6 +73,9 @@ export function useSettingsForm() {
 		maxSchedulesPerUser.value = next.maxSchedulesPerUser;
 		pdfTextOnServer.value = next.pdfTextOnServer;
 		compactionModel.value = next.compactionModel;
+		titleModel.value = next.titleModel;
+		suggestionsModel.value = next.suggestionsModel;
+		suggestionsUseChatModel.value = next.suggestionsUseChatModel;
 		autoCostTier.value = next.autoCostTier;
 		defaultCredits.value = String(next.defaultDailyCredits);
 		perUsd.value = String(next.creditsPerUsd);
@@ -153,6 +165,65 @@ export function useSettingsForm() {
 	}
 
 	/** The select saves at once; a failure puts it back. */
+	async function setTitleModel(model: string) {
+		if (!saved.value || !model || model === saved.value.titleModel) return;
+		const before = saved.value.titleModel;
+		titleModel.value = model;
+		savingTitleModel.value = true;
+		try {
+			const next = await unwrap(admin.settings["title-model"].$put({ json: { model } }));
+			if (saved.value) saved.value.titleModel = next.titleModel;
+			settings.titleModel = next.titleModel;
+			titleModel.value = next.titleModel;
+			toast.success("Title model saved");
+		} catch (e) {
+			titleModel.value = before;
+			toast.error((e as Error).message);
+		} finally {
+			savingTitleModel.value = false;
+		}
+	}
+
+	/** The select saves at once; a failure puts it back. */
+	async function setSuggestionsModel(model: string) {
+		if (!saved.value || !model || model === saved.value.suggestionsModel) return;
+		const before = saved.value.suggestionsModel;
+		suggestionsModel.value = model;
+		savingSuggestionsModel.value = true;
+		try {
+			const next = await unwrap(admin.settings["suggestions-model"].$put({ json: { model } }));
+			if (saved.value) saved.value.suggestionsModel = next.suggestionsModel;
+			settings.suggestionsModel = next.suggestionsModel;
+			suggestionsModel.value = next.suggestionsModel;
+			toast.success("Suggestions model saved");
+		} catch (e) {
+			suggestionsModel.value = before;
+			toast.error((e as Error).message);
+		} finally {
+			savingSuggestionsModel.value = false;
+		}
+	}
+
+	/** The switch saves at once; a failure puts it back. */
+	async function setSuggestionsUseChatModel(on: boolean) {
+		if (!saved.value) return;
+		suggestionsUseChatModel.value = on;
+		savingSuggestionsChatModel.value = true;
+		try {
+			const next = await unwrap(admin.settings["suggestions-chat-model"].$put({ json: { on } }));
+			if (saved.value) saved.value.suggestionsUseChatModel = next.suggestionsUseChatModel;
+			settings.suggestionsUseChatModel = next.suggestionsUseChatModel;
+			suggestionsUseChatModel.value = next.suggestionsUseChatModel;
+			toast.success(on ? "Suggestions use the chat's model" : "Suggestions use DeepSeek V4.1 Flash");
+		} catch (e) {
+			suggestionsUseChatModel.value = !on;
+			toast.error((e as Error).message);
+		} finally {
+			savingSuggestionsChatModel.value = false;
+		}
+	}
+
+	/** The select saves at once; a failure puts it back. */
 	async function setAutoCostTier(tier: AutoCostTier) {
 		if (!saved.value || tier === saved.value.autoCostTier) return;
 		const before = saved.value.autoCostTier;
@@ -213,6 +284,12 @@ export function useSettingsForm() {
 		savingPdf,
 		compactionModel,
 		savingModel,
+		titleModel,
+		savingTitleModel,
+		suggestionsModel,
+		savingSuggestionsModel,
+		suggestionsUseChatModel,
+		savingSuggestionsChatModel,
 		autoCostTier,
 		savingTier,
 		schedulesEnabled,
@@ -230,6 +307,9 @@ export function useSettingsForm() {
 		save,
 		setPdfReading,
 		setCompactionModel,
+		setTitleModel,
+		setSuggestionsModel,
+		setSuggestionsUseChatModel,
 		setAutoCostTier,
 		setSchedulesEnabled,
 		setMaxSchedulesPerUser,

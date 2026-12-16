@@ -8,6 +8,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
+import entry from "../../server/entry.ts";
 import type { McpCall } from "./calls.ts";
 
 /**
@@ -172,5 +173,8 @@ function oauthApp(origin: string) {
 /** Starts both apps on 127.0.0.1. */
 export function startMcp(port: number, oauthPort: number) {
 	const servers: Server[] = [shopApp().listen(port, "127.0.0.1"), oauthApp(`http://127.0.0.1:${oauthPort}`).listen(oauthPort, "127.0.0.1")];
+	// Ponder's keep-alive (server/entry.ts): tests read the calls log with Playwright's
+	// request client, which reuses a socket the server may have closed after Node's 5 s default.
+	for (const server of servers) Object.assign(server, entry.node);
 	return { close: () => servers.forEach((server) => server.close()) };
 }

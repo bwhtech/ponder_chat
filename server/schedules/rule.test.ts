@@ -106,6 +106,14 @@ describe("the next run", () => {
 		// 2028 is a leap year.
 		assert.strictEqual(next({ freq: "monthly", bymonthday: 31, hour: 9, minute: 0 }, "Asia/Kolkata", "2028-02-01T00:00:00Z"), "2028-02-29T03:30:00.000Z");
 	});
+
+	it("of a schedule with a last day runs through that day, then never", () => {
+		assert.deepStrictEqual(runs({ freq: "daily", hour: 10, minute: 0, until: "2026-12-11" }, "Asia/Kolkata", "2026-12-09T00:00:00Z", 5), [
+			"2026-12-09T04:30:00.000Z",
+			"2026-12-10T04:30:00.000Z",
+			"2026-12-11T04:30:00.000Z",
+		]);
+	});
 });
 
 describe("across daylight saving time", () => {
@@ -183,5 +191,6 @@ describe("a rule in plain English", () => {
 		assert.strictEqual(describeRule({ freq: "weekly", byweekday: [1, 2, 3, 4, 5], hour: 9, minute: 0 }), "Every weekday at 9:00 AM");
 		assert.strictEqual(describeRule({ freq: "monthly", bymonthday: 1, hour: 9, minute: 0 }), "Every month on the 1st at 9:00 AM");
 		assert.strictEqual(describeRule({ freq: "monthly", bymonthday: 31, hour: 9, minute: 0 }), "Every month on the 31st (or the month's last day) at 9:00 AM");
+		assert.strictEqual(describeRule({ freq: "daily", hour: 10, minute: 0, until: "2026-12-18" }), "Every day at 10:00 AM, until 18 Dec 2026");
 	});
 });

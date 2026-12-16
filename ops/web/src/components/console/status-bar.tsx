@@ -24,17 +24,34 @@ export function StatusBar({ title }: { title: string }) {
   return (
     <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md md:px-4">
       <SidebarTrigger className="-ml-1" />
-      <Separator orientation="vertical" className="mx-1 data-vertical:h-4 data-vertical:self-center" />
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+      <Separator
+        orientation="vertical"
+        className="mx-1 data-vertical:h-4 data-vertical:self-center"
+      />
+      <nav
+        aria-label="Breadcrumb"
+        className="flex min-w-0 items-center gap-1.5 text-sm"
+      >
         {instance ? (
           <>
-            <span className="truncate font-medium text-foreground sm:font-normal sm:text-muted-foreground">{instance}</span>
-            <span className="hidden text-muted-foreground/60 sm:inline" aria-hidden>
+            <span className="truncate font-medium text-foreground sm:font-normal sm:text-muted-foreground">
+              {instance}
+            </span>
+            <span
+              className="hidden text-muted-foreground/60 sm:inline"
+              aria-hidden
+            >
               /
             </span>
           </>
         ) : null}
-        <span className={cn("truncate font-medium text-foreground", instance && "hidden sm:inline")} aria-current="page">
+        <span
+          className={cn(
+            "truncate font-medium text-foreground",
+            instance && "hidden sm:inline"
+          )}
+          aria-current="page"
+        >
           {title}
         </span>
       </nav>
@@ -46,7 +63,10 @@ export function StatusBar({ title }: { title: string }) {
   )
 }
 
-const CONTEXT_LINK = cn(buttonVariants({ variant: "ghost", size: "sm" }), "gap-1.5 text-[13px] font-medium")
+const CONTEXT_LINK = cn(
+  buttonVariants({ variant: "ghost", size: "sm" }),
+  "gap-1.5 text-[13px] font-medium"
+)
 
 /** At most one link, in priority order: lost connection, failing checks, draining, update. */
 function ContextLink() {
@@ -56,7 +76,10 @@ function ContextLink() {
 
   if (overview.error && !overview.loading) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 text-[13px] text-muted-foreground" role="status">
+      <span
+        className="inline-flex items-center gap-1.5 px-2 text-[13px] text-muted-foreground"
+        role="status"
+      >
         <Dot tone="destructive" />
         Connection lost
       </span>
@@ -75,8 +98,13 @@ function ContextLink() {
             ? () => {
                 const target = document.getElementById("health-checks")
                 if (!target) return
-                const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-                target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" })
+                const reduce = window.matchMedia(
+                  "(prefers-reduced-motion: reduce)"
+                ).matches
+                target.scrollIntoView({
+                  behavior: reduce ? "auto" : "smooth",
+                  block: "start",
+                })
               }
             : undefined
         }
@@ -105,13 +133,28 @@ function ContextLink() {
   return null
 }
 
-function Link({ href, onSamePage, children }: { href: string; onSamePage?: () => void; children: ReactNode }) {
+function Link({
+  href,
+  onSamePage,
+  children,
+}: {
+  href: string
+  onSamePage?: () => void
+  children: ReactNode
+}) {
   return (
     <AppLink
       href={href}
       className={CONTEXT_LINK}
       onClick={(event) => {
-        if (!onSamePage || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return
+        if (
+          !onSamePage ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey
+        )
+          return
         event.preventDefault()
         onSamePage()
       }}

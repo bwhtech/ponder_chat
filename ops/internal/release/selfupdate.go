@@ -93,7 +93,7 @@ func (m *Manager) runSelfUpdate(ctx context.Context, t *tracker, version, execPa
 
 	t.start(StepSelfDownload, "")
 	tag := "ops/v" + version
-	rel, err := m.opts.GitHub.ReleaseByTag(ctx, tag)
+	rel, err := m.releaseByTag(ctx, tag)
 	if err != nil {
 		fail(StepSelfDownload, err)
 		return

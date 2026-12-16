@@ -56,7 +56,7 @@ export class SignedInAlready extends Schema.TaggedError<SignedInAlready>()("Sign
 	}
 }
 
-/** The compaction model must have a private (ZDR) endpoint. */
+/** The summary, title and suggestions models must have a private (ZDR) endpoint. */
 export class NoPrivateEndpoint extends Schema.TaggedError<NoPrivateEndpoint>()("NoPrivateEndpoint", {}) {
 	override get message() {
 		return "That model has no private endpoint now. Choose another.";
@@ -107,6 +107,9 @@ export class AdminActions extends Context.Service<
 		readonly setOrgDailyCredits: (actor: Actor, credits: number | null) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setPdfReading: (actor: Actor, onServer: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setCompactionModel: (actor: Actor, model: string) => Effect.Effect<Settings.AppSettings, NoPrivateEndpoint | SqlError>;
+		readonly setTitleModel: (actor: Actor, model: string) => Effect.Effect<Settings.AppSettings, NoPrivateEndpoint | SqlError>;
+		readonly setSuggestionsModel: (actor: Actor, model: string) => Effect.Effect<Settings.AppSettings, NoPrivateEndpoint | SqlError>;
+		readonly setSuggestionsUseChatModel: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setAutoCostTier: (actor: Actor, tier: Settings.AutoCostTier) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** Schedules on or off for everyone (schedules/). */
 		readonly setSchedulesEnabled: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
@@ -307,6 +310,31 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
+	const setTitleModel = Effect.fn("AdminActions.setTitleModel")(function* (actor: Actor, model: string) {
+		const available = yield* models.privateModels;
+		if (!available.some((one) => one.id === model)) return yield* new NoPrivateEndpoint();
+		const before = { titleModel: (yield* settings.get).titleModel };
+		yield* settings.setTitleModel(model, actor.id);
+		yield* record(actor, "set-title-model", { before, after: { titleModel: model } });
+		return yield* settings.get;
+	});
+
+	const setSuggestionsModel = Effect.fn("AdminActions.setSuggestionsModel")(function* (actor: Actor, model: string) {
+		const available = yield* models.privateModels;
+		if (!available.some((one) => one.id === model)) return yield* new NoPrivateEndpoint();
+		const before = { suggestionsModel: (yield* settings.get).suggestionsModel };
+		yield* settings.setSuggestionsModel(model, actor.id);
+		yield* record(actor, "set-suggestions-model", { before, after: { suggestionsModel: model } });
+		return yield* settings.get;
+	});
+
+	const setSuggestionsUseChatModel = Effect.fn("AdminActions.setSuggestionsUseChatModel")(function* (actor: Actor, on: boolean) {
+		const before = { suggestionsUseChatModel: (yield* settings.get).suggestionsUseChatModel };
+		yield* settings.setSuggestionsUseChatModel(on, actor.id);
+		yield* record(actor, "set-suggestions-chat-model", { before, after: { suggestionsUseChatModel: on } });
+		return yield* settings.get;
+	});
+
 	const setAutoCostTier = Effect.fn("AdminActions.setAutoCostTier")(function* (actor: Actor, tier: Settings.AutoCostTier) {
 		const before = { autoCostTier: (yield* settings.get).autoCostTier };
 		yield* settings.setAutoCostTier(tier, actor.id);
@@ -455,6 +483,9 @@ const make = Effect.gen(function* () {
 		setOrgDailyCredits,
 		setPdfReading,
 		setCompactionModel,
+		setTitleModel,
+		setSuggestionsModel,
+		setSuggestionsUseChatModel,
 		setAutoCostTier,
 		setSchedulesEnabled,
 		setMaxSchedulesPerUser,

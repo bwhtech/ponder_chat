@@ -102,6 +102,8 @@ export type Connection = {
 	toolRules: Record<string, Rule>;
 	lastError: string | null;
 	lastUsedAt: Date | null;
+	/** The server's icon as a data URL (icon.ts), or null when it has none. */
+	icon: string | null;
 	createdAt: Date;
 	updatedAt: Date;
 	/** Sealed. Read it with readCredentials. */
@@ -128,6 +130,7 @@ const Row = Schema.Struct({
 	tool_rules: Schema.Record(Schema.String, RuleSchema),
 	last_error: Schema.NullOr(Schema.String),
 	last_used_at: Schema.NullOr(Schema.Date),
+	icon: Schema.NullOr(Schema.String),
 	created_at: Schema.Date,
 	updated_at: Schema.Date,
 });
@@ -151,6 +154,7 @@ const fromRow = (row: typeof Row.Type): Connection => ({
 	toolRules: row.tool_rules,
 	lastError: row.last_error,
 	lastUsedAt: row.last_used_at,
+	icon: row.icon,
 	createdAt: row.created_at,
 	updatedAt: row.updated_at,
 	sealed: row.credentials,
@@ -167,6 +171,7 @@ export type NewConnection = {
 	credentials: Credentials;
 	serverInfo: ServerInfo | null;
 	tools: ToolInfo[];
+	icon: string | null;
 };
 
 export type ConnectionPatch = { name?: string; enabled?: boolean; toolRules?: Record<string, Rule> };
@@ -235,6 +240,7 @@ export class ConnectorStore extends Context.Service<
 		/** Records a failure and keeps the status: a connected server that did not answer once stays connected. */
 		readonly setLastError: (id: string, lastError: string) => Effect.Effect<void, SqlError>;
 		readonly saveTools: (id: string, tools: ToolInfo[], serverInfo: ServerInfo | null) => Effect.Effect<void, SqlError>;
+		readonly saveIcon: (id: string, icon: string) => Effect.Effect<void, SqlError>;
 		readonly markUsed: (id: string) => Effect.Effect<void, SqlError>;
 		/** None when the connection is not the person's. */
 		readonly updateConnection: (id: string, userId: string, patch: ConnectionPatch) => Effect.Effect<Option.Option<Connection>, SqlError>;
@@ -277,6 +283,7 @@ const make = Effect.gen(function* () {
 				unique (user_id, slug),
 				unique (user_id, url)
 			)`;
+		yield* sql`alter table mcp_connections add column if not exists icon text`;
 		yield* sql`
 			create table if not exists mcp_sign_ins (
 				state_hash text primary key,
@@ -365,10 +372,10 @@ const make = Effect.gen(function* () {
 		const sealed = yield* sealCredentials(id, input.credentials);
 		return yield* firstRow(sql`
 			insert into mcp_connections (id, user_id, name, slug, url, transport, auth, credentials, header_names, oauth_client_id,
-				expires_at, server_info, tools, tools_checked_at)
+				expires_at, server_info, tools, tools_checked_at, icon)
 			values (${id}, ${input.userId}, ${input.name}, ${input.slug}, ${input.url}, ${input.transport}, ${input.auth},
 				${sealed}, ${Object.keys(input.credentials.headers ?? {})}, ${input.oauthClientId},
-				${tokenExpiry(input.credentials)}, ${input.serverInfo ? sql.json(input.serverInfo) : null}, ${sql.json(input.tools)}, now())
+				${tokenExpiry(input.credentials)}, ${input.serverInfo ? sql.json(input.serverInfo) : null}, ${sql.json(input.tools)}, now(), ${input.icon})
 			on conflict do nothing
 			returning *`);
 	});
@@ -403,6 +410,10 @@ const make = Effect.gen(function* () {
 			update mcp_connections set tools = ${sql.json(tools)}, server_info = ${serverInfo ? sql.json(serverInfo) : null},
 				tools_checked_at = now(), status = 'connected', last_error = null, updated_at = now()
 			where id = ${id}`;
+	});
+
+	const saveIcon = Effect.fn("ConnectorStore.saveIcon")(function* (id: string, icon: string) {
+		yield* sql`update mcp_connections set icon = ${icon} where id = ${id}`;
 	});
 
 	const markUsed = Effect.fn("ConnectorStore.markUsed")(function* (id: string) {
@@ -463,6 +474,7 @@ const make = Effect.gen(function* () {
 		setStatus,
 		setLastError,
 		saveTools,
+		saveIcon,
 		markUsed,
 		updateConnection,
 		deleteConnection,

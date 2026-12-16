@@ -55,6 +55,12 @@ describe("mergeThread", () => {
 		expect(merged?.[2]?.metadata).toEqual({ web: "search", keep: "off" });
 	});
 
+	it("an edit: the person's last message takes the page's text, and the reply after it goes", () => {
+		const merged = mergeThread([user("u1"), reply("a1"), user("u2", "what I wrote"), reply("a2")], [user("u1"), reply("a1"), user("u2", "what I meant")], "a2");
+		expect(ids(merged)).toEqual(["u1", "a1", "u2"]);
+		expect(merged?.[2]?.parts).toEqual([{ type: "text", text: "what I meant" }]);
+	});
+
 	it("a Retry from a page that is behind is refused", () => {
 		const saved = [user("u1"), reply("a1"), user("u2"), reply("a2")];
 		expect(mergeThread(saved, [user("u1")], "a2")).toBeUndefined();

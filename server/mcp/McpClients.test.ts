@@ -99,6 +99,7 @@ function connection(id: string, auth: Connection["auth"] = "none"): Connection {
 		toolRules: {},
 		lastError: null,
 		lastUsedAt: null,
+		icon: null,
 		createdAt: new Date(0),
 		updatedAt: new Date(0),
 		// For OAuth: credentials with a token that does not expire (fakeStore).

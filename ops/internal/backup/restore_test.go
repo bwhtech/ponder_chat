@@ -160,9 +160,6 @@ func TestListBackupsWithoutS3(t *testing.T) {
 	if err != nil || inv.S3Enabled || inv.S3Error == "" || inv.S3Objects == nil || inv.LocalDumps == nil {
 		t.Fatalf("inventory %+v err %v", inv, err)
 	}
-	if _, _, err := h.m.PresignDownload(context.Background(), "daily/acme/ponder_chat-20261101-021500-scheduled.dump.age"); !errors.Is(err, ErrOffsiteDisabled) {
-		t.Fatalf("presign err %v", err)
-	}
 }
 
 func TestParseRestoreCounts(t *testing.T) {

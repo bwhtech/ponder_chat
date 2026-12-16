@@ -13,5 +13,5 @@ createRoot(root).render(
     <ThemeProvider storageKey="ponder-ops-theme">
       <App />
     </ThemeProvider>
-  </StrictMode>,
+  </StrictMode>
 )

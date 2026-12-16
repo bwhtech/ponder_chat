@@ -1,0 +1,6 @@
+# Bun configuration for formatting (bun fmt) and future test settings.
+[fmt]
+useTabs = true
+printWidth = 180
+semi = true
+singleQuote = false

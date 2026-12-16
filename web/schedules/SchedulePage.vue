@@ -73,6 +73,7 @@ const CHECK_ROW = "!h-auto justify-center !bg-transparent !p-0 [@media(pointer:c
 type Form = Omit<ScheduleInput, "rule" | "workspaceId"> & {
 	freq: ScheduleRule["freq"];
 	date: string;
+	until: string;
 	time: string;
 	minute: number;
 	days: number[];
@@ -96,6 +97,7 @@ function formOf(saved: ScheduleView | undefined): Form {
 		includeReplyEmail: saved?.includeReplyEmail ?? false,
 		freq: rule.freq,
 		date,
+		until: rule.freq === "once" ? "" : (rule.until ?? ""),
 		time: "hour" in rule ? `${two(rule.hour)}:${two(rule.minute)}` : time,
 		minute: rule.freq === "hourly" ? rule.minute : 0,
 		days: rule.freq === "weekly" ? [...rule.byweekday] : [1],
@@ -105,17 +107,18 @@ function formOf(saved: ScheduleView | undefined): Form {
 
 function ruleOf(form: Form): ScheduleRule {
 	const [hour = 9, minute = 0] = form.time.split(":").map(Number);
+	const ends = form.until ? { until: form.until } : {};
 	switch (form.freq) {
 		case "once":
 			return { freq: "once", runAt: `${form.date}T${form.time}` };
 		case "hourly":
-			return { freq: "hourly", minute: form.minute };
+			return { freq: "hourly", minute: form.minute, ...ends };
 		case "daily":
-			return { freq: "daily", hour, minute };
+			return { freq: "daily", hour, minute, ...ends };
 		case "weekly":
-			return { freq: "weekly", byweekday: [...form.days].sort() , hour, minute };
+			return { freq: "weekly", byweekday: [...form.days].sort() , hour, minute, ...ends };
 		case "monthly":
-			return { freq: "monthly", bymonthday: form.monthDay, hour, minute };
+			return { freq: "monthly", bymonthday: form.monthDay, hour, minute, ...ends };
 	}
 }
 
@@ -269,7 +272,7 @@ const status = computed(() => {
 const menu = computed(() => {
 	const saved = schedule.value;
 	if (!saved) return [];
-	const resumable = !saved.enabled && !pausedByPonder.value && !(saved.rule.freq === "once" && saved.lastRunAt);
+	const resumable = !saved.enabled && !pausedByPonder.value && scheduleState(saved) !== "done";
 	return [
 		...(saved.enabled ? [{ label: "Pause", icon: "lucide-pause", onClick: () => void setEnabled(false) }] : []),
 		...(resumable ? [{ label: "Resume", icon: "lucide-play", onClick: () => void setEnabled(true) }] : []),
@@ -444,6 +447,7 @@ async function run() {
 						<Select v-else-if="form.freq === 'monthly'" v-model="form.monthDay" :options="MONTH_DAYS" label="Day of the month" />
 						<FormControl v-if="form.freq !== 'hourly'" v-model="form.time" type="time" label="Time" format="h:mm A" />
 						<Combobox v-model="form.timezone" :options="zones" label="Time zone" placeholder="Search time zones" open-on-focus />
+						<FormControl v-if="form.freq !== 'once'" v-model="form.until" type="date" label="Last day" placeholder="Never" format="D MMM YYYY" />
 					</div>
 					<div v-if="form.freq === 'weekly'" class="space-y-1.5">
 						<p class="text-sm leading-tighter text-ink-gray-6">Days</p>

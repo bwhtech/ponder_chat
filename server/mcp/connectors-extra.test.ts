@@ -41,6 +41,7 @@ const connection = (overrides: Partial<Connection> = {}): Connection => ({
 	oauthClientId: null,
 	expiresAt: null,
 	serverInfo: { name: "linear" },
+	icon: null,
 	tools: [tool("search"), tool("create", false)],
 	toolsCheckedAt: new Date(),
 	toolRules: {},
@@ -85,6 +86,7 @@ function fakeStore(w: World) {
 	const find = (id: string) => w.connections.find((each) => each.id === id);
 	return ConnectorStore.ConnectorStore.of({
 		migrate: unused,
+		saveIcon: () => Effect.void,
 		readCredentials: () => (w.unreadable ? Effect.fail(new Secrets.UnreadableSecret({ problem: "decrypt" })) : Effect.succeed<Credentials>({ headers: { "X-Old": "1" } })),
 		listConnections: () => Effect.succeed(w.connections),
 		connectionsForReply: () => Effect.succeed(w.connections),
@@ -122,7 +124,7 @@ function fakeClients(w: World) {
 		inspect: (target) =>
 			Effect.suspend(() => {
 				w.log.push(["inspect", target.url, target.headers, Boolean(target.oauth)]);
-				return w.inspectError ? Effect.fail(w.inspectError as ConnectorFailed) : Effect.succeed({ tools: [tool("search")], serverInfo: { name: "srv" } });
+				return w.inspectError ? Effect.fail(w.inspectError as ConnectorFailed) : Effect.succeed({ tools: [tool("search")], serverInfo: { name: "srv" }, icons: [] });
 			}),
 		targetFor: (found) => (w.targetError ? Effect.fail(w.targetError as NeedsSignIn) : Effect.succeed({ url: found.url, transport: found.transport, headers: { Authorization: "Bearer t" } })),
 		call: () => w.callResult ?? unused,
