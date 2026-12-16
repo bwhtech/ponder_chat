@@ -31,14 +31,17 @@ function providerWith(answer: () => string) {
 	return (() => model) as unknown as OpenRouterProvider;
 }
 
-function world(provider: Effect.Effect<OpenRouterProvider, OpenRouterKey.NoOpenRouterKey | Secrets.UnreadableSecret>) {
+function world(provider: Effect.Effect<OpenRouterProvider, OpenRouterKey.NoOpenRouterKey | Secrets.UnreadableSecret>, titleModel = "test/title") {
 	const logs: string[] = [];
 	const logger = Logger.make(({ message: logged }) => void logs.push((Array.isArray(logged) ? logged : [logged]).map(String).join(" ")));
 	const key = OpenRouterKey.OpenRouterKey.of({ key: unused, provider, status: unused, check: () => unused, save: () => unused });
 	// Nothing listens on port 9: a query fails at once, as a database that is down.
 	const config = PonderConfig.layerFromEnv({ DATABASE_URL: "postgres://nobody:nothing@127.0.0.1:9/none" });
-	const settings = Settings.Settings.of({ get: Effect.succeed({ titleModel: "test/title" }) } as unknown as Settings.Settings["Service"]);
-	const layer = Layer.mergeAll(Layer.succeed(OpenRouterKey.OpenRouterKey, key), Layer.succeed(Settings.Settings, settings), Logger.layer([logger])).pipe(Layer.provideMerge(Database.layer), Layer.provideMerge(config));
+	const settings = Settings.Settings.of({ get: Effect.succeed({ titleModel }) } as unknown as Settings.Settings["Service"]);
+	const layer = Layer.mergeAll(Layer.succeed(OpenRouterKey.OpenRouterKey, key), Layer.succeed(Settings.Settings, settings), Logger.layer([logger])).pipe(
+		Layer.provideMerge(Database.layer),
+		Layer.provideMerge(config),
+	);
 	return { logs, layer };
 }
 
@@ -63,12 +66,20 @@ describe("nameThread", () => {
 	});
 
 	it.effect("logs a model that failed, with its error or what it threw", () => {
-		const failing = world(Effect.succeed(providerWith(() => {
-			throw new Error("model down");
-		})));
-		const throwing = world(Effect.succeed(providerWith(() => {
-			throw "a string";
-		})));
+		const failing = world(
+			Effect.succeed(
+				providerWith(() => {
+					throw new Error("model down");
+				}),
+			),
+		);
+		const throwing = world(
+			Effect.succeed(
+				providerWith(() => {
+					throw "a string";
+				}),
+			),
+		);
 		return Effect.gen(function* () {
 			yield* nameThread(run, [message("Plan a trip")]).pipe(Effect.provide(failing.layer));
 			assert.include(failing.logs[0], "model down");
@@ -83,6 +94,35 @@ describe("nameThread", () => {
 			yield* nameThread(run, [message("Plan a trip to Goa")]);
 			assert.strictEqual(logs.length, 1);
 			assert.match(logs[0]!, /^thread title: /);
+		}).pipe(Effect.provide(layer));
+	});
+
+	it.live("retries without disabling reasoning when the endpoint says reasoning is mandatory, and remembers the model", () => {
+		const optionsSeen: Array<{ reasoning?: unknown }> = [];
+		const provider = ((_: string, options: { reasoning?: unknown }) => {
+			optionsSeen.push(options);
+			return new MockLanguageModelV4({
+				doGenerate: async () => {
+					if (options.reasoning) throw new Error("Reasoning is mandatory for this endpoint and cannot be disabled.");
+					return { content: [{ type: "text", text: JSON.stringify({ title: "Welcome mail" }) }], finishReason: { unified: "stop", raw: "stop" }, usage, warnings: [] };
+				},
+			});
+		}) as unknown as OpenRouterProvider;
+		const { logs, layer } = world(Effect.succeed(provider), "test/mandatory-reasoning-title");
+		return Effect.gen(function* () {
+			yield* nameThread(run, [message("Write a welcome mail")]);
+			// First call tried disabling reasoning and retried without it; the only log is the closed test DB on save.
+			assert.deepStrictEqual(
+				optionsSeen.map((seen) => Boolean(seen.reasoning)),
+				[true, false],
+			);
+			assert.notInclude(logs[0] ?? "", "Reasoning is mandatory");
+			// Next call for the same model skips disabling reasoning right away.
+			yield* nameThread(run, [message("Write another mail")]);
+			assert.deepStrictEqual(
+				optionsSeen.map((seen) => Boolean(seen.reasoning)),
+				[true, false, false],
+			);
 		}).pipe(Effect.provide(layer));
 	});
 });

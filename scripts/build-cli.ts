@@ -11,7 +11,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
@@ -24,8 +24,23 @@ const TracedPackage = z.object({
 
 const DEFAULT_EXTERNALS = ["sharp", "cbor-extract"];
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-	buildCli(process.cwd());
+// Whitespace-only minification: both --minify-identifiers and --minify-syntax rename or drop
+// pg's `class BoundPool extends Pool` name, breaking drizzle-orm's `constructor.name.includes("Pool")`
+// check when two copies of `pg` are bundled (sending BEGIN/queries/COMMIT to different pool connections).
+const MINIFY_FLAGS = ["--minify-whitespace"];
+
+/** Bundles `@workflow/world-postgres` into a standalone ESM entry for release archives. */
+export function bundleWorldPostgres(root: string, outFile: string, externals: string[]): void {
+	const worldPostgresEntry = join(root, "node_modules", "@workflow", "world-postgres", "dist", "index.js");
+	if (!existsSync(worldPostgresEntry)) {
+		throw new Error(`Missing ${worldPostgresEntry}. Run bun install first.`);
+	}
+	mkdirSync(dirname(outFile), { recursive: true });
+	const externalFlags = externals.flatMap((pkg) => ["--external", pkg]);
+	execFileSync("bun", ["build", "--target=node", "--format=esm", ...MINIFY_FLAGS, "--external", "typescript", ...externalFlags, "--outfile", outFile, worldPostgresEntry], {
+		cwd: root,
+		stdio: "inherit",
+	});
 }
 
 export function buildCli(sourceDir: string): void {
@@ -59,7 +74,7 @@ export function buildCli(sourceDir: string): void {
 	const scriptEntries = CLI_SCRIPTS.map((name) => join(root, "scripts", `${name}.ts`));
 	const externalFlags = externals.flatMap((pkg) => ["--external", pkg]);
 
-	execFileSync("bun", ["build", "--target=node", "--format=esm", "--splitting", "--minify", ...externalFlags, "--outdir", scriptsOut, ...scriptEntries], {
+	execFileSync("bun", ["build", "--target=node", "--format=esm", "--splitting", ...MINIFY_FLAGS, ...externalFlags, "--outdir", scriptsOut, ...scriptEntries], {
 		cwd: root,
 		stdio: "inherit",
 	});
@@ -70,7 +85,7 @@ export function buildCli(sourceDir: string): void {
 			"build",
 			"--target=node",
 			"--format=esm",
-			"--minify",
+			...MINIFY_FLAGS,
 			// graphile-worker's optional config loader references typescript; bootstrap only runs SQL migrations.
 			"--external",
 			"typescript",
@@ -81,11 +96,7 @@ export function buildCli(sourceDir: string): void {
 		{ cwd: root, stdio: "inherit" },
 	);
 
-	execFileSync(
-		"bun",
-		["build", "--target=node", "--format=esm", "--minify", "--external", "typescript", ...externalFlags, "--outfile", join(worldPostgresOut, "index.mjs"), worldPostgresEntry],
-		{ cwd: root, stdio: "inherit" },
-	);
+	bundleWorldPostgres(root, join(worldPostgresOut, "index.mjs"), externals);
 
 	cpSync(migrationsSrc, bootstrapMigrations, { recursive: true });
 }
@@ -98,4 +109,8 @@ function readTracedExternals(root: string): string[] {
 		for (const name of Object.keys(parsed.dependencies ?? {})) names.add(name);
 	}
 	return [...names].sort();
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+	buildCli(process.cwd());
 }
