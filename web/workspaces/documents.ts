@@ -1,6 +1,6 @@
 import type { ViewedFile } from "frappe-ui-ai-elements";
 import { ApiError, client, unwrap } from "../api";
-import { features, overUploadLimit } from "../features";
+import { features, overDocumentLimit } from "../features";
 import { isRecord } from "../json";
 import { count } from "../numbers";
 
@@ -42,7 +42,7 @@ const param = (workspaceId: string, documentId?: string) => ({ id: encodeURIComp
  * the limit is refused here, in the server's words, so it is not sent for nothing.
  */
 export async function uploadDocument(workspaceId: string, file: File): Promise<WorkspaceDocument> {
-	if (await overUploadLimit(file)) throw new ApiError(`“${file.name}” is larger than ${features.value.maxFileMb} MB.`, 413);
+	if (await overDocumentLimit(file)) throw new ApiError(`“${file.name}” is larger than ${features.value.maxDocumentMb} MB.`, 413);
 	const body = new FormData();
 	body.append("file", file);
 	const response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/documents`, { method: "POST", body });

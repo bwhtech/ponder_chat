@@ -254,7 +254,7 @@ const api = app
 			c,
 			Effect.map(
 				Effect.all({ python: Sandbox.Sandbox.use((sandbox) => sandbox.ready), settings: Settings.Settings.use((settings) => settings.get) }),
-				({ python, settings }) => c.json({ python, maxFileMb: settings.maxFileMb }),
+				({ python, settings }) => c.json({ python, maxFileMb: settings.maxFileMb, maxDocumentMb: settings.maxDocumentMb }),
 			),
 		),
 	)

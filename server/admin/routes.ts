@@ -15,7 +15,7 @@ import { EMAIL_PROVIDERS, SMTP_SECURITIES } from "../email/smtp.ts";
 import * as Accounts from "../people/Accounts.ts";
 import { route } from "../runtime/route.ts";
 import * as Settings from "../settings/Settings.ts";
-import { MAX_FILE_MB, MIN_FILE_MB } from "../../shared/file-size.ts";
+import { MAX_DOCUMENT_MB, MAX_FILE_MB, MIN_FILE_MB } from "../../shared/file-size.ts";
 import { MAX_BODY } from "../../shared/skill-file.ts";
 import * as Skills from "../skills.ts";
 import type { SaveResult, SkillDetail } from "../skills.ts";
@@ -342,9 +342,12 @@ export const adminApi = new Hono<Env>()
 		route(c, Effect.map(actions((service) => service.setMaxSchedulesPerUser(actorOf(c), c.req.valid("json").max)), (settings) => c.json(settings))),
 	)
 
-	// The largest upload, in MB (shared/file-size.ts).
+	// The largest chat attachment and the largest workspace PDF, in MB (shared/file-size.ts).
 	.put("/settings/max-file-size", body(z.object({ mb: z.number().int().min(MIN_FILE_MB).max(MAX_FILE_MB) })), (c) =>
 		route(c, Effect.map(actions((service) => service.setMaxFileMb(actorOf(c), c.req.valid("json").mb)), (settings) => c.json(settings))),
+	)
+	.put("/settings/max-document-size", body(z.object({ mb: z.number().int().min(MIN_FILE_MB).max(MAX_DOCUMENT_MB) })), (c) =>
+		route(c, Effect.map(actions((service) => service.setMaxDocumentMb(actorOf(c), c.req.valid("json").mb)), (settings) => c.json(settings))),
 	)
 
 	// Saved encrypted (secrets/Secrets.ts), and only after OpenRouter accepts it: a wrong key would stop every reply.

@@ -67,7 +67,7 @@ export type BootData = {
 	/** The sidebar's workspaces. */
 	workspaces?: Workspaces.WorkspaceSummary[];
 	models?: Models.Pickable;
-	features?: { python: boolean; maxFileMb: number };
+	features?: { python: boolean; maxFileMb: number; maxDocumentMb: number };
 	skills?: { name: string; description: string }[];
 	/**
 	 * The files of the chat's later code and of what a first tap waits for, for the page to prefetch
@@ -123,8 +123,8 @@ const bootData = Effect.fn("BootPage.data")(function* (headers: Headers, prefetc
 	// Only what is ready now: the models wait for OpenRouter on a cold start, and the page asks for them itself then.
 	const python = Option.getOrUndefined(yield* Sandbox.Sandbox.use((sandbox) => sandbox.readyNow));
 	const models = Option.getOrUndefined(yield* Models.Models.use((models) => models.cached));
-	const { maxFileMb } = yield* Settings.Settings.use((settings) => settings.get);
-	const features = python === undefined ? undefined : { python, maxFileMb };
+	const { maxFileMb, maxDocumentMb } = yield* Settings.Settings.use((settings) => settings.get);
+	const features = python === undefined ? undefined : { python, maxFileMb, maxDocumentMb };
 	return { me, logos, appName, threads, workspaces, skills, models, features, prefetch: prefetchFor(me.user.adminScope, prefetch) } satisfies BootData;
 });
 

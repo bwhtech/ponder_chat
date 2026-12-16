@@ -116,6 +116,7 @@ export class AdminActions extends Context.Service<
 		/** The most Schedules one person may have, within Settings.MAX_SCHEDULES_RANGE. */
 		readonly setMaxSchedulesPerUser: (actor: Actor, max: number) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setMaxFileMb: (actor: Actor, mb: number) => Effect.Effect<Settings.AppSettings, SqlError>;
+		readonly setMaxDocumentMb: (actor: Actor, mb: number) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** Saves the key once OpenRouter accepts it: a wrong key would stop every reply. The key's state after it. */
 		readonly setOpenRouterKey: (actor: Actor, key: string) => Effect.Effect<OpenRouterKey.KeyStatus, KeyRefused | SqlError>;
 		/** Sets the organisation's app name (branding/Branding.ts). Empty resets to "Ponder Chat". Returns the effective name. */
@@ -364,6 +365,13 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
+	const setMaxDocumentMb = Effect.fn("AdminActions.setMaxDocumentMb")(function* (actor: Actor, mb: number) {
+		const before = { maxDocumentMb: (yield* settings.get).maxDocumentMb };
+		yield* settings.setMaxDocumentMb(mb, actor.id);
+		yield* record(actor, "set-max-document-size", { before, after: { maxDocumentMb: mb } });
+		return yield* settings.get;
+	});
+
 	const setOpenRouterKey = Effect.fn("AdminActions.setOpenRouterKey")(function* (actor: Actor, key: string) {
 		const problem = yield* openRouterKey.check(key);
 		if (Option.isSome(problem)) return yield* new KeyRefused({ reason: problem.value });
@@ -498,6 +506,7 @@ const make = Effect.gen(function* () {
 		setSchedulesEnabled,
 		setMaxSchedulesPerUser,
 		setMaxFileMb,
+		setMaxDocumentMb,
 		setOpenRouterKey,
 		setAppName,
 		setLogo,

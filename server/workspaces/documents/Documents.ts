@@ -41,7 +41,7 @@ const NOT_PDF = "Only PDF documents can be read now. Upload this document as a P
 export class DocumentRefused extends Schema.TaggedError<DocumentRefused>()("DocumentRefused", {
 	reason: Schema.Literals(["too-large", "not-pdf", "duplicate"]),
 	/** The upload limit a "too-large" file went over. */
-	maxFileMb: Schema.optional(Schema.Number),
+	maxDocumentMb: Schema.optional(Schema.Number),
 }) {
 	override get message() {
 		return `The document was refused: ${this.reason}.`;
@@ -66,8 +66,8 @@ export class DocumentNotFailed extends Schema.TaggedError<DocumentNotFailed>()("
 }
 
 /** Why the file can't be used, in plain words, for the person who uploaded it. */
-export function refusalText(name: string, { reason, maxFileMb }: DocumentRefused) {
-	if (reason === "too-large") return `“${name}” is larger than ${maxFileMb} MB.`;
+export function refusalText(name: string, { reason, maxDocumentMb }: DocumentRefused) {
+	if (reason === "too-large") return `“${name}” is larger than ${maxDocumentMb} MB.`;
 	if (reason === "duplicate") return `“${name}” is already in this workspace.`;
 	return `“${name}” can't be read. Upload a PDF.`;
 }
@@ -205,8 +205,8 @@ const make = Effect.gen(function* () {
 
 	const upload = Effect.fn("Documents.upload")(function* (actor: Workspaces.Actor, workspaceId: string, file: File) {
 		yield* workspaces.check(actor.id, workspaceId, "edit");
-		const { maxFileMb } = yield* settings.get;
-		if (file.size > fileBytes(maxFileMb)) return yield* new DocumentRefused({ reason: "too-large", maxFileMb });
+		const { maxDocumentMb } = yield* settings.get;
+		if (file.size > fileBytes(maxDocumentMb)) return yield* new DocumentRefused({ reason: "too-large", maxDocumentMb });
 		const data = new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()));
 		if (!isPdf(file) || !Buffer.from(data.subarray(0, 1024)).includes("%PDF-")) return yield* new DocumentRefused({ reason: "not-pdf" });
 		const id = randomUUID();

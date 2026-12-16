@@ -8,7 +8,7 @@ import * as Accounts from "../people/Accounts.ts";
 import type * as Rag from "../rag/Rag.ts";
 import { limitPerPerson } from "../rate-limit.ts";
 import { route } from "../runtime/route.ts";
-import { uploadLimit } from "../upload-limit.ts";
+import { documentUploadLimit } from "../upload-limit.ts";
 import { validate } from "../validate.ts";
 import * as Documents from "./documents/Documents.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -147,8 +147,8 @@ export const workspacesApi = new Hono<Env>()
 	)
 
 	// A document: the form's `file`, a PDF. RAG Max reads and indexes it in the background. Answers at once, with the document "reading".
-	// The upload is a form, read by the route: a form validator would turn "too large" (uploadLimit) into a 400.
-	.post("/:id/documents", perPerson, uploadLimit, async (c) => {
+	// The upload is a form, read by the route: a form validator would turn "too large" (documentUploadLimit) into a 400.
+	.post("/:id/documents", perPerson, documentUploadLimit, async (c) => {
 		const form = await c.req.formData();
 		const file = form.get("file");
 		if (!(file instanceof File)) return c.json({ error: "No file in the upload." }, 400);

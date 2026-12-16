@@ -100,8 +100,12 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	}),
 	"schedule.deleted": () => ({ text: "Deleted a Schedule", details: [] }),
 	"set-max-file-size": (before, after) => ({
-		text: "Changed the largest file people can upload",
+		text: "Changed the largest file people can attach in a chat",
 		details: [`${before.maxFileMb} MB → ${after.maxFileMb} MB`],
+	}),
+	"set-max-document-size": (before, after) => ({
+		text: "Changed the largest PDF a workspace takes",
+		details: [`${before.maxDocumentMb} MB → ${after.maxDocumentMb} MB`],
 	}),
 	"set-openrouter-key": () => ({ text: "Changed the OpenRouter key", details: [] }),
 	"set-app-name": (before, after) => ({

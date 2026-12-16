@@ -1,6 +1,6 @@
 import { dialog, toast } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
-import { MAX_FILE_MB, MIN_FILE_MB } from "../../../shared/file-size";
+import { MAX_DOCUMENT_MB, MAX_FILE_MB, MIN_FILE_MB } from "../../../shared/file-size";
 import { admin, unwrap, type Admin, type KeyStatus, type Settings } from "../api";
 import { settings } from "../store";
 import { creditValue, money } from "./format";
@@ -20,6 +20,7 @@ export function useSettingsForm() {
 	/** Empty for no limit. */
 	const orgCredits = ref("");
 	const maxFileMb = ref("");
+	const maxDocumentMb = ref("");
 	const pdfTextOnServer = ref(true);
 	const savingPdf = ref(false);
 	const compactionModel = ref("");
@@ -70,6 +71,7 @@ export function useSettingsForm() {
 			schedulesEnabled: next.schedulesEnabled,
 			maxSchedulesPerUser: next.maxSchedulesPerUser,
 			maxFileMb: next.maxFileMb,
+			maxDocumentMb: next.maxDocumentMb,
 		};
 		Object.assign(settings, saved.value);
 		schedulesEnabled.value = next.schedulesEnabled;
@@ -84,6 +86,7 @@ export function useSettingsForm() {
 		perUsd.value = String(next.creditsPerUsd);
 		orgCredits.value = next.orgDailyCredits === null ? "" : String(next.orgDailyCredits);
 		maxFileMb.value = String(next.maxFileMb);
+		maxDocumentMb.value = String(next.maxDocumentMb);
 	}
 
 	const wholeNumber = (value: string, min: number) => {
@@ -94,16 +97,19 @@ export function useSettingsForm() {
 	const perUsdError = computed(() => (wholeNumber(perUsd.value, 1) ? "" : "Enter a whole number, 1 or more."));
 	const orgError = computed(() => (orgCredits.value.trim() === "" || wholeNumber(orgCredits.value, 0) ? "" : "Enter a whole number, or leave it empty."));
 
-	const maxFileMbError = computed(() =>
-		wholeNumber(maxFileMb.value, MIN_FILE_MB) && Number(maxFileMb.value) <= MAX_FILE_MB ? "" : `Enter a whole number from ${MIN_FILE_MB} to ${MAX_FILE_MB}.`,
-	);
+	const inRange = (value: string, max: number) => (wholeNumber(value, MIN_FILE_MB) && Number(value) <= max ? "" : `Enter a whole number from ${MIN_FILE_MB} to ${max}.`);
+	const maxFileMbError = computed(() => inRange(maxFileMb.value, MAX_FILE_MB));
+	const maxDocumentMbError = computed(() => inRange(maxDocumentMb.value, MAX_DOCUMENT_MB));
 
 	const valueChanged = computed(() => perUsd.value !== String(saved.value?.creditsPerUsd));
 	const creditsChanged = computed(() => defaultCredits.value !== String(saved.value?.defaultDailyCredits) || valueChanged.value);
 	const orgChanged = computed(() => orgCredits.value.trim() !== String(saved.value?.orgDailyCredits ?? ""));
 	const maxFileMbChanged = computed(() => maxFileMb.value !== String(saved.value?.maxFileMb));
-	const changed = computed(() => creditsChanged.value || orgChanged.value || maxFileMbChanged.value);
-	const canSave = computed(() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value && !orgError.value && !maxFileMbError.value);
+	const maxDocumentMbChanged = computed(() => maxDocumentMb.value !== String(saved.value?.maxDocumentMb));
+	const changed = computed(() => creditsChanged.value || orgChanged.value || maxFileMbChanged.value || maxDocumentMbChanged.value);
+	const canSave = computed(
+		() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value && !orgError.value && !maxFileMbError.value && !maxDocumentMbError.value,
+	);
 
 	async function apply() {
 		saving.value = true;
@@ -112,6 +118,11 @@ export function useSettingsForm() {
 				const limit = await unwrap(admin.settings["max-file-size"].$put({ json: { mb: Number(maxFileMb.value) } }));
 				if (saved.value) saved.value.maxFileMb = limit.maxFileMb;
 				settings.maxFileMb = limit.maxFileMb;
+			}
+			if (maxDocumentMbChanged.value) {
+				const limit = await unwrap(admin.settings["max-document-size"].$put({ json: { mb: Number(maxDocumentMb.value) } }));
+				if (saved.value) saved.value.maxDocumentMb = limit.maxDocumentMb;
+				settings.maxDocumentMb = limit.maxDocumentMb;
 			}
 			// Shown once both are saved: a failed second one keeps the fields as typed, for Save again.
 			let next: Settings | undefined;
@@ -295,6 +306,7 @@ export function useSettingsForm() {
 		perUsd,
 		orgCredits,
 		maxFileMb,
+		maxDocumentMb,
 		pdfTextOnServer,
 		savingPdf,
 		compactionModel,
@@ -319,6 +331,7 @@ export function useSettingsForm() {
 		perUsdError,
 		orgError,
 		maxFileMbError,
+		maxDocumentMbError,
 		canSave,
 		save,
 		setPdfReading,

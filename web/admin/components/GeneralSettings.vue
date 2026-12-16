@@ -6,9 +6,10 @@ import { AUTO_COST_OPTIONS, maxSchedulesOptions, type AutoCostTier, type Setting
 import ListSkeleton from "./ListSkeleton.vue";
 import OpenRouterKeyDialog from "./OpenRouterKeyDialog.vue";
 import EmptyState from "../../EmptyState.vue";
+import { MAX_DOCUMENT_MB, MAX_FILE_MB } from "../../../shared/file-size";
 
 /**
- * The General settings: credits, the largest upload, how PDFs are read, Auto, long chats, titles and suggestions, Schedules, the OpenRouter key and the admins. Save is the parent's,
+ * The General settings: credits, the largest chat file and workspace PDF, how PDFs are read, Auto, long chats, titles and suggestions, Schedules, the OpenRouter key and the admins. Save is the parent's,
  * from `form`. Skeletons stand in for the values until they load; if they can't, an alert offers Retry.
  */
 /**
@@ -80,13 +81,22 @@ const keyText = computed(() => {
 
 			<section class="space-y-3">
 				<h2 class="text-base-semibold text-ink-gray-9">Uploads</h2>
-				<SettingsRow class="rounded-6 border border-outline-gray-2 px-4" title="Largest file, in MB" description="Chat attachments and workspace Sources">
-					<Skeleton v-if="form.loading" class="h-7 w-28 rounded-4" />
-					<div v-else class="flex flex-col items-end gap-1">
-						<TextInput v-model="form.maxFileMb" type="number" class="w-28" aria-label="Largest file, in MB" />
-						<span v-if="form.maxFileMbError && form.saved" class="text-xs text-ink-red-6">{{ form.maxFileMbError }}</span>
-					</div>
-				</SettingsRow>
+				<div class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2 px-4">
+					<SettingsRow title="Largest chat file, in MB" :description="`Attached in a chat. Up to ${MAX_FILE_MB}.`">
+						<Skeleton v-if="form.loading" class="h-7 w-28 rounded-4" />
+						<div v-else class="flex flex-col items-end gap-1">
+							<TextInput v-model="form.maxFileMb" type="number" class="w-28" aria-label="Largest chat file, in MB" />
+							<span v-if="form.maxFileMbError && form.saved" class="text-xs text-ink-red-6">{{ form.maxFileMbError }}</span>
+						</div>
+					</SettingsRow>
+					<SettingsRow title="Largest workspace PDF, in MB" :description="`Added to a workspace's Sources. Up to ${MAX_DOCUMENT_MB}.`">
+						<Skeleton v-if="form.loading" class="h-7 w-28 rounded-4" />
+						<div v-else class="flex flex-col items-end gap-1">
+							<TextInput v-model="form.maxDocumentMb" type="number" class="w-28" aria-label="Largest workspace PDF, in MB" />
+							<span v-if="form.maxDocumentMbError && form.saved" class="text-xs text-ink-red-6">{{ form.maxDocumentMbError }}</span>
+						</div>
+					</SettingsRow>
+				</div>
 			</section>
 
 			<section class="space-y-3">
