@@ -1,4 +1,4 @@
-import type { Context, MiddlewareHandler, Next } from "hono";
+import type { MiddlewareHandler, Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import * as Effect from "effect/Effect";
 import { fileBytes } from "../shared/file-size.ts";
@@ -9,7 +9,7 @@ import * as Settings from "./settings/Settings.ts";
  * The body limit of an upload: the admin's limit, read for each request so a change applies at
  * once, and a little over it for the form around the file. Larger is refused before it is read.
  */
-async function limited(c: Context, next: Next, pick: (settings: Settings.AppSettings) => number) {
+async function limited(c: Parameters<MiddlewareHandler>[0], next: Next, pick: (settings: Settings.AppSettings) => number) {
 	const mb = await route(c, Settings.Settings.use((settings) => Effect.map(settings.get, pick)));
 	return bodyLimit({
 		maxSize: fileBytes(mb) + 64 * 1024,
