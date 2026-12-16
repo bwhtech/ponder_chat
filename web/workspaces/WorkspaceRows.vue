@@ -99,7 +99,7 @@ function prefetch(workspace: WorkspaceSummary) {
 			<SidebarItem
 				v-for="workspace in workspaces"
 				:key="workspace.id"
-				class="!h-7 [@media(pointer:coarse)]:!h-11"
+				class="menu-over-title !h-7 [@media(pointer:coarse)]:!h-11"
 				:label="workspace.name"
 				:aria-label="workspace.pinned ? `${workspace.name}, pinned` : workspace.name"
 				:active="isOpen(workspace)"
@@ -111,14 +111,16 @@ function prefetch(workspace: WorkspaceSummary) {
 			>
 				<template #prefix><span :class="[accessIcon(workspace), 'size-4 text-ink-gray-6']" aria-hidden="true" /></template>
 				<!-- The name gives way before the pin, so the pin stays in view; the row's name says "pinned" for screen readers. -->
-				<span class="truncate text-sm leading-tighter">{{ workspace.name }}</span>
-				<span v-if="workspace.pinned" class="lucide-pin ml-1.5 size-3.5 shrink-0 text-ink-gray-5" aria-hidden="true" data-slot="workspace-pin" />
+				<span class="flex min-w-0 flex-1 items-center" data-slot="row-title">
+					<span class="truncate text-sm leading-tighter">{{ workspace.name }}</span>
+					<span v-if="workspace.pinned" class="lucide-pin ml-1.5 size-3.5 shrink-0 text-ink-gray-5" aria-hidden="true" data-slot="workspace-pin" />
+				</span>
 				<template #suffix>
 					<Dropdown :options="menu(workspace)" align="end">
 						<template #trigger>
 							<button
 								type="button"
-								class="relative flex size-6 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-opacity duration-150 ease-out-strong after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 hover:bg-surface-gray-3 hover:text-ink-gray-8 focus-visible:opacity-100 active:bg-surface-gray-4 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
+								class="relative flex size-6 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-[color,opacity] duration-150 ease-out-strong after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 hover:text-ink-gray-8 focus-visible:opacity-100 active:text-ink-gray-9 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
 								:class="{ 'opacity-100': isOpen(workspace) }"
 								:aria-label="`Actions for “${workspace.name}”`"
 							>
