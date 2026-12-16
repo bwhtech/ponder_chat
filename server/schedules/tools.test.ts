@@ -38,11 +38,14 @@ describe("create_schedule and list_schedules", () => {
 	});
 
 	it("waits for the person, and once approved runs in its own step with the input as given", async () => {
-		const call = callOf(CREATE_SCHEDULE, digest({ timezone: "Asia/Kolkata" }));
+		const call = callOf(CREATE_SCHEDULE, digest({ timezone: "Asia/Kolkata", includeReplyEmail: true }));
 		const [asked] = await calls.plan([call], messages);
 		assert.deepInclude(asked, { ask: true });
 		const [approved] = await calls.plan([call], messages, { approved: true });
-		assert.deepStrictEqual(approved && "step" in approved ? approved.step : undefined, { tool: "create_schedule", input: digest({ timezone: "Asia/Kolkata" }) as CreateScheduleInput });
+		assert.deepStrictEqual(approved && "step" in approved ? approved.step : undefined, {
+			tool: "create_schedule",
+			input: digest({ timezone: "Asia/Kolkata", includeReplyEmail: true }) as CreateScheduleInput,
+		});
 		const [listed] = await calls.plan([callOf(LIST_SCHEDULES, {})], messages);
 		assert.deepStrictEqual(listed && "step" in listed ? listed.step : undefined, { tool: "list_schedules" });
 	});
@@ -50,6 +53,7 @@ describe("create_schedule and list_schedules", () => {
 	it("refuses research, a zone that is not IANA, and a rule that can't run, before it asks", async () => {
 		for (const changes of [
 			{ web: "research" },
+			{ includeReplyEmail: "yes" },
 			{ timezone: "+05:30" },
 			{ timezone: "Mars/Olympus" },
 			{ rule: { freq: "weekly", byweekday: [], hour: 9, minute: 0 } },
@@ -66,7 +70,7 @@ describe("create_schedule and list_schedules", () => {
 	});
 
 	it("tells the model to write a prompt that stands alone, about zones, and where to change one, and not to talk about credits", () => {
-		for (const words of ["self-contained", "time zone", "Settings → Schedules", "Schedule"]) assert.include(SCHEDULE_GUIDANCE, words);
+		for (const words of ["self-contained", "time zone", "includeReplyEmail", "Settings → Schedules", "Schedule"]) assert.include(SCHEDULE_GUIDANCE, words);
 		assert.notInclude(SCHEDULE_GUIDANCE.toLowerCase(), "trigger");
 		assert.notInclude(SCHEDULE_GUIDANCE.toLowerCase(), "credits");
 	});
@@ -99,7 +103,12 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 	const database = <A>(work: (sql: PgClient.PgClient) => Effect.Effect<A, unknown>) => runPromise(PgClient.PgClient.use(work).pipe(Effect.orDie));
 	const create = (owner: string, input: Record<string, unknown>) => runPromise(Steps.createScheduleFromChat(owner, input as CreateScheduleInput));
 	const refusal = (owner: string, input: Record<string, unknown>) =>
-		runPromise(Steps.createScheduleFromChat(owner, input as CreateScheduleInput).pipe(Effect.flip, Effect.map((error) => error.message)));
+		runPromise(
+			Steps.createScheduleFromChat(owner, input as CreateScheduleInput).pipe(
+				Effect.flip,
+				Effect.map((error) => error.message),
+			),
+		);
 
 	beforeAll(async () => {
 		({ runPromise, dispose } = await import("../runtime/runtime.ts"));
@@ -149,22 +158,53 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 		assert.strictEqual(next.toISOString().slice(11), "13:30:00.000Z");
 
 		const [row] = await database(
-			(sql) => sql<{ model: string; web: string; notify: string; workspace_id: string | null }>`select model, web, notify, workspace_id from schedules where id = ${made.id} and owner = ${who.ana}`,
+			(sql) =>
+				sql<{
+					model: string;
+					web: string;
+					notify: string;
+					include_reply_email: boolean;
+					workspace_id: string | null;
+				}>`select model, web, notify, include_reply_email, workspace_id from schedules where id = ${made.id} and owner = ${who.ana}`,
 		);
-		assert.deepStrictEqual(row, { model: "openrouter/auto", web: "off", notify: "every_run", workspace_id: null });
+		assert.deepStrictEqual(row, { model: "openrouter/auto", web: "off", notify: "every_run", include_reply_email: false, workspace_id: null });
+		assert.isFalse(made.includeReplyEmail);
+	});
+
+	it("saves includeReplyEmail only when every_run emails are on", async () => {
+		const included = await create(who.ana, digest({ includeReplyEmail: true }));
+		const explicit = await create(who.ana, digest({ notify: "every_run", includeReplyEmail: true }));
+		const failuresOnly = await create(who.ana, digest({ notify: "failures_only", includeReplyEmail: true }));
+		const off = await create(who.ana, digest({ notify: "off", includeReplyEmail: true }));
+		assert.isTrue(included.includeReplyEmail);
+		assert.isTrue(explicit.includeReplyEmail);
+		assert.isFalse(failuresOnly.includeReplyEmail);
+		assert.isFalse(off.includeReplyEmail);
+		const rows = await database(
+			(sql) =>
+				sql<{
+					id: string;
+					include_reply_email: boolean;
+				}>`select id, include_reply_email from schedules where id in (${included.id}, ${explicit.id}, ${failuresOnly.id}, ${off.id})`,
+		);
+		const byId = new Map(rows.map((row) => [row.id, row.include_reply_email]));
+		assert.deepStrictEqual(
+			[included.id, explicit.id, failuresOnly.id, off.id].map((id) => byId.get(id)),
+			[true, true, false, false],
+		);
 	});
 
 	it("uses the zone the model gave, and UTC for a person with none saved", async () => {
 		assert.strictEqual((await create(who.ana, digest({ timezone: "Europe/London" }))).timezone, "Europe/London");
 		assert.strictEqual((await create(who.bob, digest())).timezone, "UTC");
-		assert.deepStrictEqual(await runPromise(Steps.schedulePreview(who.bob, { rule: { freq: "hourly", minute: 0 } })).then((preview) => [preview.timezone, preview.timezoneSource]), [
-			"UTC",
-			"fallback",
-		]);
-		assert.deepStrictEqual(await runPromise(Steps.schedulePreview(who.ana, { rule: { freq: "hourly", minute: 0 } })).then((preview) => [preview.timezone, preview.timezoneSource]), [
-			"Asia/Kolkata",
-			"saved",
-		]);
+		assert.deepStrictEqual(
+			await runPromise(Steps.schedulePreview(who.bob, { rule: { freq: "hourly", minute: 0 } })).then((preview) => [preview.timezone, preview.timezoneSource]),
+			["UTC", "fallback"],
+		);
+		assert.deepStrictEqual(
+			await runPromise(Steps.schedulePreview(who.ana, { rule: { freq: "hourly", minute: 0 } })).then((preview) => [preview.timezone, preview.timezoneSource]),
+			["Asia/Kolkata", "saved"],
+		);
 	});
 
 	it("lists only the person's own schedules, with their cadence and state", async () => {
@@ -174,7 +214,14 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 			listed.schedules.map((schedule) => schedule.id),
 			[mine.id],
 		);
-		assert.deepInclude(listed.schedules[0]!, { title: "Cy's digest", cadence: "Every Monday at 7:00 PM", timezone: "UTC", enabled: true, pausedReason: null, latestRunStatus: null });
+		assert.deepInclude(listed.schedules[0]!, {
+			title: "Cy's digest",
+			cadence: "Every Monday at 7:00 PM",
+			timezone: "UTC",
+			enabled: true,
+			pausedReason: null,
+			latestRunStatus: null,
+		});
 		assert.isString(listed.schedules[0]!.nextRunAt);
 		assert.include(listed.manage, "Settings → Schedules");
 
@@ -189,7 +236,11 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 	it("refuses a time that has passed, and a workspace the person can't ask in", async () => {
 		assert.strictEqual(await refusal(who.ana, digest({ rule: { freq: "once", runAt: "2020-01-01T09:00" } })), "That time has passed. Pick a time in the future.");
 		const Workspaces = await import("../workspaces/Workspaces.ts");
-		const workspace = await runPromise(Workspaces.Workspaces.use((workspaces) => workspaces.create({ id: who.ana, email: `${who.ana}@example.invalid` }, { name: `Notes ${tag}`, description: "", instructions: "", icon: null })));
+		const workspace = await runPromise(
+			Workspaces.Workspaces.use((workspaces) =>
+				workspaces.create({ id: who.ana, email: `${who.ana}@example.invalid` }, { name: `Notes ${tag}`, description: "", instructions: "", icon: null }),
+			),
+		);
 		assert.strictEqual(await refusal(who.bob, digest({ workspaceId: workspace.id })), "This workspace was not found.");
 		assert.strictEqual((await create(who.ana, digest({ workspaceId: workspace.id }))).title, "Weekly AI digest");
 	});

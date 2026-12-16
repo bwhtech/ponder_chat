@@ -63,17 +63,38 @@ type Metrics = { lines: Metric; statements: Metric; branches: Metric; functions:
 
 // ---------------------------------------------------------------------------------------------
 
-const vitestFile = path.join(root, "vitest", "coverage-final.json");
-if (!existsSync(vitestFile)) {
-	console.error(`coverage-merge: no ${path.relative(cwd, vitestFile)}. Run npm run test:coverage first.`);
+const vitestFiles = globSync("*vitest*/coverage-final.json", { cwd: root }).sort().map((rel) => path.join(root, rel));
+if (vitestFiles.length === 0) {
+	console.error(`coverage-merge: no ${path.relative(cwd, path.join(root, "vitest", "coverage-final.json"))}. Run bun run test:coverage first.`);
 	process.exit(1);
 }
-const istanbul = readJson<CoverageMap>(vitestFile);
+const istanbul = mergeIstanbul(vitestFiles.map((file) => readJson<CoverageMap>(file)));
 const sources = globSync(SOURCES, { cwd }).filter((file) => !NOT_SOURCES.test(file)).sort();
 const byFile = new Map<string, FileCoverage>();
 for (const coverage of Object.values(istanbul)) byFile.set(path.relative(cwd, coverage.path), coverage);
 const missing = sources.filter((file) => !byFile.has(file));
 if (missing.length > 0) console.warn(`coverage-merge: ${missing.length} source file(s) not in Vitest's coverage, so not counted: ${missing.join(", ")}`);
+
+function mergeIstanbul(maps: CoverageMap[]): CoverageMap {
+	const merged: CoverageMap = {};
+	for (const map of maps) {
+		for (const [key, entry] of Object.entries(map)) {
+			const existing = merged[key];
+			if (!existing) {
+				merged[key] = entry;
+				continue;
+			}
+			for (const [id, count] of Object.entries(entry.s)) existing.s[id] = (existing.s[id] ?? 0) + count;
+			for (const [id, count] of Object.entries(entry.f)) existing.f[id] = (existing.f[id] ?? 0) + count;
+			for (const [id, counts] of Object.entries(entry.b)) {
+				const target = existing.b[id];
+				if (!target) existing.b[id] = [...counts];
+				else for (let i = 0; i < counts.length; i++) target[i] = (target[i] ?? 0) + (counts[i] ?? 0);
+			}
+		}
+	}
+	return merged;
+}
 
 const probes = new Map<string, FileProbes>();
 const inputs = { vitest: 1, e2eBrowser: 0, e2eServer: 0, checks: 0 };

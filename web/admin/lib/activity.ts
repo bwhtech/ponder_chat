@@ -71,6 +71,18 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Changed the summary model",
 		details: [`${before.compactionModel} → ${after.compactionModel}`],
 	}),
+	"set-title-model": (before, after) => ({
+		text: "Changed the title model",
+		details: [`${before.titleModel} → ${after.titleModel}`],
+	}),
+	"set-suggestions-model": (before, after) => ({
+		text: "Changed the suggestions model",
+		details: [`${before.suggestionsModel} → ${after.suggestionsModel}`],
+	}),
+	"set-suggestions-chat-model": (_, after) => ({
+		text: after.suggestionsUseChatModel ? "Suggestions now use the chat's model" : "Suggestions now use DeepSeek V4.1 Flash",
+		details: [],
+	}),
 	"set-auto-cost-tier": (before, after) => ({
 		text: "Changed what Auto may spend",
 		details: [`${tierName(before.autoCostTier)} → ${tierName(after.autoCostTier)}`],

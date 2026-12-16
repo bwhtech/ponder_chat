@@ -48,8 +48,6 @@ type Backups interface {
 	ListBackups(ctx context.Context) (*backup.BackupInventory, error)
 	StartRun(ctx context.Context, trigger, releaseVersion string) (*store.BackupRun, error)
 	StartRestoreTest(ctx context.Context, source string) (*store.RestoreTest, error)
-	PresignDownload(ctx context.Context, key string) (string, time.Time, error)
-	LocalDumpPath(filename string) (string, error)
 }
 
 // Releases is the part of *release.Manager the API uses.
@@ -154,8 +152,6 @@ func NewHandler(d Deps) (*Handler, error) {
 	mux.HandleFunc("GET /api/backups", h.listBackups)
 	mux.HandleFunc("POST /api/backups/run", h.runBackup)
 	mux.HandleFunc("POST /api/backups/restore-test", h.restoreTest)
-	mux.HandleFunc("POST /api/backups/download", h.downloadBackup)
-	mux.HandleFunc("GET /api/backups/local/{filename}", h.localBackup)
 
 	mux.HandleFunc("GET /api/releases", h.listReleases)
 	mux.HandleFunc("POST /api/releases/deploy", h.deploy)

@@ -1,4 +1,4 @@
-import { tool } from "ai";
+import { tool, type Tool } from "ai";
 import { z } from "zod";
 
 /**
@@ -39,7 +39,7 @@ Slides are HTML: one <section> per slide, each drawn on a 1280×720 canvas. Plai
 A web page (kind html) is one complete HTML file, with its CSS in <style> and its JavaScript in <script>. It runs in a sandboxed frame that fills the panel, so make it fit any width. Scripts, styles and fonts load only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com, esm.sh, cdn.tailwindcss.com and Google Fonts, for example Chart.js, D3, Three.js or the Tailwind CDN. Nothing else on the internet loads: no fetch to APIs, and no images from other addresses, so put data in the page and draw images with SVG, canvas or data: URLs. localStorage, sessionStorage, cookies, alert(), confirm() and new windows do not work, so keep state in variables and show messages in the page.`;
 
 /** The tool for the chat workflow. Writing needs nothing on the server, so it is no step. */
-export function artifactTools() {
+export function artifactTools(): Record<typeof WRITE_ARTIFACT, Tool<WriteArtifactInput, { ok: true; id: string; kind: WriteArtifactInput["kind"]; title: string; shown: string }>> {
 	return {
 		[WRITE_ARTIFACT]: tool({
 			description: DESCRIPTION,

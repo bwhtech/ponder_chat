@@ -14,9 +14,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/andybalholm/brotli"
+	"github.com/klauspost/compress/zstd"
 )
 
 // ErrChecksum means a download does not match checksums.txt.
@@ -81,9 +86,35 @@ func extractTarGz(src, dest string) error {
 		return fmt.Errorf("not a gzip file: %w", err)
 	}
 	defer gz.Close()
+	return extractTar(gz, dest, true)
+}
 
-	if err := os.Mkdir(dest, 0o755); err != nil {
+// extractTarZstInto unpacks the zstd-compressed tarball at src into dest,
+// creating dest if it does not already exist. It enforces the same os.Root
+// and symlink invariants as extractTarGz.
+func extractTarZstInto(src, dest string) error {
+	f, err := os.Open(src)
+	if err != nil {
 		return err
+	}
+	defer f.Close()
+	zr, err := zstd.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("not a zstd file: %w", err)
+	}
+	defer zr.Close()
+	return extractTar(zr, dest, false)
+}
+
+func extractTar(r io.Reader, dest string, mustNotExist bool) error {
+	if mustNotExist {
+		if err := os.Mkdir(dest, 0o755); err != nil {
+			return err
+		}
+	} else {
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return err
+		}
 	}
 	root, err := os.OpenRoot(dest)
 	if err != nil {
@@ -91,7 +122,7 @@ func extractTarGz(src, dest string) error {
 	}
 	defer root.Close()
 
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(r)
 	var total int64
 	for {
 		hdr, err := tr.Next()
@@ -252,6 +283,16 @@ func removeLeaf(root *os.Root, name string) error {
 // copyTree copies src to dst like `cp -a`: modes, mtimes and symlinks are
 // kept. dst must not exist.
 func copyTree(src, dst string) error {
+	return copyTreeFiltered(src, dst, false, nil)
+}
+
+// reuseTree links (falling back to copying) immutable files from src into dst,
+// skipping any path for which skip(slashRelPath) returns true.
+func reuseTree(src, dst string, skip func(rel string) bool) error {
+	return copyTreeFiltered(src, dst, true, skip)
+}
+
+func copyTreeFiltered(src, dst string, hardlink bool, skip func(rel string) bool) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -260,6 +301,13 @@ func copyTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
+		slashRel := filepath.ToSlash(rel)
+		if slashRel != "." && skip != nil && skip(slashRel) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		target := filepath.Join(dst, rel)
 		info, err := d.Info()
 		if err != nil {
@@ -267,7 +315,7 @@ func copyTree(src, dst string) error {
 		}
 		switch {
 		case d.IsDir():
-			if err := os.Mkdir(target, info.Mode().Perm()|0o700); err != nil {
+			if err := os.MkdirAll(target, info.Mode().Perm()|0o700); err != nil {
 				return err
 			}
 		case d.Type()&fs.ModeSymlink != 0:
@@ -275,14 +323,231 @@ func copyTree(src, dst string) error {
 			if err != nil {
 				return err
 			}
+			_ = os.Remove(target)
 			return os.Symlink(link, target)
 		case d.Type().IsRegular():
+			if hardlink {
+				if err := linkOrCopyFile(p, target, info); err != nil {
+					return err
+				}
+				return nil
+			}
 			if err := copyFile(p, target, info, false); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func linkOrCopyFile(src, dst string, info fs.FileInfo) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	_ = os.Remove(dst)
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	return copyFile(src, dst, info, false)
+}
+
+// webTextExts matches scripts/compress-web.ts: the text file extensions that
+// serveStatic sends precompressed (.br / .gz).
+var webTextExts = map[string]bool{
+	".js":          true,
+	".css":         true,
+	".svg":         true,
+	".json":        true,
+	".webmanifest": true,
+	".txt":         true,
+	".html":        true,
+}
+
+const (
+	precompressMinBytes   = 1024
+	precompressBrotliLvl  = 9
+	precompressMaxWorkers = 4
+)
+
+// precompressWeb ensures every text file >= 1 KB under <releaseDir>/dist has
+// .br and .gz siblings for Hono's serveStatic({ precompressed: true }). When
+// prevDir has an identical file with existing .br/.gz copies, those are linked
+// instead of re-compressed.
+func precompressWeb(releaseDir, prevDir string) (reused, compressed int, err error) {
+	distDir := filepath.Join(releaseDir, "dist")
+	if _, err := os.Stat(distDir); errors.Is(err, fs.ErrNotExist) {
+		return 0, 0, nil
+	}
+
+	type workItem struct {
+		path string
+		rel  string
+		size int64
+	}
+	var todo []workItem
+	err = filepath.WalkDir(distDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if !webTextExts[strings.ToLower(filepath.Ext(p))] {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.Size() < precompressMinBytes {
+			return nil
+		}
+		if regularFileExists(p+".br") && regularFileExists(p+".gz") {
+			return nil
+		}
+		rel, err := filepath.Rel(distDir, p)
+		if err != nil {
+			return err
+		}
+		if prevDir != "" && reusePrecompressed(filepath.Join(prevDir, "dist", rel), p, info.Size()) {
+			reused++
+			return nil
+		}
+		todo = append(todo, workItem{path: p, rel: rel, size: info.Size()})
+		return nil
+	})
+	if err != nil || len(todo) == 0 {
+		return reused, 0, err
+	}
+
+	workers := runtime.NumCPU()
+	if workers > precompressMaxWorkers {
+		workers = precompressMaxWorkers
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(todo) {
+		workers = len(todo)
+	}
+
+	jobs := make(chan workItem, len(todo))
+	for _, item := range todo {
+		jobs <- item
+	}
+	close(jobs)
+
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobs {
+				if cerr := writePrecompressed(item.path); cerr != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = fmt.Errorf("precompress %s: %w", item.rel, cerr)
+					}
+					mu.Unlock()
+					return
+				}
+				mu.Lock()
+				compressed++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return reused, compressed, firstErr
+}
+
+func regularFileExists(p string) bool {
+	info, err := os.Lstat(p)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func reusePrecompressed(prevPath, dstPath string, wantSize int64) bool {
+	info, err := os.Lstat(prevPath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != wantSize {
+		return false
+	}
+	if !regularFileExists(prevPath+".br") || !regularFileExists(prevPath+".gz") {
+		return false
+	}
+	prevSum, err := sha256File(prevPath)
+	if err != nil {
+		return false
+	}
+	dstSum, err := sha256File(dstPath)
+	if err != nil || prevSum != dstSum {
+		return false
+	}
+	for _, ext := range []string{".br", ".gz"} {
+		sInfo, err := os.Stat(prevPath + ext)
+		if err != nil {
+			return false
+		}
+		if err := linkOrCopyFile(prevPath+ext, dstPath+ext, sInfo); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func writePrecompressed(p string) error {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	if !regularFileExists(p + ".br") {
+		if err := writeCompressedFile(p+".br", data, func(w io.Writer) io.WriteCloser {
+			return brotli.NewWriterLevel(w, precompressBrotliLvl)
+		}); err != nil {
+			return err
+		}
+	}
+	if !regularFileExists(p + ".gz") {
+		if err := writeCompressedFile(p+".gz", data, func(w io.Writer) io.WriteCloser {
+			gw, _ := gzip.NewWriterLevel(w, gzip.BestCompression)
+			return gw
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeCompressedFile(dest string, data []byte, newWriter func(io.Writer) io.WriteCloser) error {
+	tmp := dest + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	cw := newWriter(f)
+	_, writeErr := cw.Write(data)
+	closeCompErr := cw.Close()
+	closeFileErr := f.Close()
+	if writeErr != nil {
+		_ = os.Remove(tmp)
+		return writeErr
+	}
+	if closeCompErr != nil {
+		_ = os.Remove(tmp)
+		return closeCompErr
+	}
+	if closeFileErr != nil {
+		_ = os.Remove(tmp)
+		return closeFileErr
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // copyFile copies one regular file, keeping its mode and mtime (`cp -p`).

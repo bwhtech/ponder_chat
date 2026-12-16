@@ -8,6 +8,7 @@ import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
 import * as Mcp from "../mcp/layer.ts";
 import * as Memory from "../memory.ts";
+import * as ReplySuggestions from "../reply-suggestions.ts";
 import * as ObjectStore from "../files/ObjectStore.ts";
 import * as Files from "../files.ts";
 import * as InternalControl from "../internal-control.ts";
@@ -54,7 +55,7 @@ import * as Http from "./Http.ts";
  * runs, logs and traces through them.
  */
 export const layer = Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.layer, Schedules.layer).pipe(
-	Layer.provideMerge(Layer.mergeAll(Summarizer.layer, RunPython.layer, SearchBackend.layer, Workspaces.layer, Teams.layer, ReplyFeedback.layer, InternalControl.layer)),
+	Layer.provideMerge(Layer.mergeAll(Summarizer.layer, RunPython.layer, SearchBackend.layer, Workspaces.layer, Teams.layer, ReplyFeedback.layer, ReplySuggestions.layer, InternalControl.layer)),
 	Layer.provideMerge(
 		Layer.mergeAll(
 			Threads.layer,

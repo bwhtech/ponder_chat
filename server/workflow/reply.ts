@@ -57,10 +57,17 @@ function firstChunks<T>(source: ReadableStream<T>, count: number) {
 	});
 }
 
-/** Gives the `start` chunk a stable message id, and the model that wrote the reply. */
+/** Gives the `start` chunk a stable message id and the model that wrote the reply, and the `finish` chunk the time it ended. */
 function withMessage(messageId: string, model: string) {
 	return new TransformStream<UIMessageChunk, UIMessageChunk>({
-		transform: (chunk, controller) => controller.enqueue(chunk.type === "start" ? { ...chunk, messageId, messageMetadata: { model } } : chunk),
+		transform: (chunk, controller) =>
+			controller.enqueue(
+				chunk.type === "start"
+					? { ...chunk, messageId, messageMetadata: { model } }
+					: chunk.type === "finish"
+						? { ...chunk, messageMetadata: { sentAt: new Date().toISOString() } }
+						: chunk,
+			),
 	});
 }
 

@@ -686,6 +686,120 @@ func TestListReleasesWhenGitHubAndPonderAreDown(t *testing.T) {
 	if list.PonderReachable || list.PonderError == "" {
 		t.Errorf("ponder down not reported: %+v", list)
 	}
+	if list.GitHubSyncedAt != nil || len(list.PonderReleases) != 0 || len(list.OpsReleases) != 0 {
+		t.Errorf("expected no cached releases on fresh store: %+v", list)
+	}
+}
+
+func TestListReleasesDegradesToPersistedCacheWhenRateLimited(t *testing.T) {
+	e := newTestEnv(t)
+	e.installPrevious("")
+	e.publish(newVersion, ponderTarball(t, tarballOpts{}))
+	e.gh.addRelease("ops/v0.2.0", map[string][]byte{OpsAssetName("0.2.0", "amd64"): opsArchive(t, "ops-bin")}, true)
+
+	// Initial live sync populates both memory and ops.db.
+	m1 := e.manager()
+	first, err := m1.ListReleases(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.GitHubError != "" || first.GitHubSyncedAt == nil || len(first.PonderReleases) != 1 || len(first.OpsReleases) != 1 {
+		t.Fatalf("initial sync = %+v", first)
+	}
+
+	// GitHub REST API hits rate limit.
+	e.gh.mu.Lock()
+	e.gh.rateLimitAPI = true
+	e.gh.mu.Unlock()
+
+	// Same manager serves cached releases alongside the rate-limit error.
+	degraded, err := m1.ListReleases(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if degraded.GitHubError == "" || degraded.GitHubAuthFailed {
+		t.Errorf("expected non-auth rate limit error, got err=%q auth=%v", degraded.GitHubError, degraded.GitHubAuthFailed)
+	}
+	if degraded.GitHubSyncedAt == nil || !degraded.GitHubSyncedAt.Equal(*first.GitHubSyncedAt) {
+		t.Errorf("githubSyncedAt = %v, want %v", degraded.GitHubSyncedAt, first.GitHubSyncedAt)
+	}
+	if len(degraded.PonderReleases) != 1 || degraded.PonderReleases[0].Tag != "v"+newVersion || len(degraded.OpsReleases) != 1 {
+		t.Errorf("cached releases missing: ponder=%+v ops=%+v", degraded.PonderReleases, degraded.OpsReleases)
+	}
+
+	// A brand-new Manager (simulating a ponder-ops restart) loads the cache from ops.db.
+	m2, err := New(e.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterRestart, err := m2.ListReleases(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRestart.GitHubError == "" || afterRestart.GitHubSyncedAt == nil || !afterRestart.GitHubSyncedAt.Equal(*first.GitHubSyncedAt) {
+		t.Errorf("after restart metadata = err:%q syncedAt:%v", afterRestart.GitHubError, afterRestart.GitHubSyncedAt)
+	}
+	if len(afterRestart.PonderReleases) != 1 || afterRestart.PonderReleases[0].Tag != "v"+newVersion || len(afterRestart.OpsReleases) != 1 {
+		t.Errorf("after restart releases = ponder:%+v ops:%+v", afterRestart.PonderReleases, afterRestart.OpsReleases)
+	}
+}
+
+func TestDeployAndSelfUpdateFallBackToCachedReleaseWhenRateLimited(t *testing.T) {
+	e := newTestEnv(t)
+	e.installPrevious("")
+	e.publish(newVersion, ponderTarball(t, tarballOpts{}))
+	e.gh.addRelease("ops/v0.2.0", map[string][]byte{OpsAssetName("0.2.0", "amd64"): opsArchive(t, "new binary")}, true)
+
+	// Use an unauthenticated public client so DownloadAsset fetches browser_download_url
+	// while the REST API is rate-limited.
+	pubClient := NewGitHubClient(testRepo, "")
+	pubClient.BaseURL = e.gh.srv.URL
+	e.opts.GitHub = pubClient
+
+	// Sync once while GitHub API is available.
+	syncer, err := New(e.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncer.ListReleases(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rate-limit the REST API.
+	e.gh.mu.Lock()
+	e.gh.rateLimitAPI = true
+	e.gh.mu.Unlock()
+
+	// Fresh manager deploys Ponder Chat using cached metadata + public asset URL.
+	run := e.deploy(DeployRequest{Version: "v" + newVersion})
+	if run.Status != store.StatusOK {
+		t.Fatalf("deploy during rate limit = %q (%s)", run.Status, run.Error)
+	}
+
+	// Fresh manager self-updates ponder-ops using cached metadata + public asset URL.
+	binDir := t.TempDir()
+	exe := filepath.Join(binDir, opsBinaryName)
+	if err := os.WriteFile(exe, []byte("old binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfOpts := e.opts
+	selfOpts.ExecPath = exe
+	m, err := New(selfOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selfRun, err := m.SelfUpdate(context.Background(), "ops@example.com", "ops/v0.2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+	final, _ := e.store.GetDeployRun(context.Background(), selfRun.ID)
+	if final.Status != store.StatusOK {
+		t.Fatalf("self-update during rate limit = %q (%s)", final.Status, final.Error)
+	}
+	if data, _ := os.ReadFile(exe); string(data) != "new binary" {
+		t.Errorf("binary = %q, want new binary", data)
+	}
 }
 
 func TestGitHubClient(t *testing.T) {

@@ -1,0 +1,36 @@
+amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
+
+// Local git hooks managed by hk (https://hk.jdx.dev). Install once with: hk install
+// Target: < 9 seconds locally so hooks stay fast enough that nobody bypasses them.
+//
+// - pre-commit: formats and lints staged files (< 3s)
+// - pre-push: runs the same fast static checks as CI (no-suppressions, fmt, typecheck, lint: ~6.5s)
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps {
+      ["fmt-staged"] {
+        glob = List("**/*.{ts,tsx,mts,cts,js,mjs,cjs,json,css,md,vue}")
+        check = "bun fmt --no-script --check {{files}}"
+        fix = "bun fmt --no-script {{files}}"
+      }
+      ["no-suppressions"] {
+        glob = List("**/*.{ts,tsx,mts,cts,js,mjs,cjs,vue}")
+        check = "bun scripts/no-suppressions.ts"
+      }
+      ["lint-staged"] {
+        glob = List("**/*.{ts,tsx,mts,cts,js,mjs,cjs}")
+        check = "bun scripts/lint-ts.ts {{files}}"
+      }
+    }
+  }
+
+  ["pre-push"] {
+    steps {
+      ["ci-fast-checks"] {
+        check = "bun scripts/run-parallel.ts \"no-suppressions=bun scripts/no-suppressions.ts\" \"fmt=bun run fmt:check\" \"typecheck=bun run typecheck:ts\" \"lint=bun run lint:ts\""
+      }
+    }
+  }
+}

@@ -197,6 +197,7 @@ function workspaceOf(overrides: Partial<OrgWorkspace> = {}): OrgWorkspace {
 		icon: null,
 		owner: { id: "u1", name: "", email: "ada.lovelace@example.com" },
 		memberCount: 2,
+		teamCount: 0,
 		createdAt: "2026-11-01T10:00:00.000Z",
 		updatedAt: "2026-12-01T10:00:00.000Z",
 		documents: [

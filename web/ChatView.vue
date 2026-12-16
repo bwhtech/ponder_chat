@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import BrandLogo from "./BrandLogo.vue";
-import type { FileUIPart, UIMessage } from "ai";
+import type { FileUIPart, ReasoningUIPart, UIMessage } from "ai";
 import { Button } from "frappe-ui";
 import { Alert, OutOfCredits } from "./lazy-alert";
 import { computed, getCurrentScope, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from "vue";
@@ -11,6 +11,7 @@ import { appName } from "./brand";
 import { useDraft } from "./drafts";
 import { canUndo, MEMORY_LABELS, useRememberedNotes } from "./remembered-notes";
 import { useReplyFeedback } from "./reply-feedback";
+import { useReplySuggestions } from "./reply-suggestions";
 import { closeOpenCalls, useMessageQueue, waitingOnPerson, type Queued } from "./message-queue";
 import { isAuto } from "../shared/auto-model";
 import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models, overUploadLimit } from "./models";
@@ -27,6 +28,7 @@ import { isRecord } from "./json";
 import { preloadChat } from "./preload";
 import { useChatWorkspace, WorkspacePicker } from "./workspaces/chat-workspace";
 import { withCitationLinks } from "./citations";
+import { withoutRecoveredFailures } from "./recovered-steps";
 import { withScheduleCards } from "./schedules/approval";
 import { askedWith, offersWebSearch, savedWebChoice, useWebTools, webLabel, withWebOnce } from "./web-tools";
 import WebTools from "./WebTools.vue";
@@ -47,6 +49,7 @@ import {
 	MessageCopyAction,
 	MessageParts,
 	loadTranscript,
+	PromptRail,
 	ReplyFeedback,
 	SkillChip,
 	ToolContext,
@@ -139,9 +142,10 @@ const { messages, sendMessage, addToolApprovalResponse, status, error, stop, reg
 		threadChanged = true;
 		if (isRecord(part.data) && part.data.unsent) unsent = textOf(messages.value.findLast((message) => message.role === "user"));
 	},
-	onFinish: () => {
+	onFinish: ({ isAbort, isDisconnect, isError }) => {
 		emit("saved");
 		void notes.load({ wait: true });
+		if (!isAbort && !isDisconnect && !isError) void nextPrompts.ask();
 	},
 	onError: () => {
 		emit("refused");
@@ -176,12 +180,14 @@ if (props.initialMessages.length) void loadTranscript().catch(() => undefined);
 const notes = useRememberedNotes(props.threadId);
 const { byMessage: remembered, fresh: newSaves, undo: undoRemembered } = notes;
 const feedback = useReplyFeedback(props.threadId);
+const nextPrompts = useReplySuggestions(props.threadId, () => lastMessage.value?.id);
 
 onMounted(() => {
 	// A new chat has no replies, so nothing was remembered or rated in it yet.
 	if (props.initialMessages.length) {
 		void notes.load();
 		void feedback.load();
+		void nextPrompts.load();
 	}
 	// The reply was still being written when the thread loaded (after a reload, say): follow it.
 	if (props.running) void resumeStream();
@@ -243,7 +249,7 @@ const suggestions = computed(() => [
 // A long thread shows its latest messages first; older ones render only when asked for.
 // The start always falls on the person's message, so no turn is cut.
 const PAGE = 12;
-/** The newest reply keeps its copy button in view; older ones show it on hover. The model name always shows, except under Auto. */
+/** The newest reply keeps its actions and model name in view; older ones show them on hover. */
 const lastReplyId = computed(() => messages.value.findLast((message) => message.role === "assistant")?.id);
 const lastPromptId = computed(() => messages.value.findLast((message) => message.role === "user")?.id);
 /** Messages on screen when the thread opened: they do not animate in; later ones rise in (style.css). */
@@ -253,6 +259,14 @@ const shownMessages = computed(() => messages.value.slice(firstShown.value));
 
 function showEarlier() {
 	firstShown.value = turnStart(messages.value, firstShown.value - PAGE);
+}
+
+/** Renders the person's message `id` when it is above the messages on screen. True when it was. */
+function revealMessage(id: string) {
+	const at = messages.value.findIndex((message) => message.id === id);
+	if (at < 0 || at >= firstShown.value) return false;
+	firstShown.value = turnStart(messages.value, at);
+	return true;
 }
 
 /** The index of the person's message that starts the turn holding `index`; 0 at the top. */
@@ -289,6 +303,36 @@ function settleFooter(dx: number, dy: number) {
 	if (!field || (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 	const easing = getComputedStyle(document.documentElement).getPropertyValue("--ease-out-strong").trim() || "ease-out";
 	field.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 300, easing });
+}
+
+/** A tapped suggestion moves from where it sat under the reply into its place as your message. */
+function sendSuggestion(text: string) {
+	const from = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Ask next"] [data-slot="suggestion"]')).find((el) => el.textContent?.trim() === text)?.getBoundingClientRect();
+	const lastSent = () => messages.value.findLast((message) => message.role === "user")?.id;
+	const sentBefore = lastSent();
+	if (from && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+		const stop = watch(
+			lastSent,
+			(id) => {
+				if (id === sentBefore) return;
+				stop();
+				const bubble = Array.from(document.querySelectorAll<HTMLElement>('[data-role="user"] [data-slot="bubble-content"]')).at(-1);
+				if (!bubble) return;
+				const to = bubble.getBoundingClientRect();
+				const easing = getComputedStyle(document.documentElement).getPropertyValue("--ease-out-strong").trim() || "ease-out";
+				bubble.animate(
+					[
+						{ transform: `translate(${from.right - to.right}px, ${from.top - to.top}px) scale(${from.width / to.width})`, transformOrigin: "right top" },
+						{ transform: "none", transformOrigin: "right top" },
+					],
+					{ duration: 300, easing },
+				);
+			},
+			{ flush: "post" },
+		);
+		setTimeout(stop, 1000);
+	}
+	void send(text);
 }
 
 /** The greeting fades out where it stood, out of the layout, so it does not hold the field up. */
@@ -491,6 +535,7 @@ async function send(text: string, files: File[] = []) {
 }
 
 function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued) {
+	nextPrompts.clear();
 	const closed = closeOpenCalls(messages.value);
 	if (closed) messages.value = closed;
 	// The first message: the thread shows in the list now, not once the reply ends.
@@ -509,6 +554,13 @@ function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued
 /** The text the person wrote in a message. */
 function textOf(message: UIMessage | undefined) {
 	return (message?.parts ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+}
+
+/** What to ask next, under the newest reply while nothing else is on its way. */
+function nextPromptsFor(message: UIMessage) {
+	const shown = nextPrompts.shown.value;
+	if (shown?.messageId !== message.id || message !== lastMessage.value || busy.value || queue.items.value.length) return [];
+	return outOfCredits.value || workspace.lostAccess.value ? [] : shown.suggestions;
 }
 
 /** What a reply used, for the line under it: "Sources only", "Sources + web" or "Deep research". */
@@ -546,7 +598,7 @@ function sendEdited() {
 	void regenerate();
 }
 
-/** When the person sent a message, from the time the page stamped on it. None on messages sent before it did. */
+/** When the person sent a message (stamped by the page) or a reply ended (by the server, server/workflow/reply.ts). None on messages from before. */
 function sentAt(message: UIMessage) {
 	const at = (message.metadata as { sentAt?: unknown } | undefined)?.sentAt;
 	return typeof at === "string" ? at : undefined;
@@ -621,6 +673,12 @@ function endsInSteps(message: UIMessage) {
 	return !(part.type === "tool-ask_sources" && (part as { output?: { found?: boolean } }).output?.found === true);
 }
 
+/** How long the model thought, as the server timed it (server/workflow/stream-parts.ts). Older replies have no time. */
+function reasoningSeconds(part: ReasoningUIPart) {
+	const ms = (part.providerMetadata?.ponder as { reasoningMs?: unknown } | undefined)?.reasoningMs;
+	return typeof ms === "number" ? Math.max(1, Math.round(ms / 1000)) : undefined;
+}
+
 function replyText(message: UIMessage) {
 	return message.parts.map((part) => (part.type === "text" ? part.text : "")).filter(Boolean).join("\n\n");
 }
@@ -691,8 +749,9 @@ function replyModelId(message: UIMessage) {
 								<div class="contents" :data-cite-source="message.role === 'assistant' && !isStreaming(message) ? message.id : undefined">
 								<MessageParts
 									v-if="editing?.id !== message.id"
-									:message="withScheduleCards(withCitationLinks(message))"
+									:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1])))"
 									:streaming="isStreaming(message)"
+									:reasoning-duration="reasoningSeconds"
 									@approve="answerApproval($event, true)"
 									@deny="answerApproval($event, false)"
 								/>
@@ -734,19 +793,25 @@ function replyModelId(message: UIMessage) {
 								<MessageActions
 									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
 									data-reply-actions
+									:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
 								>
-									<!-- The newest reply keeps its buttons in view; older ones fold them away (the model name moves up) and show them on hover or focus, and always on touch. -->
-									<span
-										data-slot="reply-buttons"
-										class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2"
-										:class="{ 'max-w-0 overflow-hidden opacity-0 transition-opacity duration-150 ease-out-strong focus-within:max-w-none focus-within:opacity-100 group-hover/message:max-w-none group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:max-w-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
-									>
+									<!-- The newest reply keeps its row in view; older ones show it on hover or focus, and always on touch. -->
+									<span data-slot="reply-buttons" class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2">
 										<MessageCopyAction :value="replyText(message)" />
 										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
 										<MessageAction v-if="canRetry(message)" label="Retry" icon="lucide-refresh-cw" data-slot="reply-retry" @click="regenerate()" />
 									</span>
 									<span v-if="replyModel(message)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
 									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" :class="{ 'ml-1': !replyModel(message) }" data-slot="reply-web"><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span>
+									<time
+										v-if="sentAt(message)"
+										:datetime="sentAt(message)"
+										:title="dayAndTime(sentAt(message)!)"
+										class="pr-1 text-p-sm text-ink-gray-6"
+										:class="{ 'ml-1': !replyModel(message) && !replyWeb(message) }"
+										data-slot="reply-time"
+										><span v-if="replyModel(message) || replyWeb(message)" aria-hidden="true">· </span>{{ clockTime(sentAt(message)!) }}</time
+									>
 								</MessageActions>
 								<div
 									v-for="{ save, operations } in remembered.get(message.id) ?? []"
@@ -781,6 +846,9 @@ function replyModelId(message: UIMessage) {
 									</button>
 									<span v-else-if="save.undoneAt" class="px-1 py-0.5 text-p-sm text-ink-gray-5">Undone</span>
 								</div>
+								<Suggestions v-if="nextPromptsFor(message).length" layout="stack" role="group" aria-label="Ask next">
+									<Suggestion v-for="text in nextPromptsFor(message)" :key="text" :suggestion="text" @select="sendSuggestion" />
+								</Suggestions>
 							</MessageContent>
 						</Message>
 						<CompactionDivider v-if="message.id === summarized" />
@@ -800,6 +868,7 @@ function replyModelId(message: UIMessage) {
 					</ConversationItem>
 				</ConversationContent>
 				<ConversationScrollButton />
+				<PromptRail :messages="messages" :reveal="revealMessage" />
 			</Conversation>
 		</ToolContext>
 	</div>

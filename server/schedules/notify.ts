@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import * as Cause from "effect/Cause";
+import { clockText, MONTH_NAMES } from "../../shared/schedules.ts";
 import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
 import * as PonderConfig from "../config.ts";
@@ -37,10 +38,11 @@ export const threadUrl = (origin: string, threadId: string) => `${origin}/?t=${e
 /** The schedule's page in Settings (web/Shell.vue reads ?settings=schedules&schedule=). */
 export const scheduleUrl = (origin: string, scheduleId: string) => `${origin}/?settings=schedules&schedule=${encodeURIComponent(scheduleId)}`;
 
-/** "6 Dec 2026, 19:00 (Europe/London)": when the run ended, in the schedule's zone. */
+/** "6 Dec 2026, 7:00 PM (Europe/London)": when the run ended, in the schedule's zone. */
 export function formatAt(at: Date, timezone: string) {
-	const time = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: timezone }).format(at);
-	return `${time} (${timezone})`;
+	const parts = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZone: timezone }).formatToParts(at);
+	const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((each) => each.type === type)?.value ?? 0);
+	return `${part("day")} ${MONTH_NAMES[part("month") - 1]} ${part("year")}, ${clockText(part("hour") % 24, part("minute"))} (${timezone})`;
 }
 
 /** Whether the schedule's setting asks for an email about this run. */

@@ -24,6 +24,7 @@ import * as Schedules from "./schedules/Schedules.ts";
 import * as Secrets from "./secrets/Secrets.ts";
 import * as Skills from "./skills.ts";
 import { seedStandardSkills } from "./standard-skills.ts";
+import * as ReplySuggestions from "./reply-suggestions.ts";
 import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as Telemetry from "./telemetry/Telemetry.ts";
@@ -92,6 +93,7 @@ const migrateAll = Effect.gen(function* () {
 	yield* threads.migrate;
 	// After threads: its tables reference them.
 	yield* ReplyFeedback.ReplyFeedback.use((feedback) => feedback.migrate);
+	yield* ReplySuggestions.ReplySuggestions.use((suggestions) => suggestions.migrate);
 	yield* CompactionStore.CompactionStore.use((store) => store.migrate);
 	// Before Auth: Better Auth is made with the sign-in providers that are set up.
 	yield* SignInProviders.SignInProviders.use((providers) => providers.migrate);

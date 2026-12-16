@@ -26,7 +26,6 @@ type S3Client interface {
 	// CopyObject copies srcKey to dstKey server side, keeping its metadata.
 	CopyObject(ctx context.Context, srcKey, dstKey string) error
 	ListObjectsV2(ctx context.Context, prefix string) ([]S3Object, error)
-	PresignGetObject(ctx context.Context, key string, ttl time.Duration) (string, error)
 }
 
 // S3Object is one listed object.
@@ -39,9 +38,8 @@ type S3Object struct {
 // AWSClient is the S3Client for AWS S3 and S3-compatible stores (R2, MinIO,
 // Hetzner, B2) through aws-sdk-go-v2.
 type AWSClient struct {
-	client  *s3.Client
-	presign *s3.PresignClient
-	bucket  string
+	client *s3.Client
+	bucket string
 }
 
 // NewS3Client builds an AWSClient from cfg. Empty access keys fall back to
@@ -72,7 +70,7 @@ func NewS3Client(ctx context.Context, cfg config.S3Config) (*AWSClient, error) {
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
-	return &AWSClient{client: client, presign: s3.NewPresignClient(client), bucket: cfg.Bucket}, nil
+	return &AWSClient{client: client, bucket: cfg.Bucket}, nil
 }
 
 // PutObject uploads body as key with x-amz-meta-* headers from meta.
@@ -126,18 +124,6 @@ func (c *AWSClient) ListObjectsV2(ctx context.Context, prefix string) ([]S3Objec
 		}
 	}
 	return objects, nil
-}
-
-// PresignGetObject returns a GET URL for key that expires after ttl.
-func (c *AWSClient) PresignGetObject(ctx context.Context, key string, ttl time.Duration) (string, error) {
-	req, err := c.presign.PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(c.bucket),
-		Key:    aws.String(key),
-	}, s3.WithPresignExpires(ttl))
-	if err != nil {
-		return "", fmt.Errorf("backup: presign s3://%s/%s: %w", c.bucket, key, err)
-	}
-	return req.URL, nil
 }
 
 // escapeKey URL-encodes each key segment for x-amz-copy-source.

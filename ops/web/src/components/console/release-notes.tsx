@@ -7,7 +7,8 @@ import type { ReactNode } from "react"
  */
 export function ReleaseNotes({ body }: { body: string }) {
   const blocks = parseBlocks(body)
-  if (blocks.length === 0) return <p className="text-sm text-muted-foreground">No release notes.</p>
+  if (blocks.length === 0)
+    return <p className="text-sm text-muted-foreground">No release notes.</p>
   return (
     <div className="flex flex-col gap-2 text-sm leading-relaxed">
       {blocks.map((block, index) => {
@@ -28,7 +29,10 @@ export function ReleaseNotes({ body }: { body: string }) {
             )
           case "code":
             return (
-              <pre key={index} className="overflow-x-auto rounded-md bg-muted p-2 text-xs">
+              <pre
+                key={index}
+                className="overflow-x-auto rounded-md bg-muted p-2 text-xs"
+              >
                 <code>{block.text}</code>
               </pre>
             )
@@ -58,7 +62,8 @@ function parseBlocks(body: string): Block[] {
   let code: string[] | null = null
 
   const flush = () => {
-    if (paragraph.length > 0) blocks.push({ kind: "paragraph", text: paragraph.join(" ") })
+    if (paragraph.length > 0)
+      blocks.push({ kind: "paragraph", text: paragraph.join(" ") })
     paragraph = []
     if (list) blocks.push({ kind: "list", items: list })
     list = null
@@ -130,7 +135,13 @@ function inline(text: string): ReactNode[] {
       const href = link[2] ?? ""
       if (/^https?:\/\//.test(href)) {
         return (
-          <a key={index} href={href} target="_blank" rel="noreferrer" className="underline underline-offset-3">
+          <a
+            key={index}
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-3"
+          >
             {link[1]}
           </a>
         )

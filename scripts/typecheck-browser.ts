@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 const NODE_TYPES = "/node_modules/@types/node/";
 
 const run = spawnSync(
-	process.execPath,
+	"node",
 	["scripts/vue-tsc.cjs", "--noEmit", "--listFiles", "-p", "web/browser-check/tsconfig.json"],
 	{ encoding: "utf8" },
 );

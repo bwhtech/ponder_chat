@@ -21,6 +21,7 @@ import * as Models from "../models/Models.ts";
 import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
 import * as Sandbox from "../python/pyodide.ts";
 import * as PythonState from "../python/state.ts";
+import * as Settings from "../settings/Settings.ts";
 import { problem } from "../runtime/Database.ts";
 import * as ModelCalls from "../telemetry/ModelCalls.ts";
 import * as ThreadCache from "../thread-cache.ts";
@@ -220,7 +221,7 @@ export class Replies extends Context.Service<
 >()("ponder/workflow/Replies") {}
 
 /** The services of reply.ts and thread-title.ts, which the methods run on. */
-type Uses = Threads.Threads | ThreadRuns.ThreadRuns | WorkflowRuns.WorkflowRuns | Memory.Memory | PonderConfig.PonderConfig | OpenRouterKey.OpenRouterKey | PgClient.PgClient;
+type Uses = Threads.Threads | ThreadRuns.ThreadRuns | WorkflowRuns.WorkflowRuns | Memory.Memory | PonderConfig.PonderConfig | OpenRouterKey.OpenRouterKey | PgClient.PgClient | Settings.Settings;
 
 /** What a page reads at the end of a reply whose run ended without saving it. */
 const ENDED_ERROR = "This reply could not finish. Retry, or choose another model.";
@@ -253,6 +254,7 @@ const make = Effect.gen(function* () {
 		PonderConfig.PonderConfig,
 		OpenRouterKey.OpenRouterKey,
 		PgClient.PgClient,
+		Settings.Settings,
 	)(yield* Effect.context<Uses>());
 	const provided = <A, E>(effect: Effect.Effect<A, E, Uses>) => Effect.provideContext(effect, services);
 

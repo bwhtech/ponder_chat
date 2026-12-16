@@ -19,10 +19,27 @@ import * as PonderConfig from "../config.ts";
  */
 const PRIVATE = new BlockList();
 for (const [net, bits] of [
-	["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
-	["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
-] as const) PRIVATE.addSubnet(net, bits, "ipv4");
-for (const [net, bits] of [["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]] as const) PRIVATE.addSubnet(net, bits, "ipv6");
+	["0.0.0.0", 8],
+	["10.0.0.0", 8],
+	["100.64.0.0", 10],
+	["127.0.0.0", 8],
+	["169.254.0.0", 16],
+	["172.16.0.0", 12],
+	["192.0.0.0", 24],
+	["192.168.0.0", 16],
+	["198.18.0.0", 15],
+	["224.0.0.0", 4],
+	["240.0.0.0", 4],
+] as const)
+	PRIVATE.addSubnet(net, bits, "ipv4");
+for (const [net, bits] of [
+	["::", 128],
+	["::1", 128],
+	["fc00::", 7],
+	["fe80::", 10],
+	["ff00::", 8],
+] as const)
+	PRIVATE.addSubnet(net, bits, "ipv6");
 
 export function isPrivate(address: string) {
 	// An IPv4 address written as IPv6 (::ffff:10.0.0.1) is checked as IPv4.
@@ -37,8 +54,16 @@ export function assertPublicHost(url: URL) {
 	if (isIP(host) && isPrivate(host)) throw new Error("That address is on a private network.");
 }
 
+const INVALID_DOMAIN = /(?:^|\.)invalid\.?$/i;
+
 /** dns.lookup, without the private addresses, for every connection the agent opens. */
 function publicLookup(hostname: string, options: Parameters<LookupFunction>[1], callback: Parameters<LookupFunction>[2]) {
+	// RFC 6761 §6.4: .invalid never resolves. Short-circuit so slow resolvers don't stall for 10s.
+	if (INVALID_DOMAIN.test(hostname)) {
+		const error: NodeJS.ErrnoException = Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: "ENOTFOUND" });
+		queueMicrotask(() => callback(error, ""));
+		return;
+	}
 	lookup(hostname, { ...options, all: true }, (error, addresses: LookupAddress[]) => {
 		if (error) return callback(error, "");
 		const allowed = addresses.filter((entry) => !isPrivate(entry.address));

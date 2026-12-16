@@ -6,13 +6,31 @@ import { EmptyState, PageHeader } from "@/components/console/page"
 import { Dot, type Tone } from "@/components/console/status"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useConsole } from "@/hooks/use-console"
 import { useCopy } from "@/hooks/use-copy"
-import { asRecord, logStreamUrl, subscribe, type LogLine, type Overview, type StreamState } from "@/lib/api"
+import {
+  asRecord,
+  logStreamUrl,
+  subscribe,
+  type LogLine,
+  type Overview,
+  type StreamState,
+} from "@/lib/api"
 import { formatClock, formatDateTime, formatNumber } from "@/lib/format"
 import { OPTIONAL_SERVICES, serviceNamed } from "@/lib/health"
 import {
@@ -26,7 +44,14 @@ import {
   ScrollIcon,
   Search01Icon,
 } from "@/lib/icons"
-import { extractTraceId, LOG_UNITS, priorityOf, PRIORITY_NAMES, type LogUnit, type Priority } from "@/lib/logs"
+import {
+  extractTraceId,
+  LOG_UNITS,
+  priorityOf,
+  PRIORITY_NAMES,
+  type LogUnit,
+  type Priority,
+} from "@/lib/logs"
 import { useQueryChoice, useQueryParam } from "@/lib/router"
 
 const UNIT_NAME: Record<LogUnit, string> = {
@@ -69,11 +94,14 @@ const LEVEL_TAG: Record<Priority, { label: string; className: string }> = {
 type UnitStatus = { tone: Tone; label: string; stopped: boolean }
 
 function unitStatus(overview: Overview | null, unit: LogUnit): UnitStatus {
-  if (unit === "ponder-ops") return { tone: "success", label: "Running", stopped: false }
+  if (unit === "ponder-ops")
+    return { tone: "success", label: "Running", stopped: false }
   const service = overview ? serviceNamed(overview, unit) : undefined
   if (!service) return { tone: "muted", label: "Unknown", stopped: false }
-  if (service.active) return { tone: "success", label: "Running", stopped: false }
-  if (OPTIONAL_SERVICES.has(unit)) return { tone: "muted", label: "Off", stopped: true }
+  if (service.active)
+    return { tone: "success", label: "Running", stopped: false }
+  if (OPTIONAL_SERVICES.has(unit))
+    return { tone: "muted", label: "Off", stopped: true }
   return { tone: "destructive", label: "Stopped", stopped: true }
 }
 
@@ -82,8 +110,15 @@ function rank(level: Priority): number {
 }
 
 function exportLog(unit: LogUnit, entries: Entry[]) {
-  const text = entries.map((entry) => `${entry.timestamp} ${LEVEL_TAG[entry.level].label} ${entry.message}`).join("\n")
-  const url = URL.createObjectURL(new Blob([`${text}\n`], { type: "text/plain" }))
+  const text = entries
+    .map(
+      (entry) =>
+        `${entry.timestamp} ${LEVEL_TAG[entry.level].label} ${entry.message}`
+    )
+    .join("\n")
+  const url = URL.createObjectURL(
+    new Blob([`${text}\n`], { type: "text/plain" })
+  )
   const link = document.createElement("a")
   link.href = url
   link.download = `${unit}-${new Date().toISOString().replace(/[:.]/g, "-")}.log`
@@ -95,7 +130,11 @@ function exportLog(unit: LogUnit, entries: Entry[]) {
 
 export function LogsPage() {
   const { overview } = useConsole()
-  const [unit, setUnit] = useQueryChoice<LogUnit>("unit", LOG_UNITS, "ponder-chat")
+  const [unit, setUnit] = useQueryChoice<LogUnit>(
+    "unit",
+    LOG_UNITS,
+    "ponder-chat"
+  )
   const [level, setLevel] = useQueryChoice<Level>("level", LEVEL_VALUES, "all")
   const [query, setQuery] = useQueryParam("q", "")
   const [paused, setPaused] = useState(false)
@@ -128,7 +167,7 @@ export function LogsPage() {
           status: itemStatus,
         }
       }),
-    [overview.data],
+    [overview.data]
   )
 
   useEffect(() => {
@@ -166,7 +205,12 @@ export function LogsPage() {
       },
       onEvent: (line) => {
         seq.current += 1
-        const entry: Entry = { ...line, seq: seq.current, level: priorityOf(line.priority), traceId: extractTraceId(line.message) }
+        const entry: Entry = {
+          ...line,
+          seq: seq.current,
+          level: priorityOf(line.priority),
+          traceId: extractTraceId(line.message),
+        }
         if (pausedRef.current) {
           buffer.current = [...buffer.current, entry].slice(-MAX_LINES)
           setBuffered(buffer.current.length)
@@ -190,7 +234,10 @@ export function LogsPage() {
     return entries.filter((entry) => {
       if (rank(entry.level) > maxRank) return false
       if (!needle) return true
-      return entry.message.toLowerCase().includes(needle) || (entry.traceId ?? "").includes(needle)
+      return (
+        entry.message.toLowerCase().includes(needle) ||
+        (entry.traceId ?? "").includes(needle)
+      )
     })
   }, [entries, query, maxRank])
 
@@ -202,7 +249,11 @@ export function LogsPage() {
   const jumpToLatest = () => {
     const element = viewport.current
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    if (element) element.scrollTo({ top: element.scrollHeight, behavior: reduce ? "auto" : "smooth" })
+    if (element)
+      element.scrollTo({
+        top: element.scrollHeight,
+        behavior: reduce ? "auto" : "smooth",
+      })
     setFollow(true)
   }
 
@@ -242,7 +293,11 @@ export function LogsPage() {
                   />
                 }
               >
-                <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} className="size-3.5" />
+                <HugeiconsIcon
+                  icon={InformationCircleIcon}
+                  strokeWidth={2}
+                  className="size-3.5"
+                />
               </TooltipTrigger>
               <TooltipContent>
                 <span className="font-mono">journalctl -u {unit} -f</span>
@@ -251,8 +306,15 @@ export function LogsPage() {
           </span>
         }
         actions={
-          <span className="inline-flex min-h-7 items-center gap-1.5 text-[13px] text-muted-foreground" role="status">
-            {stream === "connecting" && !paused ? <Spinner className="size-3" /> : <Dot tone={streamState.tone} pulse={streamState.pulse} />}
+          <span
+            className="inline-flex min-h-7 items-center gap-1.5 text-[13px] text-muted-foreground"
+            role="status"
+          >
+            {stream === "connecting" && !paused ? (
+              <Spinner className="size-3" />
+            ) : (
+              <Dot tone={streamState.tone} pulse={streamState.pulse} />
+            )}
             {streamState.label}
           </span>
         }
@@ -268,15 +330,26 @@ export function LogsPage() {
               if (next) setUnit(next)
             }}
           >
-            <SelectTrigger size="sm" className="w-full text-xs max-sm:text-sm max-sm:data-[size=sm]:h-10 sm:w-44" aria-label="Unit">
+            <SelectTrigger
+              size="sm"
+              className="w-full text-xs max-sm:text-sm max-sm:data-[size=sm]:h-10 sm:w-44"
+              aria-label="Unit"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
                 {unitItems.map((item) => (
-                  <SelectItem key={item.value} value={item.value} className="text-xs">
+                  <SelectItem
+                    key={item.value}
+                    value={item.value}
+                    className="text-xs"
+                  >
                     {item.label}
-                    <span className="ml-auto pl-3 text-muted-foreground" aria-hidden>
+                    <span
+                      className="ml-auto pl-3 text-muted-foreground"
+                      aria-hidden
+                    >
                       {item.status.label}
                     </span>
                   </SelectItem>
@@ -313,7 +386,13 @@ export function LogsPage() {
             aria-label="Severity"
           >
             {LEVELS.map((item) => (
-              <ToggleGroupItem key={item.value} value={item.value} title={item.title} aria-label={item.title} className="px-2.5 text-xs max-sm:h-10">
+              <ToggleGroupItem
+                key={item.value}
+                value={item.value}
+                title={item.title}
+                aria-label={item.title}
+                className="px-2.5 text-xs max-sm:h-10"
+              >
                 {item.label}
               </ToggleGroupItem>
             ))}
@@ -323,14 +402,38 @@ export function LogsPage() {
               size="sm"
               variant="outline"
               // No data-icon: on phones the icon sits alone (or beside the count) and must stay centred.
-              className={cn("text-xs sm:pl-1.5 max-sm:h-10", paused && buffered > 0 ? "max-sm:px-2.5" : "max-sm:w-10 max-sm:px-0")}
+              className={cn(
+                "text-xs max-sm:h-10 sm:pl-1.5",
+                paused && buffered > 0
+                  ? "max-sm:px-2.5"
+                  : "max-sm:w-10 max-sm:px-0"
+              )}
               disabled={!paused && status.stopped && entries.length === 0}
-              aria-label={paused ? (buffered > 0 ? `Resume (${formatNumber(buffered)} new ${buffered === 1 ? "line" : "lines"})` : "Resume") : "Pause"}
+              aria-label={
+                paused
+                  ? buffered > 0
+                    ? `Resume (${formatNumber(buffered)} new ${buffered === 1 ? "line" : "lines"})`
+                    : "Resume"
+                  : "Pause"
+              }
               onClick={() => setPaused((value) => !value)}
             >
-              <HugeiconsIcon icon={paused ? PlayIcon : PauseIcon} strokeWidth={2} />
-              {paused && buffered > 0 ? <span className="tabular-nums sm:hidden">{formatNumber(buffered)}</span> : null}
-              <span className="max-sm:hidden">{paused ? (buffered > 0 ? `Resume (${formatNumber(buffered)} new)` : "Resume") : "Pause"}</span>
+              <HugeiconsIcon
+                icon={paused ? PlayIcon : PauseIcon}
+                strokeWidth={2}
+              />
+              {paused && buffered > 0 ? (
+                <span className="tabular-nums sm:hidden">
+                  {formatNumber(buffered)}
+                </span>
+              ) : null}
+              <span className="max-sm:hidden">
+                {paused
+                  ? buffered > 0
+                    ? `Resume (${formatNumber(buffered)} new)`
+                    : "Resume"
+                  : "Pause"}
+              </span>
             </Button>
             <Button
               size="sm"
@@ -350,17 +453,23 @@ export function LogsPage() {
         </div>
       </div>
 
-      <div className={cn("relative flex min-h-0 flex-col", populated && "flex-1")}>
+      <div
+        className={cn("relative flex min-h-0 flex-col", populated && "flex-1")}
+      >
         <div
           ref={viewport}
           onScroll={(event) => {
             const element = event.currentTarget
-            const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 24
+            const atBottom =
+              element.scrollHeight - element.scrollTop - element.clientHeight <
+              24
             if (atBottom !== follow) setFollow(atBottom)
           }}
           className={cn(
             "overflow-auto overscroll-contain rounded-lg border bg-muted/30 dark:bg-card",
-            populated ? "min-h-[26rem] flex-1 basis-0" : "flex min-h-64 items-center justify-center",
+            populated
+              ? "min-h-[26rem] flex-1 basis-0"
+              : "flex min-h-64 items-center justify-center"
           )}
           role="log"
           aria-live="off"
@@ -387,8 +496,17 @@ export function LogsPage() {
           )}
         </div>
         {!follow && populated ? (
-          <Button size="sm" variant="outline" className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-background shadow-sm" onClick={jumpToLatest}>
-            <HugeiconsIcon icon={ArrowDownDoubleIcon} strokeWidth={2} data-icon="inline-start" />
+          <Button
+            size="sm"
+            variant="outline"
+            className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-background shadow-sm"
+            onClick={jumpToLatest}
+          >
+            <HugeiconsIcon
+              icon={ArrowDownDoubleIcon}
+              strokeWidth={2}
+              data-icon="inline-start"
+            />
             Jump to latest
           </Button>
         ) : null}
@@ -402,11 +520,23 @@ export function LogsPage() {
                 ? `Showing last ${formatNumber(MAX_LINES)} lines`
                 : plural(entries.length)
               : `${formatNumber(visible.length)} of ${formatNumber(entries.length)} lines${capped ? ` (last ${formatNumber(MAX_LINES)} kept)` : ""}`}
-            <span className="hidden sm:inline"> · Select text or copy a line · Click a trace ID to copy</span>
+            <span className="hidden sm:inline">
+              {" "}
+              · Select text or copy a line · Click a trace ID to copy
+            </span>
           </p>
           {visible.length > 0 ? (
-            <Button size="sm" variant="ghost" className="text-xs" onClick={() => exportLog(unit, visible)}>
-              <HugeiconsIcon icon={Download04Icon} strokeWidth={2} data-icon="inline-start" />
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-xs"
+              onClick={() => exportLog(unit, visible)}
+            >
+              <HugeiconsIcon
+                icon={Download04Icon}
+                strokeWidth={2}
+                data-icon="inline-start"
+              />
               Export
             </Button>
           ) : null}
@@ -456,7 +586,10 @@ function ViewportEmpty({
   }
   if (cleared && stream === "open") {
     return (
-      <p className="flex items-center gap-2 px-6 text-center text-sm text-muted-foreground" role="status">
+      <p
+        className="flex items-center gap-2 px-6 text-center text-sm text-muted-foreground"
+        role="status"
+      >
         <Dot tone={stopped ? "muted" : "success"} pulse={!stopped} />
         View cleared · waiting for new entries
       </p>
@@ -479,11 +612,24 @@ function ViewportEmpty({
     )
   }
   if (stream === "reconnecting" || stream === "closed") {
-    return <EmptyState icon={ScrollIcon} title="Log stream disconnected" body="Reconnecting to the journal stream. Lines already shown stay on the page." />
+    return (
+      <EmptyState
+        icon={ScrollIcon}
+        title="Log stream disconnected"
+        body="Reconnecting to the journal stream. Lines already shown stay on the page."
+      />
+    )
   }
   return (
-    <p className="flex items-center gap-2 px-6 text-center text-sm text-muted-foreground" role="status">
-      {stream === "connecting" ? <Spinner className="size-3.5" /> : <Dot tone="success" pulse />}
+    <p
+      className="flex items-center gap-2 px-6 text-center text-sm text-muted-foreground"
+      role="status"
+    >
+      {stream === "connecting" ? (
+        <Spinner className="size-3.5" />
+      ) : (
+        <Dot tone="success" pulse />
+      )}
       {stream === "connecting"
         ? "Connecting to the journal…"
         : filtered
@@ -498,11 +644,20 @@ function LogRow({ entry }: { entry: Entry }) {
   const tag = LEVEL_TAG[entry.level]
   return (
     <li className="group/line relative flex items-start gap-x-3 gap-y-0.5 py-1 pr-10 pl-4 transition-colors duration-100 hover:bg-foreground/[0.04] motion-reduce:transition-none max-sm:flex-wrap">
-      <span className="w-16 shrink-0 text-muted-foreground tabular-nums select-none" title={formatDateTime(entry.timestamp)}>
+      <span
+        className="w-16 shrink-0 text-muted-foreground tabular-nums select-none"
+        title={formatDateTime(entry.timestamp)}
+      >
         {formatClock(entry.timestamp)}
       </span>
-      <span className={cn("w-7 shrink-0 font-medium select-none", tag.className)}>{tag.label}</span>
-      <span className="min-w-0 flex-1 break-words whitespace-pre-wrap text-foreground max-sm:order-last max-sm:basis-full">{entry.message}</span>
+      <span
+        className={cn("w-7 shrink-0 font-medium select-none", tag.className)}
+      >
+        {tag.label}
+      </span>
+      <span className="min-w-0 flex-1 break-words whitespace-pre-wrap text-foreground max-sm:order-last max-sm:basis-full">
+        {entry.message}
+      </span>
       {entry.traceId ? (
         <Tooltip>
           <TooltipTrigger
@@ -510,8 +665,10 @@ function LogRow({ entry }: { entry: Entry }) {
               <button
                 type="button"
                 aria-label={`Copy trace ID ${entry.traceId}`}
-                className="touch-target inline-flex h-5 shrink-0 items-center self-start leading-none rounded-sm border px-1.5 text-[11px] text-muted-foreground transition-colors duration-150 outline-none select-none group-hover/line:text-foreground hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
-                onClick={() => void copy(entry.traceId ?? "", "Copied trace ID")}
+                className="touch-target inline-flex h-5 shrink-0 items-center self-start rounded-sm border px-1.5 text-[11px] leading-none text-muted-foreground transition-colors duration-150 outline-none select-none group-hover/line:text-foreground hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+                onClick={() =>
+                  void copy(entry.traceId ?? "", "Copied trace ID")
+                }
               >
                 {entry.traceId.slice(0, 8)}
               </button>

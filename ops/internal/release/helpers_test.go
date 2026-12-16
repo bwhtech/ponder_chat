@@ -155,16 +155,17 @@ func checksums(files map[string][]byte) []byte {
 // --- fake GitHub ------------------------------------------------------------
 
 type fakeGitHub struct {
-	t          *testing.T
-	srv        *httptest.Server
-	mu         sync.Mutex
-	releases   []GitHubRelease
-	assets     map[int][]byte
-	assetNames map[int]string
-	downloads  map[string]int
-	nextID     int
-	status     int // non-zero: every request answers this
-	auth       []string
+	t            *testing.T
+	srv          *httptest.Server
+	mu           sync.Mutex
+	releases     []GitHubRelease
+	assets       map[int][]byte
+	assetNames   map[int]string
+	downloads    map[string]int
+	nextID       int
+	status       int  // non-zero: every request answers this
+	rateLimitAPI bool // true: REST /repos/.../releases answers 403 rate-limited while /downloads/ still serves assets
+	auth         []string
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -190,6 +191,12 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.URL.Path == "/repos/"+testRepo+"/releases":
+		if f.rateLimitAPI {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(30*time.Minute).Unix(), 10))
+			http.Error(w, `{"message":"API rate limit exceeded"}`, http.StatusForbidden)
+			return
+		}
 		if r.URL.Query().Get("page") != "1" {
 			_, _ = w.Write([]byte("[]"))
 			return
@@ -199,6 +206,15 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/assets/"))
 		data, ok := f.assets[id]
 		if !ok || r.Header.Get("Accept") != "application/octet-stream" {
+			http.NotFound(w, r)
+			return
+		}
+		f.downloads[f.assetNames[id]]++
+		_, _ = w.Write(data)
+	case strings.HasPrefix(r.URL.Path, "/downloads/"):
+		id, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/downloads/"))
+		data, ok := f.assets[id]
+		if !ok {
 			http.NotFound(w, r)
 			return
 		}
@@ -229,7 +245,10 @@ func (f *fakeGitHub) addRelease(tag string, files map[string][]byte, sums bool) 
 		f.assets[f.nextID] = data
 		f.assetNames[f.nextID] = name
 		rel.Assets = append(rel.Assets, GitHubAsset{
-			Name: name, Size: int64(len(data)), APIURL: fmt.Sprintf("%s/assets/%d", f.srv.URL, f.nextID),
+			Name:        name,
+			Size:        int64(len(data)),
+			APIURL:      fmt.Sprintf("%s/assets/%d", f.srv.URL, f.nextID),
+			DownloadURL: fmt.Sprintf("%s/downloads/%d", f.srv.URL, f.nextID),
 		})
 	}
 	f.releases = append([]GitHubRelease{rel}, f.releases...)

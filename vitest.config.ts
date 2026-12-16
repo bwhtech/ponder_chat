@@ -32,11 +32,13 @@ export default defineConfig({
 	test: {
 		include: ["server/**/*.test.ts", "shared/**/*.test.ts", "web/**/*.test.ts", "scripts/**/*.test.ts"],
 		environment: "node",
+		pool: "threads",
+		sequence: { shuffle: { files: true } },
 		globalSetup: ["server/test-database.ts"],
 		coverage: {
 			provider: "v8",
 			// Vitest empties this directory when it starts: two runs at once need their own PONDER_COVERAGE_DIR.
-			reportsDirectory: `${process.env.PONDER_COVERAGE_DIR ?? ".coverage"}/vitest`,
+			reportsDirectory: `${process.env.PONDER_COVERAGE_DIR ?? ".coverage"}/${process.env.PONDER_VITEST_SUBDIR ?? "vitest"}`,
 			reporter: ["json", "json-summary", "text-summary"],
 			include: ["server/**/*.ts", "shared/**/*.ts", "web/**/*.ts", "web/**/*.vue"],
 			exclude: ["**/*.test.ts", "**/*.check.ts", "**/*.d.ts"],

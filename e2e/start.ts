@@ -37,12 +37,21 @@ const rag = await startFakeRagMax({ port: e2e.ragPort, auto: true });
 const ponder = spawn("node", [".output/server/index.mjs"], { env, stdio: "inherit" });
 console.log(`e2e: Ponder on ${e2e.baseUrl}, the fake OpenRouter on ${e2e.fakeUrl}, MCP servers on ${e2e.mcpUrl} and ${e2e.mcpOAuthUrl}, the fake Microsoft on ${e2e.microsoftUrl}, the fake RAG Max on ${e2e.ragUrl}, database ${database}`);
 
+let stopping = false;
 function stop() {
+	if (stopping) return;
+	stopping = true;
 	ponder.kill("SIGTERM");
 	fake.close();
 	mcp.close();
 	microsoft.close();
 	void rag.close();
+	// Escalate if Ponder's worker pool hangs on SIGTERM after Playwright has already finished.
+	const forceKill = setTimeout(() => {
+		ponder.kill("SIGKILL");
+		process.exit(0);
+	}, 10_000);
+	forceKill.unref();
 }
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);

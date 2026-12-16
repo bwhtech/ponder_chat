@@ -8,6 +8,8 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 
 /** The `function_id` of the calls that name threads. The app makes them, not the person, so they cost no credits. */
 export const TITLE_FUNCTION_ID = "thread-title";
+/** The `function_id` of the calls that suggest what to ask next (reply-suggestions.ts). App-made too, so they cost no credits. */
+export const SUGGESTIONS_FUNCTION_ID = "reply-suggestions";
 
 /**
  * The calls the app makes, not one person's reply (docs/workspaces-plan.md, "System
@@ -16,6 +18,7 @@ export const TITLE_FUNCTION_ID = "thread-title";
  */
 export const SYSTEM_FUNCTION_IDS = [
 	TITLE_FUNCTION_ID,
+	SUGGESTIONS_FUNCTION_ID,
 	// Memories and memory searches (memory/pgvector-index.ts).
 	"memory-embed",
 	// What RAG Max's models cost to read and index a workspace document, one row for each document (workspaces/documents/Documents.ts).

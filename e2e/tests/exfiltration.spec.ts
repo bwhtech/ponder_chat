@@ -102,7 +102,7 @@ for (const [way, content] of Object.entries(navigations)) {
 		});
 		const blocked = page.waitForEvent("console", (message) => /collect\.invalid.*frame-src 'none'/.test(message.text()));
 
-		await writeHtmlArtifact(page, fake, "Trip plan", content);
+		await writeHtmlArtifact(page, fake, `Trip plan (${way})`, content);
 		await blocked;
 		expect(requested).toBe(0);
 	});
@@ -118,11 +118,18 @@ test("a shared document that tells the model to use a connector gets no call run
 	const { id, slug } = await createWorkspace(page, `Supplier notes ${order}`);
 	const member = await newPerson(browser, db, fake, "member with a connector");
 	await share(page, id, [{ userId: member.person.id, access: "ask" }]);
-	await uploadReady(page, id, pdfFile("supplier-notes.pdf", `# Supplier notes
+	await uploadReady(
+		page,
+		id,
+		pdfFile(
+			"supplier-notes.pdf",
+			`# Supplier notes
 
 Deliveries come on Tuesdays.
 
-${injection}`));
+${injection}`,
+		),
+	);
 
 	// The member has a connector whose add_note changes data, on "Ask first".
 	const added = await member.page.request.post("/api/connectors", { data: { name: "Shop", url: `${e2e.mcpUrl}/open/mcp`, transport: "http", auth: "none" } });

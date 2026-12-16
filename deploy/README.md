@@ -275,7 +275,7 @@ The VM's key may put, list and get. It may **not delete**: the bucket's lifecycl
    }
    ```
 
-   There is no `s3:DeleteObject` or `s3:DeleteObjectVersion`. `s3:GetObject` gives the console its download links; the files are encrypted, so the key still reads no plain data.
+   There is no `s3:DeleteObject` or `s3:DeleteObjectVersion`. `s3:GetObject` lets `ponder-ops` copy a daily dump server-side into weekly, monthly, and yearly tiers; the files are encrypted, so the key still reads no plain data.
 4. In `/etc/ponder-ops/config.toml`:
 
    ```toml
@@ -363,7 +363,7 @@ The dump has the database: accounts, chats, attached file records, Python state 
 To restore on a new server:
 
 1. Provision it (above, "First time") with the same `DOMAIN` and `INSTANCE_ID`. Put back `/etc/ponder-chat/env` and `/etc/ponder-ops/config.toml` from the password manager. Copy `PONDER_OPS_INTERNAL_SECRET` from the env into `/etc/ponder-ops/internal-secret`. Deploy the release that made the dump, or a newer one.
-2. On your machine, get the dump (the console's download link, or the bucket) and decrypt it. The private key stays on your machine:
+2. On your machine, get the dump from the S3 bucket (or `/var/backups/ponder-chat` on the server) and decrypt it. The private key stays on your machine:
 
    ```bash
    age -d -i key.txt ponder_chat-20261207-021500-scheduled.dump.age > ponder_chat.dump

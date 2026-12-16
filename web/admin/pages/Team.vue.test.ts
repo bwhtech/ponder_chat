@@ -186,6 +186,10 @@ vi.mock("../api", () => ({
 		},
 	},
 }));
+vi.mock("../store", async () => {
+	const { ref } = await import("vue");
+	return { viewer: ref({ user: { id: "u9" } }), scope: ref("org"), askViewer: async () => undefined };
+});
 vi.mock("../lib/viewport", async () => ({ isMobile: (await import("vue")).ref(false) }));
 vi.mock("../lib/team-actions", () => ({
 	teamActions: (team: Record<string, unknown>, handlers: Record<string, unknown>) => {

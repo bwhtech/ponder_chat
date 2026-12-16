@@ -19,7 +19,21 @@ const local = guardWith({ MCP_ALLOW_PRIVATE_NETWORKS: "1" });
 
 describe("isPrivate", () => {
 	it("knows this machine, the tailnet and private networks", () => {
-		for (const address of ["127.0.0.1", "10.1.2.3", "100.100.1.1", "169.254.169.254", "172.16.0.1", "192.168.1.1", "0.0.0.0", "::1", "::", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "::FFFF:127.0.0.1"])
+		for (const address of [
+			"127.0.0.1",
+			"10.1.2.3",
+			"100.100.1.1",
+			"169.254.169.254",
+			"172.16.0.1",
+			"192.168.1.1",
+			"0.0.0.0",
+			"::1",
+			"::",
+			"fd00::1",
+			"fe80::1",
+			"::ffff:10.0.0.1",
+			"::FFFF:127.0.0.1",
+		])
 			assert.isTrue(NetGuard.isPrivate(address), address);
 		for (const address of ["1.1.1.1", "93.184.215.14", "2606:4700::1111", "::ffff:1.1.1.1"]) assert.isFalse(NetGuard.isPrivate(address), address);
 	});
@@ -91,6 +105,9 @@ describe("the guarded fetch", () => {
 			// A name that resolves to a private address is refused when the connection opens.
 			const named = yield* refused("https://localhost:8443/");
 			assert.match(String((named as { cause?: unknown }).cause), /localhost is on a private network/);
+			// RFC 6761 .invalid domains fail fast without hitting the OS DNS resolver.
+			const invalid = yield* refused("https://news.invalid/");
+			assert.match(String((invalid as { cause?: unknown }).cause), /ENOTFOUND news\.invalid/);
 			assert.deepStrictEqual(hits, []);
 		}).pipe(Effect.provide(strict)),
 	);

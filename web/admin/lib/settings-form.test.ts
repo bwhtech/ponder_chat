@@ -7,13 +7,16 @@ type Saved = {
 	orgDailyCredits: number | null;
 	pdfTextOnServer: boolean;
 	compactionModel: string;
+	titleModel: string;
+	suggestionsModel: string;
+	suggestionsUseChatModel: boolean;
 	autoCostTier: "low" | "medium" | "high";
 	schedulesEnabled: boolean;
 	maxSchedulesPerUser: number;
 	maxFileMb: number;
 };
 
-const SAVED: Saved = { defaultDailyCredits: 100, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: 10 };
+const SAVED: Saved = { defaultDailyCredits: 100, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", titleModel: "m1", suggestionsModel: "m1", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: 10 };
 
 const mocks = vi.hoisted(() => {
 	const put = () => vi.fn((_input: { json: Record<string, unknown> }) => Promise.resolve({}));
@@ -24,6 +27,9 @@ const mocks = vi.hoisted(() => {
 		put: put(),
 		pdf: put(),
 		model: put(),
+		title: put(),
+		suggestions: put(),
+		chatModel: put(),
 		tier: put(),
 		schedules: put(),
 		max: put(),
@@ -44,6 +50,9 @@ vi.mock("../api", () => ({
 			$put: mocks.put,
 			"pdf-reading": { $put: mocks.pdf },
 			"compaction-model": { $put: mocks.model },
+			"title-model": { $put: mocks.title },
+			"suggestions-model": { $put: mocks.suggestions },
+			"suggestions-chat-model": { $put: mocks.chatModel },
 			"auto-cost-tier": { $put: mocks.tier },
 			schedules: { $put: mocks.schedules },
 			"max-schedules": { $put: mocks.max },
@@ -240,6 +249,29 @@ describe("the switches and selects", () => {
 		expect(form.compactionModel).toBe("m1");
 		expect(form.savingModel).toBe(false);
 		expect(mocks.toast.error).toHaveBeenCalledWith("Bad model");
+	});
+
+	it("saves the title and suggestions models", async () => {
+		const form = await loadedForm();
+		mocks.title.mockResolvedValueOnce({ ...SAVED, titleModel: "m2" });
+		mocks.suggestions.mockResolvedValueOnce({ ...SAVED, suggestionsModel: "m3" });
+		await form.setTitleModel("m2");
+		await form.setSuggestionsModel("m3");
+		expect(mocks.title).toHaveBeenCalledWith({ json: { model: "m2" } });
+		expect(mocks.suggestions).toHaveBeenCalledWith({ json: { model: "m3" } });
+		expect(settings.titleModel).toBe("m2");
+		expect(settings.suggestionsModel).toBe("m3");
+	});
+
+	it("saves the chat's model switch, and puts it back on failure", async () => {
+		const form = await loadedForm();
+		mocks.chatModel.mockResolvedValueOnce({ ...SAVED, suggestionsUseChatModel: true });
+		await form.setSuggestionsUseChatModel(true);
+		expect(mocks.chatModel).toHaveBeenCalledWith({ json: { on: true } });
+		expect(settings.suggestionsUseChatModel).toBe(true);
+		mocks.chatModel.mockRejectedValueOnce(new Error("No"));
+		await form.setSuggestionsUseChatModel(false);
+		expect(form.suggestionsUseChatModel).toBe(true);
 	});
 
 	it("saves Auto's cost level, skipping the same one", async () => {

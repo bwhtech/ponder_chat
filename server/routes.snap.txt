@@ -1,4 +1,6 @@
 use ALL     /*  [middleware]
+use ALL     /*  secureHeaders
+use ALL     /*  [middleware]
     GET     /health  [handler]
 use ALL     /_internal/*  [middleware]
     GET     /_internal/status  [handler]
@@ -9,8 +11,13 @@ use POST    /_internal/drain  checkJson
     GET     /api/brand  [handler]
     GET     /api/brand/logo/:theme  [handler]
     GET     /api/sign-in  [handler]
+use ALL     /  timing
+use ALL     /api/threads  timing
+use ALL     /api/threads/:id  timing
     GET     /api/auth/*  [handler]
     POST    /api/auth/*  [handler]
+use ALL     /api/*  csrf
+use ALL     /api/*  [middleware]
 use ALL     /api/*  [middleware]
     GET     /api/me  [handler]
 use ALL     /api/admin/me  requireAnyAdmin
@@ -65,6 +72,12 @@ use PUT     /api/admin/settings/pdf-reading  checkJson
     PUT     /api/admin/settings/pdf-reading  [handler]
 use PUT     /api/admin/settings/compaction-model  checkJson
     PUT     /api/admin/settings/compaction-model  [handler]
+use PUT     /api/admin/settings/title-model  checkJson
+    PUT     /api/admin/settings/title-model  [handler]
+use PUT     /api/admin/settings/suggestions-model  checkJson
+    PUT     /api/admin/settings/suggestions-model  [handler]
+use PUT     /api/admin/settings/suggestions-chat-model  checkJson
+    PUT     /api/admin/settings/suggestions-chat-model  [handler]
 use PUT     /api/admin/settings/auto-cost-tier  checkJson
     PUT     /api/admin/settings/auto-cost-tier  [handler]
 use PUT     /api/admin/settings/schedules  checkJson
@@ -173,6 +186,8 @@ use PATCH   /api/threads/:id  checkJson
 use PUT     /api/threads/:id/feedback/:messageId  checkJson
     PUT     /api/threads/:id/feedback/:messageId  [handler]
     DELETE  /api/threads/:id/feedback/:messageId  [handler]
+    GET     /api/threads/:id/suggestions  [handler]
+    POST    /api/threads/:id/suggestions  [handler]
 use POST    /api/chat  [middleware]
 use POST    /api/chat  [middleware]
 use POST    /api/chat  bodyLimit

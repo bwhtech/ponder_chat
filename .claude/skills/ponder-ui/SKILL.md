@@ -61,6 +61,7 @@ These rules took the chat and /admin from 6.5 to 10/10 in two design councils. F
 ### Formats
 
 - Every date or time comes from `web/dates.ts`, and every number from `web/numbers.ts`. Never call `toLocaleDateString`, `toLocaleString` or `Intl` directly in a component.
+- Times of day use the 12-hour clock everywhere, emails included: "5:30 AM" (`clockTime()` on the page, `clockText()` in `shared/schedules.ts` on the server). Never "17:30".
 - NumberCard: pass the raw number and a `:format` function, so the count-up still works. A string value shows at once and does not animate.
 
 ### Motion

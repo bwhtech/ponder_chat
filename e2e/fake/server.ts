@@ -1,5 +1,6 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import entry from "../../server/entry.ts";
 import { MODELS } from "../../server/models/Models.ts";
 import { RESEARCH_MODEL } from "../../shared/web-mode.ts";
 import { jsonBody, parseJson } from "../../server/test-json.ts";
@@ -13,6 +14,7 @@ import { SMALL_WINDOW, SMALL_WINDOW_MODEL, type ChatScript, type MemoryScript, t
  * It answers each kind of call Ponder makes:
  * - chat replies, streamed in OpenRouter's format, with tool calls (`ChatScript`);
  * - thread titles: the first words of the person's message;
+ * - what to ask next: SUGGESTIONS, whatever the chat;
  * - web search: url_citation annotations (`SearchScript`);
  * - memory: the decision gate and the writer (`MemoryScript`), and embeddings;
  * - chat summaries, when a chat gets too long (`SummaryScript`);
@@ -82,6 +84,7 @@ export function fakeApp() {
 		if (body.tools?.some((tool) => tool.type === "openrouter:web_search")) return c.json(searchReply(body.model, latestUserText(messages), searches));
 		const schema = body.response_format?.json_schema?.schema?.properties ?? {};
 		if ("title" in schema) return c.json(jsonReply(body.model, { title: titleOf(latestUserText(messages)) }));
+		if ("suggestions" in schema) return body.stream ? streamReply(body.model, { text: JSON.stringify({ suggestions: SUGGESTIONS }) }, c.req.raw.signal, promptTokens(body)) : c.json(jsonReply(body.model, { suggestions: SUGGESTIONS }));
 		if ("operations" in schema) return c.json(jsonReply(body.model, writerReply(latestUserText(messages), memories)));
 		const system = messages.filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n\n");
 		if (system.startsWith(SUMMARIZER)) {
@@ -162,7 +165,9 @@ export function fakeApp() {
 export const FAKE_KEY = "sk-or-fake";
 
 export function startFake(port: number) {
-	return serve({ fetch: fakeApp().fetch, port, hostname: "127.0.0.1" });
+	// Ponder's keep-alive (server/entry.ts): with Node's 5 s default, a test that asks for the
+	// spans again after more than 5 s can reuse a socket the fake just closed (ECONNRESET).
+	return serve({ fetch: fakeApp().fetch, port, hostname: "127.0.0.1", serverOptions: entry.node });
 }
 
 // --- Chat replies -------------------------------------------------------------
@@ -286,6 +291,9 @@ function jsonReply(model: string, value: unknown) {
 }
 
 // --- Titles, search and memory ------------------------------------------------
+
+/** What to ask next under every reply (server/reply-suggestions.ts): words no test's own message has. */
+export const SUGGESTIONS = ["Give me a worked example", "What are the trade-offs?", "Explain it more simply"];
 
 /** The first five words of the person's message, which thread-title.ts quotes after its first line. */
 function titleOf(prompt: string) {
