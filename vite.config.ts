@@ -38,6 +38,11 @@ export default defineConfig(({ command }) => ({
 	],
 	css: { postcss: here },
 	server: devServer(),
+	// frappe-ui's code editor imports CodeMirror from its .vue and .ts sources, which Vite serves
+	// unbundled. Pre-bundled here, they share the one copy that MarkdownEditor.vue gets.
+	optimizeDeps: {
+		include: ["@codemirror/state", "@codemirror/view", "@codemirror/language", "@codemirror/commands", "@codemirror/search", "@codemirror/autocomplete", "@lezer/highlight"],
+	},
 	resolve: { alias: command === "build" && !adminBuild ? { "vue-router": `${here}web/no-router.ts` } : {} },
 	build: {
 		outDir: "../dist",
