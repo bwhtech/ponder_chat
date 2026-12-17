@@ -5,16 +5,17 @@ import DialogFrame from "../DialogFrame.vue";
 import ScheduleRowsSkeleton from "../schedules/ScheduleRowsSkeleton.vue";
 import MemoryRowsSkeleton from "./MemoryRowsSkeleton.vue";
 import TeamRowsSkeleton from "./TeamRowsSkeleton.vue";
+import TrashRowsSkeleton from "./TrashRowsSkeleton.vue";
 import PanelHeader from "./PanelHeader.vue";
-import { MEMORY_INTRO, MEMORY_TABS, SCHEDULES_INTRO, SETTINGS_TABS, settings, USAGE_INTRO, type SettingsTab } from "./state";
+import { MEMORY_INTRO, MEMORY_TABS, SCHEDULES_INTRO, SETTINGS_TABS, settings, TRASH_INTRO, USAGE_INTRO, type SettingsTab } from "./state";
 import UsageSkeleton from "./UsageSkeleton.vue";
 import UsageToday from "./UsageToday.vue";
 
 /**
  * Settings (SettingsModal.vue) while its code arrives: the same dialog, the same sidebar, and
  * the open tab. Account has everything it shows already, and Usage its first card; Usage, Memory,
- * Teams, Connectors and Schedules show rows shaped like theirs, as their own loading does (UsagePanel.vue,
- * MemoryPanel.vue, TeamsPanel.vue, connectors/ConnectorsPanel.vue, schedules/SchedulesPanel.vue).
+ * Teams, Connectors, Schedules and Trash show rows shaped like theirs, as their own loading does (UsagePanel.vue,
+ * MemoryPanel.vue, TeamsPanel.vue, connectors/ConnectorsPanel.vue, schedules/SchedulesPanel.vue, TrashPanel.vue).
  * Nothing moves when the dialog takes its place. The markup copies frappe-ui's SettingsDialog,
  * and Memory's tabs copy frappe-ui's TabButtons, with Memories chosen.
  */
@@ -102,6 +103,12 @@ function pick(tab: SettingsTab) {
 					<PanelHeader title="Teams" />
 					<div class="min-h-0 flex-1 overflow-hidden px-4 pb-16 sm:px-12">
 						<div class="pt-5"><TeamRowsSkeleton /></div>
+					</div>
+				</template>
+				<template v-else-if="settings.tab === 'trash'">
+					<PanelHeader title="Trash" :description="TRASH_INTRO" />
+					<div class="min-h-0 flex-1 overflow-hidden px-4 pb-16 sm:px-12">
+						<div class="pt-5"><TrashRowsSkeleton /></div>
 					</div>
 				</template>
 				<template v-else-if="settings.tab === 'schedules'">

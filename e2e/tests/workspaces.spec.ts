@@ -971,7 +971,7 @@ test.describe("switching workspaces", () => {
 			await route.fulfill({ response });
 		});
 		const thread = (title: string) => page.locator('[data-slot="thread-list"] [data-slot="sidebar-item"]').filter({ hasText: title });
-		const menuOf = async (title: string, item: "Rename" | "Delete") => {
+		const menuOf = async (title: string, item: "Rename" | "Move to trash") => {
 			await thread(title).hover();
 			await thread(title)
 				.getByRole("button", { name: `Actions for ${title}` })
@@ -987,8 +987,7 @@ test.describe("switching workspaces", () => {
 		await expect(chats).toContainText(`Renamed ${tag}`);
 		await expect.poll(() => held).toBe(true);
 
-		await menuOf("Question 1", "Delete");
-		await page.getByRole("dialog", { name: "Delete this thread?" }).getByRole("button", { name: "Delete" }).click();
+		await menuOf("Question 1", "Move to trash");
 		await expect(chats).not.toContainText("Question 1");
 
 		const answered = page.waitForResponse((response) => isList(new URL(response.url())));
