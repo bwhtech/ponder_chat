@@ -304,3 +304,13 @@ test("a reply shows the time it ended, also after a reload", async ({ page }) =>
 	await page.reload();
 	await expect(chat.reply(page).locator('[data-slot="reply-time"]')).toHaveText(/\d{1,2}:\d{2} (AM|PM)$/);
 });
+
+test("a reply shows how long the model thought, also after a reload", async ({ page, fake }) => {
+	await fake.chat({ match: "think it over", steps: [{ reasoning: "Weighing the options one by one.", text: "Here is my answer.", delayMs: 200 }] });
+	await chat.send(page, "Please think it over");
+	await chat.idle(page);
+	await expect(chat.reply(page).getByText(/^Thought for \d+s$/)).toBeVisible();
+
+	await page.reload();
+	await expect(chat.reply(page).getByText(/^Thought for \d+s$/)).toBeVisible();
+});

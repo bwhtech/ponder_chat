@@ -30,7 +30,17 @@ import { createTitle, previewOf, ruleOf, SCHEDULE_ICON, textOf, useAnswerApprova
 const props = defineProps<{ part: ToolMessagePart; streaming?: boolean }>();
 const answer = useAnswerApproval();
 
-type Input = { title?: unknown; prompt?: unknown; rule?: unknown; timezone?: unknown; web?: unknown; notify?: unknown; model?: unknown; workspaceId?: unknown };
+type Input = {
+	title?: unknown;
+	prompt?: unknown;
+	rule?: unknown;
+	timezone?: unknown;
+	web?: unknown;
+	notify?: unknown;
+	includeReplyEmail?: unknown;
+	model?: unknown;
+	workspaceId?: unknown;
+};
 const input = computed(() => (props.part.input ?? {}) as Input);
 const title = computed(() => textOf(input.value.title));
 const prompt = computed(() => textOf(input.value.prompt));
@@ -57,6 +67,7 @@ const options = computed(() => {
 		model && model !== "auto" && !isAuto(model) && modelName(model),
 		input.value.notify === "failures_only" && "Emails when a run needs you",
 		input.value.notify === "off" && "No emails",
+		input.value.includeReplyEmail === true && (input.value.notify === undefined || input.value.notify === "every_run") && "Includes the answer in the email",
 	].filter(Boolean);
 });
 
@@ -80,15 +91,12 @@ const saved = computed(() => {
 						<span :class="passed ? 'text-ink-amber-6' : 'text-ink-gray-6'" data-slot="schedule-when">{{ when }}</span>
 						<!-- What it does beyond a plain schedule is part of what the person approves: on the card, not under the prompt. -->
 						<!-- On a phone they take their own line, so no line ends on a separator. -->
-						<span v-if="options.length && !passed" class="block text-ink-gray-6 [text-wrap:pretty] sm:inline" data-slot="schedule-options"><span class="hidden sm:inline">{{ " · " }}</span>{{ options.join(" · ") }}</span>
+						<span v-if="options.length && !passed" class="block text-ink-gray-6 [text-wrap:pretty] sm:inline" data-slot="schedule-options"
+							><span class="hidden sm:inline">{{ " · " }}</span
+							>{{ options.join(" · ") }}</span
+						>
 					</span>
-					<button
-						v-if="prompt"
-						type="button"
-						class="touch-target text-ink-gray-6 underline underline-offset-2 hover:text-ink-gray-9"
-						:aria-expanded="open"
-						@click="open = !open"
-					>
+					<button v-if="prompt" type="button" class="touch-target text-ink-gray-6 underline underline-offset-2 hover:text-ink-gray-9" :aria-expanded="open" @click="open = !open">
 						{{ open ? "Hide prompt" : "Show prompt" }}
 					</button>
 				</span>

@@ -1,143 +1,147 @@
 {
-  "name": "ponder-chat",
-  "version": "1.0.0",
-  "description": "Ponder Chat: a chat app on OpenRouter models, with a daily credit limit per person.",
-  "main": "index.js",
-  "scripts": {
-    "build": "bun scripts/run-parallel.ts \"web=bun run build:web\" \"server=bun run build:server\"",
-    "typecheck": "node scripts/vue-tsc.cjs --noEmit -p web/tsconfig.vue.json && bun run typecheck:browser",
-    "typecheck:web": "node scripts/vue-tsc.cjs --noEmit -p web/tsconfig.vue.json",
-    "typecheck:browser": "bun run api-types && bun scripts/typecheck-browser.ts",
-    "typecheck:all": "bun scripts/run-parallel.ts \"web=bun run typecheck:web\" \"browser=bun run typecheck:browser\" \"server=bun run typecheck:server\" \"e2e=bun run typecheck:e2e\" \"ops-web=bun run --cwd ops/web typecheck\"",
-    "typecheck:ts": "bun scripts/run-parallel.ts \"server=bun run typecheck:server\" \"e2e=bun run typecheck:e2e\" \"ops-web=bun run --cwd ops/web typecheck\"",
-    "typecheck:vue": "bun scripts/run-parallel.ts \"web=bun run typecheck:web\" \"browser=bun run typecheck:browser\"",
-    "checks": "PARALLEL_WORKERS=2 bun scripts/run-parallel.ts \"trusted-pages=tsx server/trusted-pages.check.ts\" \"connector-catalog=tsx server/connector-catalog.check.ts\" \"fetch-page=tsx server/fetch-page.check.ts\" \"tracing=tsx server/tracing.check.ts\" \"compaction=tsx server/compaction.check.ts\" \"reply-save=tsx server/reply-save.check.ts\" \"compaction-flow=tsx server/compaction-flow.check.ts\" \"loop=tsx server/workflow/loop.check.ts\" \"pdf-text=tsx server/pdf-text.check.ts\"",
-    "api-types": "tsc -p server/tsconfig.api-types.json",
-    "lint": "bun scripts/no-suppressions.ts && bun scripts/run-parallel.ts \"ts=bun run lint:ts\" \"vue=bun run lint:vue\"",
-    "lint:ts": "bun scripts/lint-ts.ts",
-    "lint:vue": "bun run api-types && node --require ./scripts/typescript5.cjs node_modules/eslint/bin/eslint.js --concurrency auto \"web/**/*.vue\"",
-    "fmt": "bun fmt --no-script",
-    "fmt:check": "bun fmt --no-script --check --cwd ops/web src",
-    "dev": "tsx scripts/dev.ts",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
-    "build:coverage": "PONDER_COVERAGE=1 bun run build",
-    "e2e:coverage": "PONDER_COVERAGE=1 playwright test",
-    "coverage:merge": "tsx scripts/coverage-merge.ts",
-    "start": "./start.sh",
-    "typecheck:server": "bun check --no-script -p server/tsconfig.server.json",
-    "typecheck:e2e": "bun check --no-script -p e2e/tsconfig.json",
-    "e2e": "bun run build && playwright test",
-    "e2e:server": "tsx e2e/start.ts",
-    "sandbox:setup": "sandbox/pyodide/setup.sh",
-    "build:web": "PONDER_PAGE=chat vite build && PONDER_PAGE=admin vite build && bun scripts/compress-web.ts",
-    "build:server": "nitro build && bun scripts/build-cli.ts",
-    "build:cli": "bun scripts/build-cli.ts"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "module",
-  "dependencies": {
-    "@ai-sdk/mcp": "2.0.91",
-    "@ai-sdk/otel": "1.0.162",
-    "@ai-sdk/provider": "^4.0.35",
-    "@ai-sdk/vue": "^4.0.162",
-    "@ai-sdk/workflow": "2.0.94",
-    "@codemirror/lang-markdown": "^6.5.2",
-    "@effect/opentelemetry": "4.1.1",
-    "@effect/platform-node": "4.1.1",
-    "@effect/sql-pg": "4.1.1",
-    "@hono/node-server": "^2.1.11",
-    "@hono/zod-validator": "^0.9.1",
-    "@mozilla/readability": "^0.6.0",
-    "@openrouter/ai-sdk-provider": "^3.1.0",
-    "@opentelemetry/api": "1.9.1",
-    "@opentelemetry/context-async-hooks": "2.12.1",
-    "@opentelemetry/core": "2.12.1",
-    "@opentelemetry/exporter-trace-otlp-http": "0.223.1",
-    "@opentelemetry/resources": "2.12.1",
-    "@opentelemetry/sdk-trace": "2.12.1",
-    "@openuidev/lang-core": "^0.4.1",
-    "@openuidev/vue-lang": "^0.4.2",
-    "@ragmax/client": "https://github.com/bwhtech/rag_max/releases/download/client-v0.1.0/ragmax-client-0.1.0.tgz",
-    "@workflow/world-postgres": "^5.1.1",
-    "ai": "7.0.162",
-    "ajv": "^8.20.0",
-    "aws4fetch": "^1.0.20",
-    "better-auth": "^1.7.12",
-    "dompurify": "^3.4.17",
-    "effect": "4.1.1",
-    "frappe-ui": "^1.3.0",
-    "frappe-ui-ai-elements": "^1.4.0",
-    "hono": "^5.0.0",
-    "linkedom": "^0.18.15",
-    "nitro": "^3.0.261103-rc",
-    "pdfjs-dist": "^6.5.438",
-    "pg": "^8.23.1",
-    "postgres": "^3.4.9",
-    "reka-ui": "^2.11.0",
-    "rollup": "^4.67.5",
-    "sharp": "^0.35.5",
-    "tsx": "^4.23.15",
-    "undici": "^8.12.3",
-    "vue": "^3.5.44",
-    "vue-router": "^4.6.4",
-    "workflow": "^5.4.0",
-    "zod": "^4.6.7"
-  },
-  "devDependencies": {
-    "@effect/vitest": "4.1.1",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "@playwright/test": "^1.65.0",
-    "@types/express": "^5.0.6",
-    "@types/json-schema": "7.0.15",
-    "@types/node": "^26.6.5",
-    "@types/pg": "^8.23.1",
-    "@vitejs/plugin-vue": "^6.0.10",
-    "@vitest/coverage-v8": "^5.0.5",
-    "@vue/test-utils": "^2.6.0",
-    "autoprefixer": "^10.6.1",
-    "eslint": "10.15.0",
-    "happy-dom": "^21.0.4",
-    "monocart-coverage-reports": "^3.3.1",
-    "postcss": "^8.5.31",
-    "tailwindcss": "^3.4.19",
-    "typescript": "^7.0.2",
-    "typescript-eslint": "8.73.0",
-    "vite": "^8.3.5",
-    "vitest": "5.0.5",
-    "vue-eslint-parser": "10.4.2",
-    "vue-tsc": "^3.3.13"
-  },
-  "private": true,
-  "overrides": {
-    "typescript-eslint": {
-      "typescript": "$typescript"
-    },
-    "@typescript-eslint/parser": {
-      "typescript": "$typescript"
-    },
-    "@typescript-eslint/eslint-plugin": {
-      "typescript": "$typescript"
-    },
-    "@typescript-eslint/typescript-estree": {
-      "typescript": "$typescript"
-    },
-    "@typescript-eslint/type-utils": {
-      "typescript": "$typescript"
-    },
-    "@typescript-eslint/utils": {
-      "typescript": "$typescript"
-    },
-    "@typescript-eslint/project-service": {
-      "typescript": "$typescript"
-    },
-    "@typescript-eslint/tsconfig-utils": {
-      "typescript": "$typescript"
-    },
-    "ts-api-utils": {
-      "typescript": "$typescript"
-    }
-  }
+	"name": "ponder-chat",
+	"version": "1.0.0",
+	"description": "Ponder Chat: a chat app on OpenRouter models, with a daily credit limit per person.",
+	"main": "index.js",
+	"scripts": {
+		"build": "bun scripts/run-parallel.ts \"web=bun run build:web\" \"server=bun run build:server\"",
+		"typecheck": "node scripts/vue-tsc.cjs --noEmit -p web/tsconfig.vue.json && bun run typecheck:browser",
+		"typecheck:web": "node scripts/vue-tsc.cjs --noEmit -p web/tsconfig.vue.json",
+		"typecheck:browser": "bun run api-types && bun scripts/typecheck-browser.ts",
+		"typecheck:all": "bun scripts/run-parallel.ts \"web=bun run typecheck:web\" \"browser=bun run typecheck:browser\" \"server=bun run typecheck:server\" \"e2e=bun run typecheck:e2e\" \"ops-web=bun run --cwd ops/web typecheck\"",
+		"typecheck:ts": "bun scripts/run-parallel.ts \"server=bun run typecheck:server\" \"e2e=bun run typecheck:e2e\" \"ops-web=bun run --cwd ops/web typecheck\"",
+		"typecheck:vue": "bun scripts/run-parallel.ts \"web=bun run typecheck:web\" \"browser=bun run typecheck:browser\"",
+		"checks": "PARALLEL_WORKERS=2 bun scripts/run-parallel.ts \"trusted-pages=tsx server/trusted-pages.check.ts\" \"connector-catalog=tsx server/connector-catalog.check.ts\" \"fetch-page=tsx server/fetch-page.check.ts\" \"tracing=tsx server/tracing.check.ts\" \"compaction=tsx server/compaction.check.ts\" \"reply-save=tsx server/reply-save.check.ts\" \"compaction-flow=tsx server/compaction-flow.check.ts\" \"loop=tsx server/workflow/loop.check.ts\" \"pdf-text=tsx server/pdf-text.check.ts\"",
+		"api-types": "tsc -p server/tsconfig.api-types.json",
+		"lint": "bun scripts/no-suppressions.ts && bun scripts/run-parallel.ts \"ts=bun run lint:ts\" \"vue=bun run lint:vue\"",
+		"lint:ts": "bun scripts/lint-ts.ts",
+		"lint:vue": "bun run api-types && node --require ./scripts/typescript5.cjs node_modules/eslint/bin/eslint.js --concurrency auto \"web/**/*.vue\"",
+		"fmt": "bun fmt --no-script",
+		"fmt:check": "bun fmt --no-script --check --cwd ops/web src",
+		"dev": "tsx scripts/dev.ts",
+		"test": "vitest run",
+		"test:coverage": "vitest run --coverage",
+		"build:coverage": "PONDER_COVERAGE=1 bun run build",
+		"e2e:coverage": "PONDER_COVERAGE=1 playwright test",
+		"coverage:merge": "tsx scripts/coverage-merge.ts",
+		"start": "./start.sh",
+		"typecheck:server": "bun check --no-script -p server/tsconfig.server.json",
+		"typecheck:e2e": "bun check --no-script -p e2e/tsconfig.json",
+		"e2e": "bun run build && playwright test",
+		"e2e:server": "tsx e2e/start.ts",
+		"sandbox:setup": "sandbox/pyodide/setup.sh",
+		"build:web": "PONDER_PAGE=chat vite build && PONDER_PAGE=admin vite build && bun scripts/compress-web.ts",
+		"build:site": "vite build --config site/vite.config.ts",
+		"dev:site": "vite --config site/vite.config.ts",
+		"typecheck:site": "node scripts/vue-tsc.cjs --noEmit -p site/tsconfig.vue.json",
+		"build:server": "nitro build && bun scripts/build-cli.ts",
+		"build:cli": "bun scripts/build-cli.ts"
+	},
+	"keywords": [],
+	"author": "",
+	"license": "ISC",
+	"type": "module",
+	"dependencies": {
+		"@ai-sdk/mcp": "2.0.91",
+		"@ai-sdk/otel": "1.0.162",
+		"@ai-sdk/provider": "^4.0.35",
+		"@ai-sdk/vue": "^4.0.162",
+		"@ai-sdk/workflow": "2.0.94",
+		"@codemirror/lang-markdown": "^6.5.2",
+		"@effect/opentelemetry": "4.1.1",
+		"@effect/platform-node": "4.1.1",
+		"@effect/sql-pg": "4.1.1",
+		"@hono/node-server": "^2.1.11",
+		"@hono/zod-validator": "^0.9.1",
+		"@mozilla/readability": "^0.6.0",
+		"@openrouter/ai-sdk-provider": "^3.1.0",
+		"@opentelemetry/api": "1.9.1",
+		"@opentelemetry/context-async-hooks": "2.12.1",
+		"@opentelemetry/core": "2.12.1",
+		"@opentelemetry/exporter-trace-otlp-http": "0.223.1",
+		"@opentelemetry/resources": "2.12.1",
+		"@opentelemetry/sdk-trace": "2.12.1",
+		"@openuidev/lang-core": "^0.4.1",
+		"@openuidev/vue-lang": "^0.4.2",
+		"@ragmax/client": "https://github.com/bwhtech/rag_max/releases/download/client-v0.1.0/ragmax-client-0.1.0.tgz",
+		"@workflow/world-postgres": "^5.1.1",
+		"ai": "7.0.162",
+		"ajv": "^8.20.0",
+		"aws4fetch": "^1.0.20",
+		"better-auth": "^1.7.12",
+		"dompurify": "^3.4.17",
+		"effect": "4.1.1",
+		"frappe-ui": "^1.3.0",
+		"frappe-ui-ai-elements": "^1.5.0",
+		"hono": "^5.0.0",
+		"linkedom": "^0.18.15",
+		"marked": "^15.0.12",
+		"nitro": "^3.0.261103-rc",
+		"pdfjs-dist": "^6.5.438",
+		"pg": "^8.23.1",
+		"postgres": "^3.4.9",
+		"reka-ui": "^2.11.0",
+		"rollup": "^4.67.5",
+		"sharp": "^0.35.5",
+		"tsx": "^4.23.15",
+		"undici": "^8.12.3",
+		"vue": "^3.5.44",
+		"vue-router": "^4.6.4",
+		"workflow": "^5.4.0",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@effect/vitest": "4.1.1",
+		"@modelcontextprotocol/sdk": "^1.32.2",
+		"@playwright/test": "^1.65.0",
+		"@types/express": "^5.0.6",
+		"@types/json-schema": "7.0.15",
+		"@types/node": "^26.6.5",
+		"@types/pg": "^8.23.1",
+		"@vitejs/plugin-vue": "^6.0.10",
+		"@vitest/coverage-v8": "^5.0.5",
+		"@vue/test-utils": "^2.6.0",
+		"autoprefixer": "^10.6.1",
+		"eslint": "10.15.0",
+		"happy-dom": "^21.0.4",
+		"monocart-coverage-reports": "^3.3.1",
+		"postcss": "^8.5.31",
+		"tailwindcss": "^3.4.19",
+		"typescript": "^7.0.2",
+		"typescript-eslint": "8.73.0",
+		"vite": "^8.3.5",
+		"vitest": "5.0.5",
+		"vue-eslint-parser": "10.4.2",
+		"vue-tsc": "^3.3.13"
+	},
+	"private": true,
+	"overrides": {
+		"typescript-eslint": {
+			"typescript": "$typescript"
+		},
+		"@typescript-eslint/parser": {
+			"typescript": "$typescript"
+		},
+		"@typescript-eslint/eslint-plugin": {
+			"typescript": "$typescript"
+		},
+		"@typescript-eslint/typescript-estree": {
+			"typescript": "$typescript"
+		},
+		"@typescript-eslint/type-utils": {
+			"typescript": "$typescript"
+		},
+		"@typescript-eslint/utils": {
+			"typescript": "$typescript"
+		},
+		"@typescript-eslint/project-service": {
+			"typescript": "$typescript"
+		},
+		"@typescript-eslint/tsconfig-utils": {
+			"typescript": "$typescript"
+		},
+		"ts-api-utils": {
+			"typescript": "$typescript"
+		}
+	}
 }

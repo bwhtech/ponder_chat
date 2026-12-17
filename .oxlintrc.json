@@ -11,6 +11,7 @@
 		".output/**",
 		".nitro/**",
 		"dist/**",
+		"site/dist/**",
 		"ops/web/dist/**",
 		"**/node_modules/**",
 		"sandbox/pyodide/vendor/**",
@@ -23,10 +24,7 @@
 		"typescript/no-unsafe-call": "error",
 		"typescript/no-unsafe-return": "error",
 		"typescript/no-unsafe-argument": "error",
-		"typescript/ban-ts-comment": [
-			"error",
-			{ "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true, "ts-check": true }
-		],
+		"typescript/ban-ts-comment": ["error", { "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true, "ts-check": true }],
 		// Pre-existing correctness diagnostics tracked for incremental cleanup:
 		"no-unused-vars": "off",
 		"no-empty-pattern": "off",

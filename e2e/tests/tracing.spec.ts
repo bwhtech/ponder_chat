@@ -55,8 +55,30 @@ test("keeps the reply in one trace, and no content in any span", async ({ page, 
 
 	const [{ run_id: runId }] = await db`select run_id from thread_runs r join threads t on t.id = r.thread_id where t.owner = ${person.id}`;
 	const root = await rootOf(fake, (span) => span.attributes["workflow.run.id"] === runId);
-	// Memory saves after the reply, in the background: its spans come a moment later.
-	await expect.poll(async () => (await fake.spans()).spans.some((span) => span.traceId === root.traceId && span.name === "memory.save")).toBe(true);
+	// Spans come in no fixed order. The root goes when the run is marked finished, but the
+	// delivery's `workflow.execute` span ends after that, and memory saves after the reply,
+	// in the background. So wait until every span checked below is in, and show what is missing.
+	const awaited = [
+		"credits.check",
+		"chat.request",
+		"queue.wait",
+		"workflow.execute chatTurn",
+		"thread.load",
+		"file_context.resolve",
+		"web_fetch.read",
+		"mcp.call_tool",
+		"reply.save",
+		"memory.save",
+		"execute_tool web_fetch",
+		"execute_tool connector_search",
+		"execute_tool connector_call",
+	];
+	await expect
+		.poll(async () => {
+			const names = new Set((await fake.spans()).spans.filter((span) => span.traceId === root.traceId).map((span) => span.name));
+			return awaited.filter((name) => !names.has(name));
+		})
+		.toEqual([]);
 
 	const { spans, exports } = await fake.spans();
 	// Nowhere: not in a name, an attribute, an event, a status or a link.
@@ -68,13 +90,6 @@ test("keeps the reply in one trace, and no content in any span", async ({ page, 
 	for (const span of ofRun) expect(span.traceId).toBe(root.traceId);
 
 	const trace = spans.filter((span) => span.traceId === root.traceId);
-	const names = trace.map((span) => span.name);
-	for (const name of ["credits.check", "chat.request", "queue.wait", "workflow.execute chatTurn", "thread.load", "file_context.resolve", "web_fetch.read", "mcp.call_tool", "reply.save"]) {
-		expect(names, name).toContain(name);
-	}
-	expect(names).toContain("execute_tool web_fetch");
-	expect(names).toContain("execute_tool connector_search");
-	expect(names).toContain("execute_tool connector_call");
 	// The call to the MCP server has the tool's own name. The name the person gave the
 	// connector ("Shop", slug "shop") is in no span: not through connector_call's input,
 	// the search, or the <connectors> note in the message.

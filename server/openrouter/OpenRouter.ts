@@ -29,6 +29,37 @@ export const privateRouting = PRIVATE as unknown as { data_collection: "deny" };
 export const privateRoutingBody = PRIVATE;
 
 /**
+ * Models whose OpenRouter endpoint refused `reasoning: { effort: "none" }` because reasoning is
+ * mandatory. Kept per process so later utility calls (titles, suggestions) skip the rejected try.
+ */
+const mandatoryReasoning = new Set<string>();
+
+/** Whether a utility call (titles, suggestions) should try disabling reasoning on `model`. */
+export function canDisableReasoning(model: string): boolean {
+	return !mandatoryReasoning.has(model);
+}
+
+/** Provider settings for a fast utility call (chat titles, reply suggestions). */
+export function utilityModelSettings(disableReasoning: boolean) {
+	return {
+		usage: { include: true },
+		provider: privateRouting,
+		...(disableReasoning ? { reasoning: { effort: "none" as const } } : {}),
+	};
+}
+
+/** True when OpenRouter rejected `reasoning: { effort: "none" }` because the endpoint requires reasoning. */
+export function isMandatoryReasoningError(error: unknown): boolean {
+	const message = error instanceof Error ? error.message : String(error);
+	return /reasoning is mandatory/i.test(message);
+}
+
+/** Remembers that `model` requires reasoning on OpenRouter so later utility calls keep it enabled. */
+export function rememberMandatoryReasoning(model: string): void {
+	mandatoryReasoning.add(model);
+}
+
+/**
  * Providers that hold back a tool call and send it whole at the end; replies skip them.
  * Wafer sent nothing for 17 seconds while it wrote a slide deck, then all of it in 1.5
  * seconds, so the page could not show the deck as it was written. Each model on our list
@@ -128,10 +159,12 @@ const make = Effect.gen(function* () {
 		return Option.isSome(known) ? known : yield* Deferred.await(pending);
 	});
 
-	const fresh = (known: Option.Option<ZdrList>) =>
-		Effect.map(Clock.currentTimeMillis, (now) => Option.isSome(known) && now - known.value.at < REFRESH_MS);
+	const fresh = (known: Option.Option<ZdrList>) => Effect.map(Clock.currentTimeMillis, (now) => Option.isSome(known) && now - known.value.at < REFRESH_MS);
 
-	const modelsWithZdr = Effect.map(zdrList, Option.map((read) => read.ids));
+	const modelsWithZdr = Effect.map(
+		zdrList,
+		Option.map((read) => read.ids),
+	);
 
 	const modelsWithZdrNow = Effect.gen(function* () {
 		const known = yield* Ref.get(list);
@@ -139,7 +172,11 @@ const make = Effect.gen(function* () {
 		return Option.map(known, (read) => read.ids);
 	});
 
-	const contextWindow = (modelId: string) => Effect.map(zdrList, Option.flatMap((read) => Option.fromUndefinedOr(read.windows.get(modelId))));
+	const contextWindow = (modelId: string) =>
+		Effect.map(
+			zdrList,
+			Option.flatMap((read) => Option.fromUndefinedOr(read.windows.get(modelId))),
+		);
 
 	return OpenRouter.of({ url, modelsWithZdr, modelsWithZdrNow, contextWindow });
 });

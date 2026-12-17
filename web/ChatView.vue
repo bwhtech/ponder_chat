@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import BrandLogo from "./BrandLogo.vue";
-import type { FileUIPart, UIMessage } from "ai";
+import type { FileUIPart, ReasoningUIPart, UIMessage } from "ai";
 import { Button } from "frappe-ui";
 import { Alert, OutOfCredits } from "./lazy-alert";
 import { computed, getCurrentScope, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from "vue";
@@ -49,6 +49,7 @@ import {
 	MessageCopyAction,
 	MessageParts,
 	loadTranscript,
+	PromptRail,
 	ReplyFeedback,
 	SkillChip,
 	ToolContext,
@@ -258,6 +259,14 @@ const shownMessages = computed(() => messages.value.slice(firstShown.value));
 
 function showEarlier() {
 	firstShown.value = turnStart(messages.value, firstShown.value - PAGE);
+}
+
+/** Renders the person's message `id` when it is above the messages on screen. True when it was. */
+function revealMessage(id: string) {
+	const at = messages.value.findIndex((message) => message.id === id);
+	if (at < 0 || at >= firstShown.value) return false;
+	firstShown.value = turnStart(messages.value, at);
+	return true;
 }
 
 /** The index of the person's message that starts the turn holding `index`; 0 at the top. */
@@ -658,6 +667,12 @@ function endsInSteps(message: UIMessage) {
 	return !(part.type === "tool-ask_sources" && (part as { output?: { found?: boolean } }).output?.found === true);
 }
 
+/** How long the model thought, as the server timed it (server/workflow/stream-parts.ts). Older replies have no time. */
+function reasoningSeconds(part: ReasoningUIPart) {
+	const ms = (part.providerMetadata?.ponder as { reasoningMs?: unknown } | undefined)?.reasoningMs;
+	return typeof ms === "number" ? Math.max(1, Math.round(ms / 1000)) : undefined;
+}
+
 function replyText(message: UIMessage) {
 	return message.parts.map((part) => (part.type === "text" ? part.text : "")).filter(Boolean).join("\n\n");
 }
@@ -730,6 +745,7 @@ function replyModelId(message: UIMessage) {
 									v-if="editing?.id !== message.id"
 									:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1])))"
 									:streaming="isStreaming(message)"
+									:reasoning-duration="reasoningSeconds"
 									@approve="answerApproval($event, true)"
 									@deny="answerApproval($event, false)"
 								/>
@@ -846,6 +862,7 @@ function replyModelId(message: UIMessage) {
 					</ConversationItem>
 				</ConversationContent>
 				<ConversationScrollButton />
+				<PromptRail :messages="messages" :reveal="revealMessage" />
 			</Conversation>
 		</ToolContext>
 	</div>
