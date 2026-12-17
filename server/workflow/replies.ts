@@ -198,8 +198,14 @@ export class Replies extends Context.Service<
 		readonly follow: (id: string, owner: string, uiStartIndex?: number) => Effect.Effect<Option.Option<Reply>, SqlError>;
 		/** Stops the thread's reply and saves what it wrote. False when no reply was running. */
 		readonly stop: (threadId: string, owner: string) => Effect.Effect<boolean, SqlError>;
-		/** Deletes the person's thread, after its reply stops. What the reply writes after this is not saved (reply.ts). */
+		/** Deletes the person's thread for good, after its reply stops. What the reply writes after this is not saved (reply.ts). */
 		readonly remove: (threadId: string, owner: string) => Effect.Effect<boolean, SqlError>;
+		/** Moves the person's thread to the trash, after its reply stops and saves what it wrote. */
+		readonly trash: (threadId: string, owner: string) => Effect.Effect<boolean, SqlError>;
+		/** Deletes every thread in the person's trash for good. Gives how many. */
+		readonly emptyTrash: (owner: string) => Effect.Effect<number, SqlError>;
+		/** Deletes for good the threads in the trash for TRASH_DAYS (threads/Threads.ts). Run by the sweep (sweep.ts). */
+		readonly removeExpired: Effect.Effect<void, SqlError>;
 		/**
 		 * Waits until the thread has no reply running, or `timeout` passes. The page sees the
 		 * stream end a moment before the run's last step saves the reply.
@@ -439,6 +445,8 @@ const make = Effect.gen(function* () {
 		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checked) / 3_600_000)), org: status.orgLimitReached });
 		const savedOwner = yield* ownerOf(threadId);
 		if (Option.getOrElse(savedOwner, () => owner) !== owner) return yield* new ThreadNotYours({ threadId });
+		// A page left open on a chat that went to the trash: its id stays taken, and nothing is saved into it.
+		if (Option.isSome(savedOwner) && (yield* threads.inTrash(threadId))) return yield* new ThreadNotYours({ threadId });
 		const model = yield* models.pick(input.model);
 		const python = yield* sandbox.ready;
 		const continued = continuedFrom(messages);
@@ -555,6 +563,29 @@ const make = Effect.gen(function* () {
 		return deleted;
 	});
 
+	const trash = Effect.fn("Replies.trash")(function* (threadId: string, owner: string) {
+		const trashed = yield* runs.withLock(
+			threadId,
+			Effect.gen(function* () {
+				if (Option.getOrUndefined(yield* ownerOf(threadId)) !== owner) return false;
+				const run = Option.getOrUndefined(yield* runs.active(threadId));
+				if (run) yield* cancel(run, owner);
+				return yield* threads.trash(threadId, owner);
+			}),
+		);
+		if (trashed) yield* cache.forget(threadId);
+		return trashed;
+	});
+
+	const emptyTrash = Effect.fn("Replies.emptyTrash")(function* (owner: string) {
+		const removed = yield* Effect.forEach(yield* threads.trashed(owner), (thread) => remove(thread.id, owner));
+		return removed.filter(Boolean).length;
+	});
+
+	const removeExpired = Effect.gen(function* () {
+		for (const thread of yield* threads.expired) yield* remove(thread.id, thread.owner);
+	}).pipe(Effect.withSpan("Replies.removeExpired"));
+
 	const whenFinished = Effect.fn("Replies.whenFinished")(function* (threadId: string, timeout: number = 10_000) {
 		yield* runs.active(threadId).pipe(Effect.repeat({ while: Option.isSome, schedule: Schedule.spaced("250 millis") }), Effect.timeoutOption(timeout));
 	});
@@ -605,7 +636,7 @@ const make = Effect.gen(function* () {
 		}
 	}).pipe(Effect.withSpan("Replies.finishEndedRuns"));
 
-	return Replies.of({ start, startUnattended, follow, stop, remove, whenFinished, finishEndedRuns });
+	return Replies.of({ start, startUnattended, follow, stop, remove, trash, emptyTrash, removeExpired, whenFinished, finishEndedRuns });
 });
 
 export const layer = Layer.effect(Replies, make);

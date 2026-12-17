@@ -5,7 +5,7 @@ import { reactive, shallowRef } from "vue";
  * the chat (a connector that needs a new sign-in, a memory note under a reply) and the
  * account menu can open it.
  */
-export type SettingsTab = "account" | "usage" | "memory" | "teams" | "connectors" | "schedules";
+export type SettingsTab = "account" | "usage" | "memory" | "teams" | "connectors" | "schedules" | "trash";
 
 /** Settings' tabs, in the dialog's sidebar (SettingsModal.vue) and in its stand-in (SettingsPlaceholder.vue). */
 export const SETTINGS_TABS: { value: SettingsTab; label: string; icon: string }[] = [
@@ -15,6 +15,7 @@ export const SETTINGS_TABS: { value: SettingsTab; label: string; icon: string }[
 	{ value: "teams", label: "Teams", icon: "lucide-users-round" },
 	{ value: "connectors", label: "Connectors", icon: "lucide-plug" },
 	{ value: "schedules", label: "Schedules", icon: "lucide-calendar-clock" },
+	{ value: "trash", label: "Trash", icon: "lucide-trash-2" },
 ];
 
 /** The Usage tab's first line, in the tab (UsagePanel.vue) and in its stand-in. */
@@ -30,6 +31,9 @@ export const MEMORY_TABS = [
 	{ value: "decisions", label: "Decisions" },
 	{ value: "prompt", label: "How it decides" },
 ];
+
+/** The Trash tab's first line, in the tab (TrashPanel.vue) and in its stand-in. */
+export const TRASH_INTRO = "Deleted chats stay here for 30 days.";
 
 /** The Schedules tab's first line, in the tab (schedules/SchedulesPanel.vue) and in its stand-in. */
 export const SCHEDULES_INTRO = "Prompts that Ponder runs at set times.";
