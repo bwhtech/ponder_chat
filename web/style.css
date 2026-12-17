@@ -300,3 +300,35 @@ html {
 		left: 50%;
 	}
 }
+
+/* A chat or workspace row's menu (ThreadList.vue, WorkspaceRows.vue) takes no width of its own: the title runs to the row's end,
+   and while the dots show they sit over its last letters, which fade out under them. */
+.menu-over-title {
+	position: relative;
+}
+.menu-over-title > [data-slot="sidebar-item-suffix"] {
+	position: absolute;
+	inset-block: 0;
+	inset-inline-end: 0;
+}
+.menu-over-title [data-slot="row-title"] {
+	margin-inline-end: 0.5rem;
+	mask-image: linear-gradient(to left, transparent 1.75rem, black 3rem);
+	mask-size: calc(100% + 3rem) 100%;
+	mask-repeat: no-repeat;
+	mask-position: left;
+	transition: mask-position 150ms var(--ease-out-strong);
+}
+.menu-over-title:is(:hover, :focus-within, [data-state="active"], :has([aria-expanded="true"])) [data-slot="row-title"] {
+	mask-position: right;
+}
+@media (pointer: coarse) {
+	.menu-over-title [data-slot="row-title"] {
+		mask-position: right;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.menu-over-title [data-slot="row-title"] {
+		transition: none;
+	}
+}
