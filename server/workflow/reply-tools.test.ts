@@ -121,6 +121,12 @@ describe("systemPrompt", () => {
 		expect(inWorkspace).toContain("Handbook");
 	});
 
+	it("names the person's time zone when the page sent one", () => {
+		const prompt = (turn: ChatTurn) => systemPrompt(turn, { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG });
+		expect(prompt(chatTurn({ timezone: "Asia/Kolkata" }))).toContain("Today is 2026-12-06. The person's time zone is Asia/Kolkata, a hint at where they are.");
+		expect(prompt(chatTurn())).not.toContain("time zone is");
+	});
+
 	it("writes the tools prompt by web mode, Python, the workspace and connectors", () => {
 		const search = systemPrompt(chatTurn({ python: true }), { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog });
 		expect(search).toContain("You run on Claude Sonnet.");

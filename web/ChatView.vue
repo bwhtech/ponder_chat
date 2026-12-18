@@ -126,8 +126,8 @@ const { messages, sendMessage, addToolApprovalResponse, status, error, stop, reg
 		api: "/api/chat",
 		prepareSendMessagesRequest: ({ id, messages }) => ({
 			headers: { "Content-Type": "application/json" },
-			// The server reads the workspace on the chat's first message only.
-			body: { id, messages, model: threadModel.value, workspaceId: workspace.chosen.value ?? undefined },
+			// The server reads the workspace on the chat's first message only. The time zone tells the model the person's day and region.
+			body: { id, messages, model: threadModel.value, workspaceId: workspace.chosen.value ?? undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
 		}),
 		fetch: patientFetch,
 	}),
