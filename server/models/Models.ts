@@ -27,6 +27,12 @@ export type ChatModel = {
 	 * OCR, so they get the free text parser instead (workflow/model.ts).
 	 */
 	readsPdf: boolean;
+	/**
+	 * Route to the private endpoint with the most throughput instead of OpenRouter's default,
+	 * which favours the cheapest. Kimi's cheapest private hosts took about 20 seconds to start
+	 * the answer, the fastest about 8.
+	 */
+	fastestProvider?: boolean;
 };
 
 /**
@@ -51,7 +57,7 @@ export const MODELS: ChatModel[] = [
 	{ id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash", provider: "Google", description: "Fast, long context", readsPdf: true },
 	{ id: "google/gemini-4-argon", name: "Gemini 4 Argon", provider: "Google", description: "Most capable Gemini", readsPdf: true },
 	{ id: "x-ai/grok-4.7", name: "Grok 4.7", provider: "xAI", description: "Strong all-rounder", readsPdf: true },
-	{ id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Moonshot", description: "Strong at long tasks", readsPdf: false },
+	{ id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Moonshot", description: "Strong at long tasks", readsPdf: false, fastestProvider: true },
 	{ id: "qwen/qwen3.8-flash", name: "Qwen3.8 Flash", provider: "Qwen", description: "Fast and cheap", readsPdf: false },
 	{ id: "z-ai/glm-5.3", name: "GLM 5.3", provider: "Z.ai", description: "Open weights, low input cost", readsPdf: false },
 ];
