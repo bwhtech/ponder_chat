@@ -52,7 +52,11 @@ const make = Effect.gen(function* () {
 			const model = provider(modelId, {
 				// usage.include makes OpenRouter report each call's cost, which credits are charged from.
 				usage: { include: true },
-				provider: { ...privateRouting, ignore: HELD_BACK_TOOL_CALLS },
+				provider: {
+					...privateRouting,
+					ignore: HELD_BACK_TOOL_CALLS,
+					...(MODELS.find((chatModel) => chatModel.id === modelId)?.fastestProvider && { sort: "throughput" as const }),
+				},
 				...(yield* routing(modelId, threadId)),
 			}) as unknown as LanguageModelV4;
 			return new ChatModel(modelId, model);
