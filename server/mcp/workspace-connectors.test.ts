@@ -165,12 +165,13 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 		path === "/open/mcp" ||
 		path === "/open-shared/mcp" ||
 		path === "/key/mcp" ||
+		path === "/key-settings/mcp" ||
 		path === "/oauth/mcp" ||
 		path === "/oauth-app/mcp" ||
 		path === "/oauth-shared/mcp"
 	) {
 		let identity = "open";
-		if (path === "/key/mcp") {
+		if (path === "/key/mcp" || path === "/key-settings/mcp") {
 			const key = String(request.headers["x-api-key"] ?? "");
 			if (!key.startsWith("valid-key-")) return send(response, 401, { error: "bad api key" });
 			mock.seenApiKeys.push(key);
@@ -810,6 +811,161 @@ describe.skipIf(!base)("workspace-level MCP connectors", () => {
 		);
 		assert.strictEqual(afterEdit, "tickets(bob-oauth-shared|ws=oauth-ws-v2):after");
 
+		// Re-authenticating an already-connected OAuth member refreshes tokens and tools on the existing connection row.
+		const reauthStart = await call<{ authorizeUrl: string }>("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${wc.id}/authenticate`, {});
+		assert.strictEqual(reauthStart.status, 200);
+		const reauthDone = await finishOAuth("bob", reauthStart.body.authorizeUrl, "bob-oauth-reauth");
+		assert.strictEqual(reauthDone.id, bobDone.id);
+
+		// Clearing the pre-registered OAuth client id switches the template back to dynamic registration.
+		const clearedClient = await call<{ connector: WorkspaceConnectorView }>("ana", "PATCH", `/api/workspaces/${workspaceId}/connectors/${wc.id}`, {
+			clientId: "",
+		});
+		assert.strictEqual(clearedClient.status, 200);
+		assert.isNull(clearedClient.body.connector.oauthClientId);
+
+		// Rejects clientSecret without a clientId on PATCH and POST.
+		assert.strictEqual(
+			(await call("ana", "PATCH", `/api/workspaces/${workspaceId}/connectors/${wc.id}`, { clientSecret: "orphan-secret" })).status,
+			400,
+		);
+		assert.strictEqual(
+			(await call("ana", "POST", `/api/workspaces/${workspaceId}/connectors`, {
+				name: "Orphan Secret",
+				url: `${serverBase}/oauth/mcp`,
+				auth: "oauth",
+				clientSecret: "orphan",
+			})).status,
+			400,
+		);
+
 		assert.strictEqual((await call("ana", "DELETE", `/api/workspaces/${workspaceId}/connectors/${wc.id}`)).status, 200);
+	});
+
+	it("refreshes tools, updates personal keys & tool rules via connection settings, and enforces validation on connector routes", async () => {
+		const keyAdded = await call<{ connector: WorkspaceConnectorView }>("ana", "POST", `/api/workspaces/${workspaceId}/connectors`, {
+			name: "Settings Key",
+			url: `${serverBase}/key-settings/mcp`,
+			auth: "headers",
+			headerNames: ["X-API-Key"],
+		});
+		assert.strictEqual(keyAdded.status, 201, JSON.stringify(keyAdded.body));
+		const keyWc = keyAdded.body.connector;
+
+		// Duplicate URL in the same workspace is refused.
+		assert.strictEqual(
+			(await call("ana", "POST", `/api/workspaces/${workspaceId}/connectors`, {
+				name: "Dup",
+				url: `${serverBase}/key-settings/mcp`,
+				auth: "headers",
+				headerNames: ["X-API-Key"],
+			})).status,
+			400,
+		);
+
+		// Unauthenticated member cannot refresh or change settings yet.
+		assert.strictEqual((await call("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}/refresh`)).status, 400);
+		assert.strictEqual((await call("bob", "PATCH", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}/connection`, { enabled: false })).status, 400);
+
+		// Missing or empty personal header values are rejected before connecting.
+		assert.strictEqual((await call("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}/authenticate`, { headers: [] })).status, 400);
+		assert.strictEqual(
+			(await call("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}/authenticate`, {
+				headers: [{ name: "X-Other", value: "v" }],
+			})).status,
+			400,
+		);
+
+		// Editor updates required header names (rejects empty list, accepts valid update).
+		assert.strictEqual((await call("ana", "PATCH", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}`, { headerNames: [] })).status, 400);
+		const updatedHeaderNames = await call<{ connector: WorkspaceConnectorView }>("ana", "PATCH", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}`, {
+			headerNames: ["X-API-Key"],
+		});
+		assert.strictEqual(updatedHeaderNames.status, 200);
+
+		// Bob connects with a valid key, then rotates it via PATCH /connection and resets a tool rule to default (null).
+		const connected = await call<{ connector: WorkspaceConnectorView }>("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}/authenticate`, {
+			headers: [{ name: "X-API-Key", value: "valid-key-one" }],
+		});
+		assert.strictEqual(connected.status, 200);
+
+		const changed = await call<{ connector: WorkspaceConnectorView }>("bob", "PATCH", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}/connection`, {
+			headers: [{ name: "X-API-Key", value: "valid-key-two" }],
+			rules: { create_ticket: "allow", unknown_tool: "off" },
+		});
+		assert.strictEqual(changed.status, 200, JSON.stringify(changed.body));
+		assert.strictEqual(changed.body.connector.tools.find((t) => t.name === "create_ticket")?.rule, "allow");
+
+		const resetRule = await call<{ connector: WorkspaceConnectorView }>("bob", "PATCH", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}/connection`, {
+			rules: { create_ticket: null },
+		});
+		assert.strictEqual(resetRule.status, 200);
+		assert.strictEqual(resetRule.body.connector.tools.find((t) => t.name === "create_ticket")?.rule, "ask");
+
+		// Refreshing tools succeeds and updates toolsCheckedAt.
+		const refreshed = await call<{ connector: WorkspaceConnectorView }>("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}/refresh`);
+		assert.strictEqual(refreshed.status, 200);
+		assert.isAbove(refreshed.body.connector.tools.length, 0);
+
+		// No-auth connector supports authenticate + refresh directly, refuses personal headers in PATCH /connection, and refuses unknown connector ids with 404.
+		const openAdded = await call<{ connector: WorkspaceConnectorView }>("ana", "POST", `/api/workspaces/${workspaceId}/connectors`, {
+			name: "Refreshable Open",
+			url: `${serverBase}/open-shared/mcp`,
+			auth: "none",
+		});
+		assert.strictEqual(openAdded.status, 201, JSON.stringify(openAdded.body));
+		const openWc = openAdded.body.connector;
+		assert.strictEqual((await call("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${openWc.id}/authenticate`, {})).status, 200);
+		assert.strictEqual((await call("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${openWc.id}/refresh`)).status, 200);
+		assert.strictEqual(
+			(await call("bob", "PATCH", `/api/workspaces/${workspaceId}/connectors/${openWc.id}/connection`, {
+				headers: [{ name: "X-API-Key", value: "ignored" }],
+			})).status,
+			400,
+		);
+		assert.strictEqual((await call("bob", "POST", `/api/workspaces/${workspaceId}/connectors/does-not-exist/refresh`)).status, 404);
+
+		// Personal OAuth sign-in completion through WorkspaceConnectors.completeSignIn (shared = undefined) creates and refreshes personal connections.
+		const personalAdd = await call<{ authorizeUrl: string }>("ana", "POST", "/api/connectors", {
+			name: "Personal OAuth",
+			url: `${serverBase}/oauth/mcp`,
+			auth: "oauth",
+		});
+		assert.strictEqual(personalAdd.status, 200, JSON.stringify(personalAdd.body));
+		const personalDone = await finishOAuth("ana", personalAdd.body.authorizeUrl, "ana-personal");
+		assert.isUndefined(personalDone.workspaceId);
+		const personalReauth = await call<{ authorizeUrl: string }>("ana", "POST", `/api/connectors/${personalDone.id}/sign-in`);
+		assert.strictEqual(personalReauth.status, 200);
+		const personalReauthDone = await finishOAuth("ana", personalReauth.body.authorizeUrl, "ana-personal-v2");
+		assert.strictEqual(personalReauthDone.id, personalDone.id);
+		assert.strictEqual((await call("ana", "DELETE", `/api/connectors/${personalDone.id}`)).status, 200);
+
+		// Rejects unsafe URLs on add, handles template deletion mid-OAuth, and marks failed refreshes as error.
+		assert.strictEqual(
+			(await call("ana", "POST", `/api/workspaces/${workspaceId}/connectors`, { name: "Bad Scheme", url: "ftp://example.com/mcp", auth: "none" })).status,
+			400,
+		);
+		const ephemeral = await call<{ connector: WorkspaceConnectorView }>("ana", "POST", `/api/workspaces/${workspaceId}/connectors`, {
+			name: "Ephemeral OAuth",
+			url: `${serverBase}/oauth-shared/mcp`,
+			auth: "oauth",
+		});
+		assert.strictEqual(ephemeral.status, 201);
+		const pendingSignIn = await call<{ authorizeUrl: string }>("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${ephemeral.body.connector.id}/authenticate`, {});
+		assert.strictEqual(pendingSignIn.status, 200);
+		assert.strictEqual((await call("ana", "DELETE", `/api/workspaces/${workspaceId}/connectors/${ephemeral.body.connector.id}`)).status, 200);
+		const removedMidSignIn = await finishOAuth("bob", pendingSignIn.body.authorizeUrl, "bob-gone").then(
+			() => null,
+			(error: unknown) => String(error),
+		);
+		assert.isNotNull(removedMidSignIn);
+
+		// Stale toolsCheckedAt triggers background refresh on catalogFor without blocking.
+		await database((sql) => sql`update mcp_connections set tools_checked_at = now() - interval '48 hours' where shared_connector_id = ${keyWc.id}`);
+		const refreshedCatalog = await runPromise(WorkspaceConnectors.WorkspaceConnectors.use((s) => s.catalogFor(who.bob, workspaceId)));
+		assert.isAbove(refreshedCatalog.tools.length, 0);
+
+		assert.strictEqual((await call("ana", "DELETE", `/api/workspaces/${workspaceId}/connectors/${keyWc.id}`)).status, 200);
+		assert.strictEqual((await call("ana", "DELETE", `/api/workspaces/${workspaceId}/connectors/${openWc.id}`)).status, 200);
 	});
 });

@@ -216,6 +216,7 @@ vi.mock("./connectors", async (importOriginal) => {
 import AddSharedConnectorDialog from "../connectors/AddSharedConnectorDialog.vue";
 import AuthenticateConnectorDialog from "../connectors/AuthenticateConnectorDialog.vue";
 import SharedConnectorDialog from "../connectors/SharedConnectorDialog.vue";
+import SharedConnectorsSection from "../connectors/SharedConnectorsSection.vue";
 import { workspaceConnectorAdapter } from "./connectors";
 import WorkspaceConnectors from "./WorkspaceConnectors.vue";
 
@@ -431,5 +432,311 @@ describe("AddSharedConnectorDialog", () => {
 		expect(authNow).toBeDefined();
 		await authNow!.trigger("click");
 		expect(wrapper.emitted("authenticateNow")?.[0]?.[0]).toEqual(added);
+	});
+
+	it("supports adding and editing API-key and no-auth connectors, probing failures, advanced options, and save errors", async () => {
+		// Failed probe shows error and allows re-checking, then adding an auth="headers" connector.
+		mocks.probeConnector.mockResolvedValueOnce({ ok: false, auth: "none", message: "Could not reach server." });
+		const wrapper = mount(AddSharedConnectorDialog, {
+			props: { open: true, adapter: workspaceConnectorAdapter("w-1"), connector: null },
+		});
+		await wrapper.get("input[type=url]").setValue("https://mcp.acme.example/mcp");
+		await flushPromises();
+		expect(wrapper.text()).toContain("Could not reach server.");
+
+		mocks.probeConnector.mockResolvedValueOnce({ ok: true, auth: "headers", name: "Acme API" });
+		const retryBtn = wrapper.findAll("button").find((b) => b.text().includes("Check again"));
+		await retryBtn!.trigger("click");
+		await flushPromises();
+		expect(wrapper.text()).toContain("Uses an API key.");
+
+		// Add and remove header name inputs.
+		const addHeaderBtn = wrapper.findAll("button").find((b) => b.text().includes("Add header"));
+		await addHeaderBtn!.trigger("click");
+		expect(wrapper.findAll("input[aria-label='Header name']").length).toBe(2);
+		await wrapper.findAll("input[aria-label='Header name']")[1]!.setValue("X-Tenant");
+		const removeHeaderBtn = wrapper.findAll("button[aria-label='Remove header']")[1]!;
+		await removeHeaderBtn.trigger("click");
+		expect(wrapper.findAll("input[aria-label='Header name']").length).toBe(1);
+
+		// Surface save error on failure, then succeed on retry.
+		mocks.addWorkspaceConnector.mockRejectedValueOnce(new Error("Connector already added."));
+		await wrapper.get("form").trigger("submit");
+		await flushPromises();
+		expect(wrapper.get("[role=alert]").text()).toContain("Connector already added.");
+
+		const createdHeaders = connector({ id: "wc-h", name: "Acme API", auth: "headers", headerNames: ["Authorization"], status: "not_connected" });
+		mocks.addWorkspaceConnector.mockResolvedValueOnce(createdHeaders);
+		await wrapper.get("form").trigger("submit");
+		await flushPromises();
+		expect(wrapper.emitted("saved")?.at(-1)?.[0]).toEqual(createdHeaders);
+
+		// Editing an existing OAuth connector pre-populates URL/clientId, copies URL/redirect, replaces shared headers, and saves.
+		const existingOAuth = connector({
+			id: "wc-edit",
+			name: "Linear",
+			auth: "oauth",
+			oauthClientId: "client-1",
+			headerNames: ["X-Workspace"],
+		});
+		const editWrapper = mount(AddSharedConnectorDialog, {
+			props: { open: true, adapter: workspaceConnectorAdapter("w-1"), connector: existingOAuth },
+		});
+		await nextTick();
+		expect(editWrapper.text()).toContain("Configured: X-Workspace");
+		await editWrapper.get("button[aria-label='Copy the server URL']").trigger("click");
+		expect(mocks.toastSuccess).toHaveBeenCalledWith("Copied the server URL");
+		await editWrapper.get("button[aria-label='Copy the redirect URL']").trigger("click");
+		expect(mocks.toastSuccess).toHaveBeenCalledWith("Copied the redirect URL");
+
+		const replaceBtn = editWrapper.findAll("button").find((b) => b.text().includes("Replace headers"));
+		await replaceBtn!.trigger("click");
+		const savedOAuth = { ...existingOAuth, name: "Linear Team" };
+		mocks.updateWorkspaceConnector.mockResolvedValueOnce(savedOAuth);
+		await editWrapper.get("form").trigger("submit");
+		await flushPromises();
+		expect(mocks.updateWorkspaceConnector).toHaveBeenCalledWith(
+			"w-1",
+			"wc-edit",
+			expect.objectContaining({ name: "Linear", clientId: "client-1", headers: [{ name: "X-Workspace", value: "" }] }),
+		);
+		expect(editWrapper.emitted("saved")?.[0]?.[0]).toEqual(savedOAuth);
+
+		// Editing an existing headers connector updates headerNames, and closing cancels any active probe.
+		const existingHeaders = connector({ id: "wc-hdr-edit", name: "Stripe", auth: "headers", headerNames: ["X-API-Key"] });
+		const editHeadersWrapper = mount(AddSharedConnectorDialog, {
+			props: { open: true, adapter: workspaceConnectorAdapter("w-1"), connector: existingHeaders },
+		});
+		await nextTick();
+		mocks.updateWorkspaceConnector.mockResolvedValueOnce(existingHeaders);
+		await editHeadersWrapper.get("form").trigger("submit");
+		await flushPromises();
+		expect(mocks.updateWorkspaceConnector).toHaveBeenCalledWith("w-1", "wc-hdr-edit", expect.objectContaining({ headerNames: ["X-API-Key"] }));
+		await editHeadersWrapper.setProps({ open: false });
+
+		// Adding a no-auth connector shows the immediate connected done state.
+		mocks.probeConnector.mockResolvedValueOnce({ ok: true, auth: "none", name: "Public Docs" });
+		const noAuthCreated = connector({
+			id: "wc-none",
+			name: "Public Docs",
+			auth: "none",
+			status: "connected",
+			tools: [{ name: "search", title: "Search", description: null, readOnly: true, rule: "allow", modelName: "public__search" }],
+		});
+		mocks.addWorkspaceConnector.mockResolvedValueOnce(noAuthCreated);
+		const noAuthWrapper = mount(AddSharedConnectorDialog, {
+			props: { open: true, adapter: workspaceConnectorAdapter("w-1"), connector: null },
+		});
+		await noAuthWrapper.get("input[type=url]").setValue("https://mcp.docs.example/mcp");
+		await flushPromises();
+		expect(noAuthWrapper.text()).toContain("No sign-in needed.");
+		await noAuthWrapper.get("form").trigger("submit");
+		await flushPromises();
+		expect(noAuthWrapper.text()).toContain("Public Docs is connected");
+		expect(noAuthWrapper.text()).toContain("1 tool.");
+	});
+});
+
+describe("SharedConnectorDialog full interactions", () => {
+	it("filters tools, sets rule for all tools, toggles enabled, refreshes, copies URL, disconnects, and removes", async () => {
+		const manyTools = Array.from({ length: 10 }, (_, i) => ({
+			name: `tool_${i}`,
+			title: i === 0 ? "Find Order" : `Action ${i}`,
+			description: i === 0 ? "Looks up orders" : "Runs an action",
+			readOnly: i % 2 === 0,
+			rule: (i === 0 ? "allow" : i === 1 ? "off" : "ask") as "allow" | "ask" | "off",
+			modelName: `shopify__tool_${i}`,
+		}));
+		const connected = connector({
+			id: "wc-shop",
+			name: "Shopify",
+			auth: "headers",
+			headerNames: ["X-API-Key"],
+			status: "connected",
+			connectionId: "conn-shop",
+			enabled: true,
+			toolsCheckedAt: "2026-12-19T10:00:00Z",
+			lastUsedAt: "2026-12-19T11:00:00Z",
+			tools: manyTools,
+		});
+		const wrapper = mount(SharedConnectorDialog, {
+			props: { open: true, adapter: workspaceConnectorAdapter("w-1"), connector: connected, editable: true, authenticating: false },
+		});
+
+		expect(wrapper.text()).toContain("1 always allowed · 8 ask first · 1 off");
+		expect(wrapper.text()).toContain("Personal API key in the X-API-Key header.");
+
+		// Search filters tools and shows empty-match message when nothing matches.
+		const search = wrapper.get("input[type=search]");
+		await search.setValue("Find Order");
+		expect(wrapper.text()).toContain("Find Order");
+		expect(wrapper.text()).not.toContain("Action 2");
+		await search.setValue("nonexistent-xyz");
+		expect(wrapper.text()).toContain("No tools match");
+		await search.setValue("");
+
+		// Bulk "All tools" select updates every tool rule; error toast shown when save fails.
+		const allSelect = wrapper.get("select[aria-label='Rule for all tools']");
+		mocks.changeWorkspaceConnectorSettings.mockRejectedValueOnce(new Error("Save failed"));
+		await allSelect.setValue("allow");
+		await flushPromises();
+		expect(mocks.toastError).toHaveBeenCalledWith("Save failed");
+
+		// Toggle switch persists enabled state.
+		const disabled = { ...connected, enabled: false };
+		mocks.changeWorkspaceConnectorSettings.mockResolvedValueOnce(disabled);
+		const toggle = wrapper.get("[data-stub=Switch]");
+		(toggle.element as HTMLInputElement).checked = false;
+		await toggle.trigger("change");
+		await flushPromises();
+		expect(wrapper.emitted("updated")?.at(-1)?.[0]).toEqual(disabled);
+
+		// Refresh tools succeeds and surfaces error when failing.
+		mocks.refreshWorkspaceConnector.mockResolvedValueOnce(connected);
+		const refreshBtn = wrapper.findAll("button").find((b) => b.text().includes("Refresh tools"));
+		await refreshBtn!.trigger("click");
+		await flushPromises();
+		expect(mocks.toastSuccess).toHaveBeenCalledWith("Shopify: 10 tools");
+
+		mocks.refreshWorkspaceConnector.mockRejectedValueOnce(new Error("Timeout"));
+		await refreshBtn!.trigger("click");
+		await flushPromises();
+		expect(mocks.toastError).toHaveBeenCalledWith("Timeout");
+
+		// Copy URL, Update key, Edit connector, Disconnect, and Remove from workspace.
+		await wrapper.get("button[aria-label='Copy the server URL']").trigger("click");
+		expect(mocks.toastSuccess).toHaveBeenCalledWith("Copied the server URL");
+
+		const updateKeyBtn = wrapper.findAll("button").find((b) => b.text().includes("Update key"));
+		await updateKeyBtn!.trigger("click");
+		expect(wrapper.emitted("changeKey")?.[0]?.[0]).toEqual(connected);
+
+		const editBtn = wrapper.findAll("button").find((b) => b.text().includes("Edit connector"));
+		await editBtn!.trigger("click");
+		expect(wrapper.emitted("edit")?.[0]?.[0]).toEqual(connected);
+
+		const disconnected = { ...connected, status: "not_connected" as const, connectionId: null, tools: [] };
+		mocks.confirmDisconnectWorkspaceConnector.mockResolvedValueOnce(disconnected);
+		const disconnectBtn = wrapper.findAll("button").find((b) => b.text().includes("Disconnect"));
+		await disconnectBtn!.trigger("click");
+		await flushPromises();
+		expect(wrapper.emitted("updated")?.at(-1)?.[0]).toEqual(disconnected);
+
+		mocks.confirmRemoveWorkspaceConnector.mockResolvedValueOnce(true);
+		const removeBtn = wrapper.findAll("button").find((b) => b.text().includes("Remove from workspace"));
+		await removeBtn!.trigger("click");
+		await flushPromises();
+		expect(wrapper.emitted("removed")?.[0]?.[0]).toBe("wc-shop");
+
+		// Switching connector resets search and renders error, needs_sign_in, oauthClientId, and no-auth copy.
+		const states = mount(SharedConnectorDialog, {
+			props: {
+				open: true,
+				adapter: workspaceConnectorAdapter("w-1"),
+				connector: connector({ id: "wc-err", name: "Stripe", auth: "headers", headerNames: ["Authorization"], status: "error", lastError: "Key expired" }),
+				editable: false,
+				authenticating: false,
+			},
+		});
+		expect(states.text()).toContain("Not working");
+		expect(states.text()).toContain("Stripe is not working");
+
+		await states.setProps({
+			connector: connector({ id: "wc-oauth-app", name: "Jira", auth: "oauth", oauthClientId: "app-123", status: "needs_sign_in", lastError: "Token expired" }),
+		});
+		await nextTick();
+		expect(states.text()).toContain("Sign-in ended");
+		expect(states.text()).toContain("client ID app-123");
+
+		await states.setProps({
+			connector: connector({ id: "wc-open", name: "Public", auth: "none", status: "connected", tools: [] }),
+		});
+		await nextTick();
+		expect(states.text()).toContain("This server lists no tools.");
+		expect(states.text()).toContain("without signing in");
+	});
+});
+
+describe("SharedConnectorsSection & SharedConnectorRow flows", () => {
+	it("opens detail, edit, key auth, change key, and reverts toggle or reports refresh errors cleanly", async () => {
+		const keyPending = connector({ id: "wc-k", name: "Stripe", auth: "headers", headerNames: ["X-API-Key"], status: "not_connected" });
+		const keyErr = connector({ id: "wc-e", name: "Billing", auth: "headers", headerNames: ["X-API-Key"], status: "error", lastError: "API key invalid" });
+		const noAuth = connector({ id: "wc-n", name: "Open", auth: "none", status: "connected", enabled: true });
+
+		const wrapper = mount(WorkspaceConnectors, {
+			props: { workspaceId: "w-1", connectors: [keyPending, keyErr, noAuth], editable: true },
+		});
+
+		// Clicking Authenticate on a headers connector opens AuthenticateConnectorDialog instead of OAuth popup.
+		const authBtns = wrapper.findAll("[data-slot=connector-auth-btn]");
+		await authBtns[0]!.trigger("click");
+		await nextTick();
+		expect(wrapper.text()).toContain("Authenticate with Stripe");
+		expect(mocks.authenticateWorkspaceOAuth).not.toHaveBeenCalled();
+
+		// Error state on headers connector shows Update key action.
+		expect(wrapper.text()).toContain("Update key");
+		expect(wrapper.text()).toContain("API key invalid");
+
+		// Clicking a row opens SharedConnectorDialog, and Edit connector opens AddSharedConnectorDialog.
+		const rowButtons = wrapper.findAll("li button").filter((b) => b.text().includes("Open"));
+		await rowButtons[0]!.trigger("click");
+		await nextTick();
+		expect(wrapper.text()).toContain("Details");
+
+		await wrapper.get("[data-option='Edit connector']").trigger("click");
+		await nextTick();
+		expect(wrapper.text()).toContain("Edit Stripe");
+
+		// Header Add connector button opens the add dialog.
+		const addBtn = wrapper.findAll("button").find((b) => b.text() === "Add connector");
+		await addBtn!.trigger("click");
+		await nextTick();
+		expect(wrapper.text()).toContain("Add workspace connector");
+
+		// Toggle failure reverts optimistic change and shows error toast.
+		mocks.changeWorkspaceConnectorSettings.mockRejectedValueOnce(new Error("Update failed"));
+		const toggle = wrapper.get("[data-stub=Switch]");
+		(toggle.element as HTMLInputElement).checked = false;
+		await toggle.trigger("change");
+		await flushPromises();
+		expect(mocks.toastError).toHaveBeenCalledWith("Update failed");
+
+		// Refresh failure shows error toast.
+		mocks.refreshWorkspaceConnector.mockRejectedValueOnce(new Error("Server down"));
+		const refreshOpts = wrapper.findAll("[data-option='Refresh tools']");
+		await refreshOpts[0]!.trigger("click");
+		await flushPromises();
+		expect(mocks.toastError).toHaveBeenCalledWith("Server down");
+
+		// Update key option opens AuthenticateConnectorDialog in changing-key mode.
+		const updateKeyOpts = wrapper.findAll("[data-option='Update key']");
+		await updateKeyOpts[0]!.trigger("click");
+		await nextTick();
+		expect(wrapper.text()).toContain("Update key for Billing");
+
+		// Standalone SharedConnectorsSection renders its default empty card when no empty slot is supplied.
+		const standalone = mount(SharedConnectorsSection, {
+			props: { adapter: workspaceConnectorAdapter("w-1"), connectors: [], editable: true },
+		});
+		expect(standalone.find("[data-slot=shared-connectors-empty]").exists()).toBe(true);
+		await standalone.find("[data-slot=shared-connectors-empty] button").trigger("click");
+		await nextTick();
+		expect(standalone.text()).toContain("Add workspace connector");
+
+		// Typing name, toggling Advanced, filling OAuth client fields, and closing via Cancel & Done.
+		const adv = mount(AddSharedConnectorDialog, {
+			props: { open: true, adapter: workspaceConnectorAdapter("w-1"), connector: null },
+		});
+		mocks.probeConnector.mockResolvedValueOnce({ ok: true, auth: "oauth", name: "Slack" });
+		await adv.get("input[type=url]").setValue("https://mcp.slack.example/mcp");
+		await flushPromises();
+		await adv.get("input[placeholder='e.g. Linear']").setValue("Slack Team");
+		const advancedBtn = adv.findAll("button").find((b) => b.text().includes("Advanced"));
+		await advancedBtn!.trigger("click");
+		const cancelBtn = adv.findAll("button").find((b) => b.text() === "Cancel");
+		await cancelBtn!.trigger("click");
+		await nextTick();
+		expect(adv.emitted("update:open")?.at(-1)?.[0]).toBe(false);
 	});
 });

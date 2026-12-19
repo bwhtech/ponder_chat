@@ -130,4 +130,40 @@ describe("connector icons", () => {
 		assert.isTrue(icon?.startsWith("data:image/png;base64,"));
 		assert.deepStrictEqual(calls, ["https://example.com/favicon.ico"]);
 	});
+
+	it("handles SVG icons, PNG-inside-ICO, http/data links, and rejects oversized or corrupt images", async () => {
+		const png = await tinyPng();
+
+		// SVG icon returned as data URI; non-SVG XML rejected.
+		const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>`;
+		assert.isTrue((await iconFrom(Buffer.from(svg), "image/svg+xml"))?.startsWith("data:image/svg+xml;base64,"));
+		assert.isUndefined(await iconFrom(Buffer.from("<html/>"), "image/svg+xml"));
+
+		// ICO embedding a PNG payload decodes cleanly; truncated/corrupt buffers return undefined.
+		const icoHead = Buffer.alloc(22);
+		icoHead.writeUInt16LE(1, 2);
+		icoHead.writeUInt16LE(1, 4);
+		icoHead.set([2, 2], 6);
+		icoHead.writeUInt32LE(png.length, 14);
+		icoHead.writeUInt32LE(22, 18);
+		const pngIco = Buffer.concat([icoHead, png]);
+		assert.isTrue((await iconFrom(pngIco, "image/x-icon"))?.startsWith("data:image/png;base64,"));
+		assert.isUndefined(await iconFrom(Buffer.from("tiny"), "image/x-icon"));
+		assert.isUndefined(await iconFrom(Buffer.from("not-a-valid-image-buffer-123456"), "image/png"));
+
+		// HTML icon links allow data:image/* and same-scheme http://, and ignore non-http/https base URLs.
+		assert.deepStrictEqual(htmlIcons(`<head><link rel="icon" href="/a.png"></head>`, "ftp://example.com/"), []);
+		assert.deepStrictEqual(
+			htmlIcons(
+				`<head><link rel="icon" href="data:image/png;base64,AAAA"><link rel="icon" href="http://local.test/a.png"><link rel="icon" href=""></head>`,
+				"http://local.test/",
+			),
+			["data:image/png;base64,AAAA", "http://local.test/a.png"],
+		);
+
+		// Oversized responses (> 256 KB) are aborted cleanly without returning an icon.
+		const huge = new Uint8Array(300_000);
+		const guardedFetch = (async () => new Response(huge, { status: 200, headers: { "content-type": "image/png" } })) as typeof fetch;
+		assert.isNull(await Effect.runPromise(fetchIcon(guardedFetch, "https://example.com/mcp", [])));
+	});
 });

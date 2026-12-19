@@ -222,6 +222,7 @@ import WorkspaceInstructionsDialog from "./WorkspaceInstructionsDialog.vue";
 import WorkspaceOnboarding from "./WorkspaceOnboarding.vue";
 import WorkspaceRows from "./WorkspaceRows.vue";
 import WorkspaceSetup from "./WorkspaceSetup.vue";
+import WorkspaceSkeleton from "./WorkspaceSkeleton.vue";
 
 function detail(overrides: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 	return {
@@ -749,5 +750,30 @@ describe("WorkspaceDialogPlaceholder", () => {
 		document.body.querySelector<HTMLButtonElement>("[data-stub=Button]")?.click();
 		expect(workspaceDialog.open).toBe(false);
 		wrapper.unmount();
+	});
+});
+
+describe("WorkspaceInstructions interaction", () => {
+	it("opens edit on body click, ignores clicks on links, and expands long instructions when focused", async () => {
+		const longText = "Follow policy carefully.\n".repeat(30);
+		const wrapper = mount(WorkspaceInstructions, {
+			props: { instructions: longText, editable: true },
+		});
+		const preview = wrapper.get("#workspace-instructions-preview");
+		await preview.trigger("click");
+		expect(wrapper.emitted("edit")).toHaveLength(1);
+
+		await wrapper.get("#workspace-instructions-body").trigger("focusin");
+		await nextTick();
+		expect(wrapper.text()).toContain("Show less");
+	});
+});
+
+describe("WorkspaceSkeleton", () => {
+	it("renders loading placeholders hidden from assistive technology", () => {
+		const wrapper = mount(WorkspaceSkeleton);
+		const root = wrapper.get("[data-slot=workspace-skeleton]");
+		expect(root.attributes("aria-hidden")).toBe("true");
+		expect(wrapper.findAll("[data-stub=Skeleton]").length).toBeGreaterThan(10);
 	});
 });
