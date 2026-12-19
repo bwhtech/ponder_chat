@@ -1,4 +1,9 @@
+import type * as PgClient from "@effect/sql-pg/PgClient";
+import type * as Config from "effect/Config";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import * as People from "../admin/layer.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as CompactionStore from "../compaction/store.ts";
@@ -9,6 +14,7 @@ import * as Mailer from "../email/Mailer.ts";
 import * as Mcp from "../mcp/layer.ts";
 import * as WorkspaceConnectors from "../mcp/WorkspaceConnectors.ts";
 import * as Memory from "../memory.ts";
+import type * as MemoryStore from "../memory/postgres.ts";
 import * as ReplySuggestions from "../reply-suggestions.ts";
 import * as ObjectStore from "../files/ObjectStore.ts";
 import * as Files from "../files.ts";
@@ -48,6 +54,60 @@ import * as Workspaces from "../workspaces/Workspaces.ts";
 import * as Database from "./Database.ts";
 import * as Http from "./Http.ts";
 
+/** What an effect run by the runtime (route, runStep, runMain, the boundaries' runPromise) may require. */
+export type Services =
+	| Replies.Replies
+	| ChatModels.ChatModels
+	| Documents.Documents
+	| Schedules.Schedules
+	| WorkspaceConnectors.WorkspaceConnectors
+	| Summarizer.Summarizer
+	| RunPython.RunPython
+	| SearchBackend.SearchBackend
+	| Workspaces.Workspaces
+	| Teams.Teams
+	| ReplyFeedback.ReplyFeedback
+	| ReplySuggestions.ReplySuggestions
+	| InternalControl.InternalControl
+	| Threads.Threads
+	| AutoRouter.AutoRouter
+	| ModelCalls.ModelCalls
+	| Telemetry.Telemetry
+	| Memory.Memory
+	| MemoryStore.MemoryStore
+	| CompactionStore.CompactionStore
+	| Mcp.McpServices
+	| Files.Files
+	| Sandbox.Sandbox
+	| PythonState.PythonState
+	| Skills.Skills
+	| ThreadCache.ThreadCache
+	| People.PeopleServices
+	| ThreadRuns.ThreadRuns
+	| ApprovalUses.ApprovalUses
+	| WorkflowRuns.WorkflowRuns
+	| Mailer.Mailer
+	| Models.Models
+	| OpenRouterKey.OpenRouterKey
+	| Runs.Runs
+	| EmailSettings.EmailSettings
+	| OpenRouter.OpenRouter
+	| Secrets.Secrets
+	| Settings.Settings
+	| Branding.Branding
+	| NetGuard.NetGuard
+	| ObjectStore.ObjectStore
+	| Notify.Notify
+	| PdfText.PdfText
+	| Rag.Rag
+	| PgClient.PgClient
+	| SqlClient.SqlClient
+	| HttpClient.HttpClient
+	| PonderConfig.PonderConfig;
+
+/** How building the layer can fail: a bad config value, or the database client's setup. */
+export type Errors = Config.ConfigError | SqlError;
+
 /**
  * The app's layer: every service the server runs on, built once by runtime.ts. A new
  * service goes here, with what it needs provided below it.
@@ -55,7 +115,13 @@ import * as Http from "./Http.ts";
  * Tracing and the logger come last, so every layer above, and every effect the runtime
  * runs, logs and traces through them.
  */
-export const layer = Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.layer, Schedules.layer, WorkspaceConnectors.layer).pipe(
+export const layer: Layer.Layer<Services, Errors> = Layer.mergeAll(
+	Replies.layer,
+	ChatModels.layer,
+	Documents.layer,
+	Schedules.layer,
+	WorkspaceConnectors.layer,
+).pipe(
 	Layer.provideMerge(Layer.mergeAll(Summarizer.layer, RunPython.layer, SearchBackend.layer, Workspaces.layer, Teams.layer, ReplyFeedback.layer, ReplySuggestions.layer, InternalControl.layer)),
 	Layer.provideMerge(
 		Layer.mergeAll(
@@ -84,9 +150,3 @@ export const layer = Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.l
 	Layer.provideMerge(PonderConfig.layer),
 	Layer.provideMerge(Layer.mergeAll(Tracing.layer, Logger.layer)),
 );
-
-/** What an effect run by the runtime (route, runStep, runMain, the boundaries' runPromise) may require. */
-export type Services = Layer.Success<typeof layer>;
-
-/** How building the layer can fail: a bad config value, or the database client's setup. */
-export type Errors = Layer.Error<typeof layer>;

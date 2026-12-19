@@ -87,8 +87,8 @@ const make = Effect.gen(function* () {
 	const clients = yield* McpClients.McpClients;
 	const events = yield* AdminEvents.AdminEvents;
 
-	const requireInWorkspace = Effect.fnUntraced(function* (workspaceId: string, connectorId: string) {
-		const found = yield* sharedStore.get(workspaceScope(workspaceId), connectorId);
+	const requireInWorkspace = Effect.fnUntraced(function* (workspaceId: string, connectorId: string, options?: { forUpdate?: boolean }) {
+		const found = yield* sharedStore.get(workspaceScope(workspaceId), connectorId, options);
 		if (Option.isNone(found)) return yield* new ConnectorProblem({ reason: "not-found" });
 		return found.value;
 	});
@@ -134,19 +134,24 @@ const make = Effect.gen(function* () {
 	) {
 		yield* workspaces.check(actor.id, workspaceId, "edit");
 		const existing = yield* requireInWorkspace(workspaceId, connectorId);
-		const { patch, metadata } = yield* shared.prepareUpdate(existing, change);
-		const updated = yield* sql.withTransaction(
+		const prepared = yield* shared.prepareUpdate(existing, change);
+		const result = yield* sql.withTransaction(
 			Effect.gen(function* () {
 				yield* workspaces.admit(actor.id, workspaceId, "edit");
-				if (metadata) yield* sharedStore.saveMetadata(existing.id, metadata);
+				const live = yield* requireInWorkspace(workspaceId, connectorId, { forUpdate: true });
+				const patch = yield* shared.applyUpdate(live, prepared);
+				if (prepared.metadata) yield* sharedStore.saveMetadata(live.id, { ...prepared.metadata, syncMemberTools: true });
 				const saved = yield* sharedStore.update(workspaceScope(workspaceId), connectorId, patch);
 				if (Option.isNone(saved)) return yield* new ConnectorProblem({ reason: "not-found" });
-				return saved.value;
+				return { before: live, updated: saved.value.connector, connectionIds: saved.value.connectionIds, credentialsChanged: patch.credentials !== undefined };
 			}),
 		);
-		yield* auditIfOpen(actor, workspaceId, "update-workspace-connector", auditFields(existing), auditFields(updated));
-		const mine = yield* store.getSharedConnection(actor.id, updated.id);
-		return sharedConnectorView(updated, Option.getOrNull(mine));
+		if (result.credentialsChanged) {
+			for (const id of result.connectionIds) yield* clients.forget(id);
+		}
+		yield* auditIfOpen(actor, workspaceId, "update-workspace-connector", auditFields(result.before), auditFields(result.updated));
+		const mine = yield* store.getSharedConnection(actor.id, result.updated.id);
+		return sharedConnectorView(result.updated, Option.getOrNull(mine));
 	});
 
 	const remove = Effect.fn("WorkspaceConnectors.remove")(function* (actor: Workspaces.Actor, workspaceId: string, connectorId: string) {
@@ -195,7 +200,7 @@ const make = Effect.gen(function* () {
 	) {
 		yield* workspaces.check(userId, workspaceId, "ask");
 		const template = yield* requireInWorkspace(workspaceId, connectorId);
-		return yield* shared.changeMemberSettings(userId, template, change);
+		return yield* shared.changeMemberSettings(userId, template, change, workspaces.check(userId, workspaceId, "ask"));
 	});
 
 	const disconnect = Effect.fn("WorkspaceConnectors.disconnect")(function* (userId: string, workspaceId: string, connectorId: string) {
@@ -211,7 +216,7 @@ const make = Effect.gen(function* () {
 		});
 	});
 
-	const catalogFor = Effect.fn("connectors.list")(function* (userId: string, workspaceId?: string) {
+	const catalogFor = Effect.fn("workspace_connectors.catalog")(function* (userId: string, workspaceId?: string) {
 		if (!workspaceId) return yield* connectors.connectorCatalogFor(userId);
 		const access = yield* workspaces.accessOf(userId, workspaceId);
 		if (!atLeast(access, "ask")) return yield* connectors.connectorCatalogFor(userId);

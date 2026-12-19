@@ -197,17 +197,24 @@ export class SharedConnectorStore extends Context.Service<
 		readonly readCredentials: (connector: Pick<SharedConnector, "id" | "sealed">) => Effect.Effect<Credentials, Secrets.UnreadableSecret>;
 		/** Every connector template in `scope`, paired with this member's personal connection if authenticated. */
 		readonly listForUser: (scope: SharedScope, userId: string) => Effect.Effect<SharedConnectorEntry[], SqlError>;
-		/** One connector template in `scope`, or none if not in this scope. */
-		readonly get: (scope: SharedScope, id: string) => Effect.Effect<Option.Option<SharedConnector>, SqlError>;
+		/** One connector template in `scope`, or none if not in this scope. Pass `{ forUpdate: true }` inside a transaction to serialize concurrent edits. */
+		readonly get: (scope: SharedScope, id: string, options?: { forUpdate?: boolean }) => Effect.Effect<Option.Option<SharedConnector>, SqlError>;
 		/** One connector template by id alone (for verifying connection scope or OAuth callbacks). */
 		readonly getById: (id: string) => Effect.Effect<Option.Option<SharedConnector>, SqlError>;
 		readonly hasUrl: (scope: SharedScope, url: string) => Effect.Effect<boolean, SqlError>;
 		/** Inserts a shared connector template; none when `scope` already has this URL. */
 		readonly insert: (input: NewSharedConnector) => Effect.Effect<Option.Option<SharedConnector>, SqlError | Secrets.UnreadableSecret>;
-		/** Updates template fields and syncs renamed name onto member connections. */
-		readonly update: (scope: SharedScope, id: string, patch: SharedConnectorPatch) => Effect.Effect<Option.Option<SharedConnector>, SqlError | Secrets.UnreadableSecret>;
-		/** Refreshes cached tools/serverInfo/icon on a template. */
-		readonly saveMetadata: (id: string, data: { tools?: ToolInfo[]; serverInfo?: ServerInfo | null; icon?: string | null }) => Effect.Effect<void, SqlError>;
+		/** Updates template fields, syncs renamed name / OAuth client id onto member rows, and returns affected connection ids for pool eviction. */
+		readonly update: (
+			scope: SharedScope,
+			id: string,
+			patch: SharedConnectorPatch,
+		) => Effect.Effect<Option.Option<{ connector: SharedConnector; connectionIds: string[] }>, SqlError | Secrets.UnreadableSecret>;
+		/** Refreshes cached tools/serverInfo/icon on a template (and optionally syncs tools/serverInfo onto materialized member rows). */
+		readonly saveMetadata: (
+			id: string,
+			data: { tools?: ToolInfo[]; serverInfo?: ServerInfo | null; icon?: string | null; syncMemberTools?: boolean },
+		) => Effect.Effect<void, SqlError>;
 		/** Deletes one template (cascading member connections) and returns deleted connection ids for client cleanup. */
 		readonly remove: (scope: SharedScope, id: string) => Effect.Effect<Option.Option<{ connector: SharedConnector; connectionIds: string[] }>, SqlError>;
 		/** Deletes all templates of a deleted workspace and returns their member connection ids for client cleanup. */
@@ -293,10 +300,17 @@ const make = Effect.gen(function* () {
 		});
 	});
 
-	const get = Effect.fn("SharedConnectorStore.get")(function* (scope: SharedScope, id: string) {
+	const get = Effect.fn("SharedConnectorStore.get")(function* (scope: SharedScope, id: string, options?: { forUpdate?: boolean }) {
+		if (scope.scope === "workspace") {
+			return yield* firstRow(
+				options?.forUpdate
+					? sql`select * from shared_connectors where workspace_id = ${scope.workspaceId} and id = ${id} for update`
+					: sql`select * from shared_connectors where workspace_id = ${scope.workspaceId} and id = ${id}`,
+			);
+		}
 		return yield* firstRow(
-			scope.scope === "workspace"
-				? sql`select * from shared_connectors where workspace_id = ${scope.workspaceId} and id = ${id}`
+			options?.forUpdate
+				? sql`select * from shared_connectors where workspace_id is null and id = ${id} for update`
 				: sql`select * from shared_connectors where workspace_id is null and id = ${id}`,
 		);
 	});
@@ -351,15 +365,22 @@ const make = Effect.gen(function* () {
 					where workspace_id is null and id = ${id}
 					returning *`,
 		);
-		if (Option.isSome(updated) && patch.name !== undefined) {
-			yield* sql`update mcp_connections set name = ${patch.name}, updated_at = now() where shared_connector_id = ${id}`;
+		if (Option.isNone(updated)) return Option.none<{ connector: SharedConnector; connectionIds: string[] }>();
+		if (patch.name !== undefined || patch.oauthClientId !== undefined) {
+			yield* sql`
+				update mcp_connections set
+					name = ${patch.name ?? sql`name`},
+					oauth_client_id = ${patch.oauthClientId !== undefined ? patch.oauthClientId : sql`oauth_client_id`},
+					updated_at = now()
+				where shared_connector_id = ${id}`;
 		}
-		return updated;
+		const connectionIds = (yield* findConnectionIds(id).pipe(Effect.catchTags({ SchemaError: Effect.die }))).map((row) => row.id);
+		return Option.some({ connector: updated.value, connectionIds });
 	});
 
 	const saveMetadata = Effect.fn("SharedConnectorStore.saveMetadata")(function* (
 		id: string,
-		data: { tools?: ToolInfo[]; serverInfo?: ServerInfo | null; icon?: string | null },
+		data: { tools?: ToolInfo[]; serverInfo?: ServerInfo | null; icon?: string | null; syncMemberTools?: boolean },
 	) {
 		yield* sql`
 			update shared_connectors set
@@ -369,6 +390,17 @@ const make = Effect.gen(function* () {
 				icon = ${data.icon !== undefined ? data.icon : sql`icon`},
 				updated_at = now()
 			where id = ${id}`;
+		if (data.syncMemberTools && data.tools) {
+			yield* sql`
+				update mcp_connections set
+					tools = ${sql.json(data.tools)},
+					tools_checked_at = now(),
+					server_info = ${data.serverInfo !== undefined ? (data.serverInfo ? sql.json(data.serverInfo) : null) : sql`server_info`},
+					status = 'connected',
+					last_error = null,
+					updated_at = now()
+				where shared_connector_id = ${id}`;
+		}
 	});
 
 	const remove = Effect.fn("SharedConnectorStore.remove")(function* (scope: SharedScope, id: string) {

@@ -162,9 +162,14 @@ export function confirmRemoveWorkspaceConnector(workspaceId: string, connector: 
 			message: `Everyone in this workspace will be disconnected from ${connector.name}. Chats keep what it already returned.`,
 			confirmLabel: "Remove",
 			onConfirm: async () => {
-				await removeWorkspaceConnector(workspaceId, connector.id);
-				toast.success(`Removed ${connector.name}`);
-				resolve(true);
+				try {
+					await removeWorkspaceConnector(workspaceId, connector.id);
+					toast.success(`Removed ${connector.name}`);
+					resolve(true);
+				} catch (error) {
+					resolve(false);
+					throw error;
+				}
 			},
 			onCancel: () => resolve(false),
 		});
@@ -178,9 +183,14 @@ export function confirmDisconnectWorkspaceConnector(workspaceId: string, connect
 			message: `Ponder forgets your sign-in for ${connector.name} in this workspace. The connector stays here and you can authenticate again any time.`,
 			confirmLabel: "Disconnect",
 			onConfirm: async () => {
-				const updated = await disconnectWorkspaceConnector(workspaceId, connector.id);
-				toast.success(`Disconnected ${connector.name}`);
-				resolve(updated);
+				try {
+					const updated = await disconnectWorkspaceConnector(workspaceId, connector.id);
+					toast.success(`Disconnected ${connector.name}`);
+					resolve(updated);
+				} catch (error) {
+					resolve(null);
+					throw error;
+				}
 			},
 			onCancel: () => resolve(null),
 		});

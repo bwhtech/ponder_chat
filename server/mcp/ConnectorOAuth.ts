@@ -59,6 +59,15 @@ function staleDynamicClient(credentials: Credentials, redirectUrl: string) {
 	return Array.isArray(uris) && !uris.includes(redirectUrl);
 }
 
+/** Strips template-owned shared headers and pre-registered client so member rows hold only personal OAuth state. */
+export function memberOnlyCredentials(credentials: Credentials): Credentials {
+	return {
+		...(credentials.tokens && { tokens: credentials.tokens }),
+		...(credentials.authServer && { authServer: credentials.authServer }),
+		...(credentials.clientIsDynamic && credentials.client ? { client: credentials.client, clientIsDynamic: true } : {}),
+	};
+}
+
 const REFRESH_EARLY_MS = 60_000;
 const DISCOVERY_TIMEOUT = "10 seconds";
 
@@ -231,7 +240,7 @@ export class ConnectorOAuth extends Context.Service<
 			input: FinishSignIn,
 		) => Effect.Effect<{ connectionId: string | null; draft: SignInSecret["draft"]; shared: SignInSecret["shared"]; credentials: Credentials }, SignInError>;
 		/** The provider for calls outside a sign-in: it saves refreshed or refused tokens to the connection. */
-		readonly background: (connection: Pick<Connection, "id">, credentials: Credentials) => OAuthProvider;
+		readonly background: (connection: Pick<Connection, "id" | "sharedConnectorId">, credentials: Credentials) => OAuthProvider;
 		/** A provider that saves nothing, on these credentials: for the first listing of a new connection's tools. */
 		readonly unsaved: (credentials: Credentials, redirectUrl: string) => OAuthProvider;
 		/**
@@ -352,14 +361,15 @@ const make = Effect.gen(function* () {
 		return { connectionId: signIn.value.connectionId, draft: secret.draft, shared: secret.shared, credentials: provider.credentials };
 	});
 
-	const background = (connection: Pick<Connection, "id">, credentials: Credentials) =>
+	const background = (connection: Pick<Connection, "id" | "sharedConnectorId">, credentials: Credentials) =>
 		new OAuthProvider(
 			credentials,
 			{
 				redirectUrl: callbackUrl(config.hosts[0]!),
 				persist: (changed) => {
 					const signedOut = !changed.tokens?.access_token;
-					return run(store.saveCredentials(connection.id, changed, signedOut ? { status: "needs_sign_in", lastError: "The sign-in ended. Sign in again." } : undefined));
+					const toSave = connection.sharedConnectorId ? memberOnlyCredentials(changed) : changed;
+					return run(store.saveCredentials(connection.id, toSave, signedOut ? { status: "needs_sign_in", lastError: "The sign-in ended. Sign in again." } : undefined));
 				},
 			},
 			edge,

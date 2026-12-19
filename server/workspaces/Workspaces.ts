@@ -250,6 +250,19 @@ const make = Effect.gen(function* () {
 					alter table threads add constraint threads_workspace_id_fkey foreign key (workspace_id) references workspaces (id) on delete set null;
 				end if;
 			end $$`);
+		// ConnectorStore.migrate may run before Workspaces.migrate on a fresh database; attach the FK deterministically here too.
+		yield* sql.withTransaction(
+			Effect.gen(function* () {
+				yield* sql`select pg_advisory_xact_lock(hashtext('ponder.mcp.shared_connectors'))`;
+				yield* sql.unsafe(`
+					do $$ declare rel regclass := to_regclass(format('%I.shared_connectors', current_schema())); begin
+						if rel is not null
+							and not exists (select 1 from pg_constraint where conname = 'shared_connectors_workspace_id_fkey' and conrelid = rel) then
+							alter table shared_connectors add constraint shared_connectors_workspace_id_fkey foreign key (workspace_id) references workspaces (id) on delete cascade;
+						end if;
+					end $$`);
+			}),
+		);
 		yield* migrateDocuments(sql);
 	});
 

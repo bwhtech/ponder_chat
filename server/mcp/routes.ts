@@ -87,16 +87,15 @@ function answer<T extends object, E>(c: Context<Env>, effect: Effect.Effect<T, E
 	);
 }
 
-const problemAnswer = (c: Context<Env>, error: string) => c.json({ error }, 400);
-const failureAnswer = (c: Context<Env>, error: string) => c.json({ error }, 502);
+const errorAnswer = (c: Context<Env>, error: string, status: 400 | 502) => c.json({ error }, status);
 
-function refusal(c: Context<Env>, cause: Cause.Cause<unknown>): Effect.Effect<ReturnType<typeof problemAnswer> | ReturnType<typeof failureAnswer>> {
+function refusal(c: Context<Env>, cause: Cause.Cause<unknown>): Effect.Effect<ReturnType<typeof errorAnswer>> {
 	if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause as Cause.Cause<never>);
 	const error = Cause.squash(cause);
 	const zod = error instanceof ConnectorFailed ? error.cause : error;
-	if (zod instanceof z.ZodError) return Effect.succeed(problemAnswer(c, zod.issues[0]?.message ?? "That request is not valid."));
-	if (error instanceof ConnectorProblem || error instanceof NeedsSignIn) return Effect.succeed(problemAnswer(c, error.message));
-	return Effect.as(Effect.logWarning("connectors:", error), failureAnswer(c, describeError(error)));
+	if (zod instanceof z.ZodError) return Effect.succeed(errorAnswer(c, zod.issues[0]?.message ?? "That request is not valid.", 400));
+	if (error instanceof ConnectorProblem || error instanceof NeedsSignIn) return Effect.succeed(errorAnswer(c, error.message, 400));
+	return Effect.as(Effect.logWarning("connectors:", error), errorAnswer(c, describeError(error), 502));
 }
 
 /**

@@ -58,7 +58,10 @@ const actor = (person: Who) => ({ id: who[person], email: emailOf(person) });
 
 // Local mock MCP & OAuth servers: /open/mcp, /key/mcp (X-API-Key), /oauth/mcp, /oauth-app/mcp.
 const mock = {
-	clients: new Map<string, { secret?: string }>([["ws-pre-client", { secret: "ws-pre-secret-value" }]]),
+	clients: new Map<string, { secret?: string }>([
+		["ws-pre-client", { secret: "ws-pre-secret-value" }],
+		["ws-pre-client-2", { secret: "ws-pre-secret-2" }],
+	]),
 	codes: new Map<string, { challenge: string; clientId: string; redirectUri: string; subject: string }>(),
 	tokens: new Map<string, string>(), // access_token -> subject label
 	seenAuthHeaders: [] as string[],
@@ -107,7 +110,11 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 	const path = url.pathname;
 	const body = request.method === "POST" ? await bodyText(request) : "";
 
-	if (path === "/.well-known/oauth-protected-resource/oauth/mcp" || path === "/.well-known/oauth-protected-resource/oauth-app/mcp") {
+	if (
+		path === "/.well-known/oauth-protected-resource/oauth/mcp" ||
+		path === "/.well-known/oauth-protected-resource/oauth-app/mcp" ||
+		path === "/.well-known/oauth-protected-resource/oauth-shared/mcp"
+	) {
 		const resourcePath = path.replace("/.well-known/oauth-protected-resource", "");
 		return send(response, 200, { resource: `${serverBase}${resourcePath}`, authorization_servers: [`${serverBase}/as`] });
 	}
@@ -154,7 +161,14 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 		return send(response, 200, { access_token: access, token_type: "Bearer", expires_in: 3600 });
 	}
 
-	if (path === "/open/mcp" || path === "/key/mcp" || path === "/oauth/mcp" || path === "/oauth-app/mcp") {
+	if (
+		path === "/open/mcp" ||
+		path === "/open-shared/mcp" ||
+		path === "/key/mcp" ||
+		path === "/oauth/mcp" ||
+		path === "/oauth-app/mcp" ||
+		path === "/oauth-shared/mcp"
+	) {
 		let identity = "open";
 		if (path === "/key/mcp") {
 			const key = String(request.headers["x-api-key"] ?? "");
@@ -162,7 +176,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 			mock.seenApiKeys.push(key);
 			identity = key;
 		}
-		if (path === "/oauth/mcp" || path === "/oauth-app/mcp") {
+		if (path === "/oauth/mcp" || path === "/oauth-app/mcp" || path === "/oauth-shared/mcp") {
 			const auth = request.headers.authorization ?? "";
 			const token = auth.replace(/^Bearer /, "");
 			const subject = mock.tokens.get(token);
@@ -172,6 +186,8 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 			mock.seenAuthHeaders.push(auth);
 			identity = subject;
 		}
+		const workspaceKey = typeof request.headers["x-workspace-key"] === "string" ? request.headers["x-workspace-key"] : "";
+		if (workspaceKey) identity = `${identity}|ws=${workspaceKey}`;
 		if (request.method === "DELETE") return send(response, 200);
 		if (request.method !== "POST") return send(response, 405);
 		const message = parseJson<Parameters<typeof rpc>[0]>(body);
@@ -311,6 +327,10 @@ describe.skipIf(!base)("workspace-level MCP connectors", () => {
 		const names = indexes.map((row) => row.indexname);
 		assert.include(names, "mcp_connections_personal_url");
 		assert.include(names, "mcp_connections_shared_user");
+		const fk = await database(
+			(sql) => sql<{ conname: string }>`select conname from pg_constraint where conrelid = 'shared_connectors'::regclass and conname = 'shared_connectors_workspace_id_fkey'`,
+		);
+		assert.strictEqual(fk.length, 1);
 	});
 
 	it("stores org-scoped templates (workspace_id = null) cleanly alongside workspace templates", async () => {
@@ -678,5 +698,118 @@ describe.skipIf(!base)("workspace-level MCP connectors", () => {
 		const remainingSignIns = await database((sql) => sql<{ state_hash: string }>`select state_hash from mcp_sign_ins where shared_connector_id = ${wcId}`);
 		assert.deepStrictEqual(remainingConns, []);
 		assert.deepStrictEqual(remainingSignIns, []);
+	});
+
+	it("propagates edited shared headers live to materialized members without copying template secrets onto member rows", async () => {
+		const added = await call<{ connector: WorkspaceConnectorView }>("ana", "POST", `/api/workspaces/${workspaceId}/connectors`, {
+			name: "Shared Key Docs",
+			url: `${serverBase}/open-shared/mcp`,
+			auth: "none",
+			headers: [{ name: "X-Workspace-Key", value: "ws-secret-v1" }],
+		});
+		assert.strictEqual(added.status, 201, JSON.stringify(added.body));
+		const wc = added.body.connector;
+		assert.deepStrictEqual(wc.headerNames, ["X-Workspace-Key"]);
+
+		// Bob materializes via catalogFor and calls a tool, populating McpClients' live pool.
+		const bobCatalog = await runPromise(WorkspaceConnectors.WorkspaceConnectors.use((s) => s.catalogFor(who.bob, workspaceId)));
+		const bobTool = bobCatalog.tools.find((t) => t.connector.name === "Shared Key Docs" && t.tool === "list_tickets");
+		assert.isDefined(bobTool);
+		const firstCall = await runPromise(
+			WorkspaceConnectors.WorkspaceConnectors.use((s) => s.callTool(bobTool!.connectionId, "list_tickets", { q: "first" }, who.bob, false, workspaceId)),
+		);
+		assert.strictEqual(firstCall, "tickets(open|ws=ws-secret-v1):first");
+
+		// Member row must NOT hold a sealed copy of the workspace template's shared header.
+		const bobConn = Option.getOrThrow(
+			await runPromise(ConnectorStore.ConnectorStore.use((s) => s.getSharedConnection(who.bob, wc.id))),
+		);
+		const bobCreds = await runPromise(ConnectorStore.ConnectorStore.use((s) => s.readCredentials(bobConn)));
+		assert.isUndefined(bobCreds.headers);
+
+		// Replacing the shared header on the template immediately reaches Bob's next call (pooled client evicted).
+		const rotated = await call<{ connector: WorkspaceConnectorView }>("ana", "PATCH", `/api/workspaces/${workspaceId}/connectors/${wc.id}`, {
+			headers: [{ name: "X-Workspace-Key", value: "ws-secret-v2" }],
+		});
+		assert.strictEqual(rotated.status, 200, JSON.stringify(rotated.body));
+		const secondCall = await runPromise(
+			WorkspaceConnectors.WorkspaceConnectors.use((s) => s.callTool(bobTool!.connectionId, "list_tickets", { q: "second" }, who.bob, false, workspaceId)),
+		);
+		assert.strictEqual(secondCall, "tickets(open|ws=ws-secret-v2):second");
+
+		// Removing shared headers stops sending them immediately.
+		const cleared = await call<{ connector: WorkspaceConnectorView }>("ana", "PATCH", `/api/workspaces/${workspaceId}/connectors/${wc.id}`, {
+			headers: [],
+		});
+		assert.strictEqual(cleared.status, 200, JSON.stringify(cleared.body));
+		assert.deepStrictEqual(cleared.body.connector.headerNames, []);
+		const thirdCall = await runPromise(
+			WorkspaceConnectors.WorkspaceConnectors.use((s) => s.callTool(bobTool!.connectionId, "list_tickets", { q: "third" }, who.bob, false, workspaceId)),
+		);
+		assert.strictEqual(thirdCall, "tickets(open):third");
+
+		assert.strictEqual((await call("ana", "DELETE", `/api/workspaces/${workspaceId}/connectors/${wc.id}`)).status, 200);
+	});
+
+	it("propagates shared header edits on OAuth connectors and serializes concurrent partial template edits", async () => {
+		const added = await call<{ connector: WorkspaceConnectorView }>("ana", "POST", `/api/workspaces/${workspaceId}/connectors`, {
+			name: "Shared OAuth Tracker",
+			url: `${serverBase}/oauth-shared/mcp`,
+			auth: "oauth",
+			headers: [{ name: "X-Workspace-Key", value: "oauth-ws-v1" }],
+			clientId: "ws-pre-client",
+			clientSecret: "ws-pre-secret-value",
+		});
+		assert.strictEqual(added.status, 201, JSON.stringify(added.body));
+		const wc = added.body.connector;
+
+		// Bob signs in with his own account; his member row holds only his OAuth tokens, never the template's shared headers or client secret.
+		const bobStart = await call<{ authorizeUrl: string }>("bob", "POST", `/api/workspaces/${workspaceId}/connectors/${wc.id}/authenticate`, {});
+		assert.strictEqual(bobStart.status, 200);
+		const bobDone = await finishOAuth("bob", bobStart.body.authorizeUrl, "bob-oauth-shared");
+
+		const bobConn = Option.getOrThrow(
+			await runPromise(ConnectorStore.ConnectorStore.use((s) => s.getSharedConnection(who.bob, wc.id))),
+		);
+		const bobCreds = await runPromise(ConnectorStore.ConnectorStore.use((s) => s.readCredentials(bobConn)));
+		assert.isDefined(bobCreds.tokens?.access_token);
+		assert.isUndefined(bobCreds.headers);
+		assert.isUndefined(bobCreds.client);
+
+		const beforeEdit = await runPromise(
+			WorkspaceConnectors.WorkspaceConnectors.use((s) => s.callTool(bobDone.id, "list_tickets", { q: "before" }, who.bob, false, workspaceId)),
+		);
+		assert.strictEqual(beforeEdit, "tickets(bob-oauth-shared|ws=oauth-ws-v1):before");
+
+		// Concurrent partial edits (one replacing shared headers, one rotating the OAuth client) must both survive.
+		const [headersEdit, clientEdit] = await Promise.all([
+			call<{ connector: WorkspaceConnectorView }>("ana", "PATCH", `/api/workspaces/${workspaceId}/connectors/${wc.id}`, {
+				headers: [{ name: "X-Workspace-Key", value: "oauth-ws-v2" }],
+			}),
+			call<{ connector: WorkspaceConnectorView }>("cy", "PATCH", `/api/workspaces/${workspaceId}/connectors/${wc.id}`, {
+				clientId: "ws-pre-client-2",
+				clientSecret: "ws-pre-secret-2",
+			}),
+		]);
+		assert.strictEqual(headersEdit.status, 200, JSON.stringify(headersEdit.body));
+		assert.strictEqual(clientEdit.status, 200, JSON.stringify(clientEdit.body));
+
+		const liveTemplate = Option.getOrThrow(
+			await runPromise(SharedConnectorStore.SharedConnectorStore.use((s) => s.getById(wc.id))),
+		);
+		assert.deepStrictEqual(liveTemplate.headerNames, ["X-Workspace-Key"]);
+		assert.strictEqual(liveTemplate.oauthClientId, "ws-pre-client-2");
+		const liveCreds = await runPromise(SharedConnectorStore.SharedConnectorStore.use((s) => s.readCredentials(liveTemplate)));
+		assert.strictEqual(liveCreds.headers?.["X-Workspace-Key"], "oauth-ws-v2");
+		assert.strictEqual(liveCreds.client?.client_id, "ws-pre-client-2");
+		assert.strictEqual(liveCreds.client?.client_secret, "ws-pre-secret-2");
+
+		// Bob's next call immediately uses the rotated shared header without re-signing in.
+		const afterEdit = await runPromise(
+			WorkspaceConnectors.WorkspaceConnectors.use((s) => s.callTool(bobDone.id, "list_tickets", { q: "after" }, who.bob, false, workspaceId)),
+		);
+		assert.strictEqual(afterEdit, "tickets(bob-oauth-shared|ws=oauth-ws-v2):after");
+
+		assert.strictEqual((await call("ana", "DELETE", `/api/workspaces/${workspaceId}/connectors/${wc.id}`)).status, 200);
 	});
 });

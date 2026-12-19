@@ -115,25 +115,16 @@ function answer<T extends object, E, S extends 200 | 201 = 200>(c: Context<Env>,
 	);
 }
 
-const notFoundAnswer = (c: Context<Env>, error: string) => c.json({ error }, 404);
-const forbiddenAnswer = (c: Context<Env>, error: string) => c.json({ error }, 403);
-const problemAnswer = (c: Context<Env>, error: string) => c.json({ error }, 400);
-const failureAnswer = (c: Context<Env>, error: string) => c.json({ error }, 502);
+const errorAnswer = (c: Context<Env>, error: string, status: 400 | 403 | 404 | 502) => c.json({ error }, status);
 
-type RefusalAnswer =
-	| ReturnType<typeof notFoundAnswer>
-	| ReturnType<typeof forbiddenAnswer>
-	| ReturnType<typeof problemAnswer>
-	| ReturnType<typeof failureAnswer>;
-
-function refusal(c: Context<Env>, cause: Cause.Cause<unknown>): Effect.Effect<RefusalAnswer> {
+function refusal(c: Context<Env>, cause: Cause.Cause<unknown>): Effect.Effect<ReturnType<typeof errorAnswer>> {
 	if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause as Cause.Cause<never>);
 	const error = Cause.squash(cause);
-	if (error instanceof Workspaces.WorkspaceNotFound) return Effect.succeed(notFoundAnswer(c, "Not found"));
-	if (error instanceof Workspaces.WorkspaceRefused) return Effect.succeed(forbiddenAnswer(c, error.message));
+	if (error instanceof Workspaces.WorkspaceNotFound) return Effect.succeed(errorAnswer(c, "Not found", 404));
+	if (error instanceof Workspaces.WorkspaceRefused) return Effect.succeed(errorAnswer(c, error.message, 403));
 	const zod = error instanceof ConnectorFailed ? error.cause : error;
-	if (zod instanceof z.ZodError) return Effect.succeed(problemAnswer(c, zod.issues[0]?.message ?? "That request is not valid."));
-	if (error instanceof ConnectorProblem) return Effect.succeed(error.reason === "not-found" ? notFoundAnswer(c, error.message) : problemAnswer(c, error.message));
-	if (error instanceof NeedsSignIn) return Effect.succeed(problemAnswer(c, error.message));
-	return Effect.as(Effect.logWarning("workspace connectors:", error), failureAnswer(c, describeError(error)));
+	if (zod instanceof z.ZodError) return Effect.succeed(errorAnswer(c, zod.issues[0]?.message ?? "That request is not valid.", 400));
+	if (error instanceof ConnectorProblem) return Effect.succeed(errorAnswer(c, error.message, error.reason === "not-found" ? 404 : 400));
+	if (error instanceof NeedsSignIn) return Effect.succeed(errorAnswer(c, error.message, 400));
+	return Effect.as(Effect.logWarning("workspace connectors:", error), errorAnswer(c, describeError(error), 502));
 }

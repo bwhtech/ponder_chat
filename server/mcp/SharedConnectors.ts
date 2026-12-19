@@ -10,7 +10,7 @@ import * as NetGuard from "../net/NetGuard.ts";
 import type { UnreadableSecret } from "../secrets/Secrets.ts";
 import type { CatalogConnector } from "./catalog.ts";
 import * as ConnectorOAuth from "./ConnectorOAuth.ts";
-import { CALLBACK_PATH } from "./ConnectorOAuth.ts";
+import { CALLBACK_PATH, memberOnlyCredentials } from "./ConnectorOAuth.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
 import type { AuthKind, Connection, Credentials, Rule, SharedSignInTarget, Transport } from "./ConnectorStore.ts";
 import { headerRecord, validateHeaderNames } from "./Connectors.ts";
@@ -57,6 +57,15 @@ export type SharedConnectorUpdate = {
 	clientSecret?: string;
 };
 
+/** Validated delta produced outside a DB transaction and merged onto the latest template row inside it. */
+export type PreparedSharedConnectorUpdate = {
+	name?: string;
+	headerNames?: string[];
+	replaceHeaders?: Record<string, string>;
+	oauthClient?: { clientId?: string; clientSecret?: string };
+	metadata?: { tools: SharedConnector["tools"]; serverInfo: SharedConnector["serverInfo"] };
+};
+
 export type MemberConnectionChange = {
 	enabled?: boolean;
 	rules?: Record<string, Rule | null>;
@@ -87,11 +96,16 @@ export class SharedConnectors extends Context.Service<
 			createdBy: string,
 			input: NewSharedConnectorInput,
 		) => Effect.Effect<NewSharedConnector, SharedConnectorError>;
-		/** Validates and prepares an update patch (inspecting `auth === "none"` if shared headers changed). */
+		/** Validates an update and inspects `auth === "none"` if shared headers changed, returning a delta to merge inside the transaction. */
 		readonly prepareUpdate: (
 			existing: SharedConnector,
 			change: SharedConnectorUpdate,
-		) => Effect.Effect<{ patch: SharedConnectorPatch; metadata?: { tools: SharedConnector["tools"]; serverInfo: SharedConnector["serverInfo"] } }, SharedConnectorError>;
+		) => Effect.Effect<PreparedSharedConnectorUpdate, SharedConnectorError>;
+		/** Merges a prepared update delta onto the locked latest template row inside the caller's transaction. */
+		readonly applyUpdate: (
+			latest: SharedConnector,
+			prepared: PreparedSharedConnectorUpdate,
+		) => Effect.Effect<SharedConnectorPatch, SharedConnectorError>;
 		/** Authenticates the signed-in member's own account on a shared connector template. */
 		readonly authenticate: <E>(
 			userId: string,
@@ -108,11 +122,12 @@ export class SharedConnectors extends Context.Service<
 			verifyTargetAccess: (target: SharedSignInTarget) => Effect.Effect<boolean, SqlError>,
 		) => Effect.Effect<CompletedSignIn, SharedConnectorError>;
 		readonly refresh: (userId: string, scope: SharedScope, template: SharedConnector) => Effect.Effect<SharedConnectorView, SharedConnectorError>;
-		readonly changeMemberSettings: (
+		readonly changeMemberSettings: <E>(
 			userId: string,
 			template: SharedConnector,
 			change: MemberConnectionChange,
-		) => Effect.Effect<SharedConnectorView, SharedConnectorError>;
+			recheckAccess: Effect.Effect<void, E>,
+		) => Effect.Effect<SharedConnectorView, SharedConnectorError | E>;
 		readonly disconnect: (userId: string, template: SharedConnector) => Effect.Effect<SharedConnectorView, SqlError>;
 		/** Loads/materializes active member connections and unauthenticated entries for a scope's chat catalog. */
 		readonly catalogEntries: (
@@ -136,10 +151,39 @@ const make = Effect.gen(function* () {
 	const readSharedCredentials = (template: SharedConnector) =>
 		sharedStore.readCredentials(template).pipe(
 			Effect.catchTags({
-				UnreadableSecret: () =>
-					template.oauthClientId ? Effect.fail(new ConnectorProblem({ reason: "app-secret-unreadable" })) : Effect.succeed<Credentials>({}),
+				UnreadableSecret: () => Effect.fail(new ConnectorProblem({ reason: "app-secret-unreadable" })),
 			}),
 		);
+
+	/**
+	 * Inserts a member's shared connection, retrying on `(user_id, slug)` races without failing
+	 * if another concurrent insert claimed the same slug for a different connector. Returns
+	 * `{ connection, created: false }` when a concurrent insert created this same shared connection.
+	 */
+	const insertSharedConnection = Effect.fnUntraced(function* (
+		userId: string,
+		template: SharedConnector,
+		input: Omit<ConnectorStore.NewConnection, "userId" | "sharedConnectorId" | "name" | "slug" | "url" | "transport">,
+	) {
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const taken = yield* store.takenSlugs(userId);
+			const baseSlug = slugFor(template.name, taken);
+			const slug = attempt < 2 ? baseSlug : `${baseSlug.slice(0, 24)}_${template.id.replace(/-/g, "").slice(0, 6)}`;
+			const inserted = yield* store.insertConnection({
+				...input,
+				userId,
+				sharedConnectorId: template.id,
+				name: template.name,
+				slug,
+				url: template.url,
+				transport: template.transport,
+			});
+			if (Option.isSome(inserted)) return { connection: inserted.value, created: true };
+			const existing = yield* store.getSharedConnection(userId, template.id);
+			if (Option.isSome(existing)) return { connection: existing.value, created: false };
+		}
+		return yield* new ConnectorProblem({ reason: "duplicate" });
+	});
 
 	const backfillMetadata = Effect.fnUntraced(function* (
 		template: SharedConnector,
@@ -156,27 +200,22 @@ const make = Effect.gen(function* () {
 		});
 	});
 
-	/** Materializes a member's `mcp_connections` row for an `auth === "none"` template without any network call. */
+	/**
+	 * Materializes a member's `mcp_connections` row for an `auth === "none"` template without any network call.
+	 * Template shared headers are never copied onto the member row; McpClients.targetFor resolves them live.
+	 */
 	const ensureNoAuthConnection = Effect.fnUntraced(function* (userId: string, template: SharedConnector) {
 		const existing = yield* store.getSharedConnection(userId, template.id);
 		if (Option.isSome(existing)) return existing.value;
-		const shared = yield* sharedStore.readCredentials(template).pipe(Effect.catchTags({ UnreadableSecret: () => Effect.succeed<Credentials>({}) }));
-		const inserted = yield* store.insertConnection({
-			userId,
-			sharedConnectorId: template.id,
-			name: template.name,
-			slug: slugFor(template.name, yield* store.takenSlugs(userId)),
-			url: template.url,
-			transport: template.transport,
+		const { connection } = yield* insertSharedConnection(userId, template, {
 			auth: "none",
 			oauthClientId: null,
-			credentials: shared.headers ? { headers: shared.headers } : {},
+			credentials: {},
 			serverInfo: template.serverInfo,
 			tools: template.tools,
 			icon: template.icon,
 		});
-		if (Option.isSome(inserted)) return inserted.value;
-		return Option.getOrThrow(yield* store.getSharedConnection(userId, template.id));
+		return connection;
 	});
 
 	const refreshConnectionTools = Effect.fn("SharedConnectors.refreshTools")(function* (connection: Connection, options: { background?: boolean } = {}) {
@@ -258,45 +297,68 @@ const make = Effect.gen(function* () {
 	});
 
 	const prepareUpdate = Effect.fn("SharedConnectors.prepareUpdate")(function* (existing: SharedConnector, change: SharedConnectorUpdate) {
-		const patch: SharedConnectorPatch = {};
-		if (change.name !== undefined) patch.name = change.name.trim() || existing.name;
+		const prepared: PreparedSharedConnectorUpdate = {};
+		if (change.name !== undefined) prepared.name = change.name.trim() || existing.name;
 
 		if (existing.auth === "headers" && change.headerNames !== undefined) {
 			const valid = yield* validateHeaderNames(change.headerNames);
 			if (!valid.length) return yield* new ConnectorProblem({ reason: "no-header-names" });
-			patch.headerNames = valid;
+			prepared.headerNames = valid;
 		}
 
-		let metadata: { tools: SharedConnector["tools"]; serverInfo: SharedConnector["serverInfo"] } | undefined;
-		if (existing.auth !== "headers" && (change.headers !== undefined || change.clientId !== undefined || change.clientSecret !== undefined)) {
-			const saved = yield* sharedStore.readCredentials(existing).pipe(Effect.catchTags({ UnreadableSecret: () => Effect.succeed<Credentials>({}) }));
-			const nextCredentials: Credentials = { ...saved };
-			if (change.headers !== undefined) {
-				const parsed = yield* headerRecord(change.headers);
-				nextCredentials.headers = Object.keys(parsed).length ? parsed : undefined;
-				patch.headerNames = Object.keys(parsed);
+		if (existing.auth !== "headers" && change.headers !== undefined) {
+			const parsed = yield* headerRecord(change.headers);
+			prepared.replaceHeaders = parsed;
+			prepared.headerNames = Object.keys(parsed);
+			if (existing.auth === "none") {
+				const inspected = yield* clients.inspect({
+					url: existing.url,
+					transport: existing.transport,
+					headers: Object.keys(parsed).length ? parsed : undefined,
+				});
+				prepared.metadata = { tools: inspected.tools, serverInfo: inspected.serverInfo };
 			}
-			if (existing.auth === "oauth" && (change.clientId !== undefined || change.clientSecret !== undefined)) {
-				const nextId = change.clientId !== undefined ? change.clientId.trim() : (existing.oauthClientId ?? "");
-				if (change.clientSecret?.trim() && !nextId) return yield* new ConnectorProblem({ reason: "client-id" });
+		}
+
+		if (existing.auth === "oauth" && (change.clientId !== undefined || change.clientSecret !== undefined)) {
+			const nextId = change.clientId !== undefined ? change.clientId.trim() : (existing.oauthClientId ?? "");
+			if (change.clientSecret?.trim() && !nextId) return yield* new ConnectorProblem({ reason: "client-id" });
+			prepared.oauthClient = {
+				...(change.clientId !== undefined && { clientId: change.clientId.trim() }),
+				...(change.clientSecret !== undefined && { clientSecret: change.clientSecret.trim() }),
+			};
+		}
+
+		return prepared;
+	});
+
+	const applyUpdate = Effect.fn("SharedConnectors.applyUpdate")(function* (latest: SharedConnector, prepared: PreparedSharedConnectorUpdate) {
+		const patch: SharedConnectorPatch = {};
+		if (prepared.name !== undefined) patch.name = prepared.name;
+		if (prepared.headerNames !== undefined) patch.headerNames = prepared.headerNames;
+
+		if (prepared.replaceHeaders !== undefined || prepared.oauthClient !== undefined) {
+			const saved = yield* sharedStore.readCredentials(latest).pipe(Effect.catchTags({ UnreadableSecret: () => Effect.succeed<Credentials>({}) }));
+			const nextCredentials: Credentials = { ...saved };
+			if (prepared.replaceHeaders !== undefined) {
+				nextCredentials.headers = Object.keys(prepared.replaceHeaders).length ? prepared.replaceHeaders : undefined;
+			}
+			if (latest.auth === "oauth" && prepared.oauthClient !== undefined) {
+				const nextId = prepared.oauthClient.clientId !== undefined ? prepared.oauthClient.clientId : (latest.oauthClientId ?? "");
+				if (prepared.oauthClient.clientSecret && !nextId) return yield* new ConnectorProblem({ reason: "client-id" });
 				if (!nextId) {
 					delete nextCredentials.client;
 					patch.oauthClientId = null;
 				} else {
-					const keepSecret = change.clientSecret === undefined && nextId === saved.client?.client_id ? saved.client?.client_secret : undefined;
-					const nextSecret = change.clientSecret?.trim() || keepSecret;
+					const keepSecret = prepared.oauthClient.clientSecret === undefined && nextId === saved.client?.client_id ? saved.client?.client_secret : undefined;
+					const nextSecret = prepared.oauthClient.clientSecret || keepSecret;
 					nextCredentials.client = { client_id: nextId, ...(nextSecret && { client_secret: nextSecret }) };
 					patch.oauthClientId = nextId;
 				}
 			}
-			if (existing.auth === "none" && change.headers !== undefined) {
-				const inspected = yield* clients.inspect({ url: existing.url, transport: existing.transport, headers: nextCredentials.headers });
-				metadata = { tools: inspected.tools, serverInfo: inspected.serverInfo };
-			}
 			patch.credentials = nextCredentials;
 		}
-
-		return { patch, metadata };
+		return patch;
 	});
 
 	const authenticate = <E>(
@@ -356,13 +418,7 @@ const make = Effect.gen(function* () {
 					yield* clients.forget(current.value.id);
 					connection = Option.getOrThrow(yield* store.getConnection(current.value.id, userId));
 				} else {
-					const inserted = yield* store.insertConnection({
-						userId,
-						sharedConnectorId: live.id,
-						name: live.name,
-						slug: slugFor(live.name, yield* store.takenSlugs(userId)),
-						url: live.url,
-						transport: live.transport,
+					const { connection: inserted, created } = yield* insertSharedConnection(userId, live, {
 						auth: "headers",
 						oauthClientId: null,
 						credentials: { headers: userHeaders },
@@ -370,13 +426,12 @@ const make = Effect.gen(function* () {
 						tools,
 						icon,
 					});
-					if (Option.isSome(inserted)) connection = inserted.value;
+					if (created) connection = inserted;
 					else {
-						const raced = Option.getOrThrow(yield* store.getSharedConnection(userId, live.id));
-						yield* store.saveCredentials(raced.id, { headers: userHeaders }, { status: "connected" });
-						yield* store.saveTools(raced.id, tools, serverInfo);
-						yield* clients.forget(raced.id);
-						connection = Option.getOrThrow(yield* store.getConnection(raced.id, userId));
+						yield* store.saveCredentials(inserted.id, { headers: userHeaders }, { status: "connected" });
+						yield* store.saveTools(inserted.id, tools, serverInfo);
+						yield* clients.forget(inserted.id);
+						connection = Option.getOrElse(yield* store.getConnection(inserted.id, userId), () => inserted);
 					}
 				}
 				yield* backfillMetadata(live, { serverInfo, icon });
@@ -454,10 +509,14 @@ const make = Effect.gen(function* () {
 			...(target.workspaceSlug && { workspaceSlug: target.workspaceSlug }),
 		};
 
+		// Re-read the template's current shared headers/client for inspection, while persisting only personal tokens on the member row.
+		const liveShared = yield* readSharedCredentials(template);
+		const memberCreds = memberOnlyCredentials(result.credentials);
+
 		const existing = yield* store.getSharedConnection(userId, template.id);
 		if (Option.isSome(existing)) {
 			const id = existing.value.id;
-			yield* store.saveCredentials(id, result.credentials, { status: "connected" });
+			yield* store.saveCredentials(id, memberCreds, { status: "connected" });
 			yield* clients.forget(id);
 			const refreshed = yield* store.getConnection(id, userId);
 			if (Option.isSome(refreshed)) {
@@ -471,39 +530,35 @@ const make = Effect.gen(function* () {
 			return { id, ...doneMeta } satisfies CompletedSignIn;
 		}
 
-		const provider = oauth.unsaved(result.credentials, CALLBACK_PATH);
+		const mergedForInspect: Credentials = {
+			...memberCreds,
+			...(liveShared.headers && { headers: liveShared.headers }),
+			...(liveShared.client ? { client: liveShared.client, clientIsDynamic: false } : {}),
+		};
+		const provider = oauth.unsaved(mergedForInspect, CALLBACK_PATH);
 		const { tools, serverInfo, icons } = yield* clients.inspect({
 			url: template.url,
 			transport: template.transport,
-			headers: result.credentials.headers,
+			headers: liveShared.headers,
 			oauth: provider,
 		});
 		const icon = template.icon ?? (yield* fetchIcon(guard.fetch, template.url, icons));
 		if (!(yield* verifyTargetAccess(target))) return yield* new ConnectorProblem({ reason: "no-workspace-access" });
+		const finalMemberCreds = memberOnlyCredentials(provider.credentials);
 
-		const inserted = yield* store.insertConnection({
-			userId,
-			sharedConnectorId: template.id,
-			name: template.name,
-			slug: slugFor(template.name, yield* store.takenSlugs(userId)),
-			url: template.url,
-			transport: template.transport,
+		const { connection: inserted, created } = yield* insertSharedConnection(userId, template, {
 			auth: "oauth",
 			oauthClientId: template.oauthClientId,
-			credentials: provider.credentials,
+			credentials: finalMemberCreds,
 			serverInfo,
 			tools,
 			icon,
 		});
-		let connectionId: string;
-		if (Option.isSome(inserted)) connectionId = inserted.value.id;
-		else {
-			const raced = yield* store.getSharedConnection(userId, template.id);
-			if (Option.isNone(raced)) return yield* new ConnectorProblem({ reason: "removed-during-sign-in" });
-			yield* store.saveCredentials(raced.value.id, provider.credentials, { status: "connected" });
-			yield* store.saveTools(raced.value.id, tools, serverInfo);
-			yield* clients.forget(raced.value.id);
-			connectionId = raced.value.id;
+		const connectionId = inserted.id;
+		if (!created) {
+			yield* store.saveCredentials(connectionId, finalMemberCreds, { status: "connected" });
+			yield* store.saveTools(connectionId, tools, serverInfo);
+			yield* clients.forget(connectionId);
 		}
 		yield* backfillMetadata(template, { serverInfo, icon });
 		return { id: connectionId, ...doneMeta } satisfies CompletedSignIn;
@@ -524,42 +579,47 @@ const make = Effect.gen(function* () {
 		return sharedConnectorView(freshConnector, freshConnection);
 	});
 
-	const changeMemberSettings = Effect.fn("SharedConnectors.changeMemberSettings")(function* (
+	const changeMemberSettings = <E>(
 		userId: string,
 		template: SharedConnector,
 		change: MemberConnectionChange,
-	) {
-		const connection =
-			template.auth === "none"
-				? yield* ensureNoAuthConnection(userId, template)
-				: Option.getOrUndefined(yield* store.getSharedConnection(userId, template.id));
-		if (!connection) return yield* new ConnectorProblem({ reason: "not-connected" });
+		recheckAccess: Effect.Effect<void, E>,
+	): Effect.Effect<SharedConnectorView, SharedConnectorError | E> =>
+		Effect.gen(function* () {
+			const connection =
+				template.auth === "none"
+					? yield* ensureNoAuthConnection(userId, template)
+					: Option.getOrUndefined(yield* store.getSharedConnection(userId, template.id));
+			if (!connection) return yield* new ConnectorProblem({ reason: "not-connected" });
 
-		if (change.headers) {
-			if (template.auth !== "headers") return yield* new ConnectorProblem({ reason: "no-sign-in" });
-			const headers = yield* checkUserHeaders(template, change.headers);
-			const { tools, serverInfo } = yield* clients.inspect({ url: template.url, transport: template.transport, headers });
-			yield* store.saveCredentials(connection.id, { headers }, { status: "connected" });
-			yield* store.saveTools(connection.id, tools, serverInfo);
-			yield* clients.forget(connection.id);
-		}
-
-		let toolRules: Record<string, Rule> | undefined;
-		if (change.rules) {
-			const latest = Option.getOrElse(yield* store.getConnection(connection.id, userId), () => connection);
-			const known = new Set(latest.tools.map((tool) => tool.name));
-			toolRules = { ...latest.toolRules };
-			for (const [tool, rule] of Object.entries(change.rules)) {
-				if (!known.has(tool)) continue;
-				if (rule === null) delete toolRules[tool];
-				else toolRules[tool] = rule;
+			if (change.headers) {
+				if (template.auth !== "headers") return yield* new ConnectorProblem({ reason: "no-sign-in" });
+				const headers = yield* checkUserHeaders(template, change.headers);
+				const { tools, serverInfo } = yield* clients.inspect({ url: template.url, transport: template.transport, headers });
+				yield* recheckAccess;
+				const live = yield* sharedStore.getById(template.id);
+				if (Option.isNone(live)) return yield* new ConnectorProblem({ reason: "not-found" });
+				yield* store.saveCredentials(connection.id, { headers }, { status: "connected" });
+				yield* store.saveTools(connection.id, tools, serverInfo);
+				yield* clients.forget(connection.id);
 			}
-		}
 
-		const updated = yield* store.updateConnection(connection.id, userId, { enabled: change.enabled, toolRules });
-		if (Option.isNone(updated)) return yield* new ConnectorProblem({ reason: "not-found" });
-		return sharedConnectorView(template, updated.value);
-	});
+			let toolRules: Record<string, Rule> | undefined;
+			if (change.rules) {
+				const latest = Option.getOrElse(yield* store.getConnection(connection.id, userId), () => connection);
+				const known = new Set(latest.tools.map((tool) => tool.name));
+				toolRules = { ...latest.toolRules };
+				for (const [tool, rule] of Object.entries(change.rules)) {
+					if (!known.has(tool)) continue;
+					if (rule === null) delete toolRules[tool];
+					else toolRules[tool] = rule;
+				}
+			}
+
+			const updated = yield* store.updateConnection(connection.id, userId, { enabled: change.enabled, toolRules });
+			if (Option.isNone(updated)) return yield* new ConnectorProblem({ reason: "not-found" });
+			return sharedConnectorView(template, updated.value);
+		});
 
 	const disconnect = Effect.fn("SharedConnectors.disconnect")(function* (userId: string, template: SharedConnector) {
 		const existing = yield* store.getSharedConnection(userId, template.id);
@@ -580,9 +640,13 @@ const make = Effect.gen(function* () {
 			if (entry.connection) {
 				if (entry.connection.enabled) connections.push(entry.connection);
 			} else if (entry.connector.auth === "none") {
-				const materialized = yield* ensureNoAuthConnection(userId, entry.connector).pipe(Effect.catchTags({ UnreadableSecret: Effect.die }));
-				usedSlugs.add(materialized.slug);
-				if (materialized.enabled) connections.push(materialized);
+				const materialized = yield* ensureNoAuthConnection(userId, entry.connector).pipe(
+					Effect.catchTags({ UnreadableSecret: Effect.die, ConnectorProblem: () => Effect.succeed<Connection | null>(null) }),
+				);
+				if (materialized) {
+					usedSlugs.add(materialized.slug);
+					if (materialized.enabled) connections.push(materialized);
+				}
 			} else {
 				const slug = slugFor(entry.connector.name, usedSlugs);
 				usedSlugs.add(slug);
@@ -616,6 +680,7 @@ const make = Effect.gen(function* () {
 	return SharedConnectors.of({
 		prepareNew,
 		prepareUpdate,
+		applyUpdate,
 		authenticate,
 		completeSignIn,
 		refresh,
