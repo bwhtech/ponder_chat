@@ -49,7 +49,7 @@ const { default: ponder } = await import("../../app.ts");
 const EMBED = "https://embed.example.org";
 const CHAT = "https://chat.example.org";
 
-const who = { admin: `admin-${tag}`, ana: `ana-${tag}`, bob: `bob-${tag}`, cy: `cy-${tag}`, dan: `dan-${tag}`, eve: `eve-${tag}` } as const;
+const who = { admin: `admin-${tag}`, ana: `ana-${tag}`, bob: `bob-${tag}`, cy: `cy-${tag}`, dan: `dan-${tag}`, eve: `eve-${tag}`, fay: `fay-${tag}` } as const;
 type Who = keyof typeof who;
 const emailOf = (person: Who) => `${person}-${tag}@example.invalid`;
 const actor = (person: Who) => ({ id: who[person], email: emailOf(person), origin: CHAT });
@@ -899,6 +899,16 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			assert.strictEqual(switched.response.status, 200);
 			assert.strictEqual(switched.response.headers.get("clear-site-data"), '"storage"');
 			assert.deepStrictEqual(switched.setCookies.map((each) => each.split("=")[0]).sort(), ["ponder_embed", "system_user", "user_id"]);
+			// Another person or another Ponder session on the same Frappe site clears storage too.
+			await signIn("bob", workspaceId, connectorId, "clear-bob");
+			const bobs = await open(((await launch("bob", workspaceId, dashboard.id)).body as Extract<DashboardLaunchResult, { ok: true }>).launchUrl, reload.cookie);
+			assert.strictEqual(bobs.response.status, 200);
+			assert.strictEqual(bobs.response.headers.get("clear-site-data"), '"storage"');
+			const secondSession = `clear-ana-2-${tag}`;
+			await database((sql) => sql`insert into sessions (id, token, "userId", "expiresAt") values (${secondSession}, ${`token-${secondSession}`}, ${who.ana}, now() + interval '1 day')`);
+			const reSigned = await open(((await launch("ana", workspaceId, dashboard.id, "chat.example.org", secondSession)).body as Extract<DashboardLaunchResult, { ok: true }>).launchUrl, reload.cookie);
+			assert.strictEqual(reSigned.response.status, 200);
+			assert.strictEqual(reSigned.response.headers.get("clear-site-data"), '"storage"');
 		});
 
 		it("passes a page too big for the route script through as it came, and never adds it to a download", async () => {
@@ -932,11 +942,12 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 
 		it("has a launch limit of its own, apart from the connector limit", async () => {
 			const { workspaceId, connectorId, dashboard } = await setup("limits");
-			await signIn("cy", workspaceId, connectorId, "limits-cy");
+			await workspaces((s) => s.setMember(actor("ana"), workspaceId, who.fay, "edit"));
+			await signIn("fay", workspaceId, connectorId, "limits-fay");
 			const RateLimits = await import("../../limits/RateLimits.ts");
-			await runPromise(RateLimits.RateLimits.use((limits) => Effect.forEach(Array.from({ length: 30 }), () => limits.take("connector", who.cy))));
-			assert.strictEqual((await call("cy", "PATCH", `/api/workspaces/${workspaceId}/dashboards/${dashboard.id}`, { title: "limits renamed" })).status, 429);
-			const launched = await launch("cy", workspaceId, dashboard.id);
+			await runPromise(RateLimits.RateLimits.use((limits) => Effect.forEach(Array.from({ length: 30 }), () => limits.take("connector", who.fay))));
+			assert.strictEqual((await call("fay", "PATCH", `/api/workspaces/${workspaceId}/dashboards/${dashboard.id}`, { title: "limits renamed" })).status, 429);
+			const launched = await launch("fay", workspaceId, dashboard.id);
 			assert.strictEqual(launched.status, 200);
 			assert.isTrue(launched.body.ok);
 		});

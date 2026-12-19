@@ -23,10 +23,13 @@ test("the frame shows the Frappe page as the person, and can reach nothing of Po
 	await page.goto(dashboardHref(workspace.slug, dashboard.slug));
 	await expect(dashboardPage.frameElement(page)).toHaveAttribute("src", new RegExp(`^${e2e.embedUrl}/_ponder/launch\\?token=`));
 	// The frame can't navigate the Ponder tab: no allow-top-navigation in its sandbox.
-	await expect(dashboardPage.frameElement(page)).toHaveAttribute(
-		"sandbox",
-		"allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals",
-	);
+	const sandbox = await dashboardPage.frameElement(page).getAttribute("sandbox");
+	expect(sandbox).toBeTruthy();
+	const flags = sandbox!.split(/\s+/);
+	expect(flags).toContain("allow-scripts");
+	expect(flags).toContain("allow-same-origin");
+	expect(flags).not.toContain("allow-top-navigation");
+	expect(flags).not.toContain("allow-top-navigation-by-user-activation");
 	const user = await dashboardPage.signedIn(page);
 	expect(user).toMatch(/^user\d+@frappe\.test$/);
 

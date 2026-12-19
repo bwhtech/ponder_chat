@@ -83,10 +83,16 @@ export const embedApp = new Hono()
 				if (opened.kind === "blocked") return c.html(authRequiredPage(opened.reason, [opened.parentOrigin]), 401, policy([opened.parentOrigin]));
 				const embedHost = Option.getOrElse(config.embedHost, () => new URL(c.req.url).host);
 				const sameSite = embedSameSite(embedHost, opened.session.parentOrigin);
-				// A new session, or one for another site: what the last site's pages kept on the shared origin goes.
+				// A new session, another person or Ponder session, or another site: what the last page kept on the shared origin goes.
 				// "storage" leaves the cookies, which this answer sets, and the HTTP cache.
 				const prior = yield* openSession(cookieValue(c.req.header("cookie"), SESSION_COOKIE));
-				if (Option.isNone(prior) || prior.value.frappeOrigin !== opened.session.frappeOrigin) c.header("Clear-Site-Data", '"storage"');
+				if (
+					Option.isNone(prior) ||
+					prior.value.frappeOrigin !== opened.session.frappeOrigin ||
+					prior.value.userId !== opened.session.userId ||
+					prior.value.sessionId !== opened.session.sessionId
+				)
+					c.header("Clear-Site-Data", '"storage"');
 				for (const cookie of launchCookies(yield* sealSession(opened.session), opened.user, opened.systemUser, sameSite)) c.header("Set-Cookie", cookie, { append: true });
 				// A path of the site only: the Dashboard's path is checked when it is saved (dashboards/paths.ts).
 				const path = opened.path.startsWith("/") && !/^\/[/\\]/.test(opened.path) ? opened.path : "/";

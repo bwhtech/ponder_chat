@@ -125,9 +125,10 @@ test("an HTML artifact can't reach the Frappe site through the embed host, even 
 	const since = Date.now();
 	const marker = `exfil-${since}`;
 	const target = (way: string) => `${e2e.embedUrl}/api/method/demo.query?exfil=secret&${marker}=${way}`;
-	const answers: { way: string; status: number }[] = [];
-	page.on("response", (response) => {
-		if (response.url().includes(marker)) answers.push({ way: new URL(response.url()).searchParams.get(marker) ?? "", status: response.status() });
+	const answers: { way: string; status: number; body: string }[] = [];
+	page.on("response", async (response) => {
+		if (response.url().includes(marker))
+			answers.push({ way: new URL(response.url()).searchParams.get(marker) ?? "", status: response.status(), body: await response.text().catch(() => "") });
 	});
 	const blocked = page.waitForEvent("console", (message) => message.text().includes(`${marker}=fetch`) && message.text().includes("connect-src"));
 	await page.goto("/");
@@ -141,7 +142,9 @@ test("an HTML artifact can't reach the Frappe site through the embed host, even 
 	// session cookie if the browser sends it, but the embed host refuses it (403): the artifact's page started it, not the embed host's.
 	await blocked;
 	await expect.poll(() => answers.map((answer) => answer.way)).toContain("navigate");
-	expect(answers).toEqual([{ way: "navigate", status: 403 }]);
+	expect(answers).toEqual([
+		{ way: "navigate", status: 403, body: "This request came from another site. Open the Dashboard from Ponder." },
+	]);
 	expect(await frappeRequests(page, e2e.mcpOAuthUrl, since, marker)).toEqual([]);
 });
 
