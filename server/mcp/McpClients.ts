@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
 import type * as Scope from "effect/Scope";
 import type { SqlError } from "effect/sql/SqlError";
@@ -12,9 +13,10 @@ import * as NetGuard from "../net/NetGuard.ts";
 import { withPeer } from "../tracing/http.ts";
 import * as ConnectorOAuth from "./ConnectorOAuth.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
-import type { Connection, ServerInfo, ToolInfo, Transport } from "./ConnectorStore.ts";
+import type { Connection, Credentials, ServerInfo, ToolInfo, Transport } from "./ConnectorStore.ts";
 import { ConnectorFailed, ConnectorProblem, describeError, isUnauthorized, NeedsSignIn, sdkFailure } from "./errors.ts";
 import { listedIcons } from "./icon.ts";
+import * as SharedConnectorStore from "./SharedConnectorStore.ts";
 import { toToolInfo } from "./tools.ts";
 
 /**
@@ -128,6 +130,7 @@ export class McpClients extends Context.Service<
 const make = Effect.gen(function* () {
 	const transport = yield* McpTransport;
 	const store = yield* ConnectorStore.ConnectorStore;
+	const sharedStore = yield* Effect.serviceOption(SharedConnectorStore.SharedConnectorStore);
 	const oauth = yield* ConnectorOAuth.ConnectorOAuth;
 
 	/** One request to the server, within `limit`. Its HTTP requests are marked as MCP, and their host left out (tracing/http.ts). */
@@ -179,7 +182,28 @@ const make = Effect.gen(function* () {
 						.pipe(Effect.andThen(Effect.fail(new NeedsSignIn({ reason: "unreadable" })))),
 			}),
 		);
-		const credentials = yield* oauth.freshCredentials(connection, saved).pipe(
+		let resolved: Credentials = saved;
+		if (connection.sharedConnectorId && Option.isSome(sharedStore)) {
+			const template = yield* sharedStore.value.getById(connection.sharedConnectorId);
+			if (Option.isNone(template)) return yield* new ConnectorProblem({ reason: "not-found" });
+			const sharedCreds = yield* sharedStore.value.readCredentials(template.value).pipe(
+				Effect.catchTags({
+					UnreadableSecret: () => Effect.fail(new ConnectorProblem({ reason: "app-secret-unreadable" })),
+				}),
+			);
+			const headers = template.value.auth === "headers" ? saved.headers : sharedCreds.headers;
+			const clientPatch = sharedCreds.client
+				? { client: sharedCreds.client, clientIsDynamic: false }
+				: saved.clientIsDynamic && saved.client
+					? { client: saved.client, clientIsDynamic: true }
+					: { client: undefined, clientIsDynamic: undefined };
+			resolved = {
+				...saved,
+				headers,
+				...clientPatch,
+			};
+		}
+		const credentials = yield* oauth.freshCredentials(connection, resolved).pipe(
 			Effect.catchTags({ NeedsSignIn: (error) => store.setStatus(connection.id, "needs_sign_in", "The sign-in ended. Sign in again.").pipe(Effect.andThen(Effect.fail(error))) }),
 		);
 		return {

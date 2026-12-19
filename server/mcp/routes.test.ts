@@ -25,9 +25,11 @@ import * as ConnectorStore from "./ConnectorStore.ts";
 import * as Connectors from "./Connectors.ts";
 import { ConnectorFailed, ConnectorProblem, NeedsSignIn } from "./errors.ts";
 import { connectorsApi, oauthCallback } from "./routes.ts";
+import * as WorkspaceConnectors from "./WorkspaceConnectors.ts";
 
 type Service = Connectors.Connectors["Service"];
-type Stubs = { connectors?: Partial<Service>; session?: string | null };
+type WorkspaceService = WorkspaceConnectors.WorkspaceConnectors["Service"];
+type Stubs = { connectors?: Partial<Service>; workspaceConnectors?: Partial<WorkspaceService>; session?: string | null };
 
 /** A service with only the methods a test needs: a call to any other is a defect. */
 const stub = <I, S>(tag: Context.Key<I, S>, impl: Partial<S>) => Layer.succeed(tag, expected<S>(impl));
@@ -42,7 +44,7 @@ const callsTo = (name: string) => calls.filter(([one]) => one === name).map(([, 
 const view = (id: string) => expected<Connectors.ConnectorView>({ id, name: `Connector ${id}` });
 
 /** Makes the app's runtime one of stand-ins, with the test's changes to them. */
-function install({ connectors = {}, session = "ana" }: Stubs = {}) {
+function install({ connectors = {}, workspaceConnectors = {}, session = "ana" }: Stubs = {}) {
 	const logger = Logger.make(({ message }) => logs.push((Array.isArray(message) ? message : [message]).map(String).join(" ")));
 	const layer = Layer.mergeAll(
 		stub(Connectors.Connectors, {
@@ -54,6 +56,10 @@ function install({ connectors = {}, session = "ana" }: Stubs = {}) {
 			removeConnector: (user, id) => Effect.as(called("remove", user, id), id === "c1"),
 			completeSignIn: (user, params) => Effect.as(called("complete", user, params), { id: "c9" }),
 			...connectors,
+		}),
+		stub(WorkspaceConnectors.WorkspaceConnectors, {
+			completeSignIn: (user, params) => Effect.as(called("complete", user, params), { id: "c9" }),
+			...workspaceConnectors,
 		}),
 		stub(ConnectorStore.ConnectorStore, { takeSignIn: (state, user) => Effect.as(called("takeSignIn", state, user), Option.none()) }),
 		stub(Auth.Auth, {
@@ -240,10 +246,71 @@ describe("the OAuth callback", () => {
 	});
 
 	it("shows why the sign-in could not complete, and logs it", async () => {
-		install({ connectors: { completeSignIn: fails(new ConnectorProblem({ reason: "sign-in-expired" })) } });
+		install({ workspaceConnectors: { completeSignIn: fails(new ConnectorProblem({ reason: "sign-in-expired" })) } });
 		const { message } = await callback("?code=c&state=s4");
 		assert.deepInclude(message, { ok: false, error: "This sign-in expired or was used already. Start it again from Settings, Connectors.", state: "s4" });
 		assert.isTrue(logs.some((line) => line.includes("connectors: sign-in:")));
+	});
+
+	it("returns workspace details and redirects back to the workspace for workspace connector sign-ins", async () => {
+		install({
+			workspaceConnectors: {
+				completeSignIn: (user, params) =>
+					Effect.as(called("complete", user, params), {
+						id: "conn-1",
+						scope: "workspace" as const,
+						sharedConnectorId: "wc-1",
+						workspaceId: "w-1",
+						workspaceSlug: "design",
+					}),
+			},
+		});
+		const { response, html, message, back } = await callback("?code=ws-code&state=ws1");
+		assert.strictEqual(response.status, 200);
+		assert.include(html, "Connected. You can close this window.");
+		assert.deepStrictEqual(message, {
+			type: "ponder:connector-sign-in",
+			ok: true,
+			id: "conn-1",
+			state: "ws1",
+			scope: "workspace",
+			sharedConnectorId: "wc-1",
+			workspaceId: "w-1",
+		});
+		assert.deepStrictEqual(Object.fromEntries(back), { w: "design", workspace_connector: "wc-1" });
+	});
+
+	it("redirects back to the workspace when a workspace connector sign-in is cancelled", async () => {
+		const taken: ConnectorStore.SignIn = {
+			connectionId: null,
+			sharedConnectorId: "wc-2",
+			secret: {
+				redirectUrl: "https://chat.example.org/oauth/mcp/callback",
+				credentials: {},
+				shared: { scope: "workspace", connectorId: "wc-2", workspaceId: "w-2", workspaceSlug: "eng" },
+			},
+		};
+		// Install with takeSignIn returning the workspace target so cancelled redirects return to the workspace.
+		const layer = Layer.mergeAll(
+			stub(Connectors.Connectors, {}),
+			stub(WorkspaceConnectors.WorkspaceConnectors, {}),
+			stub(ConnectorStore.ConnectorStore, { takeSignIn: (state, user) => Effect.as(called("takeSignIn", state, user), Option.some(taken)) }),
+			stub(Auth.Auth, { getSession: () => Effect.succeed(Option.some(expected<Auth.Session>({ user: { id: "ana" } }))) }),
+			stub(RateLimits.RateLimits, { take: () => Effect.succeed(0) }),
+			stub(NetGuard.NetGuard, { mcpUrlProblem: () => Option.none() }),
+			stub(PonderConfig.PonderConfig, { hosts: ["chat.example.org"] }),
+			Logger.layer([]),
+		);
+		void installed?.dispose();
+		installed = expected<ReturnType<typeof runtime>>(ManagedRuntime.make(layer));
+		Reflect.set(globalThis, RUNTIME, installed);
+		const { message, back } = await callback("?error=access_denied&state=ws2");
+		assert.strictEqual(message.error, "The sign-in was cancelled. Nothing was saved.");
+		assert.strictEqual(message.scope, "workspace");
+		assert.strictEqual(message.workspaceId, "w-2");
+		assert.strictEqual(message.sharedConnectorId, "wc-2");
+		assert.strictEqual(back.get("w"), "eng");
+		assert.strictEqual(back.get("connector_error"), "The sign-in was cancelled. Nothing was saved.");
 	});
 
 	it("escapes a value that could close the script tag", async () => {
@@ -254,7 +321,7 @@ describe("the OAuth callback", () => {
 	});
 
 	it("does not answer an interrupted sign-in", async () => {
-		install({ connectors: { completeSignIn: () => Effect.interrupt } });
+		install({ workspaceConnectors: { completeSignIn: () => Effect.interrupt } });
 		assert.strictEqual((await app.request("/oauth/mcp/callback?code=c&state=s5")).status, 500);
 	});
 });

@@ -1,23 +1,25 @@
 import { nextTick, onMounted, reactive, ref } from "vue";
+import type { WorkspaceConnector } from "./connectors";
 import type { WorkspaceDetail } from "./store";
 
 /**
- * The workspace dialogs: New workspace, Instructions and Share (WorkspaceDialogs.vue). Their
+ * The workspace dialogs: New workspace, Instructions, Add connector and Share (WorkspaceDialogs.vue). Their
  * code loads the first time one opens; meanwhile the shell draws the dialog's frame and fields
  * (WorkspaceDialogPlaceholder.vue), as it does for Settings. `request` stays after closing, so
  * the dialog can play its closing transition. A document's Details open in the side panel
  * (DocumentDetails.vue).
  *
  * `quiet`: no "saved" toast for the instructions. The page asks for it when the save does a
- * setup step still to do: the step's card leaves, its progress fills and the status line says
- * so, where a toast would cover them (WorkspacePage.vue). Share saves each change at once, and
- * shows it in the dialog, with no toast: `onSaved` gets each answer, and `onGone` runs when the
- * person can no longer use the workspace, or it was deleted.
+ * setup step still to do: the step's card leaves and the status line says so, where a toast
+ * would cover them (WorkspacePage.vue). Share saves each change at once, and shows it in the
+ * dialog, with no toast: `onSaved` gets each answer, and `onGone` runs when the person can no
+ * longer use the workspace, or it was deleted.
  */
 export type WorkspaceDialogRequest =
 	/** `onMade` opens the new workspace as the sidebar does. */
 	| { kind: "new"; onMade: (slug: string) => void }
 	| { kind: "instructions"; workspace: WorkspaceDetail; onSaved: (workspace: WorkspaceDetail) => void; quiet?: boolean }
+	| { kind: "connector"; workspaceId: string; onSaved: (connector: WorkspaceConnector) => void; onAuthenticateNow: (connector: WorkspaceConnector) => void }
 	| { kind: "share"; workspace: WorkspaceDetail; onSaved: (workspace: WorkspaceDetail) => void; onGone: () => void };
 
 /** `serial` goes up with each request, so a dialog opened again starts from its workspace, not from what was typed before. */
@@ -79,5 +81,6 @@ export const INSTRUCTIONS_DIALOG_WIDTH = "max-w-2xl";
 export function dialogTitle(request: WorkspaceDialogRequest) {
 	if (request.kind === "new") return "New workspace";
 	if (request.kind === "instructions") return "Instructions";
+	if (request.kind === "connector") return "Add workspace connector";
 	return `Share “${request.workspace.name}”`;
 }

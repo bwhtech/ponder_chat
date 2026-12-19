@@ -10,7 +10,7 @@ import * as NetGuard from "../net/NetGuard.ts";
 import type { UnreadableSecret } from "../secrets/Secrets.ts";
 import * as Tracing from "../tracing/Tracing.ts";
 import type { ConnectorView } from "../../shared/connectors.ts";
-import { SIGN_IN_AGAIN, type CatalogConnector, type CatalogData, type CatalogTool, type OffTool } from "./catalog.ts";
+import { SIGN_IN_AGAIN, SIGN_IN_AGAIN_WORKSPACE, type CatalogConnector, type CatalogData, type CatalogTool, type OffTool } from "./catalog.ts";
 import * as ConnectorOAuth from "./ConnectorOAuth.ts";
 import { CALLBACK_PATH } from "./ConnectorOAuth.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
@@ -78,10 +78,27 @@ export type ConnectorChange = {
 };
 
 /** Headers Ponder sets itself, or that would change how the request travels. */
-const RESERVED_HEADERS = /^(host|content-length|content-type|connection|transfer-encoding|accept|mcp-session-id|mcp-protocol-version|cookie)$/i;
+export const RESERVED_HEADERS = /^(host|content-length|content-type|connection|transfer-encoding|accept|mcp-session-id|mcp-protocol-version|cookie)$/i;
+
+/** Checks header names without values (for workspace connector definitions where each member enters their own key). */
+export const validateHeaderNames = Effect.fnUntraced(function* (names: readonly string[]) {
+	const seen = new Set<string>();
+	const valid: string[] = [];
+	for (const raw of names) {
+		const key = raw.trim();
+		if (!key) continue;
+		if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key)) return yield* new ConnectorProblem({ reason: "header-name", detail: key });
+		if (RESERVED_HEADERS.test(key)) return yield* new ConnectorProblem({ reason: "header-reserved", detail: key });
+		const lower = key.toLowerCase();
+		if (seen.has(lower)) continue;
+		seen.add(lower);
+		valid.push(key);
+	}
+	return valid;
+});
 
 /** The headers the person entered, checked. Not traced: it is a few string checks. */
-const headerRecord = Effect.fnUntraced(function* (headers: { name: string; value: string }[]) {
+export const headerRecord = Effect.fnUntraced(function* (headers: { name: string; value: string }[]) {
 	const record: Record<string, string> = {};
 	for (const { name, value } of headers) {
 		const key = name.trim();
@@ -159,7 +176,7 @@ const make = Effect.gen(function* () {
 	const background = yield* FiberSet.make();
 
 	const mine = Effect.fn("Connectors.mine")(function* (userId: string, id: string) {
-		const connection = yield* store.getConnection(id, userId);
+		const connection = yield* store.getPersonalConnection(id, userId);
 		if (Option.isNone(connection)) return yield* new ConnectorProblem({ reason: "not-found" });
 		return connection.value;
 	});
@@ -315,8 +332,9 @@ const make = Effect.gen(function* () {
 	});
 
 	const removeConnector = Effect.fn("Connectors.removeConnector")(function* (userId: string, id: string) {
-		yield* clients.forget(id);
-		return yield* store.deleteConnection(id, userId);
+		const removed = yield* store.deletePersonalConnection(id, userId);
+		if (removed) yield* clients.forget(id);
+		return removed;
 	});
 
 	// The span's name and attributes are the ones it had before Effect. Counts only: never a
@@ -340,12 +358,13 @@ const make = Effect.gen(function* () {
 		const found = yield* store.getConnection(connectionId, userId);
 		if (Option.isNone(found)) return "This connector was removed.";
 		const connection = found.value;
-		if (!connection.enabled) return `${connection.name} is turned off in Settings, Connectors.`;
+		const where = connection.sharedConnectorId ? "on the workspace page" : "in Settings, Connectors";
+		if (!connection.enabled) return `${connection.name} is turned off ${where}.`;
 		if (connection.status === "needs_sign_in") return needsSignIn(connection);
 		const info = connection.tools.find((each) => each.name === tool);
 		if (!info) return `${connection.name} has no tool named ${toolLabel(tool)} now.`;
 		const rule = ruleOf(connection, info);
-		if (rule === "off") return `The person turned ${toolLabel(tool)} off in Settings, Connectors.`;
+		if (rule === "off") return `The person turned ${toolLabel(tool)} off ${where}.`;
 		if (rule === "ask" && !approved) return `${toolLabel(tool)} asks the person first, and they did not approve this call, so it did not run. Tell the person: it will ask them on their next message.`;
 		return yield* clients.call(connection, tool, (input ?? {}) as Record<string, unknown>).pipe(
 			Effect.tap((called) => (called.isError ? Tracing.annotate({ "ponder.outcome": "tool_error" }) : Effect.void)),
@@ -385,7 +404,7 @@ export const layer = Layer.effect(Connectors, make);
  * The catalog of these connections, within MAX_CATALOG_TOOLS and MAX_CATALOG_CHARS. The
  * names of the tools that are off count toward the characters too.
  */
-export function catalogFrom(connections: Connection[]): CatalogData {
+export function catalogFrom(connections: Connection[], extraUnavailable: CatalogConnector[] = []): CatalogData {
 	const signedIn = connections.filter((connection) => connection.status === "connected");
 	const off = offTools(signedIn);
 	const perConnection = signedIn.map(catalogTools);
@@ -393,7 +412,7 @@ export function catalogFrom(connections: Connection[]): CatalogData {
 	const kept = fairShare(perConnection, MAX_CATALOG_CHARS - JSON.stringify(off).length).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 	return {
 		tools: kept,
-		connectors: connections.map((connection) => catalogConnector(connection, kept)),
+		connectors: [...connections.map((connection) => catalogConnector(connection, kept)), ...extraUnavailable],
 		leftOut: total - kept.length,
 		off,
 	};
@@ -471,6 +490,7 @@ function catalogConnector(connection: Connection, tools: CatalogTool[]): Catalog
 		tools: tools.filter((tool) => tool.connectionId === connection.id).length,
 		...(connection.status === "needs_sign_in" && { unavailable: "sign-in" as const }),
 		...(connection.status === "error" && { unavailable: "error" as const }),
+		...(connection.sharedConnectorId && { workspace: true }),
 	};
 }
 
@@ -483,4 +503,4 @@ const MAX_SERVER_TEXT = 200;
 const toolLabel = (tool: string) => (tool.length > 64 ? `${tool.slice(0, 64)}…` : tool);
 
 const needsSignIn = (connection: Connection) =>
-	`${connection.name} ${SIGN_IN_AGAIN} Tell them, and don't try its tools again in this reply.`;
+	`${connection.name} ${connection.sharedConnectorId ? SIGN_IN_AGAIN_WORKSPACE : SIGN_IN_AGAIN} Tell them, and don't try its tools again in this reply.`;

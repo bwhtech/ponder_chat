@@ -96,8 +96,8 @@ export async function turnContextStep(
 			return runStep(Memory.Memory.use((memory) => memory.forRun({ threadId, user: owner }, loaded)));
 		}),
 		gatherContext("connectors", `person ${owner}`, EMPTY_CATALOG, async () => {
-			const Connectors = await import("../mcp/Connectors.ts");
-			return runStep(Connectors.Connectors.use((connectors) => connectors.connectorCatalogFor(owner)));
+			const WorkspaceConnectors = await import("../mcp/WorkspaceConnectors.ts");
+			return runStep(WorkspaceConnectors.WorkspaceConnectors.use((connectors) => connectors.catalogFor(owner, workspaceId)));
 		}),
 		gatherContext("skills", "all skills", [] as ActiveSkill[], async () => {
 			const Skills = await import("../skills.ts");
@@ -283,11 +283,18 @@ export async function planToolCallsStep(turn: ToolsTurn, calls: ModelToolCall[],
  * email twice. After a crash in the middle of the call, the workflow runtime fails the
  * step instead of running it again (a step with no retries runs once).
  */
-export async function callConnectorToolStep(connectionId: string, toolName: string, input: unknown, owner: string, approved: boolean): Promise<string> {
+export async function callConnectorToolStep(
+	connectionId: string,
+	toolName: string,
+	input: unknown,
+	owner: string,
+	approved: boolean,
+	workspaceId?: string,
+): Promise<string> {
 	"use step";
 	const { runStep } = await import("../runtime/step.ts");
-	const Connectors = await import("../mcp/Connectors.ts");
-	return runStep(Connectors.Connectors.use((connectors) => connectors.callConnectorTool(connectionId, toolName, input, owner, approved)));
+	const WorkspaceConnectors = await import("../mcp/WorkspaceConnectors.ts");
+	return runStep(WorkspaceConnectors.WorkspaceConnectors.use((connectors) => connectors.callTool(connectionId, toolName, input, owner, approved, workspaceId)));
 }
 callConnectorToolStep.maxRetries = 0;
 

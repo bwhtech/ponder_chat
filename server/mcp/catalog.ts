@@ -28,11 +28,14 @@ export type CatalogConnector = {
 	notes?: string;
 	tools: number;
 	/**
-	 * On, but it has no tools now: its sign-in ended ("sign-in"), or its server failed
-	 * ("error"; Ponder tries it again every few minutes). It stays in the catalog, so the
-	 * model's tools and instructions don't change while it is down.
+	 * On, but it has no tools now: its sign-in ended ("sign-in"), its server failed ("error";
+	 * Ponder tries it again every few minutes), or it is a workspace connector this member has
+	 * not authenticated yet ("workspace-auth"). It stays in the catalog, so the model's tools
+	 * and instructions don't change while it is down.
 	 */
-	unavailable?: "sign-in" | "error";
+	unavailable?: "sign-in" | "error" | "workspace-auth";
+	/** True when this connector comes from the chat's workspace (sign-in prompts point to the workspace page). */
+	workspace?: boolean;
 };
 
 export type CatalogData = {
@@ -183,15 +186,20 @@ export class Catalog {
  * A schedule's run report (schedules/report.ts) looks for it in the run's tool results.
  */
 export const SIGN_IN_AGAIN = "needs the person to sign in again, in Settings, Connectors.";
+export const SIGN_IN_AGAIN_WORKSPACE = "needs the person to sign in again, on the workspace page.";
+export const WORKSPACE_NEEDS_AUTH = "is a connector in this workspace, and needs the person to authenticate their account on the workspace page.";
 
 /** Why a connector has no tools now, for the model. */
 export function unavailableText(connector: CatalogConnector) {
-	return connector.unavailable === "sign-in"
-		? `${connector.name} ${SIGN_IN_AGAIN}`
-		: `${connector.name}'s server is failing. Ponder tries it again every few minutes.`;
+	if (connector.unavailable === "workspace-auth") return `${connector.name} ${WORKSPACE_NEEDS_AUTH}`;
+	if (connector.unavailable === "sign-in") return `${connector.name} ${connector.workspace ? SIGN_IN_AGAIN_WORKSPACE : SIGN_IN_AGAIN}`;
+	return `${connector.name}'s server is failing. Ponder tries it again every few minutes.`;
 }
 
-const unavailableLine = (connector: CatalogConnector) => `${connector.slug}: ${connector.unavailable === "sign-in" ? "needs a new sign-in" : "its server is failing"}`;
+const unavailableLine = (connector: CatalogConnector) => {
+	if (connector.unavailable === "workspace-auth") return `${connector.slug}: needs authentication on the workspace page`;
+	return `${connector.slug}: ${connector.unavailable === "sign-in" ? "needs a new sign-in" : "its server is failing"}`;
+};
 
 function toResult(tool: CatalogTool): SearchResult {
 	const description = tool.description.length > MAX_RESULT_DESCRIPTION ? `${tool.description.slice(0, MAX_RESULT_DESCRIPTION - 1)}…` : tool.description;

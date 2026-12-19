@@ -7,8 +7,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
+import type { WorkspaceConnectorView } from "../../shared/connectors.ts";
 import * as AdminEvents from "../admin/AdminEvents.ts";
 import * as ObjectStore from "../files/ObjectStore.ts";
+import * as SharedConnectorStore from "../mcp/SharedConnectorStore.ts";
+import { sharedConnectorView, workspaceScope } from "../mcp/SharedConnectorStore.ts";
 import * as Accounts from "../people/Accounts.ts";
 import { roleFrom } from "../people/Accounts.ts";
 import { decodeRows } from "../runtime/Database.ts";
@@ -87,6 +90,8 @@ export type WorkspaceDetail = Omit<WorkspaceSummary, "pinned"> & {
 	teams: WorkspaceTeam[] | null;
 	/** Oldest first, with their status, for everyone who can ask. */
 	documents: DocumentSummary[];
+	/** Workspace-level MCP connectors, with this member's authentication status. */
+	connectors: WorkspaceConnectorView[];
 };
 
 /** Every workspace starts private: an admin opens it to everyone from Share. */
@@ -181,8 +186,8 @@ export class Workspaces extends Context.Service<
 		readonly removeTeam: (actor: Actor, workspaceId: string, teamId: string) => Effect.Effect<WorkspaceDetail, WorkspaceNotFound | WorkspaceRefused | SqlError>;
 		/** Opens it to everyone in the organisation, or closes it: admins only. Its people keep their roles either way. */
 		readonly setOrgAccess: (actor: Actor, workspaceId: string, orgAccess: OrgAccess) => Effect.Effect<WorkspaceDetail, WorkspaceNotFound | WorkspaceRefused | SqlError>;
-		/** Marks it deleted, deletes its documents, and lets its chats go: they stay their writers', in no workspace. */
-		readonly remove: (actor: Actor, workspaceId: string) => Effect.Effect<void, WorkspaceNotFound | WorkspaceRefused | SqlError>;
+		/** Marks it deleted, deletes its documents and connectors (returning removed connection ids), and lets its chats go. */
+		readonly remove: (actor: Actor, workspaceId: string) => Effect.Effect<string[], WorkspaceNotFound | WorkspaceRefused | SqlError>;
 		/** The name and instructions for a chat turn (workflow/steps.ts), when the person can still ask in it. */
 		readonly instructionsFor: (userId: string, workspaceId: string) => Effect.Effect<Option.Option<{ name: string; instructions: string }>, SqlError>;
 	}
@@ -197,6 +202,7 @@ const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
 	const accounts = yield* Accounts.Accounts;
 	const events = yield* AdminEvents.AdminEvents;
+	const sharedConnectors = yield* SharedConnectorStore.SharedConnectorStore;
 	const rows: Rows = rowsOf(sql);
 	const documents = documentStore(sql, yield* ObjectStore.ObjectStore);
 
@@ -244,6 +250,19 @@ const make = Effect.gen(function* () {
 					alter table threads add constraint threads_workspace_id_fkey foreign key (workspace_id) references workspaces (id) on delete set null;
 				end if;
 			end $$`);
+		// ConnectorStore.migrate may run before Workspaces.migrate on a fresh database; attach the FK deterministically here too.
+		yield* sql.withTransaction(
+			Effect.gen(function* () {
+				yield* sql`select pg_advisory_xact_lock(hashtext('ponder.mcp.shared_connectors'))`;
+				yield* sql.unsafe(`
+					do $$ declare rel regclass := to_regclass(format('%I.shared_connectors', current_schema())); begin
+						if rel is not null
+							and not exists (select 1 from pg_constraint where conname = 'shared_connectors_workspace_id_fkey' and conrelid = rel) then
+							alter table shared_connectors add constraint shared_connectors_workspace_id_fkey foreign key (workspace_id) references workspaces (id) on delete cascade;
+						end if;
+					end $$`);
+			}),
+		);
 		yield* migrateDocuments(sql);
 	});
 
@@ -291,7 +310,7 @@ const make = Effect.gen(function* () {
 	});
 
 	/** The detail as this person sees it. */
-	const detail = Effect.fnUntraced(function* (workspaceId: string, access: Access, admin: boolean) {
+	const detail = Effect.fnUntraced(function* (workspaceId: string, userId: string, access: Access, admin: boolean) {
 		const row = Option.getOrThrow(yield* rows.detail(workspaceId));
 		const rights = {
 			canShare: canShare(access),
@@ -299,7 +318,8 @@ const make = Effect.gen(function* () {
 			canChangeOrgAccess: canChangeOrgAccess(row.org_access, access, admin),
 		};
 		const people = rights.canShare ? { members: yield* rows.members(workspaceId), teams: yield* rows.teams(workspaceId) } : { members: null, teams: null };
-		return detailFrom(row, access, rights, people, yield* documents.list(workspaceId));
+		const connectors = (yield* sharedConnectors.listForUser(workspaceScope(workspaceId), userId)).map(({ connector, connection }) => sharedConnectorView(connector, connection));
+		return detailFrom(row, access, rights, people, yield* documents.list(workspaceId), connectors);
 	});
 
 	/** A workspace open to everyone is organisation content, so its changes go to the activity log: open before or after. */
@@ -366,7 +386,7 @@ const make = Effect.gen(function* () {
 		const workspaceId = Option.getOrElse(yield* rows.idOf(idOrSlug), () => idOrSlug);
 		const found = yield* resolve(userId, workspaceId);
 		if (found.access === "none") return yield* new WorkspaceNotFound({ workspaceId: idOrSlug });
-		return yield* detail(workspaceId, found.access, found.admin);
+		return yield* detail(workspaceId, userId, found.access, found.admin);
 	});
 
 	// A new workspace is private, so it is not logged: the log has it once it is opened to everyone.
@@ -380,7 +400,7 @@ const make = Effect.gen(function* () {
 				on conflict (slug) do nothing
 				returning id`.pipe(Effect.map((rows) => rows.length > 0)),
 		);
-		return yield* detail(id, "owner", admin);
+		return yield* detail(id, actor.id, "owner", admin);
 	});
 
 	const update = Effect.fn("Workspaces.update")(function* (actor: Actor, workspaceId: string, changes: WorkspaceChanges) {
@@ -393,7 +413,7 @@ const make = Effect.gen(function* () {
 				return found;
 			}),
 		);
-		return yield* detail(workspaceId, found.access, found.admin);
+		return yield* detail(workspaceId, actor.id, found.access, found.admin);
 	});
 
 	/**
@@ -451,7 +471,7 @@ const make = Effect.gen(function* () {
 				}),
 			);
 			const now = yield* resolve(actor.id, workspaceId);
-			return yield* detail(workspaceId, now.access, now.admin);
+			return yield* detail(workspaceId, actor.id, now.access, now.admin);
 		});
 
 	const setMember = Effect.fn("Workspaces.setMember")(function* (actor: Actor, workspaceId: string, userId: string, access: MemberAccess) {
@@ -516,25 +536,28 @@ const make = Effect.gen(function* () {
 	});
 
 	const remove = Effect.fn("Workspaces.remove")(function* (actor: Actor, workspaceId: string) {
-		const { keys, before } = yield* sql.withTransaction(
+		const { keys, connectionIds, before } = yield* sql.withTransaction(
 			Effect.gen(function* () {
 				// Waits for the chats and documents being added now (admit), and they wait for this.
 				yield* lockLive(workspaceId, "delete");
 				const found = yield* withAccess(actor.id, workspaceId, "delete");
-				const before = yield* detail(workspaceId, found.access, found.admin);
+				const before = yield* detail(workspaceId, actor.id, found.access, found.admin);
 				yield* sql`update workspaces set deleted_at = now(), updated_at = now() where id = ${workspaceId}`;
 				yield* sql`delete from workspace_members where workspace_id = ${workspaceId}`;
 				yield* sql`delete from workspace_teams where workspace_id = ${workspaceId}`;
 				yield* sql`delete from workspace_pins where workspace_id = ${workspaceId}`;
+				// Removes workspace connectors and cascades every member's connection and pending OAuth sign-in.
+				const connectionIds = yield* sharedConnectors.removeAllForWorkspace(workspaceId);
 				// The chats stay their writers', in no workspace.
 				yield* sql`update threads set workspace_id = null where workspace_id = ${workspaceId}`;
 				// With their passages and logs.
-				return { keys: yield* documents.removeAll(workspaceId), before };
+				return { keys: yield* documents.removeAll(workspaceId), connectionIds, before };
 			}),
 		);
 		// The bytes in the bucket only once the rows are gone for good: no bucket call holds the transaction open.
 		yield* documents.removeObjects(keys);
 		yield* audit(actor, "delete-workspace", before.orgAccess !== "none", auditView(before), null);
+		return connectionIds;
 	});
 
 	const instructionsFor = Effect.fn("Workspaces.instructionsFor")(function* (userId: string, workspaceId: string) {
@@ -566,7 +589,14 @@ function summaryFrom(row: SummaryRow, access: Access): Omit<WorkspaceSummary, "p
 
 type Rights = Pick<WorkspaceDetail, "canShare" | "canDelete" | "canChangeOrgAccess">;
 
-function detailFrom(row: DetailRow, access: Access, rights: Rights, people: Pick<WorkspaceDetail, "members" | "teams">, documents: DocumentSummary[]): WorkspaceDetail {
+function detailFrom(
+	row: DetailRow,
+	access: Access,
+	rights: Rights,
+	people: Pick<WorkspaceDetail, "members" | "teams">,
+	documents: DocumentSummary[],
+	connectors: WorkspaceConnectorView[],
+): WorkspaceDetail {
 	return {
 		...summaryFrom(row, access),
 		instructions: row.instructions,
@@ -574,6 +604,7 @@ function detailFrom(row: DetailRow, access: Access, rights: Rights, people: Pick
 		...rights,
 		...people,
 		documents,
+		connectors,
 	};
 }
 

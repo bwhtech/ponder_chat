@@ -47,6 +47,12 @@ const { uiStubs, threadState, searchState, dialogMock, downloadThreadMarkdown } 
 			]),
 	});
 
+	const ScrollArea = vue.defineComponent({
+		name: "ScrollArea",
+		props: { viewportClass: String },
+		setup: (_, { slots, attrs }) => () => vue.h("div", { ...attrs, "data-stub": "scroll-area" }, slots.default?.()),
+	});
+
 	const SidebarItem = vue.defineComponent({
 		name: "SidebarItem",
 		props: { label: String, active: Boolean },
@@ -79,7 +85,7 @@ const { uiStubs, threadState, searchState, dialogMock, downloadThreadMarkdown } 
 	});
 
 	return {
-		uiStubs: { Dropdown, SidebarItem, SidebarLabel, Skeleton, TextInput },
+		uiStubs: { Dropdown, ScrollArea, SidebarItem, SidebarLabel, Skeleton, TextInput },
 		threadState: {
 			threads: vue.ref<ThreadSummary[]>([]),
 			listLoaded: vue.ref(true),

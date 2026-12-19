@@ -15,6 +15,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompactionState, CompactRequest } from "../compaction/compaction.ts";
 import * as Connectors from "../mcp/Connectors.ts";
+import * as WorkspaceConnectors from "../mcp/WorkspaceConnectors.ts";
 import * as Memory from "../memory.ts";
 import * as RunPython from "../python/tool.ts";
 import * as Skills from "../skills.ts";
@@ -136,6 +137,14 @@ const services = Layer.mergeAll(
 			callConnectorTool: (connectionId: string, tool: string, input: unknown, owner: string, approved: boolean) =>
 				Effect.sync(() => (record("callConnectorTool", connectionId, tool, input, owner, approved), "connector said ok")),
 		} as unknown as Connectors.Connectors["Service"]),
+	),
+	Layer.succeed(
+		WorkspaceConnectors.WorkspaceConnectors,
+		WorkspaceConnectors.WorkspaceConnectors.of({
+			catalogFor: () => Effect.succeed({ tools: [], connectors: [], leftOut: 0 }),
+			callTool: (connectionId: string, tool: string, input: unknown, owner: string, approved: boolean, workspaceId?: string) =>
+				Effect.sync(() => (record("callConnectorTool", connectionId, tool, input, owner, approved, workspaceId), "connector said ok")),
+		} as unknown as WorkspaceConnectors.WorkspaceConnectors["Service"]),
 	),
 	Layer.succeed(
 		Skills.Skills,
@@ -292,7 +301,7 @@ describe("the tool steps", () => {
 			["python", { code: "print(1+1)", inputs: [] }, { threadId: "t1", owner: "p1" }],
 			["executeWebSearch", { query: "ramen" }, { threadId: "t1", owner: "p1" }],
 			["executeWebFetch", { url: "https://example.com" }],
-			["callConnectorTool", "c1", "create_issue", { title: "x" }, "p1", true],
+			["callConnectorTool", "c1", "create_issue", { title: "x" }, "p1", true, undefined],
 			["listSchedulesForChat", "p1"],
 			["createScheduleFromChat", "p1", input],
 		]);

@@ -5,6 +5,8 @@ import type { Connector, ConnectorTool } from "./api";
 const toastSuccess = vi.fn<(...args: unknown[]) => void>();
 const findToolMock = vi.fn<(...args: unknown[]) => unknown>();
 const changeConnectorMock = vi.fn<(...args: unknown[]) => unknown>();
+const findWorkspaceToolMock = vi.fn<(...args: unknown[]) => unknown>();
+const changeWorkspaceConnectorSettingsMock = vi.fn<(...args: unknown[]) => unknown>();
 
 vi.mock("frappe-ui-ai-elements", () => ({
 	getToolIcon: (name: string) => `icon-${name}`,
@@ -22,6 +24,11 @@ vi.mock("./api", async (importOriginal) => {
 		changeConnector: (...args: unknown[]) => changeConnectorMock(...args),
 	};
 });
+
+vi.mock("../workspaces/connectors", () => ({
+	findWorkspaceTool: (...args: unknown[]) => findWorkspaceToolMock(...args),
+	changeWorkspaceConnectorSettings: (...args: unknown[]) => changeWorkspaceConnectorSettingsMock(...args),
+}));
 
 import { connectorLabel } from "./labels";
 
@@ -64,6 +71,8 @@ beforeEach(() => {
 	toastSuccess.mockReset();
 	findToolMock.mockReset();
 	changeConnectorMock.mockReset();
+	findWorkspaceToolMock.mockReset();
+	changeWorkspaceConnectorSettingsMock.mockReset();
 });
 
 describe("web/connectors/labels", () => {
@@ -196,5 +205,35 @@ describe("web/connectors/labels", () => {
 
 		findToolMock.mockReturnValueOnce(undefined);
 		expect(connectorLabel("unknown_tool", undefined)).toBeUndefined();
+	});
+
+	it("labels workspace connector tools when workspaceId is provided and saves Always allow to the workspace endpoint", async () => {
+		const wsConnector = { id: "wc-1", name: "Engineering Linear" };
+		const writeTool = makeTool({ name: "create_issue", title: "Create issue", readOnly: false, modelName: "engineering_linear__create_issue" });
+		findWorkspaceToolMock.mockReturnValueOnce({ connector: wsConnector, tool: writeTool });
+
+		const label = connectorLabel(
+			CONNECTOR_CALL,
+			{
+				type: `tool-${CONNECTOR_CALL}`,
+				toolCallId: "tc-ws-1",
+				state: "input-available",
+				input: { tool: "engineering_linear__create_issue", input: { title: "Fix" } },
+			},
+			"ws-1",
+		);
+		expect(label).toMatchObject({
+			title: "Engineering Linear · Create issue",
+			question: "Allow Ponder to use Engineering Linear: Create issue?",
+			action: "write",
+			input: { title: "Fix" },
+		});
+
+		changeWorkspaceConnectorSettingsMock.mockResolvedValueOnce(wsConnector);
+		await label?.alwaysAllow?.();
+		expect(changeWorkspaceConnectorSettingsMock).toHaveBeenCalledWith("ws-1", "wc-1", { rules: { create_issue: "allow" } });
+		expect(toastSuccess).toHaveBeenCalledWith(
+			"Ponder now uses Create issue in Engineering Linear without asking. You can change this on the workspace page.",
+		);
 	});
 });

@@ -62,6 +62,7 @@ describe("web/workspaces/dialogs", () => {
 
 		expect(dialogTitle({ kind: "new", onMade: () => undefined })).toBe("New workspace");
 		expect(dialogTitle({ kind: "instructions", workspace: makeWorkspace(), onSaved: () => undefined })).toBe("Instructions");
+		expect(dialogTitle({ kind: "connector", workspaceId: "w1", onSaved: () => undefined, onAuthenticateNow: () => undefined })).toBe("Add workspace connector");
 		expect(dialogTitle({ kind: "share", workspace: makeWorkspace("Finance"), onSaved: () => undefined, onGone: () => undefined })).toBe("Share “Finance”");
 
 		expect(generalAccessNote("none", false)).toBe("Only an admin can open a workspace to everyone.");

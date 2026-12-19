@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Dropdown, SidebarItem, SidebarLabel, Skeleton, TextInput } from "frappe-ui";
+import { Dropdown, ScrollArea, SidebarItem, SidebarLabel, Skeleton, TextInput } from "frappe-ui";
 import { dialog } from "./dialogs";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, h, nextTick, ref, watch, type SetupContext } from "vue";
 import { excerptPieces, useThreadSearch } from "./thread-search";
 import ThreadRowsSkeleton from "./ThreadRowsSkeleton.vue";
 import { useThreads, type ThreadSummary } from "./threads";
@@ -29,6 +29,20 @@ const { threads, listLoaded, current, prefetch, rename, remove } = useThreads();
 const query = ref("");
 const searching = computed(() => Boolean(query.value.trim()));
 const search = useThreadSearch(query);
+
+// Desktop sidebar uses frappe-ui's ScrollArea (auto-hiding overlay bar, matching /admin);
+// the phone bottom sheet scrolls as one native surface.
+const ScrollWrap = (wrapProps: { enabled: boolean }, { slots }: SetupContext) =>
+	wrapProps.enabled
+		? h(
+				ScrollArea,
+				{
+					class: "-mx-2 min-h-0 flex-1",
+					viewportClass: "scroll-fade-y px-2 pb-3 [--scroll-fade-range:32px] [--scroll-fade-size:32px]",
+				},
+				slots,
+			)
+		: slots.default?.();
 
 // The open chat stays in view: on load, and when it is opened from elsewhere (a link, a search hit).
 const list = ref<HTMLElement>();
@@ -97,12 +111,9 @@ function askDelete(thread: ThreadSummary) {
 				<template #prefix><span class="lucide-search size-4 text-ink-gray-5" aria-hidden="true" /></template>
 			</TextInput>
 		</div>
-		<div
-			ref="list"
-			class="flex flex-col gap-4"
-			:class="{ 'scroll-fade-y scrollbar-thin -mx-2 min-h-0 flex-1 overflow-y-auto px-2 pb-3 [--scroll-fade-range:32px] [--scroll-fade-size:32px]': scroll }"
-		>
-			<!-- What scrolls with the chats, above them: the workspaces (ChatsPanel.vue). The search finds chats only, so it hides them. -->
+		<ScrollWrap :enabled="scroll">
+			<div ref="list" class="flex flex-col gap-4">
+				<!-- What scrolls with the chats, above them: the workspaces (ChatsPanel.vue). The search finds chats only, so it hides them. -->
 			<slot v-if="!searching" />
 			<div v-if="searching" data-slot="thread-search-results" class="space-y-0.5" :aria-busy="search.searching.value">
 				<!-- The first answer: rows shaped like results. A newer search over results already shown dims them instead. -->
@@ -189,6 +200,7 @@ function askDelete(thread: ThreadSummary) {
 				</div>
 			</TransitionGroup>
 			<ThreadRowsSkeleton v-if="!listLoaded && !searching" />
-		</div>
+			</div>
+		</ScrollWrap>
 	</nav>
 </template>

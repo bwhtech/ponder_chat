@@ -57,7 +57,14 @@ function onMenuFocus() {
 	<div v-if="shares || edits || deletes" class="flex shrink-0 items-center gap-1">
 		<Button v-if="shares && wide" icon-left="lucide-share-2" label="Share" :disabled="!ready" @click="emit('share')" />
 		<Dropdown :options="menu" align="end">
-			<Button variant="ghost" icon="lucide-ellipsis" aria-label="Workspace actions" class="touch-target" :disabled="!ready" @focus="onMenuFocus" />
+			<Button
+				variant="ghost"
+				icon="lucide-ellipsis"
+				aria-label="Workspace actions"
+				class="[@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-x-1 [@media(pointer:coarse)]:after:-inset-y-2 [@media(pointer:coarse)]:after:content-['']"
+				:disabled="!ready"
+				@focus="onMenuFocus"
+			/>
 		</Dropdown>
 	</div>
 </template>

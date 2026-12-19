@@ -184,7 +184,7 @@ test("a private workspace: made, shared, asked in, hidden from others, and taken
 test("an admin opens a new workspace to everyone from its setup after a confirmation, and a screen reader hears it once Share closes", async ({ page, admin }) => {
 	const workspace = await createWorkspace(page, `Rota ${admin.id.slice(0, 6)}`);
 	await page.goto(`/?w=${workspace.slug}`);
-	await expect(setupCount(page)).toHaveText("0 of 3 done");
+	await expect(setupSteps(page)).toHaveCount(4);
 	await setup(page).getByRole("button", { name: "Share workspace" }).click();
 	const dialog = page.getByRole("dialog", { name: /Share/ });
 	await expect(dialog.getByText("Only the people above can open it.")).toBeVisible();
@@ -199,8 +199,8 @@ test("an admin opens a new workspace to everyone from its setup after a confirma
 	await expect(dialog.getByRole("button", { name: "General access: Everyone in the organisation" })).toBeVisible();
 	await expect(dialog.getByText("Everyone can find it and ask. People above with Can edit can also change it.")).toBeVisible();
 	// The People step is done under the dialog; the status line waits until it closes.
-	await expect(setupCount(page)).toHaveText("1 of 3 done");
-	const said = "Shared with everyone in the organisation. 1 of 3 done.";
+	await expect(step(page, "people")).toHaveCount(0);
+	const said = "Shared with everyone in the organisation.";
 	await expect(setupStatus(page)).not.toHaveText(said);
 	await dialog.getByRole("button", { name: "Done" }).click();
 	await expect(setupStatus(page)).toHaveText(said);
@@ -218,11 +218,11 @@ test("an admin opens a new workspace to everyone from its setup after a confirma
 	await dialog.getByRole("button", { name: "Remove their access" }).click();
 	await expect(dialog.getByText("Only the people above can open it.")).toBeVisible();
 	await dialog.getByRole("button", { name: "Done" }).click();
-	await expect(setupCount(page)).toHaveText("0 of 3 done");
+	await expect(step(page, "people")).toHaveCount(1);
 	await setup(page).getByRole("button", { name: "Share workspace" }).click();
 	await setGeneral(dialog, "Everyone in the organisation");
 	await dialog.getByRole("button", { name: "Open to everyone" }).click();
-	await expect(setupCount(page)).toHaveText("1 of 3 done");
+	await expect(step(page, "people")).toHaveCount(0);
 	await dialog.getByRole("button", { name: "Done" }).click();
 	await expect.poll(() => page.evaluate(() => (window as unknown as { heard: string[] }).heard)).toContain(said);
 });
@@ -370,7 +370,7 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 	const other = await newPerson(browser, db, fake, "joins hr");
 	const field = workspacePage.field(page);
 
-	await test.step("A new private workspace shows a card for each of its three steps, none done", async () => {
+	await test.step("A new private workspace shows a card for each of its four optional pieces, with no progress counter", async () => {
 		await page.goto("/");
 		await page.getByRole("button", { name: "New workspace", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "New workspace" });
@@ -378,8 +378,9 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await dialog.getByRole("button", { name: "Create workspace" }).click();
 		await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 		await expect(setup(page).getByRole("heading", { name: "Set up this workspace" })).toBeVisible();
-		await expect(setupCount(page)).toHaveText("0 of 3 done");
-		await expect(setup(page).getByRole("heading", { level: 3 })).toHaveText(["Instructions", "Sources", "People"]);
+		await expect(page.locator('[data-slot="workspace-setup-count"]')).toHaveCount(0);
+		await expect(page.locator('[data-slot="workspace-setup-progress"]')).toHaveCount(0);
+		await expect(setup(page).getByRole("heading", { level: 3 })).toHaveText(["Instructions", "Sources", "Connectors", "People"]);
 		// Every toast from here on, to check that none covers the setup as a step is done.
 		await page.evaluate(() => {
 			const seen: string[] = [];
@@ -389,10 +390,11 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 				subtree: true,
 			});
 		});
-		await expect(setup(page).getByRole("button")).toHaveText(["Add instructions", "Upload files", "Share workspace"]);
+		await expect(setup(page).getByRole("button")).toHaveText(["Add instructions", "Upload files", "Add connector", "Share workspace"]);
 		// The cards add what the sections' empty areas would, so no empty section shows under them.
 		await expect(about(page).getByRole("button", { name: "Add instructions" })).toHaveCount(0);
 		await expect(about(page).locator('[data-slot="document-upload-area"]')).toHaveCount(0);
+		await expect(about(page).locator('[data-slot="workspace-add-connector"]')).toHaveCount(0);
 		await expect(page.locator('[data-slot="workspace-chats"]')).toHaveCount(0);
 	});
 
@@ -404,10 +406,10 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await dialog.getByRole("button", { name: "Save" }).click();
 		await expect(dialog).toHaveCount(0);
 		await expect(step(page, "instructions")).toHaveCount(0);
-		await expect(setupCount(page)).toHaveText("1 of 3 done");
+		await expect(setupSteps(page)).toHaveCount(3);
 		await expect(instructionsSection(page)).toContainText(marker);
 		await expect(setup(page).getByRole("button", { name: "Upload files" })).toBeFocused();
-		await expect(setupStatus(page)).toHaveText("Instructions added. 1 of 3 done.");
+		await expect(setupStatus(page)).toHaveText("Instructions added.");
 	});
 
 	await test.step("Upload files, from the Sources card: the card leaves, and the document shows below", async () => {
@@ -415,11 +417,27 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await setup(page).getByRole("button", { name: "Upload files" }).click();
 		await (await chooser).setFiles(pdfFile("Leave policy.pdf", `# Leave policy\n\nStaff get 27 days of paid leave a year, ${tag}.`));
 		await expect(step(page, "documents")).toHaveCount(0);
-		await expect(setupCount(page)).toHaveText("2 of 3 done");
-		await expect(setupStatus(page)).toHaveText("Sources added. 2 of 3 done.");
-		// Its button had focus: the one step left takes it.
-		await expect(setup(page).getByRole("button", { name: "Share workspace" })).toBeFocused();
+		await expect(setupSteps(page)).toHaveCount(2);
+		await expect(setupStatus(page)).toHaveText("Sources added.");
+		// Its button had focus: the next step takes it.
+		await expect(setup(page).getByRole("button", { name: "Add connector" })).toBeFocused();
 		await expect(about(page).locator('[data-slot="workspace-document"]')).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+	});
+
+	await test.step("Add a connector, from the Connectors card: the card leaves, the connector shows below, and focus moves to Share", async () => {
+		await setup(page).getByRole("button", { name: "Add connector" }).click();
+		const dialog = page.getByRole("dialog");
+		await dialog.getByLabel("Server URL").fill(`${e2e.mcpUrl}/open/mcp`);
+		await expect(dialog.getByText(/No sign-in needed\./)).toBeVisible();
+		await dialog.getByRole("button", { name: "Add connector", exact: true }).click();
+		await expect(dialog.getByText("Test Shop is connected")).toBeVisible();
+		await dialog.getByRole("button", { name: "Done" }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect(step(page, "connectors")).toHaveCount(0);
+		await expect(setupSteps(page)).toHaveCount(1);
+		await expect(setupStatus(page)).toHaveText("Connector added.");
+		await expect(about(page).locator('[data-slot="workspace-connectors"]')).toContainText("Test Shop");
+		await expect(setup(page).getByRole("button", { name: "Share workspace" })).toBeFocused();
 	});
 
 	await test.step("Share, from its card: the last card leaves with the setup, the workspace's sections are the page, and focus goes to the message box", async () => {
@@ -432,7 +450,7 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await expect(share).toHaveCount(0);
 		await expect(setupStatus(page)).toHaveText("People added. Workspace set up.");
 		await expect(field).toBeFocused();
-		await expect(about(page).getByRole("region")).toHaveText([/^Instructions/, /^Sources/, /^People/]);
+		await expect(about(page).getByRole("region")).toHaveText([/^Instructions/, /^Sources/, /^People/, /^Connectors/]);
 		await expect(about(page).locator('[data-slot="workspace-member"]')).toContainText("Can ask");
 		// The instructions show once, in their own section.
 		await expect(page.getByText(marker)).toHaveCount(1);
@@ -487,19 +505,23 @@ test("once its owner has a chat in it, an empty workspace's sections are setup c
 
 	const add = about(page).locator('[data-slot="workspace-add-instructions"]');
 	const upload = about(page).locator('[data-slot="document-upload-area"]');
+	const connectorCard = about(page).locator('[data-slot="workspace-add-connector"]');
 	// The section's heading names the card: it has no title of its own, only its line and button.
 	await expect(add).toContainText("Tell Ponder how to answer here.");
 	await expect(add.getByRole("heading")).toHaveCount(0);
 	await expect(upload.getByRole("button", { name: "Upload files" })).toBeVisible();
+	await expect(connectorCard.getByRole("button", { name: "Add connector" })).toBeVisible();
 	const [left, right] = [(await add.boundingBox())!, (await upload.boundingBox())!];
 	expect(Math.abs(left.y - right.y)).toBeLessThanOrEqual(1);
 	expect(right.x).toBeGreaterThan(left.x + left.width);
 	await expect(add).toHaveAttribute("data-layout", "card");
+	await expect(connectorCard).toHaveAttribute("data-layout", "card");
 
 	// In one column, as on a phone, they are rows, as the setup's steps are there.
 	await page.setViewportSize({ width: 390, height: 900 });
 	await expect(add).toHaveAttribute("data-layout", "row");
 	await expect(upload).toHaveAttribute("data-layout", "row");
+	await expect(connectorCard).toHaveAttribute("data-layout", "row");
 	await expect(add).toContainText("Add instructions");
 
 	await add.getByRole("button", { name: "Add instructions" }).click();
@@ -520,7 +542,7 @@ test("saving instructions while a file still goes up moves focus to the next ste
 		},
 	);
 	await page.goto(`/?w=${slug}`);
-	await expect(setupCount(page)).toHaveText("0 of 3 done");
+	await expect(setupSteps(page)).toHaveCount(4);
 	const chooser = page.waitForEvent("filechooser");
 	await setup(page).getByRole("button", { name: "Upload files" }).click();
 	await (await chooser).setFiles(pdfFile("Rota.pdf", "# Rota\n\nNights rotate every four weeks."));
@@ -532,12 +554,12 @@ test("saving instructions while a file still goes up moves focus to the next ste
 	await dialog.getByRole("textbox", { name: "Instructions" }).fill("Answer from the rota only.");
 	await dialog.getByRole("button", { name: "Save" }).click();
 	await expect(dialog).toHaveCount(0);
-	await expect(setupCount(page)).toHaveText("1 of 3 done");
+	await expect(setupSteps(page)).toHaveCount(3);
 	// Not the Documents step, whose button waits for the upload: the next one that can take focus.
-	await expect(setup(page).getByRole("button", { name: "Share workspace" })).toBeFocused();
+	await expect(setup(page).getByRole("button", { name: "Add connector" })).toBeFocused();
 
 	release();
-	await expect(setupCount(page)).toHaveText("2 of 3 done");
+	await expect(setupSteps(page)).toHaveCount(2);
 });
 
 test("files dropped on a workspace page that is still loading are refused, not lost", async ({ page, person }) => {
@@ -569,7 +591,7 @@ test("files dropped on a workspace page that is still loading are refused, not l
 	expect(outcome).toEqual({ handled: true, effect: "none" });
 
 	release();
-	await expect(setupCount(page)).toHaveText("0 of 3 done");
+	await expect(setupSteps(page)).toHaveCount(4);
 	await expect(about(page).locator('[data-slot="workspace-document"]')).toHaveCount(0);
 });
 
@@ -599,14 +621,14 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 		const dialog = page.getByRole("dialog", { name: "New workspace" });
 		await dialog.getByLabel("Name").fill(name);
 		await dialog.getByRole("button", { name: "Create workspace" }).click();
-		await expect(setupCount(page)).toHaveText("0 of 3 done");
+		await expect(setupSteps(page)).toHaveCount(4);
 		await expect.poll(() => armed).toBe(false);
 
 		const chooser = page.waitForEvent("filechooser");
 		await setup(page).getByRole("button", { name: "Upload files" }).click();
 		await (await chooser).setFiles(pdfFile("Rota.pdf", `# Rota\n\nNights rotate every four weeks, ${tag}.`));
 		await expect(step(page, "documents")).toHaveCount(0);
-		await expect(setupCount(page)).toHaveText("1 of 3 done");
+		await expect(setupSteps(page)).toHaveCount(3);
 
 		release();
 		for (let elapsed = 0; elapsed < 2500; elapsed += 100) {
@@ -622,18 +644,26 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 		const made = page.getByRole("dialog", { name: "New workspace" });
 		await made.getByLabel("Name").fill(`${name} b`);
 		await made.getByRole("button", { name: "Create workspace" }).click();
-		await expect(setupCount(page)).toHaveText("0 of 3 done");
+		await expect(setupSteps(page)).toHaveCount(4);
 		await setup(page).getByRole("button", { name: "Add instructions" }).click();
 		const instructions = page.getByRole("dialog", { name: "Instructions" });
 		await instructions.getByRole("textbox", { name: "Instructions" }).fill("Answer from the rota only.");
 		await instructions.getByRole("button", { name: "Save" }).click();
 		await expect(instructions).toHaveCount(0);
+		await setup(page).getByRole("button", { name: "Add connector" }).click();
+		const connectorDialog = page.getByRole("dialog");
+		await connectorDialog.getByLabel("Server URL").fill(`${e2e.mcpUrl}/open/mcp`);
+		await expect(connectorDialog.getByText(/No sign-in needed\./)).toBeVisible();
+		await connectorDialog.getByRole("button", { name: "Add connector", exact: true }).click();
+		await expect(connectorDialog.getByText("Test Shop is connected")).toBeVisible();
+		await connectorDialog.getByRole("button", { name: "Done" }).click();
+		await expect(connectorDialog).toHaveCount(0);
 		await setup(page).getByRole("button", { name: "Share workspace" }).click();
 		const share = page.getByRole("dialog", { name: `Share “${name} b”` });
 		await addPerson(share, other.person.email);
 		await share.getByRole("button", { name: "Done" }).click();
 		await expect(share).toHaveCount(0);
-		await expect(setupCount(page)).toHaveText("2 of 3 done");
+		await expect(setupSteps(page)).toHaveCount(1);
 
 		// Dragged over the cards, the Documents card says it takes them. One file the server takes,
 		// which does the last step, and one it refuses.
@@ -786,14 +816,16 @@ test("the message box floats at the bottom of a workspace page's column, where t
 	const box = workspacePage.box(page);
 	await expect(page.locator('[data-slot="workspace-chats"] li')).toHaveCount(20);
 
-	await test.step("Scrolled to the end, the box is in view, on the column's edges, and the last chat can be clicked", async () => {
+	await test.step("Scrolled to the end, the box is in view, on the column's edges, and the bottom of the page and last chat can be clicked", async () => {
 		await workspacePage.scrollToEnd(page);
 		await expect(box).toBeInViewport({ ratio: 1 });
 		const boxRect = (await box.boundingBox())!;
 		const aboutRect = (await about(page).boundingBox())!;
 		expect(Math.abs(boxRect.x - aboutRect.x)).toBeLessThanOrEqual(1);
 		expect(Math.abs(boxRect.x + boxRect.width - (aboutRect.x + aboutRect.width))).toBeLessThanOrEqual(1);
+		expect(await workspacePage.reachable(about(page).getByRole("button").last())).toBe(true);
 		const last = page.locator('[data-slot="workspace-chats"] li button').last();
+		await last.scrollIntoViewIfNeeded();
 		expect(await workspacePage.reachable(last)).toBe(true);
 	});
 
@@ -867,7 +899,7 @@ test("files dropped on the blank page under a new workspace's setup go up as its
 	const name = `Blank drop ${person.id.slice(0, 6)}`;
 	const { slug } = await createWorkspace(page, name);
 	await page.goto(`/?w=${slug}`);
-	await expect(setupCount(page)).toHaveText("0 of 3 done");
+	await expect(setupSteps(page)).toHaveCount(4);
 
 	// Dropped on the page itself, away from the cards, the sections and the message box.
 	const handled = await page.locator('[data-slot="workspace-view"]').evaluate(
@@ -882,12 +914,8 @@ test("files dropped on the blank page under a new workspace's setup go up as its
 		textPdf(["Rota", "Nights rotate every four weeks."]).toString("latin1"),
 	);
 	expect(handled).toEqual({ over: true, drop: true });
-	await expect(setupCount(page)).toHaveText("1 of 3 done");
-	// One step done, the Documents one: the progress fills from the left.
-	const segments = setup(page).locator('[data-slot="workspace-setup-progress"] > *');
-	await expect(segments.nth(0)).toHaveAttribute("data-filled", "true");
-	await expect(segments.nth(1)).not.toHaveAttribute("data-filled");
-	await expect(segments.nth(2)).not.toHaveAttribute("data-filled");
+	await expect(step(page, "documents")).toHaveCount(0);
+	await expect(setupSteps(page)).toHaveCount(3);
 	await expect(about(page).locator('[data-slot="workspace-document"]')).toHaveCount(1);
 	await expect(page).toHaveURL(new RegExp(`[?&]w=${escape(slug)}$`));
 });
@@ -1336,10 +1364,10 @@ const workspaceRows = (page: Page) => page.locator('[data-slot="workspace-rows"]
 const about = (page: Page) => page.locator('[data-slot="workspace-about"]');
 const instructionsSection = (page: Page) => about(page).getByRole("region", { name: "Instructions" });
 const setup = (page: Page) => page.locator('[data-slot="workspace-setup"]');
-const setupCount = (page: Page) => page.locator('[data-slot="workspace-setup-count"]');
+const setupSteps = (page: Page) => page.locator('[data-slot="workspace-setup-step"]:not([inert])');
 const setupStatus = (page: Page) => page.locator('[data-slot="workspace-setup-status"]');
 // A step that is leaving is inert, for the moment it fades out.
-const step = (page: Page, key: "instructions" | "documents" | "people") => page.locator(`[data-slot="workspace-setup-step"][data-step="${key}"]:not([inert])`);
+const step = (page: Page, key: "instructions" | "documents" | "connectors" | "people") => page.locator(`[data-slot="workspace-setup-step"][data-step="${key}"]:not([inert])`);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Drags files over an element (dragenter), or drops them on it. */

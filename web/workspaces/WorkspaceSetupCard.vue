@@ -30,8 +30,8 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 		class="group relative flex rounded-6 border border-outline-gray-1 bg-surface-base p-2 shadow-sm dark:border-outline-gray-2"
 		:class="
 			compact
-				? 'items-center gap-3 pe-3 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2'
-				: 'flex-col'
+				? 'items-center gap-3 pe-3 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 motion-reduce:transition-none'
+				: 'flex-col transition-[transform,border-color] duration-[120ms] ease-out-strong can-hover:hover:border-outline-gray-2 has-[button:active]:scale-[0.99] motion-reduce:transition-none'
 		"
 		:aria-labelledby="untitled ? undefined : titleId"
 		data-slot="workspace-setup-step"
@@ -42,9 +42,9 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 			<WorkspaceSetupArt :kind="step.key" :compact="compact" />
 			<Transition
 				enter-from-class="opacity-0"
-				enter-active-class="transition-opacity duration-[120ms] ease-out-strong"
+				enter-active-class="transition-opacity duration-[120ms] ease-out-strong motion-reduce:transition-none"
 				leave-to-class="opacity-0"
-				leave-active-class="transition-opacity duration-[120ms] ease-out-strong"
+				leave-active-class="transition-opacity duration-[120ms] ease-out-strong motion-reduce:transition-none"
 			>
 				<div
 					v-if="dropping"

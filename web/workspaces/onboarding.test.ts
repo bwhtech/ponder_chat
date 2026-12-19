@@ -1,3 +1,4 @@
+import type { WorkspaceConnectorView } from "../../shared/connectors";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceDocument } from "./documents";
 import { accessIcon, isShared, sharedWith } from "./access";
@@ -27,6 +28,7 @@ function workspace(changes: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 		members: [],
 		teams: [],
 		documents: [],
+		connectors: [],
 		...changes,
 	};
 }
@@ -35,19 +37,47 @@ function document(name: string, status: WorkspaceDocument["status"] = "ready"): 
 	return { id: name, name, mediaType: "application/pdf", size: 120, status, error: null, createdAt: "2026-11-18T10:00:00.000Z", pages: null, progress: null };
 }
 
+function connector(name = "Linear"): WorkspaceConnectorView {
+	return {
+		id: "c1",
+		scope: "workspace",
+		workspaceId: "w1",
+		name,
+		url: "https://mcp.linear.app/mcp",
+		host: "mcp.linear.app",
+		transport: "http",
+		auth: "oauth",
+		headerNames: [],
+		oauthClientId: null,
+		serverName: null,
+		icon: null,
+		createdAt: "2026-11-18T10:00:00.000Z",
+		status: "not_connected",
+		connectionId: null,
+		enabled: true,
+		lastError: null,
+		toolsCheckedAt: null,
+		lastUsedAt: null,
+		tools: [],
+	};
+}
+
 describe("a new workspace's setup steps", () => {
-	it("the owner of a new private workspace has three steps, none done", () => {
+	it("the owner of a new private workspace has four steps, none done", () => {
 		const steps = setupSteps(workspace());
 		expect(steps.map((step) => [step.key, step.done, step.action])).toEqual([
 			["instructions", false, "Add instructions"],
 			["documents", false, "Upload files"],
+			["connectors", false, "Add connector"],
 			["people", false, "Share workspace"],
 		]);
 	});
 
-	it("a step is done once it has something: instructions, a document of any status, someone to share with", () => {
-		const steps = setupSteps(workspace({ instructions: "## Cite the **leave** policy", documents: [document("a.md", "reading")], memberCount: 1 }));
-		expect(steps.map((step) => step.done)).toEqual([true, true, true]);
+	it("a step is done once it has something: instructions, a document of any status, a connector, someone to share with", () => {
+		const steps = setupSteps(
+			workspace({ instructions: "## Cite the **leave** policy", documents: [document("a.md", "reading")], connectors: [connector()], memberCount: 1 }),
+		);
+		expect(steps.map((step) => step.done)).toEqual([true, true, true, true]);
 	});
 
 	it("instructions in a code fence are done too, and spaces alone are not", () => {
@@ -59,12 +89,13 @@ describe("a new workspace's setup steps", () => {
 		expect(setupSteps(workspace({ orgAccess: "ask", access: "edit" })).map((step) => [step.key, step.done])).toEqual([
 			["instructions", false],
 			["documents", false],
+			["connectors", false],
 			["people", true],
 		]);
 	});
 
 	it("an editor shares, so has the People step too; a person who can only ask has no steps", () => {
-		expect(setupSteps(workspace({ access: "edit", canShare: true })).map((step) => step.key)).toEqual(["instructions", "documents", "people"]);
+		expect(setupSteps(workspace({ access: "edit", canShare: true })).map((step) => step.key)).toEqual(["instructions", "documents", "connectors", "people"]);
 		expect(setupSteps(workspace({ access: "ask", canShare: false }))).toEqual([]);
 	});
 });
