@@ -39,7 +39,11 @@ export function ponderEnv(port: number, databaseUrl: string): NodeJS.ProcessEnv 
 		WORKFLOW_POSTGRES_APPLICATION_MANAGED_SHUTDOWN: "1",
 		BETTER_AUTH_SECRET: "e2e-secret-for-tests-only-0123456789abcdef",
 		PORT: String(port),
-		HOST: "127.0.0.1",
+		// Both loopbacks: the tests use 127.0.0.1, and the embed host, embed.localhost, resolves to ::1 first on Linux.
+		HOST: "::",
+		// Dashboards' frames come from this host (server/embed/, docs/adr/0002). Browsers resolve every *.localhost
+		// to this machine and count it as secure, so its Secure cookies work over http, as on a real https host.
+		PONDER_EMBED_HOST: `embed.localhost:${port}`,
 		// Every OpenRouter call and every email goes to the fake.
 		OPENROUTER_API_KEY: FAKE_KEY,
 		OPENROUTER_BASE_URL: `${e2e.fakeUrl}/api`,

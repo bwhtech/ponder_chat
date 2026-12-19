@@ -312,7 +312,7 @@ async function session(person: Who, workspaceId: string, dashboardId: string, ho
 	assert.strictEqual(launched.status, 200, JSON.stringify(launched.body));
 	assert.isTrue(launched.body.ok, JSON.stringify(launched.body));
 	const opened = await open((launched.body as { launchUrl: string }).launchUrl);
-	assert.strictEqual(opened.response.status, 302);
+	assert.strictEqual(opened.response.status, 200);
 	return opened.cookie;
 }
 
@@ -540,9 +540,11 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 				[Dashboards.hashLaunchToken(token)],
 			);
 
+			// A page of the embed host's own sends the frame on, so its first request to the site is from the embed host (proxy.ts launchPage).
 			const first = await open(ok.launchUrl);
-			assert.strictEqual(first.response.status, 302);
-			assert.strictEqual(first.response.headers.get("location"), "/app/home");
+			assert.strictEqual(first.response.status, 200);
+			assert.isNull(first.response.headers.get("location"));
+			assert.include(await first.response.text(), '<script>location.replace("/app/home")</script>');
 			const replay = await open(ok.launchUrl);
 			assert.strictEqual(replay.response.status, 401);
 			assert.deepStrictEqual(replay.setCookies, []);
@@ -706,6 +708,22 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			const head = await embed("/app/home", cookie, { method: "HEAD" });
 			assert.strictEqual(head.status, 200);
 			assert.strictEqual(await head.text(), "");
+		});
+
+		it("refuses a request that another site started, before it reaches the Frappe site", async () => {
+			const { workspaceId, dashboard } = await setup("cross-site");
+			const cookie = await session("ana", workspaceId, dashboard.id);
+			const before = site.seen.length;
+			for (const from of ["cross-site", "same-site"]) {
+				const posted = await embed("/api/method/echo", cookie, { method: "POST", body: "{}", headers: { "sec-fetch-site": from, "content-type": "application/json" } });
+				assert.strictEqual(posted.status, 403, from);
+				const framed = await embed("/app/home", cookie, { headers: { "sec-fetch-site": from, "sec-fetch-dest": "iframe" } });
+				assert.strictEqual(framed.status, 403, from);
+			}
+			assert.strictEqual(site.seen.length, before);
+			// The frame's own requests, and the person's own address bar, go through.
+			assert.strictEqual((await embed("/api/method/whoami", cookie, { headers: { "sec-fetch-site": "same-origin" } })).status, 200);
+			assert.strictEqual((await embed("/app/home", cookie, { headers: { "sec-fetch-site": "none", "sec-fetch-dest": "document" } })).status, 200);
 		});
 
 		it("keeps a redirect on the site inside the embed host, and refuses one to another site", async () => {

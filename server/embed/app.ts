@@ -11,7 +11,19 @@ import * as NetGuard from "../net/NetGuard.ts";
 import { route } from "../runtime/route.ts";
 import { withPeer } from "../tracing/http.ts";
 import * as Dashboards from "../workspaces/dashboards/Dashboards.ts";
-import { authRequiredPage, downstreamHeaders, embedLocation, frameAncestors, isDocumentRequest, takesRouteScript, upstreamHeaders, upstreamUrl, withRouteScript } from "./proxy.ts";
+import {
+	authRequiredPage,
+	downstreamHeaders,
+	embedLocation,
+	frameAncestors,
+	fromEmbedHost,
+	isDocumentRequest,
+	launchPage,
+	takesRouteScript,
+	upstreamHeaders,
+	upstreamUrl,
+	withRouteScript,
+} from "./proxy.ts";
 import { cookieValue, launchCookies, openSession, SESSION_COOKIE, sealSession } from "./session.ts";
 
 /**
@@ -21,10 +33,11 @@ import { cookieValue, launchCookies, openSession, SESSION_COOKIE, sealSession } 
  *
  * - GET /_ponder/launch?token=…: takes a launch token once (Dashboards.openLaunch), sets
  *   the session cookie and the two cookies Frappe's pages read (session.ts), and sends the
- *   frame to the Dashboard's path.
+ *   frame on to the Dashboard's path from a page of its own (proxy.ts launchPage).
  * - Every other address: the Frappe site's, through the net guard, with the person's own
  *   token, checked again on each request (Dashboards.authorizeSession). proxy.ts says what
- *   changes on the way.
+ *   changes on the way. A request that another site started is refused (fromEmbedHost):
+ *   the session cookie goes with it too, and the proxy would sign it as the person.
  *
  * Only the Ponder page that launched the Dashboard may frame it (frame-ancestors), and the
  * frame's messages go only to it. Nothing here logs a path, a title, a token or what the
@@ -57,7 +70,7 @@ export const embedApp = new Hono()
 				for (const cookie of launchCookies(yield* sealSession(opened.session), opened.user, opened.systemUser, sameSite)) c.header("Set-Cookie", cookie, { append: true });
 				// A path of the site only: the Dashboard's path is checked when it is saved (dashboards/paths.ts).
 				const path = opened.path.startsWith("/") && !/^\/[/\\]/.test(opened.path) ? opened.path : "/";
-				return c.body(null, 302, { ...policy([opened.session.parentOrigin]), Location: path });
+				return c.html(launchPage(path), 200, policy([opened.session.parentOrigin]));
 			}).pipe(Effect.withSpan("embed.launch")),
 		),
 	)
@@ -72,6 +85,7 @@ export const embedApp = new Hono()
 				const config = yield* PonderConfig.PonderConfig;
 				const guard = yield* NetGuard.NetGuard;
 				const trusted = Auth.trustedOrigins(config.hosts);
+				if (!fromEmbedHost(c.req.raw.headers)) return c.text("This request came from another site. Open the Dashboard from Ponder.", 403, policy(trusted));
 				const found = yield* openSession(sealed);
 				if (Option.isNone(found)) return needsPonder(c, "needs_sign_in", trusted);
 				const session = found.value;

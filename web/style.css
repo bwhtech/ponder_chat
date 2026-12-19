@@ -327,6 +327,17 @@ html {
 		mask-position: right;
 	}
 }
+/* A workspace row with Dashboards (WorkspaceRows.vue) always shows its fold chevron, left of the dots: there the title
+   ends before both, with an ellipsis, so the chevron never sits on its letters. The chevron has a 0.5rem margin on touch. */
+.menu-over-title:has([data-slot="workspace-tree-toggle"]) [data-slot="row-title"] {
+	margin-inline-end: 3.25rem;
+	mask-image: none;
+}
+@media (pointer: coarse) {
+	.menu-over-title:has([data-slot="workspace-tree-toggle"]) [data-slot="row-title"] {
+		margin-inline-end: 3.75rem;
+	}
+}
 @media (prefers-reduced-motion: reduce) {
 	.menu-over-title [data-slot="row-title"] {
 		transition: none;

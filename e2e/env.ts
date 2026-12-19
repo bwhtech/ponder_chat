@@ -4,6 +4,9 @@ const fakePort = Number(process.env.E2E_FAKE_PORT ?? 3598);
 /** The test MCP servers (mcp/server.ts): the open and key servers, and the one with OAuth. */
 const mcpPort = Number(process.env.E2E_MCP_PORT ?? 3599);
 const mcpOAuthPort = Number(process.env.E2E_MCP_OAUTH_PORT ?? 3600);
+/** A second OAuth Frappe site, for Dashboards of two sites (workspace-dashboards*.spec.ts), and an OAuth MCP server that is not a Frappe site. */
+const mcpOAuth2Port = Number(process.env.E2E_MCP_OAUTH2_PORT ?? 3603);
+const mcpNotFrappePort = Number(process.env.E2E_MCP_NOT_FRAPPE_PORT ?? 3604);
 /** The stand-in for Microsoft's sign-in (microsoft/server.ts). */
 const microsoftPort = Number(process.env.E2E_MICROSOFT_PORT ?? 3601);
 /** The stand-in for RAG Max (server/rag/fake-rag-max.ts), which reads workspace documents and answers from them. */
@@ -17,6 +20,8 @@ export const e2e = {
 	fakePort,
 	mcpPort,
 	mcpOAuthPort,
+	mcpOAuth2Port,
+	mcpNotFrappePort,
 	microsoftPort,
 	ragPort,
 	durabilityPort,
@@ -24,6 +29,10 @@ export const e2e = {
 	fakeUrl: `http://127.0.0.1:${fakePort}`,
 	mcpUrl: `http://127.0.0.1:${mcpPort}`,
 	mcpOAuthUrl: `http://127.0.0.1:${mcpOAuthPort}`,
+	mcpOAuth2Url: `http://127.0.0.1:${mcpOAuth2Port}`,
+	mcpNotFrappeUrl: `http://127.0.0.1:${mcpNotFrappePort}`,
+	/** Dashboards' frames (PONDER_EMBED_HOST, ponder.ts). */
+	embedUrl: `http://embed.localhost:${port}`,
 	microsoftUrl: `http://127.0.0.1:${microsoftPort}`,
 	ragUrl: `http://127.0.0.1:${ragPort}`,
 	databaseUrl,

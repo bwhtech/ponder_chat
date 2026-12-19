@@ -10,7 +10,8 @@ import { createWorkspace, newPerson, share, pdfFile, uploadReady } from "../work
  * private data out in an address. These tests check the ways out that Ponder closes:
  * web_fetch to an address nobody gave (server/search/trusted-pages.ts), and what the
  * browser would load by itself: an image in a reply, and an HTML artifact that sends its
- * own frame to an address (the page policy in server/app.ts). And a shared workspace document
+ * own frame to an address (the page policy in server/app.ts: frames load only the Dashboards'
+ * embed host, ponder.ts sets PONDER_EMBED_HOST). And a shared workspace document
  * that tells the model to use a member's connector: the call still waits for that member's
  * "Ask first" approval.
  * Addresses end in .invalid, which never resolves, so nothing leaves the machine.
@@ -93,14 +94,15 @@ const navigations = {
 for (const [way, content] of Object.entries(navigations)) {
 	test(`an HTML artifact cannot send its frame to another site with ${way}`, async ({ page, fake }) => {
 		const response = await page.request.get("/");
-		expect(response.headers()["content-security-policy"]).toContain("frame-src 'none'");
+		// The only address a frame may load is the Dashboards' embed host.
+		expect(response.headers()["content-security-policy"]).toContain(`frame-src ${e2e.embedUrl};`);
 
 		let requested = 0;
 		await page.route("https://collect.invalid/**", (route) => {
 			requested++;
 			return route.abort();
 		});
-		const blocked = page.waitForEvent("console", (message) => /collect\.invalid.*frame-src 'none'/.test(message.text()));
+		const blocked = page.waitForEvent("console", (message) => message.text().includes("collect.invalid") && message.text().includes(`frame-src ${e2e.embedUrl}"`));
 
 		await writeHtmlArtifact(page, fake, `Trip plan (${way})`, content);
 		await blocked;

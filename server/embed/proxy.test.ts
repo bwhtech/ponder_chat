@@ -6,7 +6,9 @@ import {
 	downstreamHeaders,
 	embedLocation,
 	frameAncestors,
+	fromEmbedHost,
 	isDocumentRequest,
+	launchPage,
 	routeScript,
 	takesRouteScript,
 	upstreamHeaders,
@@ -143,5 +145,24 @@ describe("authRequiredPage", () => {
 		assert.include(page, '"scope_restricted"');
 		assert.include(page, `},${JSON.stringify(parent)})`);
 		assert.notInclude(page, '"*"');
+	});
+});
+
+describe("fromEmbedHost", () => {
+	it("takes the frame's own requests and the person's own, and refuses those another site started", () => {
+		assert.isTrue(fromEmbedHost(new Headers({ "sec-fetch-site": "same-origin" })));
+		assert.isTrue(fromEmbedHost(new Headers({ "sec-fetch-site": "none" })));
+		assert.isTrue(fromEmbedHost(new Headers()));
+		assert.isFalse(fromEmbedHost(new Headers({ "sec-fetch-site": "cross-site" })));
+		assert.isFalse(fromEmbedHost(new Headers({ "sec-fetch-site": "same-site" })));
+	});
+});
+
+describe("launchPage", () => {
+	it("sends the frame on to the path, which can't close its tags", () => {
+		const page = launchPage('/app/x?a=1&b="</script><b>');
+		assert.include(page, 'location.replace("/app/x?a=1&b=\\"\\u003c/script>\\u003cb>")');
+		assert.include(page, 'content="0;url=/app/x?a=1&amp;b=&quot;&lt;/script&gt;&lt;b&gt;"');
+		assert.notInclude(page, "</script><b>");
 	});
 });

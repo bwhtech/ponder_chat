@@ -10,6 +10,7 @@ import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import entry from "../../server/entry.ts";
 import type { McpCall } from "./calls.ts";
+import { addFrappe, type FrappeGrant } from "./frappe.ts";
 
 /**
  * MCP servers for the connector tests, made with the official MCP SDK
@@ -20,7 +21,13 @@ import type { McpCall } from "./calls.ts";
  * - On another port: /mcp needs an OAuth sign-in. The same app is its authorization
  *   server, with dynamic client registration, and its sign-in page says yes at once.
  *   It is on its own port because Ponder looks for OAuth metadata at the root of the
- *   server's address, and the key server must not have any.
+ *   server's address, and the key server must not have any. Each sign-in is a Frappe
+ *   user of its own (user1@frappe.test, user2@…), so two people's Dashboards show two
+ *   users. /scoped/mcp is the same server, but its sign-in gives tokens with the scope
+ *   "mcp", which the site takes for MCP only (frappe.ts).
+ *   The same origin is a stock Frappe site too (frappe.ts), for Workspace Dashboards.
+ * - A second OAuth Frappe site on a third port, for a Dashboard of another site.
+ * - An OAuth MCP server that is not a Frappe site (no /api/method/ping), on a fourth port.
  *
  * Each server has two tools: find_order only reads, and add_note changes something.
  * find_order and add_note take SLOW_MS for an order that starts with "SLOW", so a test can stop
@@ -92,9 +99,12 @@ function shopApp() {
 /** An authorization server whose sign-in says yes at once, and remembers nothing on disk. */
 class SaysYes implements OAuthServerProvider {
 	private clients = new Map<string, OAuthClientInformationFull>();
-	private codes = new Map<string, { clientId: string; challenge: string }>();
-	private tokens = new Map<string, { clientId: string; expiresAt: number }>();
-	private refreshTokens = new Map<string, string>();
+	private codes = new Map<string, { clientId: string; challenge: string } & FrappeGrant>();
+	private tokens = new Map<string, { clientId: string; expiresAt: number } & FrappeGrant>();
+	private refreshTokens = new Map<string, { clientId: string } & FrappeGrant>();
+	private signIns = 0;
+
+	constructor(private readonly domain: string) {}
 
 	get clientsStore() {
 		return {
@@ -109,7 +119,9 @@ class SaysYes implements OAuthServerProvider {
 
 	async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response) {
 		const code = randomBytes(16).toString("hex");
-		this.codes.set(code, { clientId: client.client_id, challenge: params.codeChallenge });
+		const user = `user${++this.signIns}@${this.domain}`;
+		const scoped = params.resource?.pathname.startsWith("/scoped/");
+		this.codes.set(code, { clientId: client.client_id, challenge: params.codeChallenge, user, ...(scoped && { scope: "mcp" }) });
 		const back = new URL(params.redirectUri);
 		back.searchParams.set("code", code);
 		if (params.state) back.searchParams.set("state", params.state);
@@ -126,13 +138,21 @@ class SaysYes implements OAuthServerProvider {
 		const found = this.codes.get(code);
 		if (!found || found.clientId !== client.client_id) throw new Error("Unknown code");
 		this.codes.delete(code);
-		return this.issue(client.client_id);
+		return this.issue(client.client_id, found);
 	}
 
 	async exchangeRefreshToken(client: OAuthClientInformationFull, refreshToken: string) {
-		if (this.refreshTokens.get(refreshToken) !== client.client_id) throw new Error("Unknown refresh token");
+		const found = this.refreshTokens.get(refreshToken);
+		if (found?.clientId !== client.client_id) throw new Error("Unknown refresh token");
 		this.refreshTokens.delete(refreshToken);
-		return this.issue(client.client_id);
+		return this.issue(client.client_id, found);
+	}
+
+	/** The Frappe user of a token that has not expired. */
+	grant(token: string): FrappeGrant | undefined {
+		const found = this.tokens.get(token);
+		if (!found || found.expiresAt * 1000 <= Date.now()) return undefined;
+		return { user: found.user, ...(found.scope && { scope: found.scope }) };
 	}
 
 	async verifyAccessToken(token: string) {
@@ -141,18 +161,21 @@ class SaysYes implements OAuthServerProvider {
 		return { token, clientId: found.clientId, scopes: [], expiresAt: found.expiresAt };
 	}
 
-	private issue(clientId: string) {
+	private issue(clientId: string, { user, scope }: FrappeGrant) {
 		const access = randomBytes(16).toString("hex");
 		const refresh = randomBytes(16).toString("hex");
-		this.tokens.set(access, { clientId, expiresAt: Math.floor(Date.now() / 1000) + 3600 });
-		this.refreshTokens.set(refresh, clientId);
-		return { access_token: access, refresh_token: refresh, token_type: "Bearer", expires_in: 3600 };
+		const grant = { user, ...(scope && { scope }) };
+		this.tokens.set(access, { clientId, expiresAt: Math.floor(Date.now() / 1000) + 3600, ...grant });
+		this.refreshTokens.set(refresh, { clientId, ...grant });
+		return { access_token: access, refresh_token: refresh, token_type: "Bearer", expires_in: 3600, ...(scope && { scope }) };
 	}
 }
 
-function oauthApp(origin: string) {
-	const provider = new SaysYes();
+/** An OAuth MCP server; a Frappe site too, unless `frappe` is false. */
+function oauthApp(origin: string, { frappe = true, domain = "frappe.test" } = {}) {
+	const provider = new SaysYes(domain);
 	const resource = new URL("/mcp", origin);
+	const scopedResource = new URL("/scoped/mcp", origin);
 	const app = express();
 	app.use(
 		mcpAuthRouter({
@@ -166,13 +189,26 @@ function oauthApp(origin: string) {
 		}),
 	);
 	app.post("/mcp", requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource) }), express.json(), serve("oauth"));
-	app.all("/mcp", notAllowed);
+	// The scoped server's own resource, so its sign-in names it (`resource`), and its tokens get the scope "mcp".
+	app.get(
+		new URL(getOAuthProtectedResourceMetadataUrl(scopedResource)).pathname,
+		(_req, res) => void res.json({ resource: scopedResource.href, authorization_servers: [new URL(origin).href] }),
+	);
+	app.post("/scoped/mcp", requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(scopedResource) }), express.json(), serve("oauth"));
+	app.all(["/mcp", "/scoped/mcp"], notAllowed);
+	if (frappe) addFrappe(app, (token) => provider.grant(token));
 	return app;
 }
 
-/** Starts both apps on 127.0.0.1. */
-export function startMcp(port: number, oauthPort: number) {
-	const servers: Server[] = [shopApp().listen(port, "127.0.0.1"), oauthApp(`http://127.0.0.1:${oauthPort}`).listen(oauthPort, "127.0.0.1")];
+/** Starts the apps on 127.0.0.1. */
+export function startMcp(ports: { port: number; oauthPort: number; oauth2Port: number; notFrappePort: number }) {
+	const origin = (port: number) => `http://127.0.0.1:${port}`;
+	const servers: Server[] = [
+		shopApp().listen(ports.port, "127.0.0.1"),
+		oauthApp(origin(ports.oauthPort)).listen(ports.oauthPort, "127.0.0.1"),
+		oauthApp(origin(ports.oauth2Port), { domain: "second.frappe.test" }).listen(ports.oauth2Port, "127.0.0.1"),
+		oauthApp(origin(ports.notFrappePort), { frappe: false }).listen(ports.notFrappePort, "127.0.0.1"),
+	];
 	// Ponder's keep-alive (server/entry.ts): tests read the calls log with Playwright's
 	// request client, which reuses a socket the server may have closed after Node's 5 s default.
 	for (const server of servers) Object.assign(server, entry.node);

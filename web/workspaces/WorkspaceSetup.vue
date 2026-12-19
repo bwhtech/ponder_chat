@@ -173,9 +173,10 @@ let focusLeaves = false;
 let refocusFrame = 0;
 let stopWaiting: (() => void) | undefined;
 function refocusAfterLeave() {
+	// A card that leaves with no focus to move, such as the last one turning into a row, keeps the wait of the one before it.
+	if (!focusLeaves) return;
 	cancelAnimationFrame(refocusFrame);
 	stopWaiting?.();
-	if (!focusLeaves) return;
 	if (workspaceDialog.open) {
 		stopWaiting = watch(
 			() => workspaceDialog.open,

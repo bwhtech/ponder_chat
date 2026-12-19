@@ -138,6 +138,30 @@ export function withRouteScript(html: string, parentOrigin: string) {
 	return `${script}${html}`;
 }
 
+/**
+ * Whether the browser says the request comes from the embed host's own pages (Sec-Fetch-Site
+ * "same-origin"), or from the person themselves ("none": the address bar, a bookmark). The
+ * session cookie is SameSite=None, so a browser sends it with a request that any other site
+ * starts too, such as a form that posts to the embed host. The proxy signs each request with
+ * the person's token, so such a request would act on the Frappe site as them. A request
+ * without the header is from a client that is no browser, or a browser too old to send it.
+ */
+export function fromEmbedHost(headers: Headers) {
+	const site = headers.get("sec-fetch-site");
+	return site === null || site === "same-origin" || site === "none";
+}
+
+/**
+ * The launch's answer: a page that sends the frame on to the Dashboard's path. A redirect
+ * would keep the Ponder page as the request's initiator, so the browser would call the first
+ * page cross-site, and fromEmbedHost would refuse it. location.replace keeps the launch
+ * address, with its token, out of the frame's history.
+ */
+export function launchPage(path: string) {
+	const attribute = path.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char] ?? char);
+	return `<!doctype html><html><head><meta charset="utf-8"><title>Dashboard</title><noscript><meta http-equiv="refresh" content="0;url=${attribute}"></noscript></head><body><script>location.replace(${scriptLiteral(path)})</script></body></html>`;
+}
+
 /** A request for a page that the frame navigates to, not for a script, a style or an API answer. */
 export function isDocumentRequest(headers: Headers, path: string) {
 	const destination = headers.get("sec-fetch-dest");
