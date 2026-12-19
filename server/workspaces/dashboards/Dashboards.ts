@@ -151,7 +151,8 @@ const LaunchRow = Schema.Struct({
 
 /** What the Frappe site says of the person's token: who they are, or why it refused. */
 type Identity = { kind: "user"; user: string; systemUser: boolean } | { kind: "blocked"; reason: DashboardLaunchBlockReason };
-type Token = { kind: "ok"; accessToken: string } | { kind: "blocked"; reason: DashboardLaunchBlockReason };
+/** `scope`: the scope the OAuth server gave the token, when it said one. */
+type Token = { kind: "ok"; accessToken: string; scope?: string } | { kind: "blocked"; reason: DashboardLaunchBlockReason };
 
 export const hashLaunchToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -236,17 +237,23 @@ const make = Effect.gen(function* () {
 	/**
 	 * Who the token is on the Frappe site (frappe.auth.get_logged_user), and whether they are
 	 * a System User, for the `user_id` and `system_user` cookies that Frappe's own pages read.
-	 * A 401 or 403 is "scope_restricted" when Frappe says the token's scope is the reason
-	 * (`scope="mcp"`): signing in again would not help. Otherwise the token was refused.
+	 * A 401 or 403 is "scope_restricted" when the token's scope is the reason (`scope="mcp"`):
+	 * the OAuth server gave the token the scope "mcp", or Frappe's answer names it. Stock Frappe
+	 * refuses such a token with a bare 401 (`{"exc_type":"AuthenticationError"}`), so the token's
+	 * own scope is the surer sign. Signing in again would not help. Otherwise the token was refused.
+	 *
+	 * Anyone but a Website User is a System User here, as Frappe's own desk.py checks: a System
+	 * User without the role to read User gets a 403 from `get_value`, and still uses Desk.
 	 * Nothing the site says is kept or logged.
 	 */
-	const identity = Effect.fn("Dashboards.identity")(function* (origin: string, accessToken: string) {
+	const identity = Effect.fn("Dashboards.identity")(function* (origin: string, accessToken: string, scope?: string) {
 		const answer = yield* Effect.tryPromise({
 			try: async (signal): Promise<Identity> => {
 				const response = await frappeGet(origin, "/api/method/frappe.auth.get_logged_user", accessToken, signal);
 				if (response.status === 401 || response.status === 403) {
 					const text = (await response.text().catch(() => "")).slice(0, 4_000);
-					return { kind: "blocked", reason: /\bscope\b|\bmcp\b/i.test(text) ? "scope_restricted" : "needs_sign_in" };
+					const scoped = (scope?.split(/\s+/) ?? []).includes("mcp") || /\bscope\b|\bmcp\b/i.test(text);
+					return { kind: "blocked", reason: scoped ? "scope_restricted" : "needs_sign_in" };
 				}
 				if (response.status !== 200) {
 					await response.body?.cancel();
@@ -260,7 +267,7 @@ const make = Effect.gen(function* () {
 					.then(async (answer) => (answer.status === 200 ? ((await answer.json().catch(() => null)) as unknown) : (await answer.body?.cancel(), null)))
 					.catch(() => null);
 				const userType = Predicate.hasProperty(type, "message") && Predicate.hasProperty(type.message, "user_type") ? type.message.user_type : undefined;
-				return { kind: "user", user, systemUser: userType === "System User" };
+				return { kind: "user", user, systemUser: userType !== "Website User" };
 			},
 			catch: (error) => error,
 		}).pipe(Effect.timeout(IDENTITY_TIMEOUT), Effect.result);
@@ -283,9 +290,12 @@ const make = Effect.gen(function* () {
 		if (connection.value.status === "needs_sign_in") return { kind: "blocked", reason: "needs_sign_in" } satisfies Token;
 		if (frappeOriginOf(connection.value.url) !== frappeOriginOf(connector.url)) return { kind: "blocked", reason: "error" } satisfies Token;
 		const target = yield* clients.targetFor(connection.value).pipe(
-			Effect.map((target) => Option.fromNullishOr(target.oauth?.tokens()?.access_token)),
+			Effect.map((target) => {
+				const tokens = target.oauth?.tokens();
+				return Option.fromNullishOr(tokens?.access_token ? { accessToken: tokens.access_token, scope: tokens.scope } : undefined);
+			}),
 			Effect.catchTags({
-				NeedsSignIn: () => Effect.succeed(Option.none<string>()),
+				NeedsSignIn: () => Effect.succeed(Option.none<{ accessToken: string; scope: string | undefined }>()),
 				ConnectorProblem: () => Effect.fail("error" as const),
 				ConnectorFailed: () => Effect.fail("error" as const),
 			}),
@@ -293,7 +303,8 @@ const make = Effect.gen(function* () {
 		);
 		if (Result.isFailure(target)) return { kind: "blocked", reason: "error" } satisfies Token;
 		if (Option.isNone(target.success)) return { kind: "blocked", reason: "needs_sign_in" } satisfies Token;
-		return { kind: "ok", accessToken: target.success.value } satisfies Token;
+		const { accessToken, scope } = target.success.value;
+		return { kind: "ok", accessToken, ...(scope && { scope }) } satisfies Token;
 	});
 
 	/** A Workspace open to everyone is organisation content: its Dashboards' changes go to the activity log. */
@@ -441,7 +452,7 @@ const make = Effect.gen(function* () {
 		const token = yield* tokenFor(userId, connector.value);
 		if (token.kind === "blocked") return blocked(token.reason);
 		const frappeOrigin = frappeOriginOf(connector.value.url);
-		const who = yield* identity(frappeOrigin, token.accessToken);
+		const who = yield* identity(frappeOrigin, token.accessToken, token.scope);
 		if (who.kind === "blocked") return blocked(who.reason);
 		const raw = randomBytes(32).toString("base64url");
 		yield* sql.withTransaction(
@@ -510,7 +521,7 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(connector)) return { kind: "invalid" } satisfies OpenedLaunch;
 		const fresh = yield* tokenFor(session.userId, connector.value);
 		if (fresh.kind === "blocked") return { kind: "blocked", reason: fresh.reason, parentOrigin: session.parentOrigin } satisfies OpenedLaunch;
-		const who = yield* identity(session.frappeOrigin, fresh.accessToken);
+		const who = yield* identity(session.frappeOrigin, fresh.accessToken, fresh.scope);
 		if (who.kind === "blocked") return { kind: "blocked", reason: who.reason, parentOrigin: session.parentOrigin } satisfies OpenedLaunch;
 		return { kind: "ok", session, path: launched.path, user: who.user, systemUser: who.systemUser } satisfies OpenedLaunch;
 	});

@@ -69,6 +69,13 @@ type Site = {
 	guests: Set<string>;
 	/** Subjects that are Website Users. */
 	websiteUsers: Set<string>;
+	/**
+	 * Subjects whose tokens the OAuth server gives the scope "mcp", and which the site then
+	 * refuses outside MCP with a bare 401, as stock Frappe does (no word of the scope in it).
+	 */
+	mcpScoped: Set<string>;
+	/** System Users without the role to read User: `frappe.client.get_value` on User answers 403. */
+	cannotReadUser: Set<string>;
 	refreshes: string[];
 	seen: { method: string; path: string; headers: IncomingMessage["headers"]; body: string }[];
 	nextSubject: string;
@@ -100,6 +107,8 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		restricted: new Set(),
 		guests: new Set(),
 		websiteUsers: new Set(),
+		mcpScoped: new Set(),
+		cannotReadUser: new Set(),
 		refreshes: [],
 		seen: [],
 		nextSubject: "nobody",
@@ -110,7 +119,13 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		const refresh = `rt-${subject}-${randomBytes(4).toString("hex")}`;
 		site.tokens.set(access, subject);
 		site.refreshTokens.set(refresh, subject);
-		return { access_token: access, refresh_token: refresh, token_type: "Bearer", expires_in: site.shortLived.has(subject) ? 30 : 3600 };
+		return {
+			access_token: access,
+			refresh_token: refresh,
+			token_type: "Bearer",
+			expires_in: site.shortLived.has(subject) ? 30 : 3600,
+			...(site.mcpScoped.has(subject) && { scope: "openid mcp" }),
+		};
 	};
 
 	async function handle(request: IncomingMessage, response: ServerResponse) {
@@ -174,8 +189,10 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		if (!subject) return send(response, 401, { exc_type: "AuthenticationError" });
 		if (path === "/api/method/frappe.auth.get_logged_user") {
 			if (site.restricted.has(subject)) return send(response, 403, { exc_type: "PermissionError", exception: "frappe.exceptions.PermissionError: Not permitted with scope mcp" });
+			if (site.mcpScoped.has(subject)) return send(response, 401, { exc_type: "AuthenticationError" });
 			return send(response, 200, { message: site.guests.has(subject) ? "Guest" : `${subject}@site.test` });
 		}
+		if (path === "/api/method/frappe.client.get_value" && site.cannotReadUser.has(subject)) return send(response, 403, { exc_type: "PermissionError" });
 		if (path === "/api/method/frappe.client.get_value") return send(response, 200, { message: { user_type: site.websiteUsers.has(subject) ? "Website User" : "System User" } });
 		if (path === "/api/method/whoami") return send(response, 200, { message: subject, token: request.headers.authorization });
 		if (path === "/api/method/echo") return send(response, 200, { method: request.method, body, contentType: request.headers["content-type"] ?? null });
@@ -563,6 +580,16 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			assert.match((scoped.body as { message: string }).message, /scope "mcp"/);
 			site.restricted.delete("blocked-bob");
 
+			// A bare 401, as stock Frappe gives: the token's own scope "mcp" says why, not the answer.
+			site.mcpScoped.add("blocked-cy");
+			await signIn("cy", workspaceId, connectorId, "blocked-cy");
+			const bare = await launch("cy", workspaceId, dashboard.id);
+			assert.strictEqual(bare.body.ok === false && bare.body.reason, "scope_restricted", JSON.stringify(bare.body));
+			// The same bare 401 for a token with no such scope: a sign-in the site no longer takes.
+			site.tokens.forEach((subject, token) => subject === "blocked-bob" && site.tokens.delete(token));
+			const refused = await launch("bob", workspaceId, dashboard.id);
+			assert.strictEqual(refused.body.ok === false && refused.body.reason, "needs_sign_in", JSON.stringify(refused.body));
+
 			await database((sql) => sql`update mcp_connections set enabled = false where user_id = ${who.bob} and shared_connector_id = ${connectorId}`);
 			const off = await launch("bob", workspaceId, dashboard.id);
 			assert.strictEqual(off.body.ok === false && off.body.reason, "disabled");
@@ -584,6 +611,23 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			assert.notInclude(byName.ponder_embed, who.ana);
 			assert.strictEqual(byName.user_id, "user_id=cookies-ana%40site.test; Path=/; Max-Age=28800; SameSite=Lax; Secure");
 			assert.strictEqual(byName.system_user, "system_user=yes; Path=/; Max-Age=28800; SameSite=Lax; Secure");
+		});
+
+		it("takes a System User who can't read User for a System User, and only a Website User for one", async () => {
+			const { workspaceId, connectorId, dashboard } = await setup("usertype");
+			await signIn("bob", workspaceId, connectorId, "usertype-bob");
+			site.cannotReadUser.add("usertype-bob");
+			const desk = (await launch("bob", workspaceId, dashboard.id)).body as Extract<DashboardLaunchResult, { ok: true }>;
+			const { setCookies } = await open(desk.launchUrl);
+			assert.isTrue(
+				setCookies.some((each) => each.startsWith("system_user=yes;")),
+				setCookies.join("\n"),
+			);
+
+			site.cannotReadUser.delete("usertype-bob");
+			site.websiteUsers.add("usertype-bob");
+			const portal = (await launch("bob", workspaceId, dashboard.id)).body as Extract<DashboardLaunchResult, { ok: true }>;
+			assert.isTrue((await open(portal.launchUrl)).setCookies.some((each) => each.startsWith("system_user=no;")));
 		});
 
 		it("sets SameSite=None for a Ponder host on another site, and lets only that page frame it", async () => {
