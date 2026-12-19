@@ -105,7 +105,7 @@
 }
 
 /* A workspace's setup greets the first time its page shows it (WorkspacePage.vue, WorkspaceSetup.vue):
-   the heading leads, the cards follow 60, 110 and 150ms behind it, and the sections under the setup
+   the heading leads, the cards follow 60, 110, 150 and 185ms behind it, and the sections under the setup
    come with the last card, rising least. It is the column's one entrance: the column does not fade
    as well. `backwards` holds each part hidden through its delay and lets go at the end, so the
    cards' own leave and move transitions, and the sections' own, are not overridden. With reduced
@@ -126,7 +126,7 @@
 }
 [data-greet] > [data-slot='workspace-about'] {
   --rise: 4px;
-  animation: setup-rise 240ms var(--ease-out-strong) 180ms backwards;
+  animation: setup-rise 240ms var(--ease-out-strong) 200ms backwards;
 }
 @media (prefers-reduced-motion: reduce) {
   [data-greet] [data-slot='workspace-setup-intro'],
@@ -330,5 +330,36 @@ html {
 @media (prefers-reduced-motion: reduce) {
 	.menu-over-title [data-slot="row-title"] {
 		transition: none;
+	}
+}
+
+/* Workspace connectors (SharedConnectorRow.vue): immediate tactile press on action buttons, subtle hover on pointer devices,
+   and a full 44px coarse-pointer touch target on the Frappe UI Switch root itself (avoiding non-interactive wrapper dead zones). */
+[data-slot="connector-auth-btn"] {
+	transition: transform 120ms var(--ease-out-strong), background-color 150ms ease, opacity 150ms ease;
+}
+[data-slot="connector-auth-btn"]:active:not(:disabled) {
+	transform: scale(0.97);
+}
+@media (pointer: coarse) {
+	[data-slot="shared-connector"] [data-slot="control"] {
+		position: relative;
+	}
+	[data-slot="shared-connector"] [data-slot="control"]::after {
+		content: "";
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		transform: translate(-50%, -50%);
+		width: max(100% + 16px, 44px);
+		height: max(100% + 16px, 44px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	[data-slot="connector-auth-btn"] {
+		transition: background-color 150ms ease, opacity 150ms ease;
+	}
+	[data-slot="connector-auth-btn"]:active:not(:disabled) {
+		transform: none;
 	}
 }

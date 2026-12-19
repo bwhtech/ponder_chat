@@ -198,6 +198,7 @@ vi.mock("./documents", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./documents")>()),
 	uploadDocument: (workspaceId: string, file: File) => mocks.uploadDocument(workspaceId, file),
 }));
+vi.mock("./WorkspaceConnectors.vue", () => ({ default: stubs.slotted("WorkspaceConnectors") }));
 vi.mock("./store", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./store")>()),
 	createWorkspace: (input: { name: string; instructions: string }) => mocks.createWorkspace(input),
@@ -235,6 +236,7 @@ function detail(overrides: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 		canChangeOrgAccess: true,
 		instructions: "",
 		documents: [],
+		connectors: [],
 		members: [],
 		teams: [],
 		owner: { id: "u1", name: "Ada", email: "ada@example.com" },
@@ -285,7 +287,9 @@ describe("WorkspaceAbout", () => {
 		mocks.uploadDocument.mockResolvedValue(doc("new"));
 		const wrapper = mount(WorkspaceAbout, { props: { workspace: detail(), setup: false } });
 		await nextTick();
+		expect(wrapper.find("[data-slot=workspace-about]").exists()).toBe(true);
 		expect(wrapper.find("[data-slot=workspace-add-instructions]").exists()).toBe(true);
+		expect(wrapper.find("[data-stub=WorkspaceConnectors]").exists()).toBe(true);
 		await wrapper.get("[data-slot=workspace-add-instructions] button").trigger("click");
 		expect(wrapper.emitted("instructions")).toHaveLength(1);
 
@@ -298,6 +302,10 @@ describe("WorkspaceAbout", () => {
 		const handle = wrapper.vm as unknown as { upload: (files: File[]) => Promise<void> };
 		await handle.upload([file]);
 		expect(mocks.uploadDocument).toHaveBeenCalledTimes(2);
+
+		// While the setup cards are visible, empty sections stay hidden.
+		const duringSetup = mount(WorkspaceAbout, { props: { workspace: detail(), setup: true } });
+		expect(duringSetup.find("[data-slot=workspace-about]").exists()).toBe(false);
 	});
 
 	it("shows nothing for someone who can only ask in a bare workspace, and the sections once there is something", async () => {
@@ -484,35 +492,66 @@ describe("WorkspaceComposer", () => {
 describe("WorkspaceOnboarding and WorkspaceSetup", () => {
 	const steps = (workspace: WorkspaceDetail) => mount(WorkspaceOnboarding, { props: { workspace }, attachTo: document.body });
 
-	it("shows a card for each step, acts on them, and says what each step added", async () => {
+	const connector = (id = "c1") =>
+		({
+			id,
+			scope: "workspace",
+			workspaceId: "w1",
+			name: "Linear",
+			url: "https://mcp.linear.app/mcp",
+			host: "mcp.linear.app",
+			transport: "http",
+			auth: "oauth",
+			headerNames: [],
+			oauthClientId: null,
+			serverName: null,
+			icon: null,
+			createdAt: "",
+			status: "not_connected",
+			connectionId: null,
+			enabled: true,
+			lastError: null,
+			toolsCheckedAt: null,
+			lastUsedAt: null,
+			tools: [],
+		}) as WorkspaceDetail["connectors"][number];
+
+	it("shows a card for each step without a progress counter, acts on them, and says what each step added", async () => {
 		const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
 		const wrapper = steps(detail());
 		await nextTick();
+		expect(wrapper.find("[data-slot=workspace-setup-progress]").exists()).toBe(false);
+		expect(wrapper.find("[data-slot=workspace-setup-count]").exists()).toBe(false);
 		const cards = () => wrapper.findAll("[data-slot=workspace-setup-step]");
-		expect(cards().length).toBeGreaterThan(0);
+		expect(cards().length).toBe(4);
 		for (const card of cards()) await card.get("button").trigger("click");
 		expect(wrapper.emitted("instructions")).toHaveLength(1);
+		expect(wrapper.emitted("connectors")).toHaveLength(1);
 		expect(wrapper.emitted("share")).toHaveLength(1);
 		expect(click).toHaveBeenCalled();
 
 		await wrapper.setProps({ workspace: detail({ instructions: "Be brief" }) });
 		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Instructions added. 1 of 3 done.");
+		expect(wrapper.get("[role=status]").text()).toBe("Instructions added.");
 		// Share open: what it did is said once it closes.
 		workspaceDialog.open = true;
 		await wrapper.setProps({ workspace: detail({ instructions: "Be brief", orgAccess: "ask" }) });
 		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Instructions added. 1 of 3 done.");
+		expect(wrapper.get("[role=status]").text()).toBe("Instructions added.");
 		workspaceDialog.open = false;
 		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Shared with everyone in the organisation. 2 of 3 done.");
+		expect(wrapper.get("[role=status]").text()).toBe("Shared with everyone in the organisation.");
+
+		await wrapper.setProps({ workspace: detail({ instructions: "Be brief", orgAccess: "ask", connectors: [connector()] }) });
+		await nextTick();
+		expect(wrapper.get("[role=status]").text()).toBe("Connector added.");
 		click.mockRestore();
 		wrapper.unmount();
 	});
 
 	it("uploads picked and dropped files, keeps refusals in view, and says when the workspace is set up", async () => {
 		mocks.uploadDocument.mockResolvedValueOnce(doc("a")).mockRejectedValueOnce(new Error("Too big"));
-		const wrapper = steps(detail({ instructions: "x", memberCount: 1 }));
+		const wrapper = steps(detail({ instructions: "x", connectors: [connector()], memberCount: 1 }));
 		await nextTick();
 		const picker = wrapper.get<HTMLInputElement>("[data-slot=document-picker]");
 		Object.defineProperty(picker.element, "files", { configurable: true, value: [new File(["a"], "a.pdf")] });
@@ -532,9 +571,9 @@ describe("WorkspaceOnboarding and WorkspaceSetup", () => {
 		wrapper.findComponent(WorkspaceSetup).vm.$emit("askNext");
 		expect(wrapper.emitted("finished")).toHaveLength(1);
 
-		await wrapper.setProps({ workspace: detail({ instructions: "x", memberCount: 1, documents: [doc("a")] }) });
+		await wrapper.setProps({ workspace: detail({ instructions: "x", connectors: [connector()], memberCount: 1, documents: [doc("a")] }) });
 		await flushPromises();
-		expect(wrapper.get("[role=status]").text()).toContain("Workspace set up.");
+		expect(wrapper.get("[role=status]").text()).toBe("Sources added. Workspace set up.");
 		const handle = wrapper.vm as unknown as { upload: (files: File[]) => Promise<void> };
 		await handle.upload([]);
 		wrapper.unmount();
@@ -545,11 +584,15 @@ describe("WorkspaceOnboarding and WorkspaceSetup", () => {
 	const frames = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 	it("moves focus to the message box once the last card leaves, after Share closes", async () => {
-		const wrapper = mount(WorkspaceOnboarding, { props: { workspace: detail({ instructions: "x", documents: [doc("a")] }) }, attachTo: document.body, ...TRANSITIONS });
+		const wrapper = mount(WorkspaceOnboarding, {
+			props: { workspace: detail({ instructions: "x", documents: [doc("a")], connectors: [connector()] }) },
+			attachTo: document.body,
+			...TRANSITIONS,
+		});
 		await nextTick();
 		wrapper.get<HTMLButtonElement>("[data-step=people] button").element.focus();
 		workspaceDialog.open = true;
-		await wrapper.setProps({ workspace: detail({ instructions: "x", documents: [doc("a")], memberCount: 1 }) });
+		await wrapper.setProps({ workspace: detail({ instructions: "x", documents: [doc("a")], connectors: [connector()], memberCount: 1 }) });
 		await frames();
 		await flushPromises();
 		expect(wrapper.emitted("finished")).toBeUndefined();
@@ -693,6 +736,9 @@ describe("WorkspaceDialogPlaceholder", () => {
 		openWorkspaceDialog({ kind: "instructions", workspace: detail({ instructions: "Be brief" }), onSaved: () => undefined });
 		await nextTick();
 		expect(document.body.textContent).toContain("Be brief");
+		openWorkspaceDialog({ kind: "connector", workspaceId: "w1", onSaved: () => undefined, onAuthenticateNow: () => undefined });
+		await nextTick();
+		expect(document.body.textContent).toContain("Add workspace connector");
 		const share = detail({ owner: { id: "u9", name: "Bo", email: "bo@example.com" }, members: [{ id: "u1", name: "Ada", email: "ada@example.com", access: "edit" }, { id: "u2", name: "", email: "cy@example.com", access: "ask" }] });
 		openWorkspaceDialog({ kind: "share", workspace: share, onSaved: () => undefined, onGone: () => undefined });
 		await nextTick();

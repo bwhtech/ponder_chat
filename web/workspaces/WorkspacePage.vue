@@ -7,10 +7,11 @@ import { closePanel } from "../side-panel/panel";
 import { toast } from "../toasts";
 import { useThreads, useWorkspaceThreads } from "../threads";
 import { firstGreeting, forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
+import { rememberWorkspaceConnectors, type WorkspaceConnector } from "./connectors";
 import { openWorkspaceDialog } from "./dialogs";
 import type { WorkspaceDocument } from "./documents";
 import type { FirstMessage } from "./first-message";
-import type { ComposerHandle, UploadHandle } from "./handles";
+import type { AboutHandle, ComposerHandle, UploadHandle } from "./handles";
 import { setupSteps, type SetupStepKey } from "./onboarding";
 import { Poller } from "./poller";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
@@ -143,7 +144,7 @@ const composer = ref<ComposerHandle>();
  * them; a drop, or the drag leaving the page or being cancelled (Esc), brings it to zero.
  */
 const onboardingUpload = ref<UploadHandle>();
-const aboutUpload = ref<UploadHandle>();
+const aboutUpload = ref<AboutHandle>();
 const hasFiles = (event: DragEvent) => Boolean(event.dataTransfer?.types.includes("Files"));
 function dropTarget() {
 	if (!ready.value || !detail.value || !canEdit(detail.value)) return undefined;
@@ -258,7 +259,11 @@ onBeforeUnmount(() => {
 });
 
 /** Each version the page shows, for the next visit (cache.ts): a change made here is in it. */
-watch(detail, (now) => now && writeWorkspace(now));
+watch(detail, (now) => {
+	if (!now) return;
+	writeWorkspace(now);
+	rememberWorkspaceConnectors(now.id, now.connectors ?? []);
+});
 
 /**
  * While a document is Indexing, the workspace is read again, a little less often each time
@@ -304,6 +309,13 @@ function documentsChanged(documents: WorkspaceDocument[]) {
 	if (reading.value) startPolling();
 }
 
+/** A workspace connector added, edited, authenticated, toggled, disconnected or removed. */
+function connectorsChanged(connectors: WorkspaceConnector[]) {
+	if (!detail.value) return;
+	changes++;
+	detail.value = { ...detail.value, connectors };
+}
+
 /**
  * A new name from the title shows at once; the sidebar and a chat's breadcrumb follow once it
  * is saved. If saving fails, the old name comes back.
@@ -324,6 +336,23 @@ async function rename(name: string) {
 
 function editInstructions() {
 	if (detail.value) openWorkspaceDialog({ kind: "instructions", workspace: detail.value, onSaved: savedHere, quiet: stepToDo("instructions") });
+}
+
+function addConnector() {
+	if (!detail.value) return;
+	openWorkspaceDialog({
+		kind: "connector",
+		workspaceId: detail.value.id,
+		onSaved: connectorAdded,
+		onAuthenticateNow: (connector) => aboutUpload.value?.authenticateConnector(connector),
+	});
+}
+
+function connectorAdded(connector: WorkspaceConnector) {
+	if (!detail.value) return;
+	const current = detail.value.connectors ?? [];
+	const exists = current.some((each) => each.id === connector.id);
+	connectorsChanged(exists ? current.map((each) => (each.id === connector.id ? connector : each)) : [...current, connector]);
 }
 
 /**
@@ -374,20 +403,29 @@ function askDelete() {
 	<header data-slot="chat-header" class="flex min-h-12 shrink-0 border-b border-outline-gray-1">
 		<div class="scroll-gutter-match flex min-w-0 items-center gap-2">
 			<slot name="start" />
-			<h1 v-if="missing || loadError" class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9">Workspace</h1>
+			<h1 v-if="missing || loadError" class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9 md:sr-only">Workspace</h1>
 			<WorkspaceHeading v-else-if="summary" :workspace="summary" :ready="Boolean(detail)" @rename="rename" @share="share" @delete="askDelete" />
-			<div v-else class="flex h-[1lh] min-w-0 flex-1 items-center text-lg-semibold"><Skeleton class="h-4 w-48 max-w-full rounded-4" /></div>
+			<div v-else class="flex min-w-0 flex-1 items-center justify-between gap-2">
+				<div class="flex min-w-0 items-center gap-2">
+					<Skeleton class="size-6 shrink-0 rounded-4" />
+					<Skeleton class="h-4 w-44 max-w-full rounded-4" />
+				</div>
+				<div class="hidden shrink-0 items-center gap-1 sm:flex">
+					<Skeleton class="h-7 w-[4.75rem] rounded-4" />
+					<Skeleton class="size-7 rounded-4" />
+				</div>
+			</div>
 			<slot name="end" />
 		</div>
 	</header>
 
 	<div v-if="missing || loadError" class="min-h-0 flex-1 overflow-y-auto sm:[scrollbar-gutter:stable_both-edges]">
-		<div class="mx-auto w-full max-w-[720px] px-4 sm:px-5">
+		<div class="mx-auto flex min-h-full w-full max-w-[720px] items-center justify-center px-4 pb-12 sm:px-5">
 			<EmptyState v-if="missing" icon="lucide-circle-alert" title="No workspace here" body="It was deleted, or it isn't shared with you.">
-				<Button label="New chat" @click="emit('newChat')" />
+				<Button variant="solid" theme="gray" label="New chat" @click="emit('newChat')" />
 			</EmptyState>
 			<EmptyState v-else icon="lucide-circle-alert" title="This workspace could not load" :body="loadError" alert>
-				<Button label="Try again" @click="load" />
+				<Button variant="solid" theme="gray" label="Try again" @click="load" />
 			</EmptyState>
 		</div>
 	</div>
@@ -403,21 +441,22 @@ function askDelete() {
 		@dragleave="pageDragLeave"
 		@dragover="pageDragOver"
 		@drop="pageDrop"
-		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto [--scroll-fade-size:40px] sm:[scrollbar-gutter:stable_both-edges]"
+		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-y-contain [--scroll-fade-size:40px] sm:[scrollbar-gutter:stable_both-edges]"
 		:style="{ scrollPaddingBottom: `${dockHeight + FADE_PX}px` }"
 	>
 		<div class="flex min-h-full flex-col">
-			<div ref="dock" class="pointer-events-none sticky bottom-0 z-10 order-last" data-slot="workspace-dock">
+			<div ref="dock" class="pointer-events-none sticky bottom-0 z-20 order-last" data-slot="workspace-dock">
 				<div class="mx-auto w-full max-w-[720px] px-4 sm:px-5">
 					<div class="pointer-events-auto relative min-w-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5">
 						<!-- The page's background behind the box, fading in over 40px above it, as a chat fades out above its box. -->
 						<div class="pointer-events-none absolute -inset-x-4 -top-10 bottom-0 -z-10 bg-surface-base [mask-image:linear-gradient(to_bottom,transparent,#000_40px)] sm:-inset-x-5" aria-hidden="true" />
-						<WorkspaceComposer ref="composer" :key="workspaceId" :workspace-id="workspaceId" :name="summary?.name ?? ''" @ask="emit('ask', $event)" />
+						<WorkspaceComposer ref="composer" :key="workspaceId" :workspace-id="workspaceId" :name="summary?.name ?? ''" :disabled="!workspaceId || !ready" @ask="emit('ask', $event)" />
 					</div>
 				</div>
 			</div>
-			<!-- The column fills the page while it waits, so the box stays at the bottom. -->
-			<div class="mx-auto w-full max-w-[720px] flex-1 px-4 pb-10 pt-6 sm:px-5" :aria-busy="!ready || undefined">
+			<!-- The column fills the page while it waits, so the box stays at the bottom. Isolated at z-0 so no row controls can paint over the sticky dock. -->
+			<div class="relative z-0 isolate mx-auto w-full max-w-[720px] flex-1 px-4 pb-10 pt-6 sm:px-5" :aria-busy="!ready || undefined">
+				<p v-if="!ready" class="sr-only" role="status">Loading workspace…</p>
 				<Transition enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
 					<WorkspaceSkeleton v-if="slow && !ready" />
 				</Transition>
@@ -426,8 +465,8 @@ function askDelete() {
 				<Transition :css="!greeting" enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
 					<div v-if="ready && detail" :key="detail.id" class="flex flex-col gap-8" :data-greet="greeting || undefined">
 						<WorkspaceChats v-if="chats.length" :chats="chats" :shared="isShared(detail)" @open="emit('openChat', $event)" />
-						<WorkspaceOnboarding v-else ref="onboardingUpload" :workspace="detail" :dragging="pageDragging" @instructions="editInstructions" @share="share" @documents="documentsChanged" @finished="composer?.focus()" />
-						<WorkspaceAbout ref="aboutUpload" :workspace="detail" :setup="onboarding" @instructions="editInstructions" @documents="documentsChanged" />
+						<WorkspaceOnboarding v-else ref="onboardingUpload" :workspace="detail" :dragging="pageDragging" @instructions="editInstructions" @connectors="addConnector" @share="share" @documents="documentsChanged" @finished="composer?.focus()" />
+						<WorkspaceAbout ref="aboutUpload" :workspace="detail" :setup="onboarding" @instructions="editInstructions" @share="share" @documents="documentsChanged" @connectors="connectorsChanged" />
 					</div>
 				</Transition>
 			</div>

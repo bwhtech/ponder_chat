@@ -1,6 +1,7 @@
 import { toast } from "../toasts";
 import { getToolIcon, type ToolLabel, type ToolLabeler } from "frappe-ui-ai-elements";
 import { CONNECTOR_CALL, CONNECTOR_SEARCH } from "../../shared/connectors";
+import { changeWorkspaceConnectorSettings, findWorkspaceTool } from "../workspaces/connectors";
 import { changeConnector, findTool, toolTitle } from "./api";
 
 /**
@@ -13,15 +14,15 @@ import { changeConnector, findTool, toolTitle } from "./api";
  */
 type Part = Parameters<ToolLabeler>[1];
 
-export function connectorLabel(name: string, part: Part): ToolLabel | undefined {
+export function connectorLabel(name: string, part: Part, workspaceId?: string | null): ToolLabel | undefined {
 	if (name === CONNECTOR_SEARCH) return searchLabel(part);
 	if (name === CONNECTOR_CALL) {
 		const input = part?.input as { tool?: unknown; input?: unknown } | undefined;
-		const label = typeof input?.tool === "string" ? toolLabel(input.tool) : undefined;
+		const label = typeof input?.tool === "string" ? toolLabel(input.tool, workspaceId) : undefined;
 		// While the call streams in, the tool's name may not be whole yet.
 		return label ? { ...label, input: input?.input ?? {} } : { title: "Using a connector" };
 	}
-	return toolLabel(name);
+	return toolLabel(name, workspaceId);
 }
 
 function searchLabel(part: Part): ToolLabel {
@@ -35,7 +36,21 @@ function searchLabel(part: Part): ToolLabel {
 	};
 }
 
-function toolLabel(modelName: string): ToolLabel | undefined {
+function toolLabel(modelName: string, workspaceId?: string | null): ToolLabel | undefined {
+	const wsFound = findWorkspaceTool(modelName, workspaceId);
+	if (wsFound && workspaceId) {
+		const { connector, tool } = wsFound;
+		return {
+			title: `${connector.name} · ${toolTitle(tool)}`,
+			question: `Allow Ponder to use ${connector.name}: ${toolTitle(tool)}?`,
+			action: tool.readOnly ? "read" : "write",
+			icon: getToolIcon(tool.name),
+			alwaysAllow: async () => {
+				await changeWorkspaceConnectorSettings(workspaceId, connector.id, { rules: { [tool.name]: "allow" } });
+				toast.success(`Ponder now uses ${toolTitle(tool)} in ${connector.name} without asking. You can change this on the workspace page.`);
+			},
+		};
+	}
 	const found = findTool(modelName);
 	if (!found) return undefined;
 	const { connector, tool } = found;

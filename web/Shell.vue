@@ -197,7 +197,7 @@ function showSettings(tab: SettingsTab = "account") {
 
 // ?settings=<tab> opens Settings on that tab, as a reload left it (and &schedule=<id> on that schedule).
 // Back from a connector's sign-in in this tab (a phone): /?settings=connectors&connector=<id>,
-// or &connector_error=<why> (server/mcp/routes.ts). Opens the connector, then tidies the URL.
+// /?w=<slug>&workspace_connector=<id>, or &connector_error=<why> (server/mcp/routes.ts).
 const back = new URL(location.href);
 if (back.searchParams.get("settings") === "connectors") {
 	const id = back.searchParams.get("connector");
@@ -207,6 +207,13 @@ if (back.searchParams.get("settings") === "connectors") {
 	openSettings("connectors", id);
 	if (problem) toast.error(problem);
 	else if (id) void import("./connectors/api").then(({ loadConnectors }) => loadConnectors()).then(() => toast.success("Connected"));
+} else if (back.searchParams.has("workspace_connector") || (back.searchParams.has("w") && back.searchParams.has("connector_error"))) {
+	const connector = back.searchParams.get("workspace_connector");
+	const problem = back.searchParams.get("connector_error");
+	for (const key of ["workspace_connector", "connector_error"]) back.searchParams.delete(key);
+	history.replaceState(null, "", back);
+	if (problem) toast.error(problem);
+	else if (connector) toast.success("Authenticated");
 } else {
 	const tab = settingsTabInUrl();
 	if (tab) openSettings(tab, scheduleInUrl());
@@ -278,7 +285,7 @@ function onSaved() {
 				<!-- A workspace draws its own header, wider, for its side panel. -->
 				<WorkspacePage v-if="page === 'workspace'" :slug-or-id="openWorkspaceKey" :key="openWorkspace?.id ?? openWorkspaceKey" @open-chat="pick" @ask="askInWorkspace" @deleted="newThread" @new-chat="newThread">
 					<template #start><Button class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-panel-left" aria-label="Chats" @click="sheetOpen = true" /></template>
-					<template #end><Button class="-mr-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-square-pen" aria-label="New chat" @click="newThread" /></template>
+					<template #end><Button class="-mr-1.5 md:hidden relative after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']" variant="ghost" icon="lucide-square-pen" aria-label="New chat" @click="newThread" /></template>
 				</WorkspacePage>
 				<template v-else>
 					<!-- The title sits in the same 720px column as the chat, so it shares its leading edge.

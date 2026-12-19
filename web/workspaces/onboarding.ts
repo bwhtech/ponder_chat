@@ -6,7 +6,7 @@ import type { WorkspaceDetail } from "./store";
  * no chat in it (WorkspaceOnboarding.vue). A card is a step to do; a done step's card leaves,
  * and what it added shows in the page's sections below (WorkspaceAbout.vue).
  */
-export type SetupStepKey = "instructions" | "documents" | "people";
+export type SetupStepKey = "instructions" | "documents" | "connectors" | "people";
 export type SetupStep = {
 	key: SetupStepKey;
 	title: string;
@@ -21,6 +21,7 @@ export type SetupStep = {
 const TEXT: Record<SetupStepKey, Omit<SetupStep, "key" | "done">> = {
 	instructions: { title: "Instructions", description: "Tell Ponder how to answer here.", action: "Add instructions" },
 	documents: { title: "Sources", description: "Add files for Ponder to answer from.", action: "Upload files" },
+	connectors: { title: "Connectors", description: "Connect tools to use here.", action: "Add connector" },
 	people: { title: "People", description: "Choose who can ask here.", action: "Share workspace" },
 };
 
@@ -30,9 +31,9 @@ export function setupStep(key: SetupStepKey, done = false): SetupStep {
 }
 
 /**
- * The steps this person can take: Instructions and Sources for whoever can edit, and People
- * for whoever can share it (everyone who can edit, server/workspaces/access.ts). People is
- * done once someone is added, or the workspace is open to everyone.
+ * The steps this person can take: Instructions, Sources and Connectors for whoever can edit,
+ * and People for whoever can share it (everyone who can edit, server/workspaces/access.ts).
+ * People is done once someone is added, or the workspace is open to everyone.
  */
 export function setupSteps(workspace: WorkspaceDetail): SetupStep[] {
 	if (!canEdit(workspace)) return [];
@@ -40,6 +41,7 @@ export function setupSteps(workspace: WorkspaceDetail): SetupStep[] {
 		// Any text: a code fence alone is instructions too.
 		setupStep("instructions", workspace.instructions.trim() !== ""),
 		setupStep("documents", workspace.documents.length > 0),
+		setupStep("connectors", (workspace.connectors?.length ?? 0) > 0),
 	];
 	if (workspace.canShare) steps.push(setupStep("people", isShared(workspace)));
 	return steps;

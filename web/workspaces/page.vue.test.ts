@@ -38,7 +38,8 @@ const stubs = await vi.hoisted(async () => {
 			setup: (_, { emit, expose, attrs }) => {
 				const upload = vi.fn<(files: File[]) => Promise<void>>().mockResolvedValue(undefined);
 				const focus = vi.fn<() => void>();
-				expose({ upload, focus });
+				const authenticateConnector = vi.fn<(connector: unknown) => void>();
+				expose({ upload, focus, authenticateConnector });
 				return () =>
 					vue.h(
 						"div",
@@ -63,7 +64,9 @@ const mocks = vi.hoisted(() => ({
 	danger: vi.fn<(args: { message: string; onConfirm: () => Promise<void> }) => void>(),
 	toastError: vi.fn<(message: string) => void>(),
 	toastSuccess: vi.fn<(message: string) => void>(),
-	openWorkspaceDialog: vi.fn<(request: { kind: string; onSaved: (workspace: WorkspaceDetail) => void; onGone?: () => void; quiet?: boolean }) => void>(),
+	openWorkspaceDialog: vi.fn<
+		(request: { kind: string; workspaceId?: string; onSaved: (value: unknown) => void; onAuthenticateNow?: (connector: unknown) => void; onGone?: () => void; quiet?: boolean }) => void
+	>(),
 }));
 
 const threads = await vi.hoisted(async () => {
@@ -75,7 +78,7 @@ vi.mock("frappe-ui", () => ({ Button: stubs.Button, Dropdown: stubs.Dropdown, Sk
 vi.mock("./WorkspaceAbout.vue", () => ({ default: stubs.section("WorkspaceAbout", ["instructions", "documents"], { documents: [] }) }));
 vi.mock("./WorkspaceChats.vue", () => ({ default: stubs.section("WorkspaceChats", ["open"], { open: "chat-1" }) }));
 vi.mock("./WorkspaceComposer.vue", () => ({ default: stubs.section("WorkspaceComposer", ["ask"], { ask: { text: "Hi" } }) }));
-vi.mock("./WorkspaceOnboarding.vue", () => ({ default: stubs.section("WorkspaceOnboarding", ["instructions", "share", "documents", "finished"], { documents: [] }) }));
+vi.mock("./WorkspaceOnboarding.vue", () => ({ default: stubs.section("WorkspaceOnboarding", ["instructions", "connectors", "share", "documents", "finished"], { documents: [] }) }));
 vi.mock("./WorkspaceSkeleton.vue", () => ({ default: stubs.plain("WorkspaceSkeleton") }));
 vi.mock("../threads", () => ({
 	useThreads: () => ({ refresh: () => mocks.refreshThreads() }),
@@ -122,6 +125,7 @@ function detail(overrides: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 		canShare: true,
 		instructions: "",
 		documents: [],
+		connectors: [],
 		owner: { id: "u1", name: "Ada", email: "ada@example.com" },
 		...overrides,
 	} as unknown as WorkspaceDetail;
@@ -319,6 +323,17 @@ describe("WorkspacePage", () => {
 		const share = mocks.openWorkspaceDialog.mock.calls[2]?.[0];
 		share?.onSaved(detail({ memberCount: 1 }));
 		await nextTick();
+
+		await wrapper.get("[data-stub=WorkspaceOnboarding] [data-connectors]").trigger("click");
+		const connectorDialog = mocks.openWorkspaceDialog.mock.calls[3]?.[0];
+		expect(connectorDialog).toMatchObject({ kind: "connector", workspaceId: "w1" });
+		const addedConnector = { id: "wc-1", name: "Linear" };
+		connectorDialog?.onSaved(addedConnector);
+		await nextTick();
+		connectorDialog?.onAuthenticateNow?.(addedConnector);
+		const aboutVm = wrapper.findComponent(WorkspaceAbout).vm as unknown as { authenticateConnector: ReturnType<typeof vi.fn> };
+		expect(aboutVm.authenticateConnector).toHaveBeenCalledWith(addedConnector);
+
 		mocks.openingWorkspace.mockRejectedValueOnce(new ApiError("Gone", 403));
 		share?.onGone?.();
 		await flushPromises();

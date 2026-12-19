@@ -29,6 +29,8 @@ import type { Member, Person } from "./store";
 const request = computed(() => workspaceDialog.request);
 /** New workspace: its empty form. */
 const form = computed(() => request.value?.kind === "new");
+/** Add workspace connector: its URL and name form. */
+const connector = computed(() => request.value?.kind === "connector");
 /** Instructions: the text the dialog opens with. */
 const instructions = computed(() => (request.value?.kind === "instructions" ? request.value.workspace.instructions : null));
 /** Share: its people and General access, as ShareDialog.vue draws them, with each menu as its text. */
@@ -74,6 +76,16 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 				<div v-else-if="instructions !== null" class="h-[min(22rem,55dvh)]">
 					<MarkdownEditorPlaceholder :text="instructions" :placeholder="INSTRUCTIONS_PLACEHOLDER" />
 				</div>
+				<template v-else-if="connector">
+					<div class="space-y-1.5">
+						<div class="text-sm leading-tighter text-ink-gray-6">Server URL</div>
+						<div class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base text-ink-gray-4">https://mcp.example.com/mcp</div>
+					</div>
+					<div class="space-y-1.5">
+						<div class="text-sm leading-tighter text-ink-gray-6">Name</div>
+						<div class="flex h-7 items-center rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base text-ink-gray-4" />
+					</div>
+				</template>
 				<template v-else-if="sharing">
 					<div class="flex h-7 items-center rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base text-ink-gray-4">{{ ADD_PEOPLE }}</div>
 					<section class="space-y-1">
@@ -122,7 +134,7 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 				</div>
 				<div v-else class="flex justify-end gap-2 pt-2">
 					<Button label="Cancel" @click="closeWorkspaceDialog" />
-					<Button variant="solid" theme="gray" :label="request.kind === 'new' ? 'Create workspace' : 'Save'" disabled />
+					<Button variant="solid" theme="gray" :label="request.kind === 'new' ? 'Create workspace' : request.kind === 'connector' ? 'Add connector' : 'Save'" disabled />
 				</div>
 			</div>
 		</div>

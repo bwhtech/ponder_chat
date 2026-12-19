@@ -21,7 +21,7 @@ import WebTools from "../WebTools.vue";
  * chat's draft does. Web starts off, so the chat answers from the workspace's Sources (web-tools.ts). The box floats at the bottom of the page, where the chat's own box is, so
  * the $ menu opens above it, as in a chat.
  */
-const props = defineProps<{ workspaceId: string; name: string }>();
+const props = defineProps<{ workspaceId: string; name: string; disabled?: boolean }>();
 const emit = defineEmits<{ ask: [message: FirstMessage] }>();
 
 const input = ref("");
@@ -32,9 +32,10 @@ const model = ref(defaultModel.value);
 // The page opened before the list of models came.
 watch(defaultModel, (fallback) => !model.value && (model.value = fallback));
 const outOfCredits = computed(() => (me.value?.credits.remaining ?? 1) <= 0);
+const unavailable = computed(() => outOfCredits.value || Boolean(props.disabled));
 const { web, research, take: takeWeb } = useWebTools(() => true);
 const label = computed(() => (props.name ? `Ask in ${props.name}` : "Ask a question"));
-const placeholder = computed(() => (research.value ? "Ask a research question" : withSkillsHint(label.value)));
+const placeholder = computed(() => (props.disabled ? "Loading workspace…" : research.value ? "Ask a research question" : withSkillsHint(label.value)));
 
 const composer = ref<HTMLElement | null>(null);
 const field = ref<ComposerHandle>();
@@ -57,7 +58,13 @@ function ask({ text, files }: { text: string; files: File[] }) {
 <template>
 	<div class="space-y-2" data-slot="workspace-composer">
 		<OutOfCredits v-if="outOfCredits" />
-		<div ref="composer" class="relative" v-bind="skills.listeners">
+		<div
+			ref="composer"
+			class="relative transition-opacity duration-150 ease-out-strong motion-reduce:transition-none"
+			:class="{ 'pointer-events-none select-none opacity-50': props.disabled }"
+			:inert="props.disabled || undefined"
+			v-bind="skills.listeners"
+		>
 			<SkillMenu
 				v-if="skills.open.value && skillQuery"
 				:items="skills.matches.value"
@@ -66,7 +73,7 @@ function ask({ text, files }: { text: string; files: File[] }) {
 				@choose="skills.choose"
 				@hover="(index) => (skills.active.value = index)"
 			/>
-			<PromptInput v-model="input" :disabled="outOfCredits" :accept="acceptedFiles" :ready="skills.chosen.value.length > 0" @submit="ask">
+			<PromptInput v-model="input" :disabled="unavailable" :accept="acceptedFiles" :ready="skills.chosen.value.length > 0" @submit="ask">
 				<PromptInputHeader />
 				<div v-if="skills.chosen.value.length" data-slot="prompt-input-skills" class="flex flex-wrap gap-1.5 px-3 pt-3 [@media(pointer:coarse)]:gap-y-5">
 					<SkillChip v-for="skill in skills.chosen.value" :key="skill" :name="skill" removable @remove="skills.remove(skill)" />
@@ -76,7 +83,7 @@ function ask({ text, files }: { text: string; files: File[] }) {
 				<PromptInputFooter>
 					<PromptInputTools class="shrink-0">
 						<PromptInputAttachButton />
-						<WebTools v-model:web="web" v-model:research="research" in-workspace :disabled="outOfCredits" />
+						<WebTools v-model:web="web" v-model:research="research" in-workspace :disabled="unavailable" />
 					</PromptInputTools>
 					<!-- The model by Send, as in a chat's box (ChatView.vue). -->
 					<div class="flex min-w-0 items-center justify-end gap-1">

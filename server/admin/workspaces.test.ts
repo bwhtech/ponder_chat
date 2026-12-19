@@ -27,6 +27,7 @@ const AdminEvents = await import("./AdminEvents.ts");
 const Credits = await import("../credits/Credits.ts");
 const Runs = await import("../telemetry/Runs.ts");
 const Workspaces = await import("../workspaces/Workspaces.ts");
+const ConnectorStore = await import("../mcp/ConnectorStore.ts");
 const Invites = await import("../people/Invites.ts");
 const Teams = await import("../teams/Teams.ts");
 const { indexLog } = await import("../workspaces/documents/log.ts");
@@ -124,6 +125,7 @@ describe.skipIf(!base)("workspaces and system spend on /admin", () => {
 				yield* Runs.Runs.use((runs) => runs.migrate);
 				yield* Credits.Credits.use((credits) => credits.migrate);
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
+				yield* ConnectorStore.ConnectorStore.use((store) => store.migrate);
 				// The team tables (teams/tables.ts): a person's access reads their teams' grants.
 				yield* Invites.Invites.use((invites) => invites.migrate);
 				yield* Teams.Teams.use((teams) => teams.migrate);

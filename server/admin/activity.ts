@@ -45,8 +45,17 @@ export function toActivity(row: EventRow, names: Map<string, Named>, workspaces 
 	};
 }
 
-/** The events of workspaces open to everyone (workspaces/Workspaces.ts). */
-export const WORKSPACE_ACTIONS = new Set(["create-workspace", "update-workspace", "share-workspace", "delete-workspace"]);
+/** The events of workspaces open to everyone (workspaces/Workspaces.ts, mcp/WorkspaceConnectors.ts). */
+export const WORKSPACE_ACTIONS = new Set([
+	"create-workspace",
+	"update-workspace",
+	"share-workspace",
+	"delete-workspace",
+	"add-workspace-connector",
+	"update-workspace-connector",
+	"remove-workspace-connector",
+]);
+const NAMED_WORKSPACE_ACTIONS = new Set(["share-workspace", "add-workspace-connector", "update-workspace-connector", "remove-workspace-connector"]);
 
 /** The ids of the workspaces these events are about, to learn which are open to everyone now. */
 export function workspaceIds(rows: ReadonlyArray<EventRow>) {
@@ -65,7 +74,8 @@ function workspaceChanges(row: EventRow, workspaces: Map<string, string>) {
 	if (name === undefined) return { before: row.before && accessOnly(row.before), after: row.after && accessOnly(row.after) };
 	const before = row.before && withoutInstructions(row.before);
 	const after = row.after && withoutInstructions(row.after, row.before);
-	return { before, after: after && row.action === "share-workspace" ? { ...after, name } : after };
+	if (!NAMED_WORKSPACE_ACTIONS.has(row.action)) return { before, after };
+	return { before: before && !after ? { ...before, name } : before, after: after ? { ...after, name } : after };
 }
 
 function workspaceOf(row: EventRow) {

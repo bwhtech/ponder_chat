@@ -31,8 +31,8 @@ const menu = computed(() => [
 <template>
 	<li
 		ref="row"
-		class="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] content-center items-center gap-x-2.5 rounded-4 px-2 py-1 transition-colors duration-150 ease-out-strong can-hover:has-[[data-slot=document-name]:hover]:bg-surface-gray-2 has-[[data-slot=document-name]:active]:bg-surface-gray-3 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
-		:class="{ 'min-h-7': oneLine }"
+		class="relative isolate grid grid-cols-[1.25rem_minmax(0,1fr)_auto] content-center items-center gap-x-2.5 rounded-4 px-2 py-1.5 transition-colors duration-150 ease-out-strong can-hover:has-[[data-slot=document-name]:hover]:bg-surface-gray-2 has-[[data-slot=document-name]:active]:bg-surface-gray-3 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
+		:class="{ 'min-h-8': oneLine }"
 		data-slot="workspace-document"
 		:data-status="status"
 		:aria-busy="status === 'reading' || undefined"
@@ -41,7 +41,7 @@ const menu = computed(() => [
 			<span
 				:class="[
 					status === 'reading' ? 'lucide-loader-circle animate-spin motion-reduce:animate-none' : documentIcon(document),
-					status === 'failed' ? 'text-ink-red-6' : 'text-ink-gray-5',
+					status === 'failed' && editable ? 'text-ink-red-6' : 'text-ink-gray-5',
 					'size-4',
 				]"
 			/>
@@ -50,28 +50,28 @@ const menu = computed(() => [
 			<!-- The name opens the file; its area covers the row, under Try again and the menu. -->
 			<button
 				type="button"
-				class="block w-full truncate text-left text-sm text-ink-gray-8 after:absolute after:inset-0 after:rounded-4 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-outline-gray-3"
+				class="block w-full truncate text-left text-sm font-medium text-ink-gray-8 after:absolute after:inset-0 after:rounded-4 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-outline-gray-3"
 				:title="document.name"
 				data-slot="document-name"
 				@click="emit('open')"
 			>{{ document.name }}</button>
-			<p v-if="size || status !== 'ready'" class="text-p-sm tabular-nums text-ink-gray-6" data-slot="document-status">
-				{{ size && status !== "ready" ? `${size} · ` : size }}<span v-if="status !== 'ready'" :class="{ 'text-ink-red-6': status === 'failed' }">{{ statusText }}</span>
+			<p v-if="size || status !== 'ready'" class="truncate text-xs tabular-nums text-ink-gray-6" data-slot="document-status">
+				{{ size && status !== "ready" ? `${size} · ` : size }}<span v-if="status !== 'ready'" :class="{ 'text-ink-red-6': status === 'failed' && editable }">{{ statusText }}</span>
 			</p>
 		</div>
-		<Dropdown v-if="editable" :options="menu" align="end">
-			<Button variant="ghost" icon="lucide-ellipsis" :aria-label="`Actions for “${document.name}”`" class="touch-target relative -mr-1 shrink-0" data-slot="document-menu" />
-		</Dropdown>
-		<!-- Under the text, so the icon and the menu stay in the middle of the name and its line. -->
-		<Button
-			v-if="editable && status === 'failed'"
-			variant="ghost"
-			size="sm"
-			icon-left="lucide-rotate-ccw"
-			label="Try again"
-			class="touch-target relative col-start-2 -ml-2 mt-0.5 justify-self-start !text-sm"
-			:loading="retrying"
-			@click="emit('retry')"
-		/>
+		<div v-if="editable" class="relative flex shrink-0 items-center gap-1 [@media(pointer:coarse)]:gap-4">
+			<Button
+				v-if="status === 'failed'"
+				variant="outline"
+				size="sm"
+				label="Try again"
+				class="touch-target shrink-0"
+				:loading="retrying"
+				@click="emit('retry')"
+			/>
+			<Dropdown :options="menu" align="end">
+				<Button variant="ghost" icon="lucide-ellipsis" :aria-label="`Actions for “${document.name}”`" class="touch-target -mr-1 shrink-0" data-slot="document-menu" />
+			</Dropdown>
+		</div>
 	</li>
 </template>

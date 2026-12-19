@@ -7,6 +7,7 @@ import * as PonderConfig from "../config.ts";
 import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
 import * as Mcp from "../mcp/layer.ts";
+import * as WorkspaceConnectors from "../mcp/WorkspaceConnectors.ts";
 import * as Memory from "../memory.ts";
 import * as ReplySuggestions from "../reply-suggestions.ts";
 import * as ObjectStore from "../files/ObjectStore.ts";
@@ -54,7 +55,7 @@ import * as Http from "./Http.ts";
  * Tracing and the logger come last, so every layer above, and every effect the runtime
  * runs, logs and traces through them.
  */
-export const layer = Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.layer, Schedules.layer).pipe(
+export const layer = Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.layer, Schedules.layer, WorkspaceConnectors.layer).pipe(
 	Layer.provideMerge(Layer.mergeAll(Summarizer.layer, RunPython.layer, SearchBackend.layer, Workspaces.layer, Teams.layer, ReplyFeedback.layer, ReplySuggestions.layer, InternalControl.layer)),
 	Layer.provideMerge(
 		Layer.mergeAll(

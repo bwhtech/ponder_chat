@@ -43,6 +43,19 @@ export function when(iso: string) {
 	return time.getFullYear() === now.getFullYear() ? dayAndMonth(time) : fullDate(iso);
 }
 
+/** Compact relative time for tight phone rows: "now", "5m", "4h", "2d", or "5 Nov". */
+export function whenShort(iso: string) {
+	const time = parse(iso);
+	const now = new Date();
+	const diffMs = Math.max(0, now.getTime() - time.getTime());
+	if (diffMs < MINUTE) return "now";
+	if (diffMs < HOUR) return `${Math.max(1, Math.round(diffMs / MINUTE))}m`;
+	if (diffMs < DAY) return `${Math.max(1, Math.round(diffMs / HOUR))}h`;
+	const days = wholeDaysBetween(time, now);
+	if (days < 7) return `${Math.max(1, days)}d`;
+	return time.getFullYear() === now.getFullYear() ? dayAndMonth(time) : fullDate(iso);
+}
+
 /** A time still to come, such as "in 17 hours". */
 export function fromNow(iso: string) {
 	return relative(parse(iso), new Date());

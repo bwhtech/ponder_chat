@@ -156,6 +156,21 @@ use GET     /api/workspaces/:id/sources/:source/pages/:page/highlight  [middlewa
     GET     /api/workspaces/:id/documents/:doc/log  [handler]
     GET     /api/workspaces/:id/documents/:doc/file  [handler]
     POST    /api/workspaces/:id/documents/:doc/retry  [handler]
+    GET     /api/workspaces/:id/connectors  [handler]
+use POST    /api/workspaces/:id/connectors  [middleware]
+use POST    /api/workspaces/:id/connectors  checkJson
+    POST    /api/workspaces/:id/connectors  [handler]
+use PATCH   /api/workspaces/:id/connectors/:connectorId  checkJson
+    PATCH   /api/workspaces/:id/connectors/:connectorId  [handler]
+    DELETE  /api/workspaces/:id/connectors/:connectorId  [handler]
+use POST    /api/workspaces/:id/connectors/:connectorId/authenticate  [middleware]
+use POST    /api/workspaces/:id/connectors/:connectorId/authenticate  checkJson
+    POST    /api/workspaces/:id/connectors/:connectorId/authenticate  [handler]
+use POST    /api/workspaces/:id/connectors/:connectorId/refresh  [middleware]
+    POST    /api/workspaces/:id/connectors/:connectorId/refresh  [handler]
+use PATCH   /api/workspaces/:id/connectors/:connectorId/connection  checkJson
+    PATCH   /api/workspaces/:id/connectors/:connectorId/connection  [handler]
+    DELETE  /api/workspaces/:id/connectors/:connectorId/connection  [handler]
 use GET     /api/people  [middleware]
     GET     /api/people  [handler]
 use GET     /api/teams  [middleware]
