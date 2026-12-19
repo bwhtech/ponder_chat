@@ -112,4 +112,11 @@ describe("PonderConfig", () => {
 			assert.strictEqual(Redacted.value(Option.getOrThrow(config.databaseUrl)), "postgres://ponder:hunter2@db/ponder");
 		}),
 	);
+
+	it.effect("reads the Frappe sites, each with its host as its id", () =>
+		Effect.gen(function* () {
+			const config = yield* read({ PONDER_FRAPPE_SITES: '[{"name":"ERP","url":"https://erp.example.org/","clientId":"client"}]' });
+			assert.deepStrictEqual(config.frappeSites, [{ id: "erp.example.org", name: "ERP", url: "https://erp.example.org", clientId: "client" }]);
+		}),
+	);
 });

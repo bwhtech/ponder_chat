@@ -8,6 +8,7 @@ use POST    /_internal/drain  checkJson
     POST    /_internal/drain  [handler]
     GET     /health/deep  [handler]
     GET     /oauth/mcp/callback  oauthCallback
+    GET     /oauth/frappe/callback  frappeCallback
     GET     /api/brand  [handler]
     GET     /api/brand/logo/:theme  [handler]
     GET     /api/sign-in  [handler]
@@ -129,6 +130,14 @@ use POST    /api/connectors/:id/refresh  [middleware]
 use PATCH   /api/connectors/:id  checkJson
     PATCH   /api/connectors/:id  [handler]
     DELETE  /api/connectors/:id  [handler]
+    GET     /api/frappe/sites  [handler]
+use POST    /api/frappe/sites/:site/sign-in  [middleware]
+    POST    /api/frappe/sites/:site/sign-in  [handler]
+    DELETE  /api/frappe/sites/:site  [handler]
+use GET     /api/frappe/sites/:site/dashboards  [middleware]
+    GET     /api/frappe/sites/:site/dashboards  [handler]
+use GET     /api/frappe/sites/:site/dashboards/:name  [middleware]
+    GET     /api/frappe/sites/:site/dashboards/:name  [handler]
     GET     /api/workspaces  [handler]
 use POST    /api/workspaces  checkJson
     POST    /api/workspaces  [handler]
