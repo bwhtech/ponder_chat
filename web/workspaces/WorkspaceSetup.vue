@@ -10,13 +10,13 @@ import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
 /**
  * "Set up this workspace": an optional card for each piece not yet added, over the workspace's
  * sections, for a person who can edit it (WorkspaceOnboarding.vue). Each card's button opens
- * what the page opens elsewhere: the instructions dialog, the file picker, Add connector, Share.
+ * what the page opens elsewhere: the instructions dialog, the file picker, Add connector, Share, Add dashboard.
  * A done piece's card leaves (the others slide into its place). The Sources card stays while its
  * files go up. Files picked, or dropped on the cards, go to `upload` (WorkspaceOnboarding.vue),
  * which settles once they are all up or refused.
  *
  * Two columns for two or four pieces (a balanced 2×2 grid in the 720px column) and three for
- * three, fixed so a workspace looks the same after a reload as it did when a card left. The
+ * three or five (3 + 2, with Dashboards), fixed so a workspace looks the same after a reload as it did when a card left. The
  * cards are rows instead, one under the other, when the column is too narrow for that (a phone,
  * or a sidebar and side panel beside it), and when one piece is left: a lone card would leave a
  * hole beside it.
@@ -31,7 +31,7 @@ import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
  * and no step's button can take it (the one left is busy uploading): the message box should.
  */
 const props = defineProps<{ steps: SetupStep[]; uploading: number; upload: (files: File[]) => Promise<void>; dragging?: boolean }>();
-const emit = defineEmits<{ instructions: []; connectors: []; share: []; askNext: [] }>();
+const emit = defineEmits<{ instructions: []; connectors: []; share: []; dashboards: []; askNext: [] }>();
 
 const cards = computed(() => props.steps.filter((step) => !step.done || (step.key === "documents" && props.uploading > 0)));
 
@@ -58,8 +58,8 @@ onBeforeUnmount(() => widthObserver.disconnect());
  * shorter than the last, so the group reads as one wave. A card that later becomes a row (a new
  * element) just fades, as steps are done. With reduced motion, everything fades in together.
  */
-const GREET_DELAYS_MS = [60, 110, 150, 185];
-const columns = computed(() => (cards.value.length === 3 ? 3 : 2));
+const GREET_DELAYS_MS = [60, 110, 150, 185, 215];
+const columns = computed(() => (cards.value.length === 3 || cards.value.length === 5 ? 3 : 2));
 const narrow = computed(() => width.value < columns.value * CARD_MIN_PX + (columns.value - 1) * GAP_PX);
 const rows = computed(() => cards.value.length === 1 || narrow.value);
 
@@ -121,6 +121,7 @@ function act(step: SetupStep) {
 	if (step.key === "instructions") emit("instructions");
 	else if (step.key === "documents") picker.value?.click();
 	else if (step.key === "connectors") emit("connectors");
+	else if (step.key === "dashboards") emit("dashboards");
 	else emit("share");
 }
 const stillToDo = (key: string) => props.steps.some((step) => step.key === key && !step.done);

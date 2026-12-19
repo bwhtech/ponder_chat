@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button, Skeleton } from "frappe-ui";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { dashboardsFeature } from "../account";
 import { dialog } from "../dialogs";
 import EmptyState from "../EmptyState.vue";
 import { closePanel } from "../side-panel/panel";
@@ -8,6 +9,7 @@ import { toast } from "../toasts";
 import { useThreads, useWorkspaceThreads } from "../threads";
 import { firstGreeting, forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
 import { rememberWorkspaceConnectors, type WorkspaceConnector } from "./connectors";
+import { withDashboard, type WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import type { WorkspaceDocument } from "./documents";
 import type { FirstMessage } from "./first-message";
@@ -104,7 +106,7 @@ watch(
 	ready,
 	(now) => {
 		const shown = detail.value;
-		if (!now || !shown || chats.value.length || !setupSteps(shown).some((step) => !step.done) || !firstGreeting(shown.id)) return;
+		if (!now || !shown || chats.value.length || !setupSteps(shown, dashboardsFeature.value.enabled).some((step) => !step.done) || !firstGreeting(shown.id)) return;
 		greeting.value = true;
 		greetTimer = setTimeout(() => (greeting.value = false), GREET_MS);
 	},
@@ -178,7 +180,11 @@ function pageDrop(event: DragEvent) {
 let asked = 0;
 // Each change made on this page takes a number too: a load or poll asked for before it is older.
 let changes = 0;
-watch(() => props.slugOrId, (key) => (detail.value?.slug === key ? undefined : load()), { immediate: true });
+watch(
+	() => props.slugOrId,
+	(key) => (detail.value?.slug === key ? undefined : load()),
+	{ immediate: true },
+);
 
 async function load() {
 	const mine = ++asked;
@@ -316,6 +322,26 @@ function connectorsChanged(connectors: WorkspaceConnector[]) {
 	detail.value = { ...detail.value, connectors };
 }
 
+/** A Dashboard added, edited or deleted here: the sidebar's tree follows too (dashboards.ts). */
+function dashboardsChanged(dashboards: WorkspaceDashboard[]) {
+	if (!detail.value) return;
+	changes++;
+	detail.value = { ...detail.value, dashboards };
+}
+
+/** The setup's Dashboards card: Add dashboard, with "Connect a Frappe site" in it. */
+function addDashboard() {
+	const workspace = detail.value;
+	if (!workspace) return;
+	openWorkspaceDialog({
+		kind: "dashboard",
+		workspace,
+		dashboard: null,
+		onSaved: (made) => detail.value && dashboardsChanged(withDashboard(detail.value.dashboards, made)),
+		onConnectorAdded: connectorAdded,
+	});
+}
+
 /**
  * A new name from the title shows at once; the sidebar and a chat's breadcrumb follow once it
  * is saved. If saving fails, the old name comes back.
@@ -374,7 +400,7 @@ function sharedHere(saved: WorkspaceDetail) {
 
 /** The setup shows this step still to do: saving it is confirmed there, with no toast over the setup. */
 function stepToDo(key: SetupStepKey) {
-	return Boolean(detail.value && onboarding.value && setupSteps(detail.value).some((step) => step.key === key && !step.done));
+	return Boolean(detail.value && onboarding.value && setupSteps(detail.value, dashboardsFeature.value.enabled).some((step) => step.key === key && !step.done));
 }
 
 /** A change saved on this page: a load or a poll asked for before it is older, and is dropped. */
@@ -449,8 +475,18 @@ function askDelete() {
 				<div class="mx-auto w-full max-w-[720px] px-4 sm:px-5">
 					<div class="pointer-events-auto relative min-w-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5">
 						<!-- The page's background behind the box, fading in over 40px above it, as a chat fades out above its box. -->
-						<div class="pointer-events-none absolute -inset-x-4 -top-10 bottom-0 -z-10 bg-surface-base [mask-image:linear-gradient(to_bottom,transparent,#000_40px)] sm:-inset-x-5" aria-hidden="true" />
-						<WorkspaceComposer ref="composer" :key="workspaceId" :workspace-id="workspaceId" :name="summary?.name ?? ''" :disabled="!workspaceId || !ready" @ask="emit('ask', $event)" />
+						<div
+							class="pointer-events-none absolute -inset-x-4 -top-10 bottom-0 -z-10 bg-surface-base [mask-image:linear-gradient(to_bottom,transparent,#000_40px)] sm:-inset-x-5"
+							aria-hidden="true"
+						/>
+						<WorkspaceComposer
+							ref="composer"
+							:key="workspaceId"
+							:workspace-id="workspaceId"
+							:name="summary?.name ?? ''"
+							:disabled="!workspaceId || !ready"
+							@ask="emit('ask', $event)"
+						/>
 					</div>
 				</div>
 			</div>
@@ -465,8 +501,28 @@ function askDelete() {
 				<Transition :css="!greeting" enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
 					<div v-if="ready && detail" :key="detail.id" class="flex flex-col gap-8" :data-greet="greeting || undefined">
 						<WorkspaceChats v-if="chats.length" :chats="chats" :shared="isShared(detail)" @open="emit('openChat', $event)" />
-						<WorkspaceOnboarding v-else ref="onboardingUpload" :workspace="detail" :dragging="pageDragging" @instructions="editInstructions" @connectors="addConnector" @share="share" @documents="documentsChanged" @finished="composer?.focus()" />
-						<WorkspaceAbout ref="aboutUpload" :workspace="detail" :setup="onboarding" @instructions="editInstructions" @share="share" @documents="documentsChanged" @connectors="connectorsChanged" />
+						<WorkspaceOnboarding
+							v-else
+							ref="onboardingUpload"
+							:workspace="detail"
+							:dragging="pageDragging"
+							@instructions="editInstructions"
+							@connectors="addConnector"
+							@share="share"
+							@dashboards="addDashboard"
+							@documents="documentsChanged"
+							@finished="composer?.focus()"
+						/>
+						<WorkspaceAbout
+							ref="aboutUpload"
+							:workspace="detail"
+							:setup="onboarding"
+							@instructions="editInstructions"
+							@share="share"
+							@documents="documentsChanged"
+							@connectors="connectorsChanged"
+							@dashboards="dashboardsChanged"
+						/>
 					</div>
 				</Transition>
 			</div>

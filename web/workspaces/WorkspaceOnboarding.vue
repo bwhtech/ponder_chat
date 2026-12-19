@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { dashboardsFeature } from "../account";
 import { workspaceDialog } from "./dialogs";
 import type { WorkspaceDocument } from "./documents";
 import type { SetupHandle, UploadHandle } from "./handles";
@@ -24,9 +25,9 @@ import WorkspaceSetup from "./WorkspaceSetup.vue";
  */
 /** `dragging`: files are dragged over the page, and a drop anywhere on it comes here (WorkspacePage.vue). */
 const props = defineProps<{ workspace: WorkspaceDetail; dragging?: boolean }>();
-const emit = defineEmits<{ instructions: []; connectors: []; share: []; documents: [documents: WorkspaceDocument[]]; finished: [] }>();
+const emit = defineEmits<{ instructions: []; connectors: []; share: []; dashboards: []; documents: [documents: WorkspaceDocument[]]; finished: [] }>();
 
-const steps = computed(() => setupSteps(props.workspace));
+const steps = computed(() => setupSteps(props.workspace, dashboardsFeature.value.enabled));
 const { uploading, errors, upload } = useDocumentUpload(
 	() => props.workspace.id,
 	() => props.workspace.documents,
@@ -39,11 +40,14 @@ const ADDED: Record<SetupStepKey, string> = {
 	documents: "Sources added.",
 	connectors: "Connector added.",
 	people: "People added.",
+	dashboards: "Dashboard added.",
 };
 const doneKeys = computed(() => steps.value.filter((step) => step.done).map((step) => step.key));
 const announcement = ref("");
 watch([doneKeys, toDo], ([now, wanted], [before, wanted0]) => {
-	const parts = now.filter((key) => !before.includes(key)).map((key) => (key === "people" && props.workspace.orgAccess !== "none" ? "Shared with everyone in the organisation." : ADDED[key]));
+	const parts = now
+		.filter((key) => !before.includes(key))
+		.map((key) => (key === "people" && props.workspace.orgAccess !== "none" ? "Shared with everyone in the organisation." : ADDED[key]));
 	if (wanted0 && !wanted) parts.push("Workspace set up.");
 	if (parts.length) announce(parts.join(" "));
 });
@@ -141,6 +145,7 @@ defineExpose<UploadHandle>({ upload });
 						@instructions="emit('instructions')"
 						@connectors="emit('connectors')"
 						@share="emit('share')"
+						@dashboards="emit('dashboards')"
 						@ask-next="emit('finished')"
 					/>
 				</div>

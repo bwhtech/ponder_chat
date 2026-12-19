@@ -4,6 +4,7 @@ import { ApiError, client, unwrap, type Answer } from "../api";
 import { fromBoot } from "../boot";
 import { toast } from "../toasts";
 import { accessIcon, canEdit, canShare, isShared, people, sharedWith } from "./access";
+import type { WorkspaceDashboardSidebarItem } from "../../shared/dashboards";
 import { forgetWorkspace, keepOnlyWorkspaces, peekWorkspace, writeWorkspace } from "./cache";
 
 /**
@@ -14,7 +15,8 @@ import { forgetWorkspace, keepOnlyWorkspaces, peekWorkspace, writeWorkspace } fr
  *
  * The open workspace lives in the URL by its slug (`?w=hr-policies`), as the open chat does
  * by its id (`?t=<id>`). Links from before slugs have its id there: the page opens them and
- * puts the slug in their place.
+ * puts the slug in their place. A Dashboard of it opens full width at `?w=<slug>&d=<slug>`,
+ * the same way: a link by the Dashboard's id gets its slug once it loads.
  */
 export type WorkspaceSummary = Answer<typeof client.api.workspaces.$get>["workspaces"][number];
 export type WorkspaceDetail = Answer<(typeof client.api.workspaces)[":id"]["$get"]>["workspace"];
@@ -37,6 +39,8 @@ export const workspacesLoaded = ref(false);
 /** The workspace open in the main area, from `?w=`: its slug, or its id in an older link. Empty when a chat is open. */
 export const openWorkspaceKey = ref(workspaceInUrl());
 export const openWorkspace = computed(() => workspaceByKey(openWorkspaceKey.value));
+/** The Dashboard open full width in that workspace, from `?d=`: its slug, or its id in an older link. Empty otherwise. */
+export const openDashboardKey = ref(dashboardInUrl());
 
 export const isAdmin = computed(() => me.value?.user.role === "admin");
 
@@ -66,11 +70,19 @@ export function workspaceInUrl() {
 	return new URL(location.href).searchParams.get("w") ?? "";
 }
 
-/** Opens the workspace page: `?w=<slug>`, in place of the open chat. */
+/** The `?d=` of the URL, only beside a `?w=`. */
+export function dashboardInUrl() {
+	const params = new URL(location.href).searchParams;
+	return params.has("w") ? (params.get("d") ?? "") : "";
+}
+
+/** Opens the workspace page: `?w=<slug>`, in place of the open chat or Dashboard. */
 export function showWorkspace(slug: string) {
 	openWorkspaceKey.value = slug;
+	openDashboardKey.value = "";
 	const url = new URL(location.href);
 	url.searchParams.delete("t");
+	url.searchParams.delete("d");
 	url.searchParams.set("w", slug);
 	if (url.href !== location.href) history.pushState(null, "", url);
 }
@@ -78,6 +90,45 @@ export function showWorkspace(slug: string) {
 /** A workspace page's address, for a link to it. */
 export function workspaceHref(slug: string) {
 	return `/?w=${encodeURIComponent(slug)}`;
+}
+
+/** Opens a Dashboard full width: `?w=<workspace>&d=<dashboard>`, in place of the open chat or workspace page. */
+export function showDashboard(workspaceSlug: string, dashboardSlug: string) {
+	openWorkspaceKey.value = workspaceSlug;
+	openDashboardKey.value = dashboardSlug;
+	const url = new URL(location.href);
+	url.searchParams.delete("t");
+	url.searchParams.set("w", workspaceSlug);
+	url.searchParams.set("d", dashboardSlug);
+	if (url.href !== location.href) history.pushState(null, "", url);
+}
+
+/** A Dashboard's address, for a link to it. */
+export function dashboardHref(workspaceSlug: string, dashboardSlug: string) {
+	return `/?w=${encodeURIComponent(workspaceSlug)}&d=${encodeURIComponent(dashboardSlug)}`;
+}
+
+/** A Dashboard opened by its id: its slug takes the id's place, in the same history entry, while it is still the one open. */
+export function replaceDashboardKey(opened: string, slug: string) {
+	if (openDashboardKey.value !== opened || opened === slug) return;
+	openDashboardKey.value = slug;
+	const url = new URL(location.href);
+	url.searchParams.set("d", slug);
+	history.replaceState(history.state, "", url);
+}
+
+/** The `?d=` leaves the URL, in the same history entry: Dashboards are off, so the workspace page shows. */
+export function dropDashboardKey() {
+	openDashboardKey.value = "";
+	const url = new URL(location.href);
+	if (!url.searchParams.has("d")) return;
+	url.searchParams.delete("d");
+	history.replaceState(history.state, "", url);
+}
+
+/** The sidebar's Dashboards of a workspace, after one was added, changed or removed on this page. */
+export function setSidebarDashboards(workspaceId: string, dashboards: WorkspaceDashboardSidebarItem[]) {
+	workspaces.value = workspaces.value.map((workspace) => (workspace.id === workspaceId ? { ...workspace, dashboards } : workspace));
 }
 
 /**

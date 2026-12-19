@@ -12,10 +12,18 @@ import WorkspaceRows from "./workspaces/WorkspaceRows.vue";
  * sidebar on a wide screen, or the content of the bottom sheet on a phone (`sheet`). Its own
  * chunk: a phone draws it only when the sheet opens, and a wide screen fetches it beside the
  * page's first code (server/boot-page.ts), so it does not wait for it (Shell.vue).
- * `highlight` marks the open chat; `highlightWorkspace` the open workspace page.
+ * `highlight` marks the open chat; `highlightWorkspace` the open workspace page; `highlightDashboard`
+ * the open Dashboard, under its workspace.
  */
-defineProps<{ sheet?: boolean; name: string; menu: DropdownOptions; highlight: boolean; highlightWorkspace: boolean }>();
-const emit = defineEmits<{ select: [id: string]; newChat: []; selectWorkspace: [id: string]; newWorkspace: []; openUsage: [] }>();
+defineProps<{ sheet?: boolean; name: string; menu: DropdownOptions; highlight: boolean; highlightWorkspace: boolean; highlightDashboard?: boolean }>();
+const emit = defineEmits<{
+	select: [id: string];
+	newChat: [];
+	selectWorkspace: [id: string];
+	selectDashboard: [workspaceSlug: string, dashboardSlug: string];
+	newWorkspace: [];
+	openUsage: [];
+}>();
 </script>
 
 <template>
@@ -23,13 +31,26 @@ const emit = defineEmits<{ select: [id: string]; newChat: []; selectWorkspace: [
 		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" />
 		<div class="flex min-h-0 flex-1 flex-col px-2">
 			<ThreadList scroll :highlight="highlight" @select="emit('select', $event)">
-				<WorkspaceRows :highlight="highlightWorkspace" @select="emit('selectWorkspace', $event)" @create="emit('newWorkspace')" />
+				<WorkspaceRows
+					:highlight="highlightWorkspace"
+					:highlight-dashboard="highlightDashboard"
+					@select="emit('selectWorkspace', $event)"
+					@select-dashboard="(workspace, dashboard) => emit('selectDashboard', workspace, dashboard)"
+					@create="emit('newWorkspace')"
+				/>
 			</ThreadList>
 		</div>
 		<!-- The main action, under the list: always in the same place, however long the list grows.
 		     Its content starts on the sidebar's edges, like the search field: icon at 16px, label at 40px. -->
 		<div class="px-2 pb-3 pt-3">
-			<Button variant="outline" size="md" icon-left="lucide-square-pen" class="w-full !justify-start !px-2 bg-surface-base transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out-strong active:scale-[0.98] motion-reduce:transform-none" @click="emit('newChat')">New chat</Button>
+			<Button
+				variant="outline"
+				size="md"
+				icon-left="lucide-square-pen"
+				class="w-full !justify-start !px-2 bg-surface-base transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out-strong active:scale-[0.98] motion-reduce:transform-none"
+				@click="emit('newChat')"
+				>New chat</Button
+			>
 		</div>
 		<div v-if="me" class="px-2 pb-2">
 			<button type="button" class="block w-full rounded-7 text-left hover:bg-surface-gray-2 active:bg-surface-gray-3" @click="emit('openUsage')">
@@ -41,7 +62,13 @@ const emit = defineEmits<{ select: [id: string]; newChat: []; selectWorkspace: [
 		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" class="-mx-1 -mt-2" />
 		<Button variant="outline" size="md" icon-left="lucide-square-pen" class="w-full !justify-start !px-2 bg-surface-base" @click="emit('newChat')">New chat</Button>
 		<ThreadList :highlight="highlight" @select="emit('select', $event)">
-			<WorkspaceRows :highlight="highlightWorkspace" @select="emit('selectWorkspace', $event)" @create="emit('newWorkspace')" />
+			<WorkspaceRows
+				:highlight="highlightWorkspace"
+				:highlight-dashboard="highlightDashboard"
+				@select="emit('selectWorkspace', $event)"
+				@select-dashboard="(workspace, dashboard) => emit('selectDashboard', workspace, dashboard)"
+				@create="emit('newWorkspace')"
+			/>
 		</ThreadList>
 		<div v-if="me" class="border-t border-outline-gray-1 pt-2">
 			<button type="button" class="block w-full rounded-7 text-left hover:bg-surface-gray-2 active:bg-surface-gray-3" @click="emit('openUsage')">

@@ -9,6 +9,8 @@ import ShareRow from "./ShareRow.vue";
 import {
 	ADD_PEOPLE,
 	closeWorkspaceDialog,
+	DASHBOARD_PATH_PLACEHOLDER,
+	DASHBOARD_TITLE_PLACEHOLDER,
 	dialogTitle,
 	GENERAL_ACCESS,
 	generalAccessNote,
@@ -31,6 +33,7 @@ const request = computed(() => workspaceDialog.request);
 const form = computed(() => request.value?.kind === "new");
 /** Add workspace connector: its URL and name form. */
 const connector = computed(() => request.value?.kind === "connector");
+const dashboard = computed(() => (request.value?.kind === "dashboard" ? request.value : null));
 /** Instructions: the text the dialog opens with. */
 const instructions = computed(() => (request.value?.kind === "instructions" ? request.value.workspace.instructions : null));
 /** Share: its people and General access, as ShareDialog.vue draws them, with each menu as its text. */
@@ -51,7 +54,12 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 </script>
 
 <template>
-	<DialogFrame v-if="workspaceDialog.open && request" :label="dialogTitle(request)" :size="request.kind === 'instructions' ? INSTRUCTIONS_DIALOG_WIDTH : 'max-w-lg'" @close="closeWorkspaceDialog">
+	<DialogFrame
+		v-if="workspaceDialog.open && request"
+		:label="dialogTitle(request)"
+		:size="request.kind === 'instructions' ? INSTRUCTIONS_DIALOG_WIDTH : 'max-w-lg'"
+		@close="closeWorkspaceDialog"
+	>
 		<div class="bg-surface-elevation-1 px-4 pb-6 pt-5 sm:px-6">
 			<div class="mb-6 flex items-center justify-between">
 				<header class="flex-1">
@@ -69,7 +77,9 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 					</div>
 					<div class="space-y-1.5">
 						<div class="text-sm leading-tighter text-ink-gray-6">Instructions (optional)</div>
-						<div class="h-[calc(6lh+0.875rem)] overflow-hidden rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 py-1.5 text-p-sm text-ink-gray-4">{{ INSTRUCTIONS_PLACEHOLDER }}</div>
+						<div class="h-[calc(6lh+0.875rem)] overflow-hidden rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 py-1.5 text-p-sm text-ink-gray-4">
+							{{ INSTRUCTIONS_PLACEHOLDER }}
+						</div>
 					</div>
 				</template>
 				<!-- The Instructions dialog's one field, its Markdown editor. -->
@@ -79,11 +89,41 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 				<template v-else-if="connector">
 					<div class="space-y-1.5">
 						<div class="text-sm leading-tighter text-ink-gray-6">Server URL</div>
-						<div class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base text-ink-gray-4">https://mcp.example.com/mcp</div>
+						<div class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base text-ink-gray-4">
+							https://mcp.example.com/mcp
+						</div>
 					</div>
 					<div class="space-y-1.5">
 						<div class="text-sm leading-tighter text-ink-gray-6">Name</div>
 						<div class="flex h-7 items-center rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base text-ink-gray-4" />
+					</div>
+				</template>
+				<template v-else-if="dashboard">
+					<div class="space-y-1.5">
+						<div class="text-sm leading-tighter text-ink-gray-6">Title</div>
+						<div
+							class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base"
+							:class="dashboard.dashboard ? 'text-ink-gray-8' : 'text-ink-gray-4'"
+						>
+							{{ dashboard.dashboard?.title ?? DASHBOARD_TITLE_PLACEHOLDER }}
+						</div>
+					</div>
+					<div class="space-y-1.5">
+						<div class="text-sm leading-tighter text-ink-gray-6">Description (optional)</div>
+						<div class="h-[calc(2lh+0.875rem)] rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 py-1.5 text-p-sm" />
+					</div>
+					<div class="space-y-1.5">
+						<div class="text-sm leading-tighter text-ink-gray-6">Connector</div>
+						<div class="flex h-7 items-center rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base" />
+					</div>
+					<div class="space-y-1.5">
+						<div class="text-sm leading-tighter text-ink-gray-6">Page</div>
+						<div
+							class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base"
+							:class="dashboard.dashboard ? 'text-ink-gray-8' : 'text-ink-gray-4'"
+						>
+							{{ dashboard.dashboard?.path ?? DASHBOARD_PATH_PLACEHOLDER }}
+						</div>
 					</div>
 				</template>
 				<template v-else-if="sharing">
@@ -134,7 +174,20 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 				</div>
 				<div v-else class="flex justify-end gap-2 pt-2">
 					<Button label="Cancel" @click="closeWorkspaceDialog" />
-					<Button variant="solid" theme="gray" :label="request.kind === 'new' ? 'Create workspace' : request.kind === 'connector' ? 'Add connector' : 'Save'" disabled />
+					<Button
+						variant="solid"
+						theme="gray"
+						:label="
+							request.kind === 'new'
+								? 'Create workspace'
+								: request.kind === 'connector'
+									? 'Add connector'
+									: request.kind === 'dashboard' && !request.dashboard
+										? 'Add dashboard'
+										: 'Save'
+						"
+						disabled
+					/>
 				</div>
 			</div>
 		</div>

@@ -75,9 +75,7 @@ describe("a new workspace's setup steps", () => {
 	});
 
 	it("a step is done once it has something: instructions, a document of any status, a connector, someone to share with", () => {
-		const steps = setupSteps(
-			workspace({ instructions: "## Cite the **leave** policy", documents: [document("a.md", "reading")], connectors: [connector()], memberCount: 1 }),
-		);
+		const steps = setupSteps(workspace({ instructions: "## Cite the **leave** policy", documents: [document("a.md", "reading")], connectors: [connector()], memberCount: 1 }));
 		expect(steps.map((step) => step.done)).toEqual([true, true, true, true]);
 	});
 
@@ -93,6 +91,20 @@ describe("a new workspace's setup steps", () => {
 			["connectors", false],
 			["people", true],
 		]);
+	});
+
+	it("adds Dashboards as the fifth step only where Dashboards are on, done once the workspace has one", () => {
+		expect(setupSteps(workspace(), true).map((step) => [step.key, step.done, step.action])).toEqual([
+			["instructions", false, "Add instructions"],
+			["documents", false, "Upload files"],
+			["connectors", false, "Add connector"],
+			["people", false, "Share workspace"],
+			["dashboards", false, "Add dashboard"],
+		]);
+		expect(setupSteps(workspace(), false).map((step) => step.key)).toEqual(["instructions", "documents", "connectors", "people"]);
+		const dashboard = { id: "d1", slug: "sales", title: "Sales", sharedConnectorId: "c1", path: "/app" } as WorkspaceDetail["dashboards"][number];
+		expect(setupSteps(workspace({ dashboards: [dashboard] }), true).at(-1)).toMatchObject({ key: "dashboards", done: true });
+		expect(setupSteps(workspace({ access: "ask", canShare: false }), true)).toEqual([]);
 	});
 
 	it("an editor shares, so has the People step too; a person who can only ask has no steps", () => {

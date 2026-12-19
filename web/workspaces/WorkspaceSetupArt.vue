@@ -6,9 +6,10 @@ import type { SetupStepKey } from "./onboarding";
  * The small scene at the top of a setup card (WorkspaceSetupCard.vue), drawn with CSS, in the
  * gray tones, so it follows dark mode. Instructions: a Markdown note with a pencil. Sources:
  * a fan of files and a tile to add one. Connectors: a plugged tool tile linked to an open slot.
- * People: faces and a free seat. The card is the `group`: on its hover the scene moves a little
+ * People: faces and a free seat. Dashboards: a small page with bars beside a chat bubble. The
+ * card is the `group`: on its hover the scene moves a little
  * toward what the step does (the pencil writes, the files spread, the connector plugs in, the
- * faces make room), where the pointer can hover and motion is allowed (the `pose:` variant,
+ * faces make room, the bars grow), where the pointer can hover and motion is allowed (the `pose:` variant,
  * tailwind.config.js). Decoration only: hidden from screen readers.
  *
  * `compact`: a 64px tile for a row (WorkspaceSetup.vue). The scene is drawn at about half size and
@@ -47,7 +48,20 @@ const dashed = computed(() =>
 		: "border border-outline-gray-3 text-ink-gray-5 group-hover:border-outline-gray-5 group-hover:text-ink-gray-8 dark:border-outline-gray-4",
 );
 /** In a tile, each scene at about half size, as large as fits with a few pixels of air around it. */
-const TILE_SCALE: Record<SetupStepKey, string> = { instructions: "scale-[0.46]", documents: "scale-[0.48]", connectors: "scale-[0.42]", people: "scale-[0.44]" };
+const TILE_SCALE: Record<SetupStepKey, string> = {
+	instructions: "scale-[0.46]",
+	documents: "scale-[0.48]",
+	connectors: "scale-[0.42]",
+	people: "scale-[0.44]",
+	dashboards: "scale-[0.44]",
+};
+/** The Dashboard's bars, from their foot: each grows a little on hover. */
+const BARS = [
+	{ height: "h-4", pose: "pose:h-5" },
+	{ height: "h-7", pose: "pose:h-8" },
+	{ height: "h-5", pose: "pose:h-7" },
+	{ height: "h-8", pose: "pose:h-9" },
+];
 const files = computed(() => (props.compact ? FILES.filter((file) => file.type === "MD") : FILES));
 const faces = computed(() => (props.compact ? FACES.slice(0, 2) : FACES));
 </script>
@@ -65,7 +79,10 @@ const faces = computed(() => (props.compact ? FACES.slice(0, 2) : FACES));
 			<div v-if="kind === 'instructions'" class="relative">
 				<div
 					v-if="!compact"
-					:class="[MOVE, 'absolute inset-0 -translate-x-2.5 -rotate-[7deg] rounded-4 bg-surface-gray-3 dark:bg-surface-gray-2 dark:ring-1 dark:ring-outline-gray-2 pose:-translate-x-4 pose:-rotate-[11deg]']"
+					:class="[
+						MOVE,
+						'absolute inset-0 -translate-x-2.5 -rotate-[7deg] rounded-4 bg-surface-gray-3 dark:bg-surface-gray-2 dark:ring-1 dark:ring-outline-gray-2 pose:-translate-x-4 pose:-rotate-[11deg]',
+					]"
 				/>
 				<div :class="[MOVE, PAPER, 'relative flex h-[5.75rem] w-[5.5rem] flex-col gap-1.5 rounded-4 p-2.5 shadow-lg pose:-translate-y-1 pose:rotate-1']">
 					<div class="flex items-center gap-1">
@@ -90,8 +107,16 @@ const faces = computed(() => (props.compact ? FACES.slice(0, 2) : FACES));
 
 			<div v-else-if="kind === 'documents'" class="flex items-end">
 				<div class="relative h-[4.5rem]" :class="compact ? 'w-12' : 'ms-2.5 w-24'">
-					<div v-for="file in files" :key="file.type" :class="[MOVE, PAPER, compact ? 'left-0 z-10' : file.place, 'absolute bottom-0 flex h-[4.25rem] w-12 flex-col gap-1 rounded-3 p-1.5 shadow-sm']">
-						<span v-if="!compact" :class="file.tag" class="rounded-1 bg-surface-gray-2 px-[3px] text-[8px] font-semibold leading-[13px] text-ink-gray-6 dark:bg-surface-gray-5 dark:text-ink-gray-8">
+					<div
+						v-for="file in files"
+						:key="file.type"
+						:class="[MOVE, PAPER, compact ? 'left-0 z-10' : file.place, 'absolute bottom-0 flex h-[4.25rem] w-12 flex-col gap-1 rounded-3 p-1.5 shadow-sm']"
+					>
+						<span
+							v-if="!compact"
+							:class="file.tag"
+							class="rounded-1 bg-surface-gray-2 px-[3px] text-[8px] font-semibold leading-[13px] text-ink-gray-6 dark:bg-surface-gray-5 dark:text-ink-gray-8"
+						>
 							{{ file.type }}
 						</span>
 						<span :class="[line, 'mt-0.5 w-full']" />
@@ -143,11 +168,45 @@ const faces = computed(() => (props.compact ? FACES.slice(0, 2) : FACES));
 				</div>
 			</div>
 
+			<div v-else-if="kind === 'dashboards'" class="relative flex items-end">
+				<!-- A page of the site: a header line, bars on a baseline, and a line of text under them. -->
+				<div :class="[MOVE, PAPER, 'relative flex h-[5.25rem] w-[7.5rem] flex-col gap-1.5 rounded-4 p-2.5 shadow-lg pose:-translate-y-1']">
+					<div class="flex items-center gap-1">
+						<span class="size-1.5 rounded-full bg-surface-gray-5 dark:bg-surface-gray-6" />
+						<span class="w-10 rounded-full" :class="compact ? 'h-2 bg-surface-gray-6 dark:bg-surface-gray-7' : 'h-1.5 bg-surface-gray-5 dark:bg-surface-gray-6'" />
+					</div>
+					<div class="flex flex-1 items-end gap-1.5 border-b border-outline-gray-2 pb-0.5 dark:border-outline-gray-4">
+						<span
+							v-for="(bar, index) in BARS"
+							:key="index"
+							:class="[bar.height, bar.pose, compact ? 'bg-surface-gray-6 dark:bg-surface-gray-7' : 'bg-surface-gray-4 dark:bg-surface-gray-6']"
+							class="w-3.5 rounded-t-1 transition-[height] duration-300 ease-out-strong motion-reduce:transition-none"
+						/>
+					</div>
+					<span v-if="!compact" :class="[line, 'w-3/4']" />
+				</div>
+				<!-- The chat beside it. -->
+				<span
+					v-if="!compact"
+					:class="[
+						MOVE,
+						'absolute -bottom-2 -right-5 flex size-8 items-center justify-center rounded-full bg-surface-base text-ink-gray-7 shadow-md ring-1 ring-outline-gray-1 dark:bg-surface-gray-4 dark:text-ink-gray-8 dark:ring-outline-gray-4 pose:-translate-x-1 pose:-translate-y-1',
+					]"
+				>
+					<span class="lucide-message-square size-3.5" />
+				</span>
+			</div>
+
 			<div v-else class="flex">
 				<span
 					v-for="face in faces"
 					:key="face.initial"
-					:class="[MOVE, face.tone, face.place, 'relative flex size-12 items-center justify-center rounded-full border-[3px] border-[--surface-gray-1] text-lg font-medium shadow-sm']"
+					:class="[
+						MOVE,
+						face.tone,
+						face.place,
+						'relative flex size-12 items-center justify-center rounded-full border-[3px] border-[--surface-gray-1] text-lg font-medium shadow-sm',
+					]"
 				>
 					<!-- In a tile the letters would be a few pixels high: plain discs, as the files have no labels. -->
 					<template v-if="!compact">{{ face.initial }}</template>

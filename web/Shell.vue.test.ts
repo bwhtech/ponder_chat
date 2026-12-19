@@ -20,6 +20,7 @@ const {
 	workspaceDialogUsed,
 	pendingDialogRef,
 	panelItemRef,
+	panelInDrawerRef,
 	closePanelMock,
 	viewInPanelMock,
 	afterLoadCallbacks,
@@ -32,70 +33,81 @@ const {
 		name: "Button",
 		props: { variant: String, icon: String },
 		emits: ["click"],
-		setup: (_, { slots, emit, attrs }) => () =>
-			vue.h("button", { ...attrs, type: "button", onClick: (event: MouseEvent) => emit("click", event) }, slots.default?.()),
+		setup:
+			(_, { slots, emit, attrs }) =>
+			() =>
+				vue.h("button", { ...attrs, type: "button", onClick: (event: MouseEvent) => emit("click", event) }, slots.default?.()),
 	});
 	const Skeleton = vue.defineComponent({
 		name: "Skeleton",
-		setup: (_, { attrs }) => () => vue.h("div", { ...attrs, "data-stub": "skeleton" }),
+		setup:
+			(_, { attrs }) =>
+			() =>
+				vue.h("div", { ...attrs, "data-stub": "skeleton" }),
 	});
 
 	const ChatsPanel = vue.defineComponent({
 		name: "ChatsPanel",
 		props: { sheet: Boolean, name: String, menu: { type: Array as () => MenuItem[], default: () => [] }, highlight: Boolean, highlightWorkspace: Boolean },
 		emits: ["select", "newChat", "selectWorkspace", "newWorkspace", "openUsage"],
-		setup: (props, { emit }) => () =>
-			vue.h("div", { "data-stub": props.sheet ? "chats-panel-sheet" : "chats-panel-sidebar", "data-name": props.name }, [
-				vue.h("button", { "data-act": "select", onClick: () => emit("select", "t2") }),
-				vue.h("button", { "data-act": "new-chat", onClick: () => emit("newChat") }),
-				vue.h("button", { "data-act": "select-ws", onClick: () => emit("selectWorkspace", "eng") }),
-				vue.h("button", { "data-act": "new-ws", onClick: () => emit("newWorkspace") }),
-				vue.h("button", { "data-act": "open-usage", onClick: () => emit("openUsage") }),
-				...props.menu.map((item) =>
-					vue.h("button", { "data-menu": item.label, onClick: () => item.onClick?.() }, item.label),
-				),
-			]),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("div", { "data-stub": props.sheet ? "chats-panel-sheet" : "chats-panel-sidebar", "data-name": props.name }, [
+					vue.h("button", { "data-act": "select", onClick: () => emit("select", "t2") }),
+					vue.h("button", { "data-act": "new-chat", onClick: () => emit("newChat") }),
+					vue.h("button", { "data-act": "select-ws", onClick: () => emit("selectWorkspace", "eng") }),
+					vue.h("button", { "data-act": "new-ws", onClick: () => emit("newWorkspace") }),
+					vue.h("button", { "data-act": "open-usage", onClick: () => emit("openUsage") }),
+					...props.menu.map((item) => vue.h("button", { "data-menu": item.label, onClick: () => item.onClick?.() }, item.label)),
+				]),
 	});
 
 	const ChatView = vue.defineComponent({
 		name: "ChatView",
 		props: { threadId: String, initialMessages: Array, running: Boolean, failed: Boolean, workspaceId: String },
 		emits: ["saved", "refused", "openMemory"],
-		setup: (props, { emit }) => () =>
-			vue.h("div", { "data-stub": "chat-view", "data-thread": props.threadId }, [
-				vue.h("button", { "data-chat": "saved", onClick: () => emit("saved") }),
-				vue.h("button", { "data-chat": "refused", onClick: () => emit("refused") }),
-				vue.h("button", { "data-chat": "open-memory", onClick: () => emit("openMemory") }),
-			]),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("div", { "data-stub": "chat-view", "data-thread": props.threadId }, [
+					vue.h("button", { "data-chat": "saved", onClick: () => emit("saved") }),
+					vue.h("button", { "data-chat": "refused", onClick: () => emit("refused") }),
+					vue.h("button", { "data-chat": "open-memory", onClick: () => emit("openMemory") }),
+				]),
 	});
 
 	const WorkspacePage = vue.defineComponent({
 		name: "WorkspacePage",
 		props: { slugOrId: String },
 		emits: ["openChat", "ask", "deleted", "newChat"],
-		setup: (props, { slots, emit }) => () =>
-			vue.h("div", { "data-stub": "workspace-page", "data-slug": props.slugOrId }, [
-				slots.start?.(),
-				slots.end?.(),
-				vue.h("button", { "data-ws": "open-chat", onClick: () => emit("openChat", "t9") }),
-				vue.h("button", {
-					"data-ws": "ask",
-					onClick: () => emit("ask", { text: "Hi workspace", files: [], skills: [], web: { web: false, research: false } }),
-				}),
-				vue.h("button", { "data-ws": "deleted", onClick: () => emit("deleted") }),
-				vue.h("button", { "data-ws": "new-chat", onClick: () => emit("newChat") }),
-			]),
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("div", { "data-stub": "workspace-page", "data-slug": props.slugOrId }, [
+					slots.start?.(),
+					slots.end?.(),
+					vue.h("button", { "data-ws": "open-chat", onClick: () => emit("openChat", "t9") }),
+					vue.h("button", {
+						"data-ws": "ask",
+						onClick: () => emit("ask", { text: "Hi workspace", files: [], skills: [], web: { web: false, research: false } }),
+					}),
+					vue.h("button", { "data-ws": "deleted", onClick: () => emit("deleted") }),
+					vue.h("button", { "data-ws": "new-chat", onClick: () => emit("newChat") }),
+				]),
 	});
 
 	const BottomSheet = vue.defineComponent({
 		name: "BottomSheet",
 		props: { open: Boolean, title: String },
 		emits: ["update:open"],
-		setup: (props, { slots, emit }) => () =>
-			vue.h("div", { "data-stub": "bottom-sheet", "data-open": String(props.open) }, [
-				vue.h("button", { "data-sheet": "close", onClick: () => emit("update:open", false) }),
-				slots.default?.(),
-			]),
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("div", { "data-stub": "bottom-sheet", "data-open": String(props.open) }, [
+					vue.h("button", { "data-sheet": "close", onClick: () => emit("update:open", false) }),
+					slots.default?.(),
+				]),
 	});
 
 	const Breadcrumbs = vue.defineComponent({
@@ -105,23 +117,20 @@ const {
 			vue.h(
 				"div",
 				{ "data-stub": "breadcrumbs" },
-				props.items.map((item) =>
-					vue.h("button", { "data-crumb": item.label, onClick: () => item.onClick?.() }, item.label),
-				),
+				props.items.map((item) => vue.h("button", { "data-crumb": item.label, onClick: () => item.onClick?.() }, item.label)),
 			),
 	});
 
 	const SettingsModal = vue.defineComponent({
 		name: "SettingsModal",
 		emits: ["openThread"],
-		setup: (_, { emit }) => () =>
-			vue.h("div", { "data-stub": "settings-modal" }, [
-				vue.h("button", { "data-settings": "open-thread", onClick: () => emit("openThread", "t7") }),
-			]),
+		setup:
+			(_, { emit }) =>
+			() =>
+				vue.h("div", { "data-stub": "settings-modal" }, [vue.h("button", { "data-settings": "open-thread", onClick: () => emit("openThread", "t7") })]),
 	});
 
-	const simple = (name: string) =>
-		vue.defineComponent({ name, props: { label: String, request: Object }, setup: (p) => () => vue.h("div", { "data-stub": name }, p.label ?? "") });
+	const simple = (name: string) => vue.defineComponent({ name, props: { label: String, request: Object }, setup: (p) => () => vue.h("div", { "data-stub": name }, p.label ?? "") });
 
 	const settings = vue.reactive({ open: false, tab: "account" as string, schedule: null as string | null });
 	const openSettings = vi.fn((tab: string = "account", detail?: string | null) => {
@@ -135,7 +144,14 @@ const {
 	const currentWorkspace = vue.ref<string | undefined>(undefined);
 
 	const openWorkspaceKey = vue.ref<string | null>(null);
-	const openWorkspace = vue.ref<{ id: string; slug: string; name: string } | null>(null);
+	const openDashboardKey = vue.ref("");
+	const openWorkspace = vue.ref<{ id: string; slug: string; name: string; dashboards: { id: string; slug: string }[] } | null>(null);
+
+	const DashboardPage = vue.defineComponent({
+		name: "DashboardPage",
+		props: { workspaceKey: String, dashboardKey: String },
+		setup: (props) => () => vue.h("div", { "data-stub": "dashboard-page", "data-workspace": props.workspaceKey, "data-dashboard": props.dashboardKey }),
+	});
 
 	return {
 		uiStubs: { Button, Skeleton },
@@ -157,6 +173,7 @@ const {
 		},
 		accountState: {
 			me: vue.ref<Me | null | undefined>(null),
+			dashboardsFeature: vue.ref({ enabled: false, embedOrigin: null as string | null }),
 			refreshCredits: vi.fn(() => Promise.resolve()),
 			signOut: vi.fn(() => Promise.resolve()),
 		},
@@ -180,6 +197,18 @@ const {
 			workspaceById: vi.fn<(id?: string) => { id: string; slug: string; name: string } | undefined>(() => undefined),
 			workspaceHref: (slug: string) => `/?w=${slug}`,
 			workspaceInUrl: () => new URL(location.href).searchParams.get("w"),
+			openDashboardKey,
+			dashboardInUrl: () => new URL(location.href).searchParams.get("d") ?? "",
+			dropDashboardKey: vi.fn(() => {
+				openDashboardKey.value = "";
+				const url = new URL(location.href);
+				url.searchParams.delete("d");
+				history.replaceState(null, "", url);
+			}),
+			showDashboard: vi.fn((workspace: string, dashboard: string) => {
+				openWorkspaceKey.value = workspace;
+				openDashboardKey.value = dashboard;
+			}),
 		},
 		toastMock: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 		loadConnectorsMock: vi.fn(() => Promise.resolve()),
@@ -188,6 +217,7 @@ const {
 		workspaceDialogUsed: vue.ref(false),
 		pendingDialogRef: vue.shallowRef<{ kind: string; args: Record<string, unknown> } | null>(null),
 		panelItemRef: vue.shallowRef<{ key: string } | null>(null),
+		panelInDrawerRef: vue.ref(false),
 		closePanelMock: vi.fn(() => {
 			panelItemRef.value = null;
 		}),
@@ -198,6 +228,7 @@ const {
 			ChatsPanel,
 			ChatView,
 			WorkspacePage,
+			DashboardPage,
 			BottomSheet,
 			Breadcrumbs,
 			SettingsModal,
@@ -233,6 +264,7 @@ vi.mock("./preload", () => ({
 vi.mock("./side-panel/panel", () => ({
 	closePanel: closePanelMock,
 	panelItem: panelItemRef,
+	panelInDrawer: panelInDrawerRef,
 	viewInPanel: viewInPanelMock,
 }));
 vi.mock("./theme-menu", () => ({
@@ -250,6 +282,7 @@ vi.mock("./ThreadSkeleton.vue", () => ({ __esModule: true, default: stubComponen
 vi.mock("./SidebarPlaceholder.vue", () => ({ __esModule: true, default: stubComponents.SidebarPlaceholder }));
 vi.mock("./workspaces/WorkspacePlaceholder.vue", () => ({ __esModule: true, default: stubComponents.WorkspacePlaceholder }));
 vi.mock("./workspaces/WorkspacePage.vue", () => ({ __esModule: true, default: stubComponents.WorkspacePage }));
+vi.mock("./workspaces/DashboardPage.vue", () => ({ __esModule: true, default: stubComponents.DashboardPage }));
 vi.mock("./workspaces/WorkspaceDialogs.vue", () => ({ __esModule: true, default: stubComponents.WorkspaceDialogs }));
 vi.mock("./settings/SettingsModal.vue", () => ({ __esModule: true, default: stubComponents.SettingsModal }));
 vi.mock("./side-panel/SidePanel.vue", () => ({ __esModule: true, default: stubComponents.SidePanel }));
@@ -319,7 +352,10 @@ describe("Shell", () => {
 		settingsState.openSettings.mockClear();
 
 		workspaceState.openWorkspaceKey.value = null;
+		workspaceState.openDashboardKey.value = "";
 		workspaceState.openWorkspace.value = null;
+		workspaceState.dropDashboardKey.mockClear();
+		accountState.dashboardsFeature.value = { enabled: false, embedOrigin: null };
 		workspaceState.showWorkspace.mockClear();
 		workspaceState.workspaceById.mockReset().mockReturnValue(undefined);
 
@@ -494,6 +530,43 @@ describe("Shell", () => {
 		await nextTick();
 		expect(modelMenuAsked.value).toBe(false);
 
+		wrapper.unmount();
+	});
+
+	it("opens a Dashboard full width at ?w=&d= where Dashboards are on, and follows Back to its workspace", async () => {
+		accountState.dashboardsFeature.value = { enabled: true, embedOrigin: "https://embed.example.org" };
+		history.replaceState(null, "", "/?w=eng&d=sales");
+		workspaceState.openWorkspaceKey.value = "eng";
+		workspaceState.openDashboardKey.value = "sales";
+		workspaceState.openWorkspace.value = { id: "w1", slug: "eng", name: "Engineering", dashboards: [{ id: "d1", slug: "sales" }] };
+		const wrapper = mount(Shell);
+		await flushPromises();
+		const page = wrapper.get("[data-stub='dashboard-page']");
+		expect([page.attributes("data-workspace"), page.attributes("data-dashboard")]).toEqual(["eng", "sales"]);
+		expect(wrapper.find("[data-stub='workspace-page']").exists()).toBe(false);
+
+		history.pushState(null, "", "/?w=eng");
+		dispatchEvent(new PopStateEvent("popstate"));
+		await flushPromises();
+		expect(wrapper.find("[data-stub='dashboard-page']").exists()).toBe(false);
+		expect(wrapper.find("[data-stub='workspace-page']").exists()).toBe(true);
+
+		history.pushState(null, "", "/?w=eng&d=sales");
+		dispatchEvent(new PopStateEvent("popstate"));
+		await flushPromises();
+		expect(wrapper.find("[data-stub='dashboard-page']").exists()).toBe(true);
+		wrapper.unmount();
+	});
+
+	it("opens the workspace page for a Dashboard's address where Dashboards are off, and drops the ?d=", async () => {
+		history.replaceState(null, "", "/?w=eng&d=sales");
+		workspaceState.openWorkspaceKey.value = "eng";
+		workspaceState.openDashboardKey.value = "sales";
+		const wrapper = mount(Shell);
+		await flushPromises();
+		expect(location.search).toBe("?w=eng");
+		expect(wrapper.find("[data-stub='dashboard-page']").exists()).toBe(false);
+		expect(wrapper.get("[data-stub='workspace-page']").attributes("data-slug")).toBe("eng");
 		wrapper.unmount();
 	});
 
