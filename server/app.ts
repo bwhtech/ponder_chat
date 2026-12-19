@@ -23,7 +23,7 @@ import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
 import * as PonderConfig from "./config.ts";
-import { embedOriginOf } from "./config.ts";
+import { embedOriginOf, isSameHost } from "./config.ts";
 import { embedApp } from "./embed/app.ts";
 import { bootPage, meOf, skillOptions } from "./boot-page.ts";
 import * as Credits from "./credits/Credits.ts";
@@ -68,7 +68,7 @@ const embedHostFirst: MiddlewareHandler<Env> = async (c, next) => {
 		c,
 		PonderConfig.PonderConfig.useSync((config) => Option.getOrUndefined(config.embedHost)),
 	);
-	if (embedHost && new URL(c.req.url).host.toLowerCase() === embedHost) return embedApp.fetch(c.req.raw);
+	if (embedHost && isSameHost(new URL(c.req.url).host, embedHost)) return embedApp.fetch(c.req.raw);
 	c.set("frameSrc", embedHost ? embedOriginOf(embedHost) : "'none'");
 	await next();
 };
@@ -217,6 +217,7 @@ app.use(
 		const session = await route(c, Auth.Auth.use((auth) => auth.session(c.req.raw.headers)));
 		if (Option.isNone(session)) return c.json({ error: "Sign in first." }, 401);
 		c.set("user", session.value.user);
+		c.set("sessionId", session.value.session.id);
 		await next();
 	}),
 );

@@ -22,6 +22,11 @@ test("the frame shows the Frappe page as the person, and can reach nothing of Po
 
 	await page.goto(dashboardHref(workspace.slug, dashboard.slug));
 	await expect(dashboardPage.frameElement(page)).toHaveAttribute("src", new RegExp(`^${e2e.embedUrl}/_ponder/launch\\?token=`));
+	// The frame can't navigate the Ponder tab: no allow-top-navigation in its sandbox.
+	await expect(dashboardPage.frameElement(page)).toHaveAttribute(
+		"sandbox",
+		"allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals",
+	);
 	const user = await dashboardPage.signedIn(page);
 	expect(user).toMatch(/^user\d+@frappe\.test$/);
 
@@ -125,6 +130,77 @@ test("Dashboards of one Frappe site share the browser; another site's pauses the
 	});
 	await sameSite.close();
 	await otherSite.close();
+});
+
+test("signing out of Ponder ends the Dashboard's session at once, even for the address bar", async ({ page }) => {
+	const workspace = await createWorkspace(page, "Sign-out desk");
+	const connector = await addConnector(page, workspace.id, "Insights", FRAPPE);
+	await signInToConnector(page, workspace.id, connector.id);
+	const dashboard = await addDashboard(page, workspace.id, { title: "Sales", sharedConnectorId: connector.id, path: "/insights/sales" });
+	await page.goto(dashboardHref(workspace.slug, dashboard.slug));
+	const user = await dashboardPage.signedIn(page);
+
+	// The embed host's address typed in a tab of its own: the browser sends Sec-Fetch-Site "none", with the session cookie.
+	const tab = await page.context().newPage();
+	const before = await tab.goto(`${e2e.embedUrl}/insights/sales`);
+	expect(before?.status()).toBe(200);
+
+	const signedOut = await page.request.post("/api/auth/sign-out", { data: {}, headers: { origin: e2e.baseUrl } });
+	expect(signedOut.ok(), await signedOut.text()).toBe(true);
+	// Ponder can't clear the embed host's cookie: it is still there, and opens nothing.
+	expect((await page.context().cookies(e2e.embedUrl)).map((cookie) => cookie.name)).toContain("ponder_embed");
+	const since = Date.now();
+	const after = await tab.goto(`${e2e.embedUrl}/insights/sales`);
+	expect(after?.status()).toBe(401);
+	await expect(tab.getByText("Open this Dashboard again from Ponder.")).toBeVisible();
+	const call = await tab.evaluate(async () => (await fetch("/api/method/frappe.auth.get_logged_user")).status);
+	expect(call).toBe(401);
+	// Other tests' people use the same fake site at the same time: none of this person's requests reached it.
+	expect((await frappeRequests(page, e2e.mcpOAuthUrl, since)).filter((request) => request.user === user)).toEqual([]);
+	await tab.close();
+});
+
+test("a launch for another Frappe site clears what the last one left on the embed origin, and keeps the cookies", async ({ page }) => {
+	const workspace = await createWorkspace(page, "Storage desk");
+	const first = await addConnector(page, workspace.id, "Insights", FRAPPE);
+	const second = await addConnector(page, workspace.id, "Branch Insights", SECOND_FRAPPE);
+	await signInToConnector(page, workspace.id, first.id);
+	await signInToConnector(page, workspace.id, second.id);
+	const sales = await addDashboard(page, workspace.id, { title: "Sales", sharedConnectorId: first.id, path: "/insights/sales" });
+	const users = await addDashboard(page, workspace.id, { title: "Users", sharedConnectorId: first.id, path: "/desk/users" });
+	const branch = await addDashboard(page, workspace.id, { title: "Branch sales", sharedConnectorId: second.id, path: "/insights/sales" });
+	const embedFrame = () => page.frames().find((each) => each.url().startsWith(e2e.embedUrl))!;
+	const launched = () => page.waitForResponse((response) => response.url().startsWith(`${e2e.embedUrl}/_ponder/launch`));
+
+	await test.step("The first launch, with no session yet, clears the origin's storage", async () => {
+		const launch = launched();
+		await page.goto(dashboardHref(workspace.slug, sales.slug));
+		expect((await (await launch).allHeaders())["clear-site-data"]).toBe('"storage"');
+		await dashboardPage.signedIn(page);
+		await embedFrame().evaluate(() => localStorage.setItem("left-by", "the first site"));
+	});
+
+	await test.step("A launch of the same site keeps it", async () => {
+		const launch = launched();
+		await page.goto(dashboardHref(workspace.slug, users.slug));
+		expect((await (await launch).allHeaders())["clear-site-data"]).toBeUndefined();
+		await dashboardPage.signedIn(page);
+		expect(await embedFrame().evaluate(() => localStorage.getItem("left-by"))).toBe("the first site");
+	});
+
+	await test.step("A launch of another site clears it, and its cookies and page still work", async () => {
+		const launch = launched();
+		await page.goto(dashboardHref(workspace.slug, branch.slug));
+		expect((await (await launch).allHeaders())["clear-site-data"]).toBe('"storage"');
+		expect(await dashboardPage.signedIn(page)).toMatch(/@second\.frappe\.test$/);
+		// The page's own call through the proxy needs ponder_embed, which the same answer set.
+		expect((await dashboardPage.query(page)).ok).toBe(true);
+		const seen = await embedFrame().evaluate(() => ({ stored: localStorage.getItem("left-by"), cookie: document.cookie }));
+		expect(seen.stored).toBeNull();
+		expect(seen.cookie).toMatch(/(^|;\s*)user_id=[^;]*%40second\.frappe\.test/);
+		expect(seen.cookie).toMatch(/(^|;\s*)system_user=/);
+		expect((await page.context().cookies(e2e.embedUrl)).map((cookie) => cookie.name).sort()).toEqual(["ponder_embed", "system_user", "user_id"]);
+	});
 });
 
 test("the sidebar folds a workspace's Dashboards, and the header follows the frame's page", async ({ page }) => {

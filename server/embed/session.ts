@@ -17,7 +17,10 @@ import type { EmbedSession } from "../workspaces/dashboards/Dashboards.ts";
  */
 export const SESSION_COOKIE = "ponder_embed";
 const CONTEXT = "embed:session:cookie";
-/** How long a session lasts. Each request is checked again anyway (Dashboards.authorizeSession). */
+/**
+ * How long a session lasts. Each request is checked again anyway (Dashboards.authorizeSession),
+ * with the Ponder session that launched it: signing out of Ponder ends it at once.
+ */
 export const SESSION_SECONDS = 8 * 60 * 60;
 
 const SealedSession = Schema.fromJsonString(
@@ -28,6 +31,8 @@ const SealedSession = Schema.fromJsonString(
 		sharedConnectorId: Schema.String,
 		frappeOrigin: Schema.String,
 		parentOrigin: Schema.String,
+		/** The launching Ponder session's id (Dashboards.authorizeSession checks it is still live). */
+		sessionId: Schema.String,
 		/** When it ends, in milliseconds since the epoch. */
 		exp: Schema.Number,
 	}),

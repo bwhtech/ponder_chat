@@ -143,10 +143,7 @@
 # 		lb_try_interval 250ms
 # 	}
 #
-# 	log {
-# 		output file /var/log/caddy/ponder-embed.log {
-# 			roll_size 20MiB
-# 			roll_keep 5
-# 		}
-# 	}
+# 	# No access log here, on purpose: each line would keep a Frappe path and its query, which
+# 	# can name a record or hold what someone searched for. Caddy logs no access for a site
+# 	# without a `log` directive. Do not add one, and do not log this host from the global options.
 # }

@@ -45,6 +45,11 @@ import { DashboardRow, dashboardStore } from "./store.ts";
  * token that the frame's first address carries to the embed host, good once for 60
  * seconds. The embed host (server/embed/) takes it with `openLaunch`, and checks the person
  * again on each request with `authorizeSession`.
+ *
+ * The launch keeps the id of the person's Ponder session (Better Auth's `sessions` row), and
+ * the embed session holds it: each request checks that this row is still there and has not
+ * ended. Signing out, an admin's "sign out everywhere" and a ban all delete the row, so they
+ * end the frame at once, though Ponder can't clear the embed host's cookie (docs/adr/0002).
  */
 
 /** No such Dashboard in the Workspace, or Dashboards are off. Routes answer 404. */
@@ -93,6 +98,8 @@ export type EmbedSession = {
 	frappeOrigin: string;
 	/** The Ponder page's origin that launched it: the only one that may frame it, and that its messages go to. */
 	parentOrigin: string;
+	/** The id of the Ponder session (Better Auth's `sessions` row) that launched it: the frame lives only as long as that session. */
+	sessionId: string;
 };
 
 /** A launch token, taken: the session to start and the Frappe user, or why not. */
@@ -101,8 +108,11 @@ export type OpenedLaunch =
 	| { kind: "blocked"; reason: DashboardLaunchBlockReason; parentOrigin: string }
 	| { kind: "ok"; session: EmbedSession; path: string; user: string; systemUser: boolean };
 
-/** A request to the embed host: the person's fresh token, or why not. "gone": they can no longer open this Dashboard. */
-export type SessionAccess = { kind: "ok"; accessToken: string } | { kind: "blocked"; reason: DashboardLaunchBlockReason } | { kind: "gone" };
+/**
+ * A request to the embed host: the person's fresh token, or why not. "gone": they can no
+ * longer open this Dashboard. "signed_out": the Ponder session that launched it has ended.
+ */
+export type SessionAccess = { kind: "ok"; accessToken: string } | { kind: "blocked"; reason: DashboardLaunchBlockReason } | { kind: "gone" } | { kind: "signed_out" };
 
 export class Dashboards extends Context.Service<
 	Dashboards,
@@ -119,12 +129,13 @@ export class Dashboards extends Context.Service<
 		readonly update: (actor: Workspaces.Actor, workspaceId: string, idOrSlug: string, changes: DashboardChanges) => Effect.Effect<WorkspaceDashboardView, DashboardError>;
 		/** Editors. The Workspace's chats stay as they are. */
 		readonly remove: (actor: Workspaces.Actor, workspaceId: string, idOrSlug: string) => Effect.Effect<void, DashboardError>;
-		/** Anyone who can ask: a launch URL for the frame, or why the Dashboard can't open for them now. */
+		/** Anyone who can ask: a launch URL for the frame, or why the Dashboard can't open for them now. `sessionId`: their Ponder session's. */
 		readonly launch: (
 			userId: string,
 			workspaceId: string,
 			idOrSlug: string,
 			parentOrigin: string,
+			sessionId: string,
 		) => Effect.Effect<DashboardLaunchResult, Workspaces.WorkspaceNotFound | DashboardNotFound | SqlError>;
 		/** The <dashboard> note's facts for a chat turn in this Workspace, when the person can still ask in it and the Dashboard is in it. */
 		readonly contextFor: (userId: string, workspaceId: string, input: DashboardContextInput) => Effect.Effect<Option.Option<DashboardNoteContext>, SqlError>;
@@ -147,6 +158,7 @@ const LaunchRow = Schema.Struct({
 	frappe_origin: Schema.String,
 	path: Schema.String,
 	parent_origin: Schema.String,
+	ponder_session_id: Schema.String,
 });
 
 /** What the Frappe site says of the person's token: who they are, or why it refused. */
@@ -442,7 +454,7 @@ const make = Effect.gen(function* () {
 		yield* auditIfOpen(actor, workspaceId, "remove-workspace-dashboard", yield* auditFields(removed), null);
 	});
 
-	const launch = Effect.fn("Dashboards.launch")(function* (userId: string, workspaceId: string, idOrSlug: string, parentOrigin: string) {
+	const launch = Effect.fn("Dashboards.launch")(function* (userId: string, workspaceId: string, idOrSlug: string, parentOrigin: string, sessionId: string) {
 		yield* whenOn;
 		yield* workspaces.check(userId, workspaceId, "ask").pipe(Effect.catchTags({ WorkspaceRefused: () => Effect.fail(new Workspaces.WorkspaceNotFound({ workspaceId })) }));
 		const row = yield* found(workspaceId, idOrSlug);
@@ -460,8 +472,8 @@ const make = Effect.gen(function* () {
 				// Launches that nobody took: they are good for a minute only.
 				yield* sql`delete from dashboard_embed_launches where expires_at < now() - interval '1 minute'`;
 				yield* sql`
-					insert into dashboard_embed_launches (token_hash, user_id, workspace_id, dashboard_id, shared_connector_id, frappe_origin, path, parent_origin, expires_at)
-					values (${hashLaunchToken(raw)}, ${userId}, ${workspaceId}, ${row.id}, ${row.shared_connector_id}, ${frappeOrigin}, ${row.path}, ${parentOrigin},
+					insert into dashboard_embed_launches (token_hash, user_id, workspace_id, dashboard_id, shared_connector_id, frappe_origin, path, parent_origin, ponder_session_id, expires_at)
+					values (${hashLaunchToken(raw)}, ${userId}, ${workspaceId}, ${row.id}, ${row.shared_connector_id}, ${frappeOrigin}, ${row.path}, ${parentOrigin}, ${sessionId},
 						now() + make_interval(secs => ${LAUNCH_SECONDS}))`;
 			}),
 		);
@@ -488,10 +500,21 @@ const make = Effect.gen(function* () {
 	});
 
 	/**
+	 * The Ponder session that launched the frame is still there, is the person's, and has not
+	 * ended. Read from Better Auth's `sessions` table each time, never from a cache
+	 * (auth/session-cache.ts), so a sign-out ends the frame on its next request.
+	 */
+	const signedIn = Effect.fnUntraced(function* (session: Pick<EmbedSession, "userId" | "sessionId">) {
+		if (!session.sessionId) return false;
+		const live = yield* sql`select 1 from sessions where id = ${session.sessionId} and "userId" = ${session.userId} and "expiresAt" > now()`;
+		return live.length > 0;
+	});
+
+	/**
 	 * The person may still open the Dashboard of this session: their account is active, they
 	 * can ask in its Workspace, it is still there on the same Connector, on the same site.
 	 */
-	const stillOpen = Effect.fnUntraced(function* (session: Omit<EmbedSession, "parentOrigin">) {
+	const stillOpen = Effect.fnUntraced(function* (session: Omit<EmbedSession, "parentOrigin" | "sessionId">) {
 		const active = yield* sql`select id from users where id = ${session.userId} and banned is not true`;
 		if (active.length === 0) return Option.none<SharedConnector>();
 		if (!atLeast(yield* workspaces.accessOf(session.userId, session.workspaceId), "ask")) return Option.none<SharedConnector>();
@@ -507,7 +530,7 @@ const make = Effect.gen(function* () {
 		// Taken in one statement: a second request with the same token finds nothing.
 		const [launched] = yield* sql`
 			delete from dashboard_embed_launches where token_hash = ${hashLaunchToken(token)} and expires_at > now()
-			returning user_id, workspace_id, dashboard_id, shared_connector_id, frappe_origin, path, parent_origin`.pipe(decodeRows(LaunchRow));
+			returning user_id, workspace_id, dashboard_id, shared_connector_id, frappe_origin, path, parent_origin, ponder_session_id`.pipe(decodeRows(LaunchRow));
 		if (!launched) return { kind: "invalid" } satisfies OpenedLaunch;
 		const session: EmbedSession = {
 			userId: launched.user_id,
@@ -516,7 +539,9 @@ const make = Effect.gen(function* () {
 			sharedConnectorId: launched.shared_connector_id,
 			frappeOrigin: launched.frappe_origin,
 			parentOrigin: launched.parent_origin,
+			sessionId: launched.ponder_session_id,
 		};
+		if (!(yield* signedIn(session))) return { kind: "invalid" } satisfies OpenedLaunch;
 		const connector = yield* stillOpen(session);
 		if (Option.isNone(connector)) return { kind: "invalid" } satisfies OpenedLaunch;
 		const fresh = yield* tokenFor(session.userId, connector.value);
@@ -528,6 +553,7 @@ const make = Effect.gen(function* () {
 
 	const authorizeSession = Effect.fn("Dashboards.authorizeSession")(function* (session: EmbedSession) {
 		if (!enabled) return { kind: "gone" } satisfies SessionAccess;
+		if (!(yield* signedIn(session))) return { kind: "signed_out" } satisfies SessionAccess;
 		const connector = yield* stillOpen(session);
 		if (Option.isNone(connector)) return { kind: "gone" } satisfies SessionAccess;
 		return yield* tokenFor(session.userId, connector.value);

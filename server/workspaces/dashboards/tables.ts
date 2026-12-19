@@ -8,7 +8,9 @@ import * as Effect from "effect/Effect";
  *   It uses one Workspace Connector (`shared_connector_id`): a Connector with Dashboards
  *   can't be removed (`on delete restrict`, and WorkspaceConnectors.remove says so first).
  * - dashboard_embed_launches: launch tokens, good once for 60 seconds. Only the SHA-256 of
- *   the token is kept; the token itself is only in the frame's first address.
+ *   the token is kept; the token itself is only in the frame's first address. Each keeps
+ *   the id of the Ponder session that launched it (`ponder_session_id`): the frame ends
+ *   with that session. A row from before the column has '' there, and opens nothing.
  *
  * Workspaces.migrate makes them, after `workspaces`. On a new database `shared_connectors`
  * comes later (ConnectorStore.migrate), so the keys to it are added by whichever of the two
@@ -44,6 +46,7 @@ export const migrateDashboards = Effect.fnUntraced(function* (sql: PgClient.PgCl
 			parent_origin text not null,
 			expires_at timestamptz not null
 		)`;
+	yield* sql`alter table dashboard_embed_launches add column if not exists ponder_session_id text not null default ''`;
 	yield* sql`create index if not exists dashboard_embed_launches_expires on dashboard_embed_launches (expires_at)`;
 	yield* attachConnectorKeys(sql);
 });

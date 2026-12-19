@@ -109,7 +109,7 @@ function install(stubs: Stubs = {}) {
 	const user = { id: "ana", email: "ana@example.invalid", name: "Ana" };
 	const layers = [
 		stub(Auth.Auth, {
-			session: () => Effect.succeed(signedIn ? Option.some(expected<Auth.Session>({ user })) : Option.none()),
+			session: () => Effect.succeed(signedIn ? Option.some(expected<Auth.Session>({ user, session: { id: "session-ana" } })) : Option.none()),
 			getSession: () => Effect.succeed(Option.none()),
 			handler: (request) => Effect.as(called("authHandler", request.method, new URL(request.url).pathname), Response.json({ session: null })),
 		}),

@@ -6,7 +6,7 @@
  *
  * Covers the protected suites: migrations (keys, idempotency), authorization (roles, teams,
  * open workspaces, non-members, banned people, every request to the embed host checked
- * again), privacy (what reaches the Frappe site and what comes back, the audit log keeps no
+ * again, signing out of Ponder ends the frame), privacy (what reaches the Frappe site and what comes back, the audit log keeps no
  * path, the admin report names no private Dashboard), and concurrency (one refresh for many
  * requests at once, a launch token good once).
  */
@@ -203,6 +203,18 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		if (path === "/app/old") return send(response, 302, undefined, { location: `${site.base}/app/new?x=1` });
 		if (path === "/app/away") return send(response, 302, undefined, { location: "https://evil.example/steal" });
 		if (path === "/app/empty") return send(response, 204);
+		if (path === "/app/sw-scope") {
+			response.writeHead(200, { "content-type": "application/javascript", "service-worker-allowed": "/" });
+			return response.end("self.addEventListener('fetch', () => {})");
+		}
+		if (path === "/app/big") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			return response.end(BIG_PAGE);
+		}
+		if (path === "/app/report") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-disposition": 'attachment; filename="report.html"' });
+			return response.end("<html><head></head><body>Report</body></html>");
+		}
 		if (path.startsWith("/app")) {
 			response.writeHead(200, {
 				"content-type": "text/html; charset=utf-8",
@@ -226,13 +238,22 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 	return site;
 }
 
+/** A page past the proxy's limit for adding the route script (MAX_ROUTE_SCRIPT_BYTES): it goes through as it came. */
+const BIG_PAGE = `<!doctype html><html><head><title>Big</title></head><body>${"x".repeat(5 * 1024 * 1024 + 1024)}</body></html>`;
+
 let site: Site;
 let notFrappe: Site;
+/** A second Frappe site, on an origin of its own. */
+let otherSite: Site;
+
+/** Each person's Ponder session, as Better Auth's `sessions` row has it: the launch keeps its id. */
+const sessionIdOf = (userId: string) => `session-${userId}`;
 
 const api = new Hono<SignedInEnv>()
 	.use("*", async (c, next) => {
 		const id = c.req.header("x-test-user")!;
 		c.set("user", { id, email: `${id}@example.invalid`, name: id } as SignedInEnv["Variables"]["user"]);
+		c.set("sessionId", c.req.header("x-test-session") ?? sessionIdOf(id));
 		await next();
 	})
 	.route("/api/workspaces", workspacesApi);
@@ -243,8 +264,9 @@ async function call<Body = unknown>(
 	path: string,
 	json?: unknown,
 	host = "chat.example.org",
+	sessionId?: string,
 ): Promise<{ status: number; body: Body; headers: Headers }> {
-	const headers: Record<string, string> = { "x-test-user": who[person], host };
+	const headers: Record<string, string> = { "x-test-user": who[person], host, ...(sessionId !== undefined && { "x-test-session": sessionId }) };
 	if (json !== undefined) headers["Content-Type"] = "application/json";
 	const response = await api.request(path, { method, headers, body: json === undefined ? undefined : JSON.stringify(json) });
 	return { status: response.status, headers: response.headers, body: await jsonBody<Body>(response) };
@@ -293,14 +315,14 @@ async function setup(prefix: string, { path = "/app/home", signInAna = true } = 
 
 const launchPath = (workspaceId: string, dashboardId: string) => `/api/workspaces/${workspaceId}/dashboards/${dashboardId}/launch`;
 
-/** POST .../launch as `person`, through the route. */
-async function launch(person: Who, workspaceId: string, dashboardId: string, host = "chat.example.org") {
-	return call<DashboardLaunchResult>(person, "POST", launchPath(workspaceId, dashboardId), {}, host);
+/** POST .../launch as `person`, through the route, from their own Ponder session or the one given. */
+async function launch(person: Who, workspaceId: string, dashboardId: string, host = "chat.example.org", sessionId?: string) {
+	return call<DashboardLaunchResult>(person, "POST", launchPath(workspaceId, dashboardId), {}, host, sessionId);
 }
 
-/** Opens the launch URL on the embed host (through the whole app), and gives the cookies it set as one Cookie header. */
-async function open(launchUrl: string) {
-	const response = await ponder.request(launchUrl);
+/** Opens the launch URL on the embed host (through the whole app), and gives the cookies it set as one Cookie header. `prior`: the Cookie header the browser had. */
+async function open(launchUrl: string, prior?: string) {
+	const response = await ponder.request(launchUrl, prior === undefined ? undefined : { headers: { cookie: prior } });
 	const setCookies = response.headers.getSetCookie();
 	const cookie = setCookies.map((each) => each.split(";")[0]).join("; ");
 	return { response, setCookies, cookie };
@@ -323,12 +345,17 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 	beforeAll(async () => {
 		site = await fakeSite();
 		notFrappe = await fakeSite({ frappe: false });
+		otherSite = await fakeSite();
 		await database((sql) =>
 			Effect.gen(function* () {
 				yield* sql.unsafe(`create schema if not exists ${schema}`);
 				yield* sql.unsafe(USERS_TABLE);
-				for (const person of Object.keys(who) as Who[])
+				// Better Auth's sessions, with only the columns Ponder reads.
+				yield* sql.unsafe(`create table sessions (id text primary key, token text not null unique, "userId" text not null, "expiresAt" timestamptz not null)`);
+				for (const person of Object.keys(who) as Who[]) {
 					yield* sql`insert into users (id, name, email, role) values (${who[person]}, ${person}, ${emailOf(person)}, ${person === "admin" ? "admin" : "user"})`;
+					yield* sql`insert into sessions (id, token, "userId", "expiresAt") values (${sessionIdOf(who[person])}, ${`token-${who[person]}`}, ${who[person]}, now() + interval '1 day')`;
+				}
 			}),
 		);
 		await runPromise(
@@ -347,7 +374,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 	afterAll(async () => {
 		if (base) await database((sql) => sql.unsafe(`drop schema if exists ${schema} cascade`));
 		await dispose();
-		await Promise.all([site, notFrappe].map((each) => new Promise<void>((resolve) => each.server.close(() => resolve()))));
+		await Promise.all([site, notFrappe, otherSite].map((each) => new Promise<void>((resolve) => each.server.close(() => resolve()))));
 	});
 
 	describe("migrations", () => {
@@ -701,7 +728,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			assert.strictEqual(await script.text(), "console.log('desk')");
 			const whoami = await embed("/api/method/whoami", cookie);
 			assert.strictEqual(((await whoami.json()) as { message: string }).message, "passthrough-ana");
-			const posted = await embed("/api/method/echo", cookie, { method: "POST", body: JSON.stringify({ a: 1 }), headers: { "content-type": "application/json" } });
+			const posted = await embed("/api/method/echo", cookie, { method: "POST", body: JSON.stringify({ a: 1 }), headers: { "content-type": "application/json", origin: EMBED } });
 			assert.deepStrictEqual(await posted.json(), { method: "POST", body: '{"a":1}', contentType: "application/json" });
 			const empty = await embed("/app/empty", cookie);
 			assert.strictEqual(empty.status, 204);
@@ -720,7 +747,13 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 				const framed = await embed("/app/home", cookie, { headers: { "sec-fetch-site": from, "sec-fetch-dest": "iframe" } });
 				assert.strictEqual(framed.status, 403, from);
 			}
+			// Without Sec-Fetch-Site: another site's Origin is refused, and so is a change that shows no Origin or Referer of the embed host.
+			assert.strictEqual((await embed("/api/method/echo", cookie, { method: "POST", body: "{}", headers: { origin: "https://evil.example" } })).status, 403);
+			assert.strictEqual((await embed("/api/method/whoami", cookie, { headers: { origin: "https://evil.example" } })).status, 403);
+			assert.strictEqual((await embed("/api/method/echo", cookie, { method: "POST", body: "{}" })).status, 403);
+			assert.strictEqual((await embed("/api/method/echo", cookie, { method: "POST", body: "{}", headers: { referer: "https://evil.example/x" } })).status, 403);
 			assert.strictEqual(site.seen.length, before);
+			assert.strictEqual((await embed("/api/method/echo", cookie, { method: "POST", body: "{}", headers: { referer: `${EMBED}/app/home` } })).status, 200);
 			// The frame's own requests, and the person's own address bar, go through.
 			assert.strictEqual((await embed("/api/method/whoami", cookie, { headers: { "sec-fetch-site": "same-origin" } })).status, 200);
 			assert.strictEqual((await embed("/app/home", cookie, { headers: { "sec-fetch-site": "none", "sec-fetch-dest": "document" } })).status, 200);
@@ -794,6 +827,118 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 
 			await dashboards((s) => s.remove(actor("ana"), workspaceId, dashboard.id));
 			assert.strictEqual((await embed("/app/home", ana)).status, 404);
+		});
+	});
+
+	describe("the embed host's session and origin", () => {
+		it("ends the frame when the person signs out of Ponder, even for a request from the address bar", async () => {
+			const { workspaceId, dashboard } = await setup("signout");
+			const laptop = `laptop-${tag}`;
+			await database((sql) => sql`insert into sessions (id, token, "userId", "expiresAt") values (${laptop}, ${`token-${laptop}`}, ${who.ana}, now() + interval '1 day')`);
+			const launched = (await launch("ana", workspaceId, dashboard.id, "chat.example.org", laptop)).body as Extract<DashboardLaunchResult, { ok: true }>;
+			const { cookie } = await open(launched.launchUrl);
+			const addressBar = { "sec-fetch-site": "none", "sec-fetch-dest": "document" };
+			assert.strictEqual((await embed("/app/home", cookie, { headers: addressBar })).status, 200);
+
+			// Sign-out deletes the session's row (Better Auth); the next request finds it gone, with no cache in between.
+			await database((sql) => sql`delete from sessions where id = ${laptop}`);
+			const before = site.seen.length;
+			const page = await embed("/app/home", cookie, { headers: addressBar });
+			assert.strictEqual(page.status, 401);
+			assert.include(await page.text(), 'reason:"needs_sign_in"');
+			assert.strictEqual((await embed("/api/method/whoami", cookie, { headers: { "sec-fetch-site": "none" } })).status, 401);
+			assert.strictEqual(site.seen.length, before);
+			// Ana's other session goes on, and its own frames with it.
+			assert.strictEqual((await embed("/app/home", await session("ana", workspaceId, dashboard.id), { headers: addressBar })).status, 200);
+		});
+
+		it("opens nothing for a launch from a session that ended, or that is not the person's", async () => {
+			const { workspaceId, dashboard } = await setup("deadsession");
+			const ended = `ended-${tag}`;
+			await database((sql) => sql`insert into sessions (id, token, "userId", "expiresAt") values (${ended}, ${`token-${ended}`}, ${who.ana}, now() - interval '1 second')`);
+			const late = (await launch("ana", workspaceId, dashboard.id, "chat.example.org", ended)).body as Extract<DashboardLaunchResult, { ok: true }>;
+			assert.strictEqual((await open(late.launchUrl)).response.status, 401);
+			const borrowed = (await launch("ana", workspaceId, dashboard.id, "chat.example.org", sessionIdOf(who.bob))).body as Extract<DashboardLaunchResult, { ok: true }>;
+			assert.strictEqual((await open(borrowed.launchUrl)).response.status, 401);
+			const none = (await launch("ana", workspaceId, dashboard.id, "chat.example.org", "")).body as Extract<DashboardLaunchResult, { ok: true }>;
+			assert.strictEqual((await open(none.launchUrl)).response.status, 401);
+		});
+
+		it("never lets a Service Worker onto the embed origin, and strips Service-Worker-Allowed", async () => {
+			const { workspaceId, dashboard } = await setup("worker");
+			const cookie = await session("ana", workspaceId, dashboard.id);
+			const before = site.seen.length;
+			const workers: Record<string, string>[] = [{ "service-worker": "script" }, { "Service-Worker": "SCRIPT" }, { "sec-fetch-dest": "serviceworker" }];
+			for (const headers of workers) {
+				const refused = await embed("/app/sw-scope", cookie, { headers: { "sec-fetch-site": "same-origin", ...headers } });
+				assert.strictEqual(refused.status, 403, JSON.stringify(headers));
+				assert.strictEqual((await ponder.request(`${EMBED}/_ponder/launch?token=x`, { headers })).status, 403);
+			}
+			assert.strictEqual(site.seen.length, before);
+			const script = await embed("/app/sw-scope", cookie, { headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "script" } });
+			assert.strictEqual(script.status, 200);
+			assert.isNull(script.headers.get("service-worker-allowed"));
+		});
+
+		it("clears the origin's storage on a new session or another site, and keeps it on the same site", async () => {
+			const { workspaceId, connectorId, dashboard } = await setup("clear");
+			const other = await connectors((s) => s.add(actor("ana"), workspaceId, { name: "Other ERP", url: `${otherSite.base}/mcp`, transport: "http", auth: "oauth" }));
+			await signIn("ana", workspaceId, other.id, "clear-ana-other", otherSite);
+			const elsewhere = await dashboards((s) => s.create(actor("ana"), workspaceId, { title: "clear other", description: "", sharedConnectorId: other.id, path: "/app/home" }));
+			assert.notStrictEqual(connectorId, other.id);
+			const launchUrl = async (dashboardId: string) => ((await launch("ana", workspaceId, dashboardId)).body as Extract<DashboardLaunchResult, { ok: true }>).launchUrl;
+
+			const fresh = await open(await launchUrl(dashboard.id));
+			assert.strictEqual(fresh.response.headers.get("clear-site-data"), '"storage"');
+			const reload = await open(await launchUrl(dashboard.id), fresh.cookie);
+			assert.strictEqual(reload.response.status, 200);
+			assert.isNull(reload.response.headers.get("clear-site-data"));
+			// A forged or ended cookie counts as none.
+			assert.strictEqual((await open(await launchUrl(dashboard.id), "ponder_embed=s1.forged")).response.headers.get("clear-site-data"), '"storage"');
+			const switched = await open(await launchUrl(elsewhere.id), reload.cookie);
+			assert.strictEqual(switched.response.status, 200);
+			assert.strictEqual(switched.response.headers.get("clear-site-data"), '"storage"');
+			assert.deepStrictEqual(switched.setCookies.map((each) => each.split("=")[0]).sort(), ["ponder_embed", "system_user", "user_id"]);
+		});
+
+		it("passes a page too big for the route script through as it came, and never adds it to a download", async () => {
+			const { workspaceId, dashboard } = await setup("big");
+			const cookie = await session("ana", workspaceId, dashboard.id);
+			const big = await embed("/app/big", cookie);
+			assert.strictEqual(big.status, 200);
+			const html = await big.text();
+			assert.strictEqual(html.length, BIG_PAGE.length);
+			assert.isTrue(html === BIG_PAGE);
+			assert.strictEqual(big.headers.get("content-security-policy"), `frame-ancestors ${CHAT}`);
+			const report = await embed("/app/report", cookie);
+			assert.strictEqual(await report.text(), "<html><head></head><body>Report</body></html>");
+			assert.strictEqual(report.headers.get("content-disposition"), 'attachment; filename="report.html"');
+		});
+
+		it("answers on the embed host with a trailing dot or the default port, and not on another port", async () => {
+			const expired = "This link expired or was used already. Open the Dashboard again from Ponder.";
+			for (const address of [
+				"https://embed.example.org./_ponder/launch",
+				"https://EMBED.example.org:443/_ponder/launch",
+				"http://embed.example.org:80/_ponder/launch",
+				"http://embed.example.org.:443/_ponder/launch",
+			]) {
+				const answer = await ponder.request(address);
+				assert.strictEqual(answer.status, 401, address);
+				assert.strictEqual(await answer.text(), expired, address);
+			}
+			assert.notStrictEqual(await (await ponder.request("https://embed.example.org:8443/_ponder/launch")).text(), expired);
+		});
+
+		it("has a launch limit of its own, apart from the connector limit", async () => {
+			const { workspaceId, connectorId, dashboard } = await setup("limits");
+			await signIn("cy", workspaceId, connectorId, "limits-cy");
+			const RateLimits = await import("../../limits/RateLimits.ts");
+			await runPromise(RateLimits.RateLimits.use((limits) => Effect.forEach(Array.from({ length: 30 }), () => limits.take("connector", who.cy))));
+			assert.strictEqual((await call("cy", "PATCH", `/api/workspaces/${workspaceId}/dashboards/${dashboard.id}`, { title: "limits renamed" })).status, 429);
+			const launched = await launch("cy", workspaceId, dashboard.id);
+			assert.strictEqual(launched.status, 200);
+			assert.isTrue(launched.body.ok);
 		});
 	});
 

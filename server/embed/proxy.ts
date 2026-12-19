@@ -9,7 +9,9 @@ import { DASHBOARD_AUTH_REQUIRED_MESSAGE, DASHBOARD_ROUTE_MESSAGE, type Dashboar
  * Headers that never go to the Frappe site. The browser's cookies are the embed host's
  * own; Origin, Referer and Sec-Fetch-* name the embed host, which Frappe does not know.
  * frappe-ui sends X-Frappe-Site-Name with the page's host name (`embed.localhost`), and a
- * multi-tenant Frappe answers 404 to it. Ponder sets Host and Authorization itself.
+ * multi-tenant Frappe answers 404 to it. Ponder sets Host and Authorization itself. The
+ * hop-by-hop headers (Upgrade, TE, Trailer) and Cloudflare's own name the connection to the
+ * embed host, not one to the Frappe site. Service-Worker never gets this far (app.ts).
  */
 const REQUEST_DROPPED = new Set([
 	"cookie",
@@ -27,18 +29,26 @@ const REQUEST_DROPPED = new Set([
 	"accept-encoding",
 	"transfer-encoding",
 	"x-frappe-site-name",
+	"upgrade",
+	"te",
+	"trailer",
 	"x-forwarded-for",
 	"x-forwarded-host",
 	"x-forwarded-proto",
 	"forwarded",
 	"cf-connecting-ip",
+	"cf-ipcountry",
+	"cf-ray",
+	"cdn-loop",
 	"x-real-ip",
+	"service-worker",
 ]);
 
 /**
  * Headers that never come back from the Frappe site. Its cookies (`sid` above all) and its
  * frame rules: the embed host sets its own. The body is decoded on the way (undici), so its
- * encoding and length are not the site's any more.
+ * encoding and length are not the site's any more. Service-Worker-Allowed would let a script
+ * of one site claim more of the embed origin, which all sites share (docs/adr/0002).
  */
 const RESPONSE_DROPPED = new Set([
 	"x-frame-options",
@@ -52,6 +62,7 @@ const RESPONSE_DROPPED = new Set([
 	"keep-alive",
 	"www-authenticate",
 	"strict-transport-security",
+	"service-worker-allowed",
 ]);
 
 /**
@@ -123,9 +134,79 @@ export function routeScript(parentOrigin: string) {
 	return `<script data-ponder-embed="1">(function(){var P=${scriptLiteral(parentOrigin)},T=${scriptLiteral(DASHBOARD_ROUTE_MESSAGE)},last=null;function send(){var p=location.pathname+location.search+location.hash;if(p===last)return;last=p;try{window.parent.postMessage({type:T,path:p},P)}catch(e){}}["pushState","replaceState"].forEach(function(k){var o=history[k];history[k]=function(){var r=o.apply(this,arguments);send();return r}});addEventListener("popstate",send);addEventListener("hashchange",send);addEventListener("load",send);send();document.addEventListener("click",function(e){var t=e.target,a=t&&t.closest?t.closest("a[href]"):null;if(!a)return;var u;try{u=new URL(a.getAttribute("href"),location.href)}catch(x){return}if((u.protocol==="http:"||u.protocol==="https:")&&u.origin!==location.origin){e.preventDefault();e.stopPropagation();window.open(u.href,"_blank","noopener,noreferrer")}},true)})();</script>`;
 }
 
-/** Whether a response gets the route script: a page, never an /api/ answer (Frappe's HTML error bodies stay as they are). */
-export function takesRouteScript(path: string, contentType: string | null) {
+/**
+ * Whether a response gets the route script: a page, never an /api/ answer (Frappe's HTML
+ * error bodies stay as they are), and never a download (Content-Disposition: attachment).
+ */
+export function takesRouteScript(path: string, contentType: string | null, contentDisposition: string | null = null) {
+	if (/^\s*attachment/i.test(contentDisposition ?? "")) return false;
 	return !path.startsWith("/api/") && (contentType ?? "").toLowerCase().startsWith("text/html");
+}
+
+/** The most of a page that the proxy holds to add the route script. A bigger page goes through as it came. */
+export const MAX_ROUTE_SCRIPT_BYTES = 5 * 1024 * 1024;
+
+/** A page as readPage found it: all of it, or, past the limit, a stream of all of it as it came. */
+export type ReadPage = { kind: "whole"; html: string } | { kind: "too_big"; body: ReadableStream<Uint8Array> };
+
+/**
+ * Reads a page to add the route script to, up to `max` bytes. Past that, the page goes on as
+ * it came: a stream of the chunks read so far, then the rest of the site's body, never held.
+ * When `signal` aborts (the read took too long, or the request went away), the site's body
+ * is cancelled and the promise rejects.
+ */
+export async function readPage(body: ReadableStream<Uint8Array>, max: number, signal: AbortSignal): Promise<ReadPage> {
+	const reader = body.getReader();
+	const stop = () => void reader.cancel(signal.reason).catch(() => undefined);
+	if (signal.aborted) stop();
+	else signal.addEventListener("abort", stop, { once: true });
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (signal.aborted) throw signal.reason;
+			if (done) {
+				const html = new TextDecoder().decode(concat(chunks, size));
+				return { kind: "whole", html };
+			}
+			chunks.push(value);
+			size += value.byteLength;
+			if (size > max) return { kind: "too_big", body: resumed(chunks, reader) };
+		}
+	} catch (error) {
+		stop();
+		throw error;
+	} finally {
+		signal.removeEventListener("abort", stop);
+	}
+}
+
+function concat(chunks: ReadonlyArray<Uint8Array>, size: number) {
+	const bytes = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return bytes;
+}
+
+/** The chunks already read, then the rest of the reader's stream. Cancelling it cancels the site's body. */
+function resumed(chunks: Uint8Array[], reader: ReadableStreamDefaultReader<Uint8Array>) {
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const chunk of chunks.splice(0)) controller.enqueue(chunk);
+		},
+		async pull(controller) {
+			const { done, value } = await reader.read();
+			if (done) controller.close();
+			else controller.enqueue(value);
+		},
+		cancel(reason) {
+			return reader.cancel(reason);
+		},
+	});
 }
 
 /** The page with the route script before </head>, else before </body>, else at its start. */
@@ -138,17 +219,46 @@ export function withRouteScript(html: string, parentOrigin: string) {
 	return `${script}${html}`;
 }
 
+/** The origin of a URL header (Origin, Referer), or null when it is not a URL. */
+function originOf(value: string) {
+	try {
+		return new URL(value).origin;
+	} catch {
+		return null;
+	}
+}
+
 /**
- * Whether the browser says the request comes from the embed host's own pages (Sec-Fetch-Site
- * "same-origin"), or from the person themselves ("none": the address bar, a bookmark). The
- * session cookie is SameSite=None, so a browser sends it with a request that any other site
- * starts too, such as a form that posts to the embed host. The proxy signs each request with
- * the person's token, so such a request would act on the Frappe site as them. A request
- * without the header is from a client that is no browser, or a browser too old to send it.
+ * Whether the request comes from the embed host's own pages, or from the person themselves.
+ * The session cookie can be SameSite=None, so a browser sends it with a request that any other
+ * site starts too, such as a form that posts to the embed host. The proxy signs each request
+ * with the person's token, so such a request would act on the Frappe site as them.
+ *
+ * - With Sec-Fetch-Site: only "same-origin" (the frame's own pages) and "none" (the address
+ *   bar, a bookmark).
+ * - Without it (a client that is no browser, or a browser too old to send it): an Origin, if
+ *   there is one, must be the embed host's. A request that may change something (any method
+ *   but GET and HEAD) must also show that it is the embed host's own, by its Origin or else
+ *   by its Referer.
  */
-export function fromEmbedHost(headers: Headers) {
+export function fromEmbedHost(headers: Headers, method: string, embedOrigin: string) {
 	const site = headers.get("sec-fetch-site");
-	return site === null || site === "same-origin" || site === "none";
+	if (site !== null) return ["same-origin", "none"].includes(site.trim().toLowerCase());
+	const origin = headers.get("origin");
+	if (origin !== null && originOf(origin) !== embedOrigin) return false;
+	if (["GET", "HEAD"].includes(method.toUpperCase())) return true;
+	if (origin !== null) return true;
+	const referer = headers.get("referer");
+	return referer !== null && originOf(referer) === embedOrigin;
+}
+
+/**
+ * A request to install a Service Worker on the embed origin. Every Frappe site shares that
+ * origin, so one site's worker would see the requests of every other site's Dashboard
+ * (docs/adr/0002). Refused always: Desk and Frappe's pages work without one.
+ */
+export function isServiceWorkerRequest(headers: Headers) {
+	return (headers.get("service-worker") ?? "").trim().toLowerCase() === "script" || (headers.get("sec-fetch-dest") ?? "").trim().toLowerCase() === "serviceworker";
 }
 
 /**

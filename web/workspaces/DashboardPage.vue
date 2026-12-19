@@ -343,6 +343,7 @@ onBeforeUnmount(() => {
 			</header>
 
 			<div class="relative min-h-0 flex-1 bg-surface-gray-1" data-slot="dashboard-body" :data-phase="phase.kind">
+				<!-- The sandbox leaves out top navigation: a Frappe page can never take the Ponder tab to another address. -->
 				<iframe
 					v-if="phase.kind === 'frame' && dashboard"
 					ref="frame"
@@ -351,6 +352,7 @@ onBeforeUnmount(() => {
 					:title="dashboard.title"
 					class="h-full w-full border-0 bg-white"
 					referrerpolicy="no-referrer"
+					sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
 					data-slot="dashboard-frame"
 					@error="recheck"
 				/>

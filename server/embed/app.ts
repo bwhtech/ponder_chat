@@ -1,4 +1,5 @@
 import { type Context, Hono } from "hono";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -18,7 +19,10 @@ import {
 	frameAncestors,
 	fromEmbedHost,
 	isDocumentRequest,
+	isServiceWorkerRequest,
 	launchPage,
+	MAX_ROUTE_SCRIPT_BYTES,
+	readPage,
 	takesRouteScript,
 	upstreamHeaders,
 	upstreamUrl,
@@ -42,8 +46,14 @@ import { cookieValue, launchCookies, openSession, SESSION_COOKIE, sealSession } 
  * Only the Ponder page that launched the Dashboard may frame it (frame-ancestors), and the
  * frame's messages go only to it. Nothing here logs a path, a title, a token or what the
  * site said.
+ *
+ * Every Frappe site shares the embed origin, so nothing one site's pages leave there may
+ * reach another's: a Service Worker is refused on every address, and a launch for another
+ * site than the last one clears the origin's storage (Clear-Site-Data, docs/adr/0002).
  */
 const UPSTREAM_TIMEOUT = "60 seconds";
+/** How long the proxy waits for a whole page to add the route script to. */
+const PAGE_READ_TIMEOUT = "30 seconds";
 const NO_BODY = new Set([101, 204, 205, 304]);
 
 const policy = (origins: ReadonlyArray<string>) => ({ "Content-Security-Policy": frameAncestors(origins), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
@@ -56,6 +66,12 @@ function needsPonder(c: Context, reason: DashboardLaunchBlockReason, origins: Re
 }
 
 export const embedApp = new Hono()
+	// Before anything else, on every address: a worker of one site would see every other site's Dashboards.
+	.use("*", async (c, next) => {
+		if (isServiceWorkerRequest(c.req.raw.headers)) return c.text("A Dashboard can't install a service worker.", 403, { "Cache-Control": "no-store" });
+		await next();
+	})
+
 	.get("/_ponder/launch", (c) =>
 		route(
 			c,
@@ -67,6 +83,10 @@ export const embedApp = new Hono()
 				if (opened.kind === "blocked") return c.html(authRequiredPage(opened.reason, [opened.parentOrigin]), 401, policy([opened.parentOrigin]));
 				const embedHost = Option.getOrElse(config.embedHost, () => new URL(c.req.url).host);
 				const sameSite = embedSameSite(embedHost, opened.session.parentOrigin);
+				// A new session, or one for another site: what the last site's pages kept on the shared origin goes.
+				// "storage" leaves the cookies, which this answer sets, and the HTTP cache.
+				const prior = yield* openSession(cookieValue(c.req.header("cookie"), SESSION_COOKIE));
+				if (Option.isNone(prior) || prior.value.frappeOrigin !== opened.session.frappeOrigin) c.header("Clear-Site-Data", '"storage"');
 				for (const cookie of launchCookies(yield* sealSession(opened.session), opened.user, opened.systemUser, sameSite)) c.header("Set-Cookie", cookie, { append: true });
 				// A path of the site only: the Dashboard's path is checked when it is saved (dashboards/paths.ts).
 				const path = opened.path.startsWith("/") && !/^\/[/\\]/.test(opened.path) ? opened.path : "/";
@@ -85,12 +105,15 @@ export const embedApp = new Hono()
 				const config = yield* PonderConfig.PonderConfig;
 				const guard = yield* NetGuard.NetGuard;
 				const trusted = Auth.trustedOrigins(config.hosts);
-				if (!fromEmbedHost(c.req.raw.headers)) return c.text("This request came from another site. Open the Dashboard from Ponder.", 403, policy(trusted));
+				const embedOrigin = embedOriginOf(Option.getOrElse(config.embedHost, () => new URL(c.req.url).host));
+				if (!fromEmbedHost(c.req.raw.headers, c.req.method, embedOrigin))
+					return c.text("This request came from another site. Open the Dashboard from Ponder.", 403, policy(trusted));
 				const found = yield* openSession(sealed);
 				if (Option.isNone(found)) return needsPonder(c, "needs_sign_in", trusted);
 				const session = found.value;
 				const parent = [session.parentOrigin];
 				const access = yield* Dashboards.Dashboards.use((dashboards) => dashboards.authorizeSession(session));
+				if (access.kind === "signed_out") return needsPonder(c, "needs_sign_in", parent);
 				if (access.kind === "gone") return needsPonder(c, "error", parent, 404);
 				if (access.kind === "blocked") return needsPonder(c, access.reason, parent);
 
@@ -128,7 +151,7 @@ export const embedApp = new Hono()
 				headers.set("Content-Security-Policy", frameAncestors(parent));
 				const location = upstream.headers.get("location");
 				if (upstream.status >= 300 && upstream.status < 400 && location) {
-					const rewritten = embedLocation(location, target, embedOriginOf(Option.getOrElse(config.embedHost, () => requested.host)));
+					const rewritten = embedLocation(location, target, embedOrigin);
 					if (!rewritten) {
 						yield* Effect.promise(() => upstream.body?.cancel() ?? Promise.resolve());
 						return c.text("This page sends you to another site, which a Dashboard can't open.", 403, policy(parent));
@@ -139,9 +162,20 @@ export const embedApp = new Hono()
 					yield* Effect.promise(() => upstream.body?.cancel() ?? Promise.resolve());
 					return new Response(null, { status: upstream.status, headers });
 				}
-				if (takesRouteScript(requested.pathname, upstream.headers.get("content-type"))) {
-					const html = yield* Effect.promise(() => upstream.text());
-					return new Response(withRouteScript(html, session.parentOrigin), { status: upstream.status, headers });
+				if (upstream.body && takesRouteScript(requested.pathname, upstream.headers.get("content-type"), upstream.headers.get("content-disposition"))) {
+					const body = upstream.body;
+					const page = yield* Effect.tryPromise({ try: (signal) => readPage(body, MAX_ROUTE_SCRIPT_BYTES, signal), catch: (error) => error }).pipe(
+						Effect.timeout(PAGE_READ_TIMEOUT),
+						Effect.result,
+					);
+					if (Result.isFailure(page)) {
+						yield* Effect.logWarning("embed: the Frappe site's page did not arrive:", describeError(page.failure));
+						if (Cause.isTimeoutError(page.failure)) return c.text("The site took too long to answer. Try again.", 504, policy(parent));
+						return c.text("The site could not be reached. Try again.", 502, policy(parent));
+					}
+					// Past the limit the page goes on as it came, without the route script: the Ponder page shows the Dashboard's own path.
+					if (page.success.kind === "too_big") return new Response(page.success.body, { status: upstream.status, headers });
+					return new Response(withRouteScript(page.success.html, session.parentOrigin), { status: upstream.status, headers });
 				}
 				return new Response(upstream.body, { status: upstream.status, headers });
 			}).pipe(Effect.withSpan("embed.proxy")),

@@ -8,7 +8,9 @@ import {
 	frameAncestors,
 	fromEmbedHost,
 	isDocumentRequest,
+	isServiceWorkerRequest,
 	launchPage,
+	readPage,
 	routeScript,
 	takesRouteScript,
 	upstreamHeaders,
@@ -57,6 +59,22 @@ describe("upstreamHeaders", () => {
 		assert.strictEqual(headers.get("x-frappe-csrf-token"), "abc");
 		assert.strictEqual(headers.get("content-type"), "application/json");
 	});
+
+	it("drops the hop-by-hop headers, Cloudflare's own, and Service-Worker", () => {
+		const incoming = new Headers({
+			upgrade: "websocket",
+			te: "trailers",
+			trailer: "x-checksum",
+			"cf-ipcountry": "IN",
+			"cf-ray": "8a1b2c3d4e5f6a7b-BOM",
+			"cdn-loop": "cloudflare",
+			"service-worker": "script",
+			accept: "application/json",
+		});
+		const headers = upstreamHeaders(incoming, "at-1", "erp.example.org");
+		for (const name of ["upgrade", "te", "trailer", "cf-ipcountry", "cf-ray", "cdn-loop", "service-worker"]) assert.isNull(headers.get(name), name);
+		assert.strictEqual(headers.get("accept"), "application/json");
+	});
 });
 
 describe("downstreamHeaders", () => {
@@ -69,6 +87,7 @@ describe("downstreamHeaders", () => {
 			"content-length": "10",
 			"www-authenticate": "Bearer",
 			"strict-transport-security": "max-age=1",
+			"service-worker-allowed": "/",
 			"content-type": "text/html; charset=utf-8",
 			"x-page-name": "home",
 		});
@@ -106,6 +125,13 @@ describe("the route script", () => {
 		assert.isFalse(takesRouteScript("/api/method/frappe.www.desk", "text/html"));
 		assert.isFalse(takesRouteScript("/assets/app.js", "application/javascript"));
 		assert.isFalse(takesRouteScript("/app/home", null));
+	});
+
+	it("never goes into a download", () => {
+		assert.isTrue(takesRouteScript("/app/home", "text/html", null));
+		assert.isTrue(takesRouteScript("/app/home", "text/html", 'inline; filename="x.html"'));
+		assert.isFalse(takesRouteScript("/app/report", "text/html", 'attachment; filename="report.html"'));
+		assert.isFalse(takesRouteScript("/app/report", "text/html", '  ATTACHMENT; filename="report.html"'));
 	});
 
 	it("goes before </head>, else before </body>, else first", () => {
@@ -149,12 +175,105 @@ describe("authRequiredPage", () => {
 });
 
 describe("fromEmbedHost", () => {
+	const from = (headers: Record<string, string>, method = "GET") => fromEmbedHost(new Headers(headers), method, embed);
+
 	it("takes the frame's own requests and the person's own, and refuses those another site started", () => {
-		assert.isTrue(fromEmbedHost(new Headers({ "sec-fetch-site": "same-origin" })));
-		assert.isTrue(fromEmbedHost(new Headers({ "sec-fetch-site": "none" })));
-		assert.isTrue(fromEmbedHost(new Headers()));
-		assert.isFalse(fromEmbedHost(new Headers({ "sec-fetch-site": "cross-site" })));
-		assert.isFalse(fromEmbedHost(new Headers({ "sec-fetch-site": "same-site" })));
+		for (const method of ["GET", "POST"]) {
+			assert.isTrue(from({ "sec-fetch-site": "same-origin" }, method), method);
+			assert.isTrue(from({ "sec-fetch-site": "none" }, method), method);
+			assert.isTrue(from({ "sec-fetch-site": " Same-Origin " }, method), method);
+			assert.isFalse(from({ "sec-fetch-site": "cross-site" }, method), method);
+			assert.isFalse(from({ "sec-fetch-site": "same-site" }, method), method);
+			// Sec-Fetch-Site decides when it is there: a matching Origin does not overrule it.
+			assert.isFalse(from({ "sec-fetch-site": "cross-site", origin: embed }, method), method);
+		}
+	});
+
+	it("without Sec-Fetch-Site, refuses another site's Origin for any method", () => {
+		for (const method of ["GET", "HEAD", "POST", "DELETE"]) {
+			assert.isFalse(from({ origin: "https://evil.example" }, method), method);
+			assert.isFalse(from({ origin: "null" }, method), method);
+			assert.isFalse(from({ origin: "not a url" }, method), method);
+		}
+	});
+
+	it("without Sec-Fetch-Site, takes a read with no Origin or the embed host's", () => {
+		assert.isTrue(from({}, "GET"));
+		assert.isTrue(from({}, "head"));
+		assert.isTrue(from({ origin: embed }, "GET"));
+		assert.isTrue(from({ referer: "https://evil.example/x" }, "GET"));
+	});
+
+	it("without Sec-Fetch-Site, takes a change only with the embed host's Origin, or else its Referer", () => {
+		assert.isTrue(from({ origin: embed }, "POST"));
+		assert.isTrue(from({ referer: `${embed}/app/home?x=1` }, "PUT"));
+		assert.isTrue(from({ origin: embed, referer: "https://evil.example/" }, "POST"));
+		assert.isFalse(from({}, "POST"));
+		assert.isFalse(from({ referer: "https://evil.example/app" }, "POST"));
+		assert.isFalse(from({ referer: "::not a url" }, "DELETE"));
+		assert.isFalse(from({ origin: "https://evil.example", referer: `${embed}/app` }, "POST"));
+	});
+});
+
+describe("isServiceWorkerRequest", () => {
+	it("finds a worker's script by Service-Worker or Sec-Fetch-Dest, in any case", () => {
+		assert.isTrue(isServiceWorkerRequest(new Headers({ "service-worker": "script" })));
+		assert.isTrue(isServiceWorkerRequest(new Headers({ "Service-Worker": " Script " })));
+		assert.isTrue(isServiceWorkerRequest(new Headers({ "sec-fetch-dest": "serviceworker" })));
+		assert.isTrue(isServiceWorkerRequest(new Headers({ "sec-fetch-dest": "ServiceWorker" })));
+		assert.isFalse(isServiceWorkerRequest(new Headers({ "sec-fetch-dest": "script" })));
+		assert.isFalse(isServiceWorkerRequest(new Headers({ "sec-fetch-dest": "worker" })));
+		assert.isFalse(isServiceWorkerRequest(new Headers()));
+	});
+});
+
+/** A stream of these chunks; `open` keeps it waiting after them. `cancelled` says whether its reader cancelled it. */
+function chunked(chunks: ReadonlyArray<string>, { open = false } = {}) {
+	const state = { cancelled: false };
+	const encoder = new TextEncoder();
+	let index = 0;
+	const stream = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (index < chunks.length) controller.enqueue(encoder.encode(chunks[index++]));
+			else if (!open) controller.close();
+			else return new Promise<void>(() => undefined);
+		},
+		cancel() {
+			state.cancelled = true;
+		},
+	});
+	return { stream, state };
+}
+
+describe("readPage", () => {
+	it("gives a page within the limit whole, as text", async () => {
+		const { stream } = chunked(["<html><head>", "</head>é</html>"]);
+		assert.deepStrictEqual(await readPage(stream, 1024, new AbortController().signal), { kind: "whole", html: "<html><head></head>é</html>" });
+	});
+
+	it("passes a page past the limit through as it came, every byte, without holding the rest", async () => {
+		const chunks = ["<html><head></head>", "a".repeat(40), "b".repeat(40), "</html>"];
+		const { stream } = chunked(chunks);
+		const page = await readPage(stream, 50, new AbortController().signal);
+		assert.strictEqual(page.kind, "too_big");
+		assert.strictEqual(await new Response((page as Extract<typeof page, { kind: "too_big" }>).body).text(), chunks.join(""));
+	});
+
+	it("cancels the site's body when the read is stopped, and when the passed-on page is cancelled", async () => {
+		const slow = chunked(["<html>"], { open: true });
+		const controller = new AbortController();
+		const reading = readPage(slow.stream, 1024, controller.signal);
+		controller.abort(new Error("too slow"));
+		let failed = false;
+		await reading.catch(() => (failed = true));
+		assert.isTrue(failed);
+		assert.isTrue(slow.state.cancelled);
+
+		const big = chunked(["x".repeat(20), "y".repeat(20)], { open: true });
+		const page = await readPage(big.stream, 10, new AbortController().signal);
+		assert.strictEqual(page.kind, "too_big");
+		await (page as Extract<typeof page, { kind: "too_big" }>).body.cancel();
+		assert.isTrue(big.state.cancelled);
 	});
 });
 

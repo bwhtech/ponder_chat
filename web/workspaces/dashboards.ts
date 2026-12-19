@@ -176,7 +176,7 @@ export function frameMessage(event: Pick<MessageEvent, "origin" | "source" | "da
 
 /**
  * The embed host keeps one session for each browser, so the newest launch decides which
- * Frappe site its frames show (ADR 0002, rule 6). Each tab that launches a Dashboard says so
+ * Frappe site its frames show (ADR 0002, rule 7). Each tab that launches a Dashboard says so
  * on this channel; a tab that shows a Dashboard of another site pauses its frame, which would
  * now load pages of the wrong site. A Dashboard of the same site goes on: its frames still work.
  */

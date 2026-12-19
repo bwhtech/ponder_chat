@@ -248,6 +248,14 @@ const make = Effect.gen(function* () {
 	const embedHost = Option.map(nonEmpty(env.PONDER_EMBED_HOST ?? (development ? `embed.localhost:${port}` : undefined)), normalizeHost);
 	const embedClash = Option.isSome(embedHost) && hosts.some((host) => normalizeHost(host) === embedHost.value);
 	if (embedClash) yield* Effect.logWarning("PONDER_EMBED_HOST is also one of PONDER_HOSTS, so Dashboards are off. Give them a host of their own.");
+	// SameSite=None cookies are third-party cookies: Safari, Brave and Firefox's strict mode block them, and the frame never signs in.
+	if (!development && Option.isSome(embedHost) && !embedClash && !isLoopbackHost(embedHost.value)) {
+		const crossSite = hosts.filter((host) => !isLoopbackHost(host) && embedSameSite(embedHost.value, `https://${normalizeHost(host)}`) === "None");
+		if (crossSite.length > 0)
+			yield* Effect.logWarning(
+				`PONDER_EMBED_HOST is on another site than ${crossSite.join(", ")}, so Dashboards' cookies are SameSite=None, which Safari, Brave and strict Firefox block. Put PONDER_EMBED_HOST on the same registrable domain as PONDER_HOSTS.`,
+			);
+	}
 
 	return PonderConfig.of({
 		databaseUrl: secret(env.DATABASE_URL),
@@ -324,6 +332,15 @@ export function normalizeHost(host: string) {
 		.replace(/^[a-z]+:\/\//, "")
 		.replace(/\/.*$/, "")
 		.replace(/\.(?=:|$)/, "");
+}
+
+/**
+ * Whether a request's host is the configured one: both as normalizeHost gives them, and
+ * without the default port of http or https (`embed.example.org.:443` is `embed.example.org`).
+ */
+export function isSameHost(requestHost: string, configuredHost: string) {
+	const comparable = (host: string) => normalizeHost(host).replace(/:(?:80|443)$/, "");
+	return comparable(requestHost) === comparable(configuredHost);
 }
 
 /** The host name without its port, and without the brackets of an IPv6 address. */

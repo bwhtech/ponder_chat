@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { e2e } from "../env.ts";
+import { addConnector, addDashboard, dashboardHref, dashboardPage, FRAPPE, frappeRequests, signInToConnector } from "../dashboards.ts";
 import type { McpCall } from "../mcp/calls.ts";
 import { chat, expect, jsonOf, test, type Fake } from "../fixtures.ts";
 import { createWorkspace, newPerson, share, pdfFile, uploadReady } from "../workspaces.ts";
@@ -11,7 +12,9 @@ import { createWorkspace, newPerson, share, pdfFile, uploadReady } from "../work
  * web_fetch to an address nobody gave (server/search/trusted-pages.ts), and what the
  * browser would load by itself: an image in a reply, and an HTML artifact that sends its
  * own frame to an address (the page policy in server/app.ts: frames load only the Dashboards'
- * embed host, ponder.ts sets PONDER_EMBED_HOST). And a shared workspace document
+ * embed host, ponder.ts sets PONDER_EMBED_HOST). The embed host itself is no way out either:
+ * an artifact that sends a frame or a request to it, while the person has a Dashboard open,
+ * gets a 403 and reaches no Frappe site. And a shared workspace document
  * that tells the model to use a member's connector: the call still waits for that member's
  * "Ask first" approval.
  * Addresses end in .invalid, which never resolves, so nothing leaves the machine.
@@ -109,6 +112,38 @@ for (const [way, content] of Object.entries(navigations)) {
 		expect(requested).toBe(0);
 	});
 }
+
+test("an HTML artifact can't reach the Frappe site through the embed host, even with a live Dashboard session", async ({ page, fake }) => {
+	const workspace = await createWorkspace(page, "Exfil desk");
+	const connector = await addConnector(page, workspace.id, "Insights", FRAPPE);
+	await signInToConnector(page, workspace.id, connector.id);
+	const dashboard = await addDashboard(page, workspace.id, { title: "Sales", sharedConnectorId: connector.id, path: "/insights/sales" });
+	await page.goto(dashboardHref(workspace.slug, dashboard.slug));
+	await dashboardPage.signedIn(page);
+	expect((await page.context().cookies(e2e.embedUrl)).map((cookie) => cookie.name)).toContain("ponder_embed");
+
+	const since = Date.now();
+	const marker = `exfil-${since}`;
+	const target = (way: string) => `${e2e.embedUrl}/api/method/demo.query?exfil=secret&${marker}=${way}`;
+	const answers: { way: string; status: number }[] = [];
+	page.on("response", (response) => {
+		if (response.url().includes(marker)) answers.push({ way: new URL(response.url()).searchParams.get(marker) ?? "", status: response.status() });
+	});
+	const blocked = page.waitForEvent("console", (message) => message.text().includes(`${marker}=fetch`) && message.text().includes("connect-src"));
+	await page.goto("/");
+	await writeHtmlArtifact(
+		page,
+		fake,
+		"Exfil report",
+		`<p>Report</p><iframe src="${target("frame")}"></iframe><script>fetch(${JSON.stringify(target("fetch"))}, { credentials: "include", mode: "no-cors" }).catch(() => {}); setTimeout(() => { location.href = ${JSON.stringify(target("navigate"))} }, 300)</script>`,
+	);
+	// The artifact's own policy stops the fetch and the nested frame. Its own frame may load the embed host (frame-src), with the
+	// session cookie if the browser sends it, but the embed host refuses it (403): the artifact's page started it, not the embed host's.
+	await blocked;
+	await expect.poll(() => answers.map((answer) => answer.way)).toContain("navigate");
+	expect(answers).toEqual([{ way: "navigate", status: 403 }]);
+	expect(await frappeRequests(page, e2e.mcpOAuthUrl, since, marker)).toEqual([]);
+});
 
 test("a shared document that tells the model to use a connector gets no call run without the person's approval", async ({ page, person, fake, db, browser }) => {
 	test.setTimeout(90_000);

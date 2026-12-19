@@ -131,6 +131,17 @@ describe("the embed host", () => {
 		}),
 	);
 
+	it("matches a request's host without case, a trailing dot or the default port, but with any other port", () => {
+		assert.isTrue(PonderConfig.isSameHost("embed.example.org", "embed.example.org"));
+		assert.isTrue(PonderConfig.isSameHost("Embed.Example.org.", "embed.example.org"));
+		assert.isTrue(PonderConfig.isSameHost("embed.example.org:443", "embed.example.org"));
+		assert.isTrue(PonderConfig.isSameHost("embed.example.org.:80", "embed.example.org"));
+		assert.isTrue(PonderConfig.isSameHost("embed.localhost:3500", "embed.localhost:3500"));
+		assert.isFalse(PonderConfig.isSameHost("embed.example.org:8443", "embed.example.org"));
+		assert.isFalse(PonderConfig.isSameHost("embed.localhost:3501", "embed.localhost:3500"));
+		assert.isFalse(PonderConfig.isSameHost("chat.example.org", "embed.example.org"));
+	});
+
 	it("gives http on this machine and https everywhere else", () => {
 		assert.strictEqual(PonderConfig.embedOriginOf("embed.localhost:3500"), "http://embed.localhost:3500");
 		assert.strictEqual(PonderConfig.embedOriginOf("127.0.0.1:4000"), "http://127.0.0.1:4000");

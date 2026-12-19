@@ -23,8 +23,9 @@ const actorOf = (c: Context<Env>): Workspaces.Actor => ({ id: c.get("user").id, 
 const workspaceOf = (c: Context<Env>) => c.req.param("id") ?? "";
 const dashboardOf = (c: Context<Env>) => c.req.param("dashboardId") ?? "";
 const dashboards = <A, E>(use: (service: Dashboards.Dashboards["Service"]) => Effect.Effect<A, E>) => Dashboards.Dashboards.use(use);
-// Each create, change of site or path, and launch asks the Frappe site.
+// Each create, change of site or path, and launch asks the Frappe site. Launches have a limit of their own: opening and reloading Dashboards is far more common than editing them.
 const limited = limitPerPerson("connector", (c: Context<Env>) => c.get("user").id);
+const launchLimited = limitPerPerson("dashboardLaunch", (c: Context<Env>) => c.get("user").id);
 
 /** A JSON body that fits the schema, or a 400 with the first problem. */
 const body = <Schema extends z.ZodType>(schema: Schema) => validate("json", schema, { error: "Check the values and try again." });
@@ -104,12 +105,12 @@ export const workspaceDashboardsApi = new Hono<Env>()
 	)
 
 	// A launch URL for the frame, good once for 60 seconds, or why the Dashboard can't open for this person now (200 either way).
-	.post("/:id/dashboards/:dashboardId/launch", limited, (c) =>
+	.post("/:id/dashboards/:dashboardId/launch", launchLimited, (c) =>
 		route(
 			c,
 			Effect.flatMap(Auth.appOrigin(c.req.raw.headers), (origin) =>
 				Effect.map(
-					dashboards((service) => service.launch(actorOf(c).id, workspaceOf(c), dashboardOf(c), origin)),
+					dashboards((service) => service.launch(actorOf(c).id, workspaceOf(c), dashboardOf(c), origin, c.get("sessionId"))),
 					(launch) => c.json(launch, 200, { "Cache-Control": "no-store" }),
 				),
 			),
