@@ -7,6 +7,7 @@ import * as PonderConfig from "../config.ts";
 import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
 import * as Mcp from "../mcp/layer.ts";
+import * as Frappe from "../frappe/layer.ts";
 import * as Memory from "../memory.ts";
 import * as ReplySuggestions from "../reply-suggestions.ts";
 import * as ObjectStore from "../files/ObjectStore.ts";
@@ -65,6 +66,7 @@ export const layer = Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.l
 			Memory.layer,
 			CompactionStore.layer,
 			Mcp.layer,
+			Frappe.layer,
 			Files.layer,
 			Sandbox.layer,
 			PythonState.layer,

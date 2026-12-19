@@ -5,6 +5,7 @@ import { fromBoot } from "../boot";
 import { toast } from "../toasts";
 import { accessIcon, canEdit, canShare, isShared, people, sharedWith } from "./access";
 import { forgetWorkspace, keepOnlyWorkspaces, peekWorkspace, writeWorkspace } from "./cache";
+import { leaveDashboards } from "../frappe/state";
 
 /**
  * The workspaces the person can use (server/workspaces/), for the sidebar, the composer's
@@ -71,6 +72,7 @@ export function showWorkspace(slug: string) {
 	openWorkspaceKey.value = slug;
 	const url = new URL(location.href);
 	url.searchParams.delete("t");
+	leaveDashboards(url);
 	url.searchParams.set("w", slug);
 	if (url.href !== location.href) history.pushState(null, "", url);
 }

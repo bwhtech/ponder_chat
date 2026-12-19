@@ -22,6 +22,7 @@ import { openWorkspaceDialog, workspaceDialogUsed } from "./workspaces/dialogs";
 import { handOver, type FirstMessage } from "./workspaces/first-message";
 import { openWorkspace, openWorkspaceKey, showWorkspace, workspaceById, workspaceHref, workspaceInUrl } from "./workspaces/store";
 import WorkspacePlaceholder from "./workspaces/WorkspacePlaceholder.vue";
+import { nameInUrl, openDashboardName, openDashboardSite, showDashboards, siteInUrl } from "./frappe/state";
 
 /**
  * The signed-in shell: workspaces and chats in a sidebar (a bottom sheet on phones), and the
@@ -47,6 +48,8 @@ const SidePanel = defineAsyncComponent({ loader: () => import("./side-panel/Side
 // A workspace page, and the workspace dialogs (New workspace, Edit, Share), the same way.
 // The page's stand-in comes with the first code: a workspace link draws its header at once.
 const WorkspacePage = defineAsyncComponent({ loader: () => import("./workspaces/WorkspacePage.vue"), loadingComponent: WorkspacePlaceholder, delay: 0 });
+// A Frappe site's dashboards (frappe/), only for the people who open one.
+const DashboardPage = defineAsyncComponent(() => import("./frappe/DashboardPage.vue"));
 const WorkspaceDialogs = defineAsyncComponent({ loader: () => import("./workspaces/WorkspaceDialogs.vue"), loadingComponent: WorkspaceDialogPlaceholder, delay: 100 });
 // Each stays once it has opened, so it can play its closing transition.
 const settingsUsed = ref(false);
@@ -113,6 +116,8 @@ addEventListener("popstate", () => {
 	if (tab) openSettings(tab, scheduleInUrl());
 	else settings.open = false;
 	openWorkspaceKey.value = workspaceInUrl();
+	openDashboardSite.value = siteInUrl();
+	openDashboardName.value = nameInUrl();
 	openOldMemoryLink();
 });
 // Open Settings puts its tab in the URL (?settings=usage), so a reload opens it there again.
@@ -128,7 +133,7 @@ watch(
 		history.replaceState(history.state, "", url);
 	},
 );
-const page = computed(() => (openWorkspaceKey.value ? "workspace" : "chat"));
+const page = computed(() => (openWorkspaceKey.value ? "workspace" : openDashboardSite.value ? "dashboards" : "chat"));
 // The side panel shows a file or an artifact of the open chat or workspace, so it closes when that changes.
 watch([current, page, openWorkspaceKey], closePanel);
 // Back to the chat from a workspace, by a click or by Back: its chat mounts again,
@@ -174,6 +179,11 @@ function pickWorkspace(slug: string) {
 	showWorkspace(slug);
 }
 
+function pickDashboards(site: string) {
+	sheetOpen.value = false;
+	showDashboards(site);
+}
+
 function newWorkspace() {
 	sheetOpen.value = false;
 	openWorkspaceDialog({ kind: "new", onMade: pickWorkspace });
@@ -207,6 +217,11 @@ if (back.searchParams.get("settings") === "connectors") {
 	openSettings("connectors", id);
 	if (problem) toast.error(problem);
 	else if (id) void import("./connectors/api").then(({ loadConnectors }) => loadConnectors()).then(() => toast.success("Connected"));
+} else if (back.searchParams.has("frappe_error")) {
+	// Back from a sign-in to a Frappe site in this tab (server/frappe/routes.ts): the page asks to connect again.
+	toast.error(back.searchParams.get("frappe_error")!);
+	back.searchParams.delete("frappe_error");
+	history.replaceState(null, "", back);
 } else {
 	const tab = settingsTabInUrl();
 	if (tab) openSettings(tab, scheduleInUrl());
@@ -266,9 +281,11 @@ function onSaved() {
 				:menu="menu"
 				:highlight="page === 'chat'"
 				:highlight-workspace="page === 'workspace'"
+				:highlight-dashboards="page === 'dashboards'"
 				@select="pick"
 				@new-chat="newThread"
 				@select-workspace="pickWorkspace"
+				@select-dashboards="pickDashboards"
 				@new-workspace="newWorkspace"
 				@open-usage="showSettings('usage')"
 			/>
@@ -280,6 +297,9 @@ function onSaved() {
 					<template #start><Button class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-panel-left" aria-label="Chats" @click="sheetOpen = true" /></template>
 					<template #end><Button class="-mr-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-square-pen" aria-label="New chat" @click="newThread" /></template>
 				</WorkspacePage>
+				<DashboardPage v-else-if="page === 'dashboards'" :key="openDashboardSite" :site="openDashboardSite" :name="openDashboardName">
+					<template #start><Button class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-panel-left" aria-label="Chats" @click="sheetOpen = true" /></template>
+				</DashboardPage>
 				<template v-else>
 					<!-- The title sits in the same 720px column as the chat, so it shares its leading edge.
 					     On phones the icon buttons pull out by their inner padding, so their glyphs sit on that edge too. -->
@@ -341,9 +361,11 @@ function onSaved() {
 				:menu="menu"
 				:highlight="page === 'chat'"
 				:highlight-workspace="page === 'workspace'"
+				:highlight-dashboards="page === 'dashboards'"
 				@select="pick"
 				@new-chat="newThread"
 				@select-workspace="pickWorkspace"
+				@select-dashboards="pickDashboards"
 				@new-workspace="newWorkspace"
 				@open-usage="showSettings('usage')"
 			/>

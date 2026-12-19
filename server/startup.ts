@@ -17,6 +17,7 @@ import * as Memory from "./memory.ts";
 import * as Sandbox from "./python/pyodide.ts";
 import * as PythonState from "./python/state.ts";
 import * as ConnectorStore from "./mcp/ConnectorStore.ts";
+import * as FrappeStore from "./frappe/FrappeStore.ts";
 import * as CompactionStore from "./compaction/store.ts";
 import { pgCode, sqlMessage } from "./runtime/Database.ts";
 import { dispose, runPromise, runtime } from "./runtime/runtime.ts";
@@ -110,6 +111,7 @@ const migrateAll = Effect.gen(function* () {
 	yield* EmailSettings.EmailSettings.use((email) => email.migrate);
 	yield* Branding.Branding.use((branding) => branding.migrate);
 	yield* ConnectorStore.ConnectorStore.use((store) => store.migrate);
+	yield* FrappeStore.FrappeStore.use((store) => store.migrate);
 	yield* Skills.Skills.use((skills) => skills.migrate);
 	yield* seedStandardSkills();
 	// The secret that tool approvals are signed with (workflow/approval-secret.ts): without it, the server does not start.

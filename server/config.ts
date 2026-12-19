@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { AUTO_MODEL_ID } from "../shared/auto-model.ts";
 
 /**
@@ -125,6 +126,8 @@ export class PonderConfig extends Context.Service<
 		readonly notifyUrl: Option.Option<Redacted.Redacted>;
 		/** MCP_ALLOW_PRIVATE_NETWORKS === "1": connectors may reach private addresses, for the e2e tests (net/NetGuard.ts). */
 		readonly allowPrivateNetworks: boolean;
+		/** PONDER_FRAPPE_SITES: the Frappe sites whose dashboards people can open (frappe/FrappeDashboards.ts). Empty = none. */
+		readonly frappeSites: ReadonlyArray<FrappeSite>;
 
 		// --- Workspace documents
 		/**
@@ -168,6 +171,21 @@ const list = (value: string) =>
 		.map((item) => item.trim())
 		.filter(Boolean);
 const withoutTrailingSlash = (url: string) => url.replace(/\/$/, "");
+
+/** A Frappe site in PONDER_FRAPPE_SITES, with its OAuth Client's ID. Its id is its host. */
+export type FrappeSite = { readonly id: string; readonly name: string; readonly url: string; readonly clientId: string };
+
+const FrappeSitesJson = Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, url: Schema.NonEmptyString, clientId: Schema.NonEmptyString })));
+
+/** PONDER_FRAPPE_SITES, a JSON list of { name, url, clientId }. A list that does not read stops the server, so a typo is never a site that silently is not there. */
+const frappeSites = (value: string | undefined) =>
+	value
+		? Schema.decodeUnknownEffect(FrappeSitesJson)(value).pipe(
+				Effect.map((sites) => sites.map(({ name, url, clientId }): FrappeSite => ({ id: new URL(url).host, name, url: new URL(url).origin, clientId }))),
+				Effect.mapError((error) => new Error(`PONDER_FRAPPE_SITES is not a list of { name, url, clientId }: ${error.message}`)),
+				Effect.orDie,
+			)
+		: Effect.succeed([]);
 
 /** The old settings.ts's fromEnv: a whole number from the environment, ≥ 0, or the fallback. */
 const wholeNumber = (value: string | undefined, fallback: number) => {
@@ -218,6 +236,7 @@ const make = Effect.gen(function* () {
 		CLOUDFLARE_API_URL: raw("CLOUDFLARE_API_URL"),
 		NOTIFY_URL: raw("NOTIFY_URL"),
 		MCP_ALLOW_PRIVATE_NETWORKS: raw("MCP_ALLOW_PRIVATE_NETWORKS"),
+		PONDER_FRAPPE_SITES: raw("PONDER_FRAPPE_SITES"),
 		RAG_URL: raw("RAG_URL"),
 		RAG_API_KEY: raw("RAG_API_KEY"),
 		RAG_ANSWER_MODEL: raw("RAG_ANSWER_MODEL"),
@@ -285,6 +304,7 @@ const make = Effect.gen(function* () {
 		cloudflareApiUrl: withoutTrailingSlash(env.CLOUDFLARE_API_URL ?? "https://api.cloudflare.com/client/v4"),
 		notifyUrl: secret(env.NOTIFY_URL),
 		allowPrivateNetworks: env.MCP_ALLOW_PRIVATE_NETWORKS === "1",
+		frappeSites: yield* frappeSites(env.PONDER_FRAPPE_SITES),
 
 		rag: env.RAG_URL && env.RAG_API_KEY ? Option.some({ url: withoutTrailingSlash(env.RAG_URL), apiKey: Redacted.make(env.RAG_API_KEY) }) : Option.none(),
 		ragAnswerModel: nonEmpty(env.RAG_ANSWER_MODEL),

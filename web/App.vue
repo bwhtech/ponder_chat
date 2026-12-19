@@ -7,6 +7,7 @@ import { loadToasts, toastsWanted } from "./toasts";
 import { loadModels } from "./models";
 import { useThreads } from "./threads";
 import { loadWorkspaces } from "./workspaces/store";
+import { loadFrappeSites } from "./frappe/api";
 import Shell from "./Shell.vue";
 import EmptyState from "./EmptyState.vue";
 
@@ -33,6 +34,7 @@ watch(
 		void init();
 		void loadWorkspaces();
 		void loadModels();
+		void loadFrappeSites().catch(() => undefined);
 	},
 	// The page may say who is signed in already (boot.ts), before this watch starts.
 	{ immediate: true },

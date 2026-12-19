@@ -18,6 +18,7 @@ import { z } from "zod";
 import { ARTIFACT_CDNS } from "../shared/cdns.ts";
 import { adminApi } from "./admin/routes.ts";
 import { connectorsApi, oauthCallback } from "./mcp/routes.ts";
+import { frappeApi, frappeCallback } from "./frappe/routes.ts";
 import type { SignedInEnv } from "./auth.ts";
 import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
@@ -127,6 +128,8 @@ app.route("/", internalRoutes);
 
 // The end of a connector's OAuth sign-in (mcp/routes.ts). It reads the session itself.
 app.get("/oauth/mcp/callback", oauthCallback);
+// The end of a sign-in to a Frappe site (frappe/routes.ts). It reads the session itself.
+app.get("/oauth/frappe/callback", frappeCallback);
 
 // The organisation's branding (branding/Branding.ts). Before the session check: the sign-in page shows it.
 // Which logos an admin set, and the configured app name (default "Ponder Chat"). Both are cached in memory.
@@ -245,6 +248,9 @@ const api = app
 
 	// Connectors: the MCP servers each person connected (server/mcp/).
 	.route("/api/connectors", connectorsApi)
+
+	// Frappe dashboards: the configured sites, each person's sign-in to them, and their workspaces (server/frappe/).
+	.route("/api/frappe", frappeApi)
 
 	// Workspaces and the people picker (server/workspaces/). A workspace the person can't use is a 404.
 	.route("/api/workspaces", workspacesApi)

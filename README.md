@@ -175,7 +175,7 @@ A person's page shows their numbers for 30 days and the devices they are signed 
 
 Ponder needs Node, PostgreSQL with the `vector` extension, and an OpenRouter key. Python needs Deno and uv.
 
-Secrets are in `~/.config/ponder-chat/.env` (mode 600): `DATABASE_URL` (database `ponder_chat`), `OPENROUTER_API_KEY` (until an admin saves a key in `/admin`, Settings), `BETTER_AUTH_SECRET`, `PONDER_HOSTS`, and the credit settings. For workspace documents: `RAG_URL` and `RAG_API_KEY`, the RAG Max server and a key for it (see "Workspaces"). Optional: `PONDER_ENCRYPTION_KEY` for connector credentials (see "Connectors").
+Secrets are in `~/.config/ponder-chat/.env` (mode 600): `DATABASE_URL` (database `ponder_chat`), `OPENROUTER_API_KEY` (until an admin saves a key in `/admin`, Settings), `BETTER_AUTH_SECRET`, `PONDER_HOSTS`, and the credit settings. For workspace documents: `RAG_URL` and `RAG_API_KEY`, the RAG Max server and a key for it (see "Workspaces"). Optional: `PONDER_ENCRYPTION_KEY` for connector credentials (see "Connectors"), and `PONDER_FRAPPE_SITES` for dashboards from Frappe sites (see `docs/frappe-dashboards-plan.md`).
 
 ```bash
 npm install

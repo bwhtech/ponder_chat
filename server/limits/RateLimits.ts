@@ -64,6 +64,11 @@ export const LIMITS = {
 		{ max: 30, ms: 10 * MINUTE },
 		{ max: 200, ms: 24 * HOUR },
 	],
+	/** Frappe dashboards: each open reaches the site several times, as the person. */
+	frappe: [
+		{ max: 30, ms: MINUTE },
+		{ max: 600, ms: HOUR },
+	],
 } satisfies Record<string, Window[]>;
 
 export type LimitName = keyof typeof LIMITS;

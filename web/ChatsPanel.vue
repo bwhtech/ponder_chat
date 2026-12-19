@@ -6,6 +6,7 @@ import BrandLogo from "./BrandLogo.vue";
 import CreditMeter from "./CreditMeter.vue";
 import ThreadList from "./ThreadList.vue";
 import WorkspaceRows from "./workspaces/WorkspaceRows.vue";
+import DashboardRows from "./frappe/DashboardRows.vue";
 
 /**
  * The chats: the account menu, the workspaces and the chats, New chat and the credits. A
@@ -14,8 +15,8 @@ import WorkspaceRows from "./workspaces/WorkspaceRows.vue";
  * page's first code (server/boot-page.ts), so it does not wait for it (Shell.vue).
  * `highlight` marks the open chat; `highlightWorkspace` the open workspace page.
  */
-defineProps<{ sheet?: boolean; name: string; menu: DropdownOptions; highlight: boolean; highlightWorkspace: boolean }>();
-const emit = defineEmits<{ select: [id: string]; newChat: []; selectWorkspace: [id: string]; newWorkspace: []; openUsage: [] }>();
+defineProps<{ sheet?: boolean; name: string; menu: DropdownOptions; highlight: boolean; highlightWorkspace: boolean; highlightDashboards?: boolean }>();
+const emit = defineEmits<{ select: [id: string]; newChat: []; selectWorkspace: [id: string]; newWorkspace: []; selectDashboards: [site: string]; openUsage: [] }>();
 </script>
 
 <template>
@@ -23,6 +24,7 @@ const emit = defineEmits<{ select: [id: string]; newChat: []; selectWorkspace: [
 		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" />
 		<div class="flex min-h-0 flex-1 flex-col px-2">
 			<ThreadList scroll :highlight="highlight" @select="emit('select', $event)">
+				<DashboardRows :highlight="highlightDashboards" @select="emit('selectDashboards', $event)" />
 				<WorkspaceRows :highlight="highlightWorkspace" @select="emit('selectWorkspace', $event)" @create="emit('newWorkspace')" />
 			</ThreadList>
 		</div>
@@ -41,6 +43,7 @@ const emit = defineEmits<{ select: [id: string]; newChat: []; selectWorkspace: [
 		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" class="-mx-1 -mt-2" />
 		<Button variant="outline" size="md" icon-left="lucide-square-pen" class="w-full !justify-start !px-2 bg-surface-base" @click="emit('newChat')">New chat</Button>
 		<ThreadList :highlight="highlight" @select="emit('select', $event)">
+			<DashboardRows :highlight="highlightDashboards" @select="emit('selectDashboards', $event)" />
 			<WorkspaceRows :highlight="highlightWorkspace" @select="emit('selectWorkspace', $event)" @create="emit('newWorkspace')" />
 		</ThreadList>
 		<div v-if="me" class="border-t border-outline-gray-1 pt-2">
