@@ -175,7 +175,7 @@ A person's page shows their numbers for 30 days and the devices they are signed 
 
 Ponder needs Node, PostgreSQL with the `vector` extension, and an OpenRouter key. Python needs Deno and uv.
 
-Secrets are in `~/.config/ponder-chat/.env` (mode 600): `DATABASE_URL` (database `ponder_chat`), `OPENROUTER_API_KEY` (until an admin saves a key in `/admin`, Settings), `BETTER_AUTH_SECRET`, `PONDER_HOSTS`, and the credit settings. For workspace documents: `RAG_URL` and `RAG_API_KEY`, the RAG Max server and a key for it (see "Workspaces"). Optional: `PONDER_ENCRYPTION_KEY` for connector credentials (see "Connectors").
+Secrets are in `~/.config/ponder-chat/.env` (mode 600): `DATABASE_URL` (database `ponder_chat`), `OPENROUTER_API_KEY` (until an admin saves a key in `/admin`, Settings), `BETTER_AUTH_SECRET`, `PONDER_HOSTS`, and the credit settings. For workspace documents: `RAG_URL` and `RAG_API_KEY`, the RAG Max server and a key for it (see "Workspaces"). Optional: `PONDER_ENCRYPTION_KEY` for connector credentials (see "Connectors"). Optional: `PONDER_EMBED_HOST`, a host of its own that turns on workspace Dashboards (see [`docs/adr/0002-dedicated-embed-host-for-dashboard-proxy.md`](docs/adr/0002-dedicated-embed-host-for-dashboard-proxy.md) and the commented block at the end of `deploy/Caddyfile`).
 
 ```bash
 npm install
@@ -228,7 +228,7 @@ To start:
 3. Run `npm run dev`, and open http://localhost:5173.
 4. Invite yourself: `set -a; . ./.env; set +a; npx tsx scripts/invite.ts add you@example.org`. The sign-in email is in the log of `npm run dev`.
 
-`scripts/dev.ts` sets the rest, as `start.sh` does. Workflow runs are in the development database, with the Postgres World. Each start runs `npx bootstrap`, which creates or updates the workflow's tables. The server listens on 127.0.0.1:3501, and Vite on 127.0.0.1:5173. To change the ports, set `PORT` and `WEB_PORT` in `.env`. Sign-in links use the Vite port. To open the pages through another host, such as a tunnel, set `PONDER_HOSTS` to all the hosts, such as `localhost:5173,dev.example.org`.
+`scripts/dev.ts` sets the rest, as `start.sh` does. Workflow runs are in the development database, with the Postgres World. Each start runs `npx bootstrap`, which creates or updates the workflow's tables. The server listens on 127.0.0.1:3501, and Vite on 127.0.0.1:5173. To change the ports, set `PORT` and `WEB_PORT` in `.env`. Sign-in links use the Vite port. To open the pages through another host, such as a tunnel, set `PONDER_HOSTS` to all the hosts, such as `localhost:5173,dev.example.org`. In development, Dashboards' frames load from `embed.localhost` on the server's port (`PONDER_EMBED_HOST` changes it).
 
 The operator console (`ops/`, `ponder-ops`) is **optional and only for production VMs**. Local development does not need Go, `ponder-ops`, S3, or `age`: `npm run dev` runs Ponder Chat on its own with `/_internal/*` disabled. If you edit the console, check it with `npm --prefix ops/web run typecheck` and `cd ops && CGO_ENABLED=0 go test ./...` (see [`deploy/README.md`](deploy/README.md)).
 

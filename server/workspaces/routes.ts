@@ -13,6 +13,7 @@ import { route } from "../runtime/route.ts";
 import { validate } from "../validate.ts";
 import * as Documents from "./documents/Documents.ts";
 import { workspaceConnectorsApi } from "./connector-routes.ts";
+import { workspaceDashboardsApi } from "./dashboards/routes.ts";
 import * as Workspaces from "./Workspaces.ts";
 
 /**
@@ -232,7 +233,10 @@ export const workspacesApi = new Hono<Env>()
 	)
 
 	// Workspace-level MCP connectors (connector-routes.ts).
-	.route("/", workspaceConnectorsApi);
+	.route("/", workspaceConnectorsApi)
+
+	// Workspace Dashboards (dashboards/routes.ts): 404 without PONDER_EMBED_HOST.
+	.route("/", workspaceDashboardsApi);
 
 /** /api/people?q=: the people picker of the Share dialog. Any signed-in person; at most 20, with id, name and email. */
 export const peopleApi = new Hono<Env>().get("/", validate("query", peopleQuery), (c) =>

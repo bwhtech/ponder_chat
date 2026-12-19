@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Secrets from "../secrets/Secrets.ts";
+import { attachConnectorKeys } from "../workspaces/dashboards/tables.ts";
 import type { AuthKind, ConnectorStatus as Status, Rule, SharedConnectorScope, Transport } from "../../shared/connectors.ts";
 
 /**
@@ -366,6 +367,8 @@ const make = Effect.gen(function* () {
 					end $$`);
 			}),
 		);
+		// Workspace Dashboards hold their Connector: on a new database their tables came first (Workspaces.migrate).
+		yield* attachConnectorKeys(sql);
 		// One personal connection per URL, and one shared connection per template, per person.
 		yield* sql`create unique index if not exists mcp_connections_personal_url on mcp_connections (user_id, url) where shared_connector_id is null`;
 		yield* sql`create unique index if not exists mcp_connections_shared_user on mcp_connections (user_id, shared_connector_id) where shared_connector_id is not null`;

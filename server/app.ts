@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { type Context, Hono } from "hono";
+import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { csrf } from "hono/csrf";
@@ -23,6 +23,8 @@ import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
 import * as PonderConfig from "./config.ts";
+import { embedOriginOf } from "./config.ts";
+import { embedApp } from "./embed/app.ts";
 import { bootPage, meOf, skillOptions } from "./boot-page.ts";
 import * as Credits from "./credits/Credits.ts";
 import { creditUsage } from "./credits/CreditUsage.ts";
@@ -55,8 +57,22 @@ import { peopleApi, workspacesApi } from "./workspaces/routes.ts";
  * ("use workflow", "use step") and serves the workflow's internal flow route. Start-up
  * work (migrations, the Postgres World's worker) is in server/plugins/startup.ts.
  */
-type Env = { Variables: SignedInEnv["Variables"] & RequestIdVariables };
+type Env = { Variables: SignedInEnv["Variables"] & RequestIdVariables & { frameSrc: string } };
 const app = new Hono<Env>();
+
+// The embed host (PONDER_EMBED_HOST) serves Dashboards' frames and nothing else (embed/app.ts): first of
+// all, so none of the app's routes, headers or pages answers on it. On every other host, the page policy
+// below lets frames load from it.
+const embedHostFirst: MiddlewareHandler<Env> = async (c, next) => {
+	const embedHost = await route(
+		c,
+		PonderConfig.PonderConfig.useSync((config) => Option.getOrUndefined(config.embedHost)),
+	);
+	if (embedHost && new URL(c.req.url).host.toLowerCase() === embedHost) return embedApp.fetch(c.req.raw);
+	c.set("frameSrc", embedHost ? embedOriginOf(embedHost) : "'none'");
+	await next();
+};
+app.use("*", embedHostFirst);
 
 // Only our own ID, never the visitor's X-Request-Id, so an ID in a bug report names one request
 // we served. Cloudflare's cf-ray finds it in Cloudflare's logs too; without Cloudflare in front,
@@ -76,21 +92,24 @@ app.use("*", async (c, next) => {
  * from this server, data and blob URLs, and the CDNs an HTML artifact may use (its frame
  * is held to this policy too). Scripts, styles and fetch are left as they are.
  *
- * No frame may load an address. An HTML artifact runs script in its frame, and could
- * send the frame itself to https://evil.example/?d=<something private>. Its own policy
- * (web/artifacts/html.ts) cannot stop that, but this one can: a browser checks where a
- * frame goes against the page that holds it. Every frame in the app is a srcdoc frame,
- * which loads no address, so they all still show.
+ * No frame may load an address but the embed host's. An HTML artifact runs script in its
+ * frame, and could send the frame itself to https://evil.example/?d=<something private>.
+ * Its own policy (web/artifacts/html.ts) cannot stop that, but this one can: a browser
+ * checks where a frame goes against the page that holds it. Every other frame in the app
+ * is a srcdoc frame, which loads no address, so they all still show. A Dashboard's frame
+ * loads from PONDER_EMBED_HOST, which serves only Dashboards (embed/app.ts); without it,
+ * `frameSrc` is 'none'.
  */
-const PAGE_POLICY = [
-	`img-src 'self' data: blob: ${ARTIFACT_CDNS.join(" ")}`,
-	"media-src 'self' data: blob:",
-	"object-src 'none'",
-	"frame-src 'none'",
-	"frame-ancestors 'none'",
-	"form-action 'self'",
-	"base-uri 'self'",
-].join("; ");
+const pagePolicy = (frameSrc: string) =>
+	[
+		`img-src 'self' data: blob: ${ARTIFACT_CDNS.join(" ")}`,
+		"media-src 'self' data: blob:",
+		"object-src 'none'",
+		`frame-src ${frameSrc}`,
+		"frame-ancestors 'none'",
+		"form-action 'self'",
+		"base-uri 'self'",
+	].join("; ");
 
 // Cloudflare sends HSTS and Referrer-Policy. An HTML artifact's frame has no origin of its own (web/artifacts/html.ts), so a same-origin CORP would block what it loads from here.
 // A same-origin COOP would cut the connector sign-in popup off once it reaches the provider (web/connectors/sign-in.ts).
@@ -108,7 +127,7 @@ app.use(
 // The API's files set their own policy (/api/files/:id), and JSON needs none.
 app.use("*", async (c, next) => {
 	await next();
-	if (!c.req.path.startsWith("/api/") && !c.res.headers.has("Content-Security-Policy")) c.res.headers.set("Content-Security-Policy", PAGE_POLICY);
+	if (!c.req.path.startsWith("/api/") && !c.res.headers.has("Content-Security-Policy")) c.res.headers.set("Content-Security-Policy", pagePolicy(c.get("frameSrc") ?? "'none'"));
 });
 
 // For the uptime checks: the server answers and its database does, within 3 seconds. 503 otherwise.
@@ -210,8 +229,15 @@ const threadListQuery = z.object({ workspace: z.string().max(100).optional() });
 const searchQuery = z.object({ q: z.string().default("").catch("").transform((q) => q.slice(0, 200)) });
 const threadTitle = z.object({ title: z.string().optional().transform((title) => (title ?? "").slice(0, 120)) });
 // The messages are the AI SDK's UIMessages, which the workflow reads; only the shape is checked here.
-// workspaceId is read on a new chat's first message only (workflow/replies.ts).
-const chatBody = z.object({ id: z.string(), messages: z.array(z.custom<UIMessage>()).min(1), model: z.string().optional(), workspaceId: z.string().max(200).optional() });
+// workspaceId is read on a new chat's first message only (workflow/replies.ts). dashboardContext: the Dashboard the
+// person writes from, which the server reads itself (workspaces/dashboards/Dashboards.ts contextFor); only for this turn.
+const chatBody = z.object({
+	id: z.string(),
+	messages: z.array(z.custom<UIMessage>()).min(1),
+	model: z.string().optional(),
+	workspaceId: z.string().max(200).optional(),
+	dashboardContext: z.object({ dashboardId: z.string().min(1).max(120), currentPath: z.string().max(500).optional() }).optional(),
+});
 const streamQuery = z.object({ startIndex: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).catch(0) });
 const memoryQuery = z.object({ wait: z.string().optional().catch(undefined) });
 const usageQuery = z.object({ thread: z.string().optional().catch(undefined) });
@@ -441,7 +467,16 @@ const api = app
 		return route(
 			c,
 			Effect.map(
-				Replies.Replies.use((replies) => replies.start({ threadId: body.id, owner: userOf(c), messages: body.messages, model: body.model, workspaceId: body.workspaceId })),
+				Replies.Replies.use((replies) =>
+					replies.start({
+						threadId: body.id,
+						owner: userOf(c),
+						messages: body.messages,
+						model: body.model,
+						workspaceId: body.workspaceId,
+						...(body.dashboardContext && { dashboardContext: body.dashboardContext }),
+					}),
+				),
 				(reply) => createUIMessageStreamResponse({ stream: reply.stream, headers: { "x-workflow-run-id": reply.runId } }),
 			),
 			{

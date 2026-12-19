@@ -13,8 +13,9 @@ import { documentStore, progressOf, type DocumentStatus, type DocumentSummary, s
 /**
  * Workspaces as /admin/workspaces sees them (docs/workspaces-plan.md, "Indexing log",
  * point 4). Workspaces open to everyone in full: their owner, documents, statuses, errors,
- * indexing cost and each document's log. Private workspaces only as totals: how many,
- * their documents by status, what indexing them cost, and the errors of the failed ones.
+ * indexing cost, each document's log, and their Dashboards by title. Private workspaces
+ * only as totals: how many, their documents by status, what indexing them cost, the errors
+ * of the failed ones, and how many Dashboards they have.
  *
  * Nothing about a private workspace leaves here that names it or its documents, or that
  * could open them: no id, no name, no owner. An error is the indexer's text, which can
@@ -43,6 +44,9 @@ export type OrgWorkspace = {
 	documents: OrgDocument[];
 	/** All its documents together; null when nothing cost anything yet. */
 	costUsd: number | null;
+	/** Its Dashboards (workspaces/dashboards/), oldest first: titles only, never a path or a site. */
+	dashboardCount: number;
+	dashboards: { id: string; title: string }[];
 };
 
 export type PrivateSummary = {
@@ -51,6 +55,8 @@ export type PrivateSummary = {
 	costUsd: number;
 	/** The errors of failed documents, the most common first, without names. */
 	errors: { error: string; documents: number }[];
+	/** How many Dashboards they have together: nothing that names one. */
+	dashboardCount: number;
 };
 
 export type WorkspacesReport = { org: OrgWorkspace[]; private: PrivateSummary };
@@ -94,6 +100,7 @@ const OrgDocumentRow = Schema.Struct({
 });
 
 const CountRow = Schema.Struct({ count: Schema.Number });
+const OrgDashboardRow = Schema.Struct({ id: Schema.String, workspace_id: Schema.String, title: Schema.String });
 const StatusRow = Schema.Struct({ status: StatusSchema, documents: Schema.Number, cost_usd: Schema.Number });
 /** The names here are read only to cut them out of the error. */
 const FailedRow = Schema.Struct({ error: Schema.NullOr(Schema.String), names: Schema.Array(Schema.NullOr(Schema.String)) });
@@ -138,6 +145,23 @@ const make = Effect.gen(function* () {
 			where w.org_access <> 'none' and w.deleted_at is null
 			order by d.created_at, d.id`,
 	});
+	const findOrgDashboards = SqlSchema.findAll({
+		Request: Schema.Void,
+		Result: OrgDashboardRow,
+		execute: () => sql`
+			select d.id, d.workspace_id, d.title
+			from workspace_dashboards d join workspaces w on w.id = d.workspace_id
+			where w.org_access <> 'none' and w.deleted_at is null
+			order by d.created_at, d.id`,
+	});
+	const countPrivateDashboards = SqlSchema.findOne({
+		Request: Schema.Void,
+		Result: CountRow,
+		execute: () => sql`
+			select count(*)::int as count
+			from workspace_dashboards d join workspaces w on w.id = d.workspace_id
+			where w.org_access = 'none' and w.deleted_at is null`,
+	});
 	const countPrivate = SqlSchema.findOne({
 		Request: Schema.Void,
 		Result: CountRow,
@@ -169,18 +193,29 @@ const make = Effect.gen(function* () {
 	const decoded = <A, E, R>(effect: Effect.Effect<A, E | Schema.SchemaError, R>) => effect.pipe(Effect.catchTags({ SchemaError: Effect.die }));
 
 	const orgWorkspaces = Effect.gen(function* () {
-		const [workspaces, documents] = yield* decoded(Effect.all([findOrg(undefined), findOrgDocuments(undefined)], { concurrency: "unbounded" }));
-		return workspaces.map((row) => orgWorkspace(row, documents.filter((document) => document.workspace_id === row.id)));
+		const [workspaces, documents, dashboards] = yield* decoded(
+			Effect.all([findOrg(undefined), findOrgDocuments(undefined), findOrgDashboards(undefined)], { concurrency: "unbounded" }),
+		);
+		return workspaces.map((row) =>
+			orgWorkspace(
+				row,
+				documents.filter((document) => document.workspace_id === row.id),
+				dashboards.filter((dashboard) => dashboard.workspace_id === row.id),
+			),
+		);
 	});
 
 	const privateSummary = Effect.gen(function* () {
-		const [count, statuses, failures] = yield* Effect.all([countPrivate(undefined), findPrivateStatuses(undefined), findPrivateFailures(undefined)], {
-			concurrency: "unbounded",
-		}).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die }));
+		const [count, statuses, failures, dashboards] = yield* Effect.all(
+			[countPrivate(undefined), findPrivateStatuses(undefined), findPrivateFailures(undefined), countPrivateDashboards(undefined)],
+			{
+				concurrency: "unbounded",
+			},
+		).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die }));
 		const documents: Record<DocumentStatus, number> = { reading: 0, ready: 0, failed: 0 };
 		for (const row of statuses) documents[row.status] = row.documents;
 		const costUsd = round(statuses.reduce((sum, row) => sum + row.cost_usd, 0));
-		return { workspaces: count.count, documents, costUsd, errors: errorCounts(failures) } satisfies PrivateSummary;
+		return { workspaces: count.count, documents, costUsd, errors: errorCounts(failures), dashboardCount: dashboards.count } satisfies PrivateSummary;
 	});
 
 	const report = Effect.all({ org: orgWorkspaces, private: privateSummary }, { concurrency: "unbounded" }).pipe(Effect.withSpan("AdminWorkspaces.report"));
@@ -197,7 +232,7 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(AdminWorkspaces, make);
 
-function orgWorkspace(row: typeof OrgRow.Type, documents: ReadonlyArray<typeof OrgDocumentRow.Type>): OrgWorkspace {
+function orgWorkspace(row: typeof OrgRow.Type, documents: ReadonlyArray<typeof OrgDocumentRow.Type>, dashboards: ReadonlyArray<typeof OrgDashboardRow.Type>): OrgWorkspace {
 	const costs = documents.flatMap((document) => (document.cost_usd === null ? [] : [document.cost_usd]));
 	return {
 		id: row.id,
@@ -223,6 +258,8 @@ function orgWorkspace(row: typeof OrgRow.Type, documents: ReadonlyArray<typeof O
 			costUsd: document.cost_usd === null ? null : round(document.cost_usd),
 		})),
 		costUsd: costs.length ? round(costs.reduce((sum, cost) => sum + cost, 0)) : null,
+		dashboardCount: dashboards.length,
+		dashboards: dashboards.map(({ id, title }) => ({ id, title })),
 	};
 }
 

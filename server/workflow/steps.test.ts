@@ -220,6 +220,15 @@ describe("turnContextStep", () => {
 		expect(asked("loadThreadContext")[0]?.[1]).toMatchObject({ excerpts: "<workspace_excerpts>x</workspace_excerpts>", keepReasoningOf: "m7" });
 	});
 
+	it("puts the <dashboard> note with the latest message only, and leaves the system prompt as it is", async () => {
+		const dashboard = { title: "Sales", description: "", connectorName: "ERP", connectorSlug: "erp", path: "/app/sales-invoice", currentPath: "/app/sales-invoice/SINV-1" };
+		const context = await Steps.turnContextStep(sink().writable, { ...turn, dashboard }, { modelId: "test/model" });
+		expect(context.connectors).toMatch(/^<dashboard title="Sales" connector="ERP" connector_slug="erp">/);
+		expect(context.connectors).toContain("Current path: /app/sales-invoice/SINV-1");
+		expect(context.system).toBe("system for t1: remember well; sourcesOnly=false");
+		expect(asked("loadThreadContext")[0]?.[1]).toMatchObject({ connectors: context.connectors });
+	});
+
 	it("says a saved summary to the page, as the reply that wrote it did", async () => {
 		fakes.context = { ...baseContext, through: "m3" };
 		const { parts } = sink();

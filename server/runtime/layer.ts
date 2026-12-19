@@ -49,6 +49,7 @@ import * as Replies from "../workflow/replies.ts";
 import * as Schedules from "../schedules/Schedules.ts";
 import * as ThreadRuns from "../workflow/runs.ts";
 import * as WorkflowRuns from "../workflow/WorkflowRuns.ts";
+import * as Dashboards from "../workspaces/dashboards/Dashboards.ts";
 import * as Documents from "../workspaces/documents/Documents.ts";
 import * as Workspaces from "../workspaces/Workspaces.ts";
 import * as Database from "./Database.ts";
@@ -61,6 +62,7 @@ export type Services =
 	| Documents.Documents
 	| Schedules.Schedules
 	| WorkspaceConnectors.WorkspaceConnectors
+	| Dashboards.Dashboards
 	| Summarizer.Summarizer
 	| RunPython.RunPython
 	| SearchBackend.SearchBackend
@@ -122,6 +124,8 @@ export const layer: Layer.Layer<Services, Errors> = Layer.mergeAll(
 	Schedules.layer,
 	WorkspaceConnectors.layer,
 ).pipe(
+	// Replies reads a Dashboard for a chat turn from one (workflow/replies.ts).
+	Layer.provideMerge(Dashboards.layer),
 	Layer.provideMerge(Layer.mergeAll(Summarizer.layer, RunPython.layer, SearchBackend.layer, Workspaces.layer, Teams.layer, ReplyFeedback.layer, ReplySuggestions.layer, InternalControl.layer)),
 	Layer.provideMerge(
 		Layer.mergeAll(

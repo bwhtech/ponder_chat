@@ -19,8 +19,9 @@ import { isMobile } from "../lib/viewport";
 
 /**
  * Workspaces (server/workspaces/admin.ts). Workspaces open to everyone in full: owner,
- * documents, their status and indexing cost, and each document's log. Private workspaces
- * as totals only: the server sends no name, document or owner of one.
+ * documents, their status and indexing cost, each document's log, and their Dashboards by
+ * title. Private workspaces as totals only: the server sends no name, document, Dashboard
+ * or owner of one.
  */
 const report = ref<WorkspacesReport | null>(null);
 const status = ref<{ kind: "loading" } | { kind: "loaded" } | { kind: "error"; message: string }>({ kind: "loading" });
@@ -71,11 +72,13 @@ function openLog(workspace: OrgWorkspace, document: OrgDocument) {
 
 const ownerName = (workspace: OrgWorkspace) => (workspace.owner.email ? displayName(workspace.owner.name, workspace.owner.email) : workspace.owner.name) || "Removed account";
 const documentCount = (n: number) => (n === 1 ? "1 document" : `${count(n)} documents`);
+const dashboardCount = (n: number) => (n === 1 ? "1 Dashboard" : `${count(n)} Dashboards`);
 /** Its owner, its documents, and the people and teams added to it, who keep their roles if it is closed again. */
 const aboutLine = (workspace: OrgWorkspace) =>
 	[
 		ownerName(workspace),
 		documentCount(workspace.documents.length),
+		workspace.dashboardCount ? dashboardCount(workspace.dashboardCount) : "",
 		workspace.memberCount ? `${people(workspace.memberCount)} added` : "",
 		workspace.teamCount ? `${plural(workspace.teamCount, "team")} added` : "",
 	]
@@ -117,6 +120,9 @@ const statusTone = (document: OrgDocument) => (document.status === "failed" ? "t
 								<h3 class="truncate text-base-medium text-ink-gray-8">{{ workspace.name }}</h3>
 								<p class="text-sm text-ink-gray-6">
 									{{ aboutLine(workspace) }}
+								</p>
+								<p v-if="workspace.dashboards.length" class="truncate text-sm text-ink-gray-6" data-slot="org-workspace-dashboards">
+									Dashboards: {{ workspace.dashboards.map((dashboard) => dashboard.title).join(", ") }}
 								</p>
 							</div>
 							<Button class="shrink-0" label="Open" icon-right="lucide-arrow-up-right" :link="`/?w=${encodeURIComponent(workspace.slug)}`" />
@@ -175,10 +181,11 @@ const statusTone = (document: OrgDocument) => (document.status === "failed" ? "t
 
 			<section aria-label="Private" class="space-y-3" data-slot="private-workspaces">
 				<h2 class="text-base-semibold text-ink-gray-9">Private</h2>
-				<div data-slot="dashboard" class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+				<div data-slot="dashboard" class="grid grid-cols-2 gap-4 lg:grid-cols-5">
 					<NumberCard title="Workspaces" :loading="loading" :value="privateTotals?.workspaces ?? null" :format="count" />
 					<NumberCard title="Documents ready" :loading="loading" :value="privateTotals?.documents.ready ?? null" :format="count" />
 					<NumberCard title="Documents failed" :loading="loading" :value="privateTotals?.documents.failed ?? null" :format="count" />
+					<NumberCard title="Dashboards" :loading="loading" :value="privateTotals?.dashboardCount ?? null" :format="count" />
 					<NumberCard title="Cost to index" :loading="loading" :value="privateTotals?.costUsd ?? null" :format="money" />
 				</div>
 

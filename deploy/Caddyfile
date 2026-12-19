@@ -105,3 +105,48 @@
 	}
 }
 # end ops-domain
+
+# Dashboards' embed host (docs/adr/0002-dedicated-embed-host-for-dashboard-proxy.md). Off by
+# default: neither renderer knows this block, so it stays commented out. To turn Dashboards
+# on, give them a host of their own (not DOMAIN), set PONDER_EMBED_HOST to it in Ponder's
+# environment, uncomment the block, and put that host in place of {$EMBED_DOMAIN}. Ponder
+# answers on it only with Dashboards' frames (server/embed/app.ts), and sets their frame
+# rules itself, so there is no X-Frame-Options here.
+#
+# {$EMBED_DOMAIN} {
+# 	# With Cloudflare in front (/srv/ponder-chat/cloudflare), only Cloudflare may connect:
+# 	# @direct_embed not remote_ip {$CLOUDFLARE_IPS}
+# 	# abort @direct_embed
+#
+# 	# The same routes as on DOMAIN are for 127.0.0.1 only. Ponder never serves them on the
+# 	# embed host, but they stop here first.
+# 	@embed_workflow path /.well-known/workflow/*
+# 	respond @embed_workflow 404
+# 	@embed_internal path /_internal/* /health/deep
+# 	respond @embed_internal 404
+#
+# 	request_body {
+# 		max_size 12MB
+# 	}
+#
+# 	header {
+# 		Strict-Transport-Security "max-age=31536000"
+# 		X-Content-Type-Options nosniff
+# 		-Server
+# 	}
+#
+# 	reverse_proxy 127.0.0.1:3500 {
+# 		# Frappe's pages stream (realtime, reports): pass each chunk on at once.
+# 		flush_interval -1
+# 		header_up CF-Connecting-IP {client_ip}
+# 		lb_try_duration 30s
+# 		lb_try_interval 250ms
+# 	}
+#
+# 	log {
+# 		output file /var/log/caddy/ponder-embed.log {
+# 			roll_size 20MiB
+# 			roll_keep 5
+# 		}
+# 	}
+# }

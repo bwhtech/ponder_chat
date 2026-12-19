@@ -142,6 +142,7 @@ function makeWorkspace(id: string, name: string): WorkspaceSummary {
 		memberCount: 0,
 		teamCount: 0,
 		pinned: false,
+		dashboards: [],
 		createdAt: "2026-12-01T00:00:00Z",
 		updatedAt: "2026-12-01T00:00:00Z",
 	};

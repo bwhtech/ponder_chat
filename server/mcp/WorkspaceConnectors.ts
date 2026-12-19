@@ -158,6 +158,10 @@ const make = Effect.gen(function* () {
 		const removed = yield* sql.withTransaction(
 			Effect.gen(function* () {
 				yield* workspaces.admit(actor.id, workspaceId, "edit");
+				// Locked first: a Dashboard added now waits for the removal, and then finds the Connector gone (Dashboards.ts).
+				const live = yield* requireInWorkspace(workspaceId, connectorId, { forUpdate: true });
+				const [using] = yield* sql<{ count: number }>`select count(*)::int as count from workspace_dashboards where shared_connector_id = ${live.id}`;
+				if (using && using.count > 0) return yield* new ConnectorProblem({ reason: "in-use-by-dashboards", detail: String(using.count) });
 				const done = yield* sharedStore.remove(workspaceScope(workspaceId), connectorId);
 				if (Option.isNone(done)) return yield* new ConnectorProblem({ reason: "not-found" });
 				return done.value;

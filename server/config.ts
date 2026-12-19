@@ -153,6 +153,15 @@ export class PonderConfig extends Context.Service<
 		readonly opsInternalSecret: Option.Option<Redacted.Redacted>;
 		/** PONDER_RELEASE_VERSION: the release's tag. Without it /_internal/status says package.json's version. Empty = missing. */
 		readonly releaseVersion: Option.Option<string>;
+
+		// --- Workspace Dashboards (docs/adr/0002-dedicated-embed-host-for-dashboard-proxy.md)
+		/**
+		 * PONDER_EMBED_HOST: the host that serves Dashboards' frames (server/embed/), such as
+		 * "embed.chat.example.org", lowercased. Without it there are no Dashboards. Empty =
+		 * missing. In development, when it is not set, `embed.localhost:<port>`. A host that is
+		 * also one of PONDER_HOSTS is refused: it would hide the app.
+		 */
+		readonly embedHost: Option.Option<string>;
 	}
 >()("ponder/config/PonderConfig") {}
 
@@ -227,23 +236,29 @@ const make = Effect.gen(function* () {
 		OTEL_BSP_SCHEDULE_DELAY: raw("OTEL_BSP_SCHEDULE_DELAY"),
 		PONDER_OPS_INTERNAL_SECRET: raw("PONDER_OPS_INTERNAL_SECRET"),
 		PONDER_RELEASE_VERSION: raw("PONDER_RELEASE_VERSION"),
+		PONDER_EMBED_HOST: raw("PONDER_EMBED_HOST"),
 	});
 
 	const port = env.PORT ?? "3500";
 	const bucket = env.PONDER_S3_BUCKET;
 	const endpoint = env.PONDER_S3_ENDPOINT === undefined ? undefined : withoutTrailingSlash(env.PONDER_S3_ENDPOINT);
 	const [from, accountId, token] = [env.PONDER_EMAIL_FROM, env.CLOUDFLARE_ACCOUNT_ID, env.CLOUDFLARE_EMAIL_TOKEN];
+	const development = env.NODE_ENV === "development";
+	const hosts = list(env.PONDER_HOSTS ?? `localhost:${port},127.0.0.1:${port}`);
+	const embedHost = Option.map(nonEmpty(env.PONDER_EMBED_HOST ?? (development ? `embed.localhost:${port}` : undefined)), normalizeHost);
+	const embedClash = Option.isSome(embedHost) && hosts.some((host) => normalizeHost(host) === embedHost.value);
+	if (embedClash) yield* Effect.logWarning("PONDER_EMBED_HOST is also one of PONDER_HOSTS, so Dashboards are off. Give them a host of their own.");
 
 	return PonderConfig.of({
 		databaseUrl: secret(env.DATABASE_URL),
 		betterAuthSecret: secret(env.BETTER_AUTH_SECRET),
 		encryptionKey: secret(env.PONDER_ENCRYPTION_KEY),
 		toolApprovalSecret: secret(env.PONDER_TOOL_APPROVAL_SECRET),
-		hosts: list(env.PONDER_HOSTS ?? `localhost:${port},127.0.0.1:${port}`),
+		hosts,
 		port,
 		openSignup: env.CHAT_OPEN_SIGNUP === "1",
 		allowedEmails: list(env.CHAT_ALLOWED_EMAILS ?? "").map((email) => email.toLowerCase()),
-		development: env.NODE_ENV === "development",
+		development,
 		microsoftAuthority: Option.map(nonEmpty(env.PONDER_MICROSOFT_AUTHORITY), withoutTrailingSlash),
 
 		openRouterApiKey: secret(env.OPENROUTER_API_KEY),
@@ -296,8 +311,72 @@ const make = Effect.gen(function* () {
 
 		opsInternalSecret: secret(env.PONDER_OPS_INTERNAL_SECRET),
 		releaseVersion: nonEmpty(env.PONDER_RELEASE_VERSION),
+
+		embedHost: embedClash ? Option.none() : embedHost,
 	});
 });
+
+/** A host as Ponder compares it: lowercased, without a scheme, a path or a trailing dot. */
+export function normalizeHost(host: string) {
+	return host
+		.trim()
+		.toLowerCase()
+		.replace(/^[a-z]+:\/\//, "")
+		.replace(/\/.*$/, "")
+		.replace(/\.(?=:|$)/, "");
+}
+
+/** The host name without its port, and without the brackets of an IPv6 address. */
+function hostName(host: string) {
+	return host.replace(/^\[([^\]]*)\](:\d+)?$/, "$1").replace(/:\d+$/, "");
+}
+
+/** A host that only this machine resolves: localhost, any *.localhost, and loopback addresses. */
+export function isLoopbackHost(host: string) {
+	const name = hostName(normalizeHost(host));
+	return name === "localhost" || name.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(name) || name === "::1";
+}
+
+/** The embed host's origin: http on this machine (browsers count localhost as secure), https everywhere else. */
+export function embedOriginOf(embedHost: string) {
+	return `${isLoopbackHost(embedHost) ? "http" : "https"}://${normalizeHost(embedHost)}`;
+}
+
+/**
+ * Second-level labels under a two-letter country code that act as public suffixes
+ * ("co.uk", "com.au"). A short list, not the Public Suffix List: when it is wrong, the
+ * check below says "None", which works in every case.
+ */
+const SECOND_LEVEL = new Set(["ac", "co", "com", "edu", "gov", "ltd", "net", "org", "plc", "sch"]);
+
+/** The registrable part of a host name (its "eTLD+1"), by the short list above. Null for an IP address or a single label. */
+function registrable(name: string) {
+	if (/^[\d.]+$/.test(name) || name.includes(":")) return null;
+	const labels = name.split(".").filter(Boolean);
+	if (labels.length < 2) return null;
+	const [tld, second] = [labels.at(-1)!, labels.at(-2)!];
+	const take = tld.length === 2 && SECOND_LEVEL.has(second) ? 3 : 2;
+	return labels.length < take ? null : labels.slice(-take).join(".");
+}
+
+/**
+ * The SameSite of the embed host's cookies, for frames that `parentOrigin` opens. "Lax"
+ * only when the embed host and the page are on the same site over https: the browser then
+ * sends the cookie inside the frame. Chromium counts `localhost` as a public suffix, so
+ * `localhost` and `embed.localhost` are two sites, and a cross-site frame drops Lax
+ * cookies: "None" there, and for any other pair. Both are always `Secure`.
+ */
+export function embedSameSite(embedHost: string, parentOrigin: string): "Lax" | "None" {
+	let parent: URL;
+	try {
+		parent = new URL(parentOrigin);
+	} catch {
+		return "None";
+	}
+	if (parent.protocol !== "https:" || isLoopbackHost(embedHost) || isLoopbackHost(parent.host)) return "None";
+	const site = registrable(hostName(normalizeHost(embedHost)));
+	return site !== null && site === registrable(hostName(normalizeHost(parent.host))) ? "Lax" : "None";
+}
 
 const fromProcessEnv = ConfigProvider.layer(Effect.sync(() => ConfigProvider.fromEnv({ preserveEmptyStrings: true })));
 

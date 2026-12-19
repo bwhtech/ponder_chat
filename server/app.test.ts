@@ -113,7 +113,7 @@ function install(stubs: Stubs = {}) {
 			getSession: () => Effect.succeed(Option.none()),
 			handler: (request) => Effect.as(called("authHandler", request.method, new URL(request.url).pathname), Response.json({ session: null })),
 		}),
-		stub(PonderConfig.PonderConfig, { hosts: ["chat.example.org"] }),
+		stub(PonderConfig.PonderConfig, { hosts: ["chat.example.org"], embedHost: Option.none() }),
 		stub(RateLimits.RateLimits, { take: (limit) => Effect.succeed(limits[limit] ?? 0) }),
 		stub(Branding.Branding, {
 			appName: Effect.succeed("Ponder Chat"),
@@ -290,6 +290,7 @@ describe("the app", () => {
 			assert.deepStrictEqual((await call("GET", "/api/me")).body, {
 				user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null },
 				credits: CREDITS,
+				dashboards: { enabled: false, embedOrigin: null },
 			});
 		});
 

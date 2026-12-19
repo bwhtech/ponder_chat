@@ -294,6 +294,7 @@ describe("Shell", () => {
 		accountState.me.value = {
 			user: { id: "u1", email: "admin@example.com", name: "Ada", role: "admin", adminScope: "org" },
 			credits: { used: 0, limit: 100, remaining: 100, extra: 0, resetsAt: new Date().toISOString(), request: null },
+			dashboards: { enabled: false, embedOrigin: null },
 		};
 		accountState.refreshCredits.mockReset().mockResolvedValue(undefined);
 		accountState.signOut.mockReset().mockResolvedValue(undefined);

@@ -29,6 +29,7 @@ function workspace(changes: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 		teams: [],
 		documents: [],
 		connectors: [],
+		dashboards: [],
 		...changes,
 	};
 }

@@ -197,6 +197,7 @@ describe.skipIf(!base)("workspaces and system spend on /admin", () => {
 			documents: { reading: 0, ready: 1, failed: 1 },
 			costUsd: 0.003,
 			errors: [{ error: "Page 3 of “…” in … could not be read. Try again.", documents: 1 }],
+			dashboardCount: 0,
 		});
 		for (const secret of [...Object.values(SECRET), "Zanzibar", "Quixotic", "Marmalade", "Anastasia", who.ana, actor("ana").email, ids.private, ids.failed, ids.ready]) {
 			assert.notInclude(answer.text.toLowerCase(), secret.toLowerCase(), `"${secret}" is in the answer`);
