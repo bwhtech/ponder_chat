@@ -12,6 +12,14 @@ hk install
 - **Pre-push** (`hk.pkl`): runs `no-suppressions`, `bun fmt --check`, `bun check` (TypeScript 7), and `bun lint` in parallel (~6.5s locally), matching CI's fast checks.
 - Do not bypass hooks with `--no-verify`.
 
+## Ponder Chat releases
+
+Follow [Release Ponder Chat](README.md#release-ponder-chat) for every version, including patches.
+
+- Merge feature and fix PRs into `develop`. Once CI passes, merge the intended `origin/develop` commit into an up-to-date `main` with `--no-ff` and push `main`.
+- Wait for CI on the pushed merge commit. Create the annotated `vX.Y.Z` tag **only on that verified `origin/main` merge commit**. Never tag `develop` or a PR head. Never move a published tag.
+- Verify the Release workflow, the manifest commit, the asset checksums and the notes against the previous Ponder Chat tag. The `ops/v*` tags belong to `ponder-ops`.
+
 ## CI Rules (Outrank Speed)
 
 1. **Full suite before merge**: PR selection (`scripts/select-tests.ts`) only narrows PR feedback. The full suite (all unit shards, all e2e shards, Vue lint/typecheck, and the 95% merged coverage gate) always runs on `merge_group` and pushes to `develop`/`main`.
@@ -22,20 +30,25 @@ hk install
 ## Test Suite Discipline & Evidence-Based Pruning
 
 Every time you fix a failing test, log it in [`docs/test-failure-log.md`](docs/test-failure-log.md) as either:
+
 - **`caught-regression`**: the test caught a real behavioral bug, broken contract, or race condition.
 - **`change-detector`**: the test broke only because an internal detail changed while user-visible behavior remained correct.
 
 After two weeks of logged evidence, delete test files that only act as change detectors.
 
 ### Protected Suites (Never Delete)
+
 Never delete tests covering:
+
 - **Authorization** (roles, org/team/workspace permissions, admin guards, CSRF/origin checks)
 - **Privacy** (content redaction in traces/logs, tenant/user isolation, exfiltration guards)
 - **Migrations** (schema idempotency, upgrades, rollbacks)
 - **Concurrency** (durability, crashes, retries, locking, races)
 
 ### Banned Change-Detector Patterns
+
 Do not add new tests that:
+
 - Assert exact mock call counts or internal helper call order when an observable outcome (HTTP response, DB state, rendered DOM) can be asserted instead.
 - Snapshot full HTML/CSS class lists or private component internals.
 - Duplicate identical copy/label assertions across multiple layers without testing behavior.
