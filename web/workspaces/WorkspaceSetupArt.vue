@@ -11,72 +11,90 @@ const id = useId();
 <template>
 	<div class="scene relative isolate overflow-hidden rounded-4" :class="[kind, compact ? 'size-16' : 'h-24']" aria-hidden="true">
 		<svg class="absolute inset-0 size-full" :viewBox="compact ? '0 -26 180 180' : '0 0 180 128'" fill="none" stroke-linecap="round" stroke-linejoin="round">
-			<!-- The tip and the end of the ink move the same distance in the notebook's coordinates. -->
-			<g v-if="kind === 'instructions'" transform="rotate(-7 83 66)">
-				<g class="paper">
-					<rect x="45" y="24" width="79" height="89" rx="8" fill="#e69a35" />
-					<rect x="45" y="21" width="79" height="89" rx="8" fill="#ffe2a3" stroke="#eba74c" />
-					<rect x="45" y="18" width="79" height="89" rx="8" fill="#fffefa" stroke="#e9dcc8" />
-					<path d="M46 46h77M46 59h77M46 72h77M46 85h77M46 98h77" stroke="#d7e5f3" />
-					<path d="M60 19v87" stroke="#ffb5a6" />
-					<g v-for="x in [57, 71, 85, 99, 113]" :key="x">
-						<circle :cx="x" cy="26" r="3" fill="#d3cbc3" />
-						<path :d="`M${x} 25v-9`" stroke="#54566a" stroke-width="4" />
-						<path :d="`M${x - 0.6} 23v-7`" stroke="#a2a3ad" stroke-width="1.4" />
-					</g>
-					<path d="M67 40h29" stroke="#505971" stroke-width="5" />
-					<path d="M67 54h44M67 67h33" stroke="#9eabc1" stroke-width="3.5" />
-					<path class="piece origin-left scale-x-50 pose:scale-x-100" d="M67 81q8-10 14-3t13 1t15-1" stroke="#5279df" stroke-width="3" />
-				</g>
-				<g transform="translate(88 78)">
-					<g class="detail pencil piece pose:translate-x-[21px] pose:rotate-[7deg]">
-						<g transform="rotate(-42)">
-							<path d="M0 0l17-8h56V8H17Z" fill="#ffdaaa" stroke="#c98131" />
-							<path d="M0 0l7-3v6Z" fill="#343650" stroke="#343650" />
-							<path d="M17-8h52V8H17q-4-4 0-5q-5-3 0-6q-4-1 0-5" fill="#ffbb27" />
-							<path d="M17-7h48v4H17q-4-1 0-4" fill="#ffe885" />
-							<path d="M17 3h48v5H17q-4-4 0-5" fill="#ee8816" />
-							<path d="M70-8h8q6 0 6 6v4q0 6-6 6h-8Z" fill="#ff8274" stroke="#db645f" />
-							<rect x="62" y="-8.5" width="10" height="17" rx="2" fill="#a2b1c6" stroke="#68778e" />
-							<path d="M64-5h6M74-5h5" stroke="white" opacity=".7" stroke-width="2" />
+			<!-- Honey's notebook in Ink. The pencil tip follows the end of the line. -->
+			<g v-if="kind === 'instructions'" transform="translate(0 -5)">
+				<defs>
+					<linearGradient :id="`${id}-page`" x1=".2" x2=".45" y2="1">
+						<stop stop-color="#fff" />
+						<stop offset="1" stop-color="#e4efff" />
+					</linearGradient>
+					<linearGradient :id="`${id}-blue`" x1=".2" x2=".45" y2="1">
+						<stop stop-color="#80c6ff" />
+						<stop offset="1" stop-color="#4166d3" />
+					</linearGradient>
+					<linearGradient :id="`${id}-cover`" x1=".2" x2=".45" y2="1">
+						<stop stop-color="#5d83e7" />
+						<stop offset="1" stop-color="#253875" />
+					</linearGradient>
+				</defs>
+				<g transform="rotate(-7 84 72)" class="paper">
+					<rect x="39" y="23" width="86" height="96" rx="10" :fill="`url(#${id}-cover)`" stroke="#233e80" stroke-width="2" />
+					<rect x="39" y="21" width="86" height="91" rx="9" :fill="`url(#${id}-page)`" stroke="#94b5ea" stroke-width="1.5" />
+					<path d="M56 19v11m17-11v11m17-11v11m17-11v11" stroke="#253875" stroke-width="6" />
+					<path d="M56 18v9m17-9v9m17-9v9m17-9v9" stroke="#6099f3" stroke-width="4" />
+					<path d="M54 46h34" stroke="#233e80" stroke-width="6" />
+					<path d="M54 59h54m-54 10h39m-39 10h30" stroke="#9bb9e7" stroke-width="4" />
+					<path class="piece origin-left scale-x-[.77] pose:scale-x-100" d="M55 94q10-11 13-4t11 1t12 2t17-1" stroke="#4166d3" stroke-width="4" />
+					<g transform="translate(96 92)">
+						<g class="detail pencil piece pose:translate-x-3 pose:-rotate-1">
+							<g transform="rotate(-45)">
+								<path d="M0 0l20-10h64v20H20Z" fill="#ffe2a6" stroke="#c88439" stroke-width="1.5" />
+								<path d="M0 0l8-4v8Z" fill="#233e80" />
+								<path d="M20-10h61v20H20q-6-4 0-7-6-4 0-7-6-3 0-6" :fill="`url(#${id}-blue)`" />
+								<path d="M22-6h45" stroke="#bce9ff" stroke-width="4" />
+								<path d="M22 7h47" stroke="#3656b6" stroke-width="5" />
+								<path d="M79-10h9a8 8 0 0 1 8 8v4a8 8 0 0 1-8 8h-9Z" fill="#ffbf52" stroke="#c88439" stroke-width="1.5" />
+								<rect x="68" y="-11" width="13" height="22" rx="2" fill="#afc7e9" stroke="#526f9f" stroke-width="1.5" />
+								<path d="M70-6h8m7 0h4" stroke="white" stroke-width="3" />
+							</g>
 						</g>
 					</g>
 				</g>
+				<path class="piece origin-center pose:scale-125" d="M26 41l-7-5m15-1-3-9m-9 24-9 1" stroke="#4378dc" stroke-width="4" />
+				<path class="piece origin-center pose:scale-125" d="M141 81q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9" fill="#70b5ff" />
 			</g>
 
-			<!-- A report, a sheet and a photo fan out behind the folder lip. -->
-			<g v-else-if="kind === 'documents'" class="paper">
+			<!-- Cove. The center sheet clears the lip of the folder even at rest. -->
+			<g v-else-if="kind === 'documents'" transform="translate(0 -5)">
 				<defs>
-					<linearGradient :id="id" x2="0" y2="1">
-						<stop stop-color="#98ceff" />
-						<stop offset="1" stop-color="#4c91f8" />
+					<linearGradient :id="`${id}-back`" x1=".2" x2=".45" y2="1">
+						<stop stop-color="#59acff" />
+						<stop offset="1" stop-color="#2764d7" />
+					</linearGradient>
+					<linearGradient :id="`${id}-front`" x1=".2" x2=".45" y2="1">
+						<stop stop-color="#8edcff" />
+						<stop offset="1" stop-color="#3b88f5" />
 					</linearGradient>
 				</defs>
-				<path d="M36 97V44q0-7 7-7h27q4 0 7 4l5 5h54q8 0 8 8v43Z" fill="#4484db" stroke="#3975ce" />
-				<g class="piece origin-bottom -rotate-[13deg] pose:-translate-x-2 pose:-translate-y-2 pose:-rotate-[21deg]">
-					<rect x="51" y="32" width="46" height="60" rx="5" fill="#fff" stroke="#ccd4e5" />
-					<rect x="57" y="39" width="22" height="12" rx="3" fill="#ff7566" />
-					<path d="M61 45h13" stroke="white" stroke-width="2.5" />
-					<path d="M58 57h28m-28 6h20" stroke="#c1ccdc" stroke-width="3" />
+				<g class="paper" transform="rotate(-5 90 80)">
+					<path d="M28 103V46q0-10 10-10h30q5 0 10 6l4 5h60q9 0 9 10v49q0 11-11 11H39q-11 0-11-14Z" :fill="`url(#${id}-back)`" stroke="#346eca" stroke-width="1.5" />
+					<g class="piece origin-bottom -rotate-12 pose:-translate-x-1 pose:-translate-y-1 pose:-rotate-[20deg]">
+						<rect x="45" y="34" width="57" height="65" rx="6" fill="#fffdf7" stroke="#b3d2ee" />
+						<rect x="51" y="42" width="22" height="8" rx="3" fill="#ffb452" />
+						<path d="M52 58h34m-34 7h20" stroke="#91beec" stroke-width="3" />
+					</g>
+					<g class="piece origin-bottom rotate-12 pose:translate-x-1 pose:-translate-y-1 pose:rotate-[20deg]">
+						<rect x="80" y="34" width="60" height="62" rx="6" fill="#f3fffb" stroke="#a9d8e6" />
+						<path d="M86 46h47m-47 8h47m-47 8h47" stroke="#43c9ab" stroke-width="4" />
+					</g>
+					<g class="detail piece pose:-translate-y-[10px] pose:delay-[40ms]">
+						<path d="M54 86V22q0-7 7-7h50l15 15v56Z" fill="white" stroke="#97c9e6" stroke-width="1.5" />
+						<path d="M111 15v10q0 5 5 5h10Z" fill="#bbddf9" />
+						<!-- Outlined lettering keeps the PDF label legible in a 64px tile. -->
+						<rect x="59" y="28" width="62" height="28" rx="5" fill="#e33e4b" />
+						<path d="M67 49V35h6a4 4 0 0 1 0 8h-6m17 6V35h4a7 7 0 0 1 0 14Zm18 0V35h11m-11 7h8" stroke="white" stroke-width="3.8" />
+						<path d="M65 64h49m-49 7h32" stroke="#bbd4e9" stroke-width="3" />
+					</g>
+					<g class="piece origin-bottom pose:scale-y-90">
+						<path d="M26 70q-1-9 9-9h110q10 0 9 9l-5 38q-1 11-12 11H43q-11 0-12-11Z" :fill="`url(#${id}-front)`" stroke="#2d79dc" stroke-width="1.6" />
+						<path d="M29 70q0-6 7-6h108q6 0 7 6" stroke="#cdedff" stroke-width="3" />
+						<rect x="73" y="76" width="34" height="9" rx="4.5" fill="#397fda" />
+						<path d="M79 79h22" stroke="white" stroke-width="4" />
+					</g>
 				</g>
-				<g class="piece origin-bottom rotate-[13deg] pose:translate-x-2 pose:-translate-y-2 pose:rotate-[21deg]">
-					<rect x="85" y="32" width="48" height="58" rx="5" fill="white" stroke="#ccd4e5" />
-					<rect x="91" y="38" width="36" height="31" rx="2" fill="#c6efdf" />
-					<path d="M91 41h36" stroke="#39b58c" stroke-width="6" stroke-linecap="butt" />
-					<path d="M92 51h34m-34 7h34m-12-13v21" stroke="#fff" stroke-width="2" />
-				</g>
-				<g class="detail piece pose:-translate-y-3 pose:delay-[40ms]">
-					<rect x="64" y="21" width="52" height="67" rx="5" fill="white" stroke="#c3cee2" />
-					<rect x="69" y="26" width="42" height="39" rx="2" fill="#d4eaff" />
-					<circle cx="99" cy="36" r="5" fill="#ffb52e" />
-					<path d="M69 51l11-12 22 22H69Z" fill="#88b3ff" />
-					<path d="M69 62l27-18 15 11v10H69Z" fill="#5986d9" />
-				</g>
-				<g class="piece origin-bottom pose:scale-y-[.87]">
-					<path d="M33 65q-1-7 6-7h102q7 0 6 7l-4 36q-1 7-8 7H45q-7 0-8-7Z" :fill="`url(#${id})`" stroke="#4182de" />
-					<path d="M35 64q0-4 5-4h100q5 0 5 4" stroke="#c3e6ff" stroke-width="2" />
-					<path d="M81 72h18" stroke="#3276d9" stroke-width="5" />
-					<path d="M81 71h18" stroke="white" stroke-width="3.5" />
+				<g class="piece origin-center pose:scale-125">
+					<path d="M148 13q1 10 10 11-9 1-10 11-1-10-10-11 9-1 10-11" fill="#1ba6bf" />
+					<path d="M160 30q0 4 4 4-4 0-4 4 0-4-4-4 4 0 4-4" fill="#3683e2" />
 				</g>
 			</g>
 
@@ -220,10 +238,14 @@ const id = useId();
 
 <style scoped>
 .instructions {
-	--tint: #ffb13c;
+	--tint: #4765c4;
+	--sky: #c0e5ff;
+	--base: #dfe4ff;
 }
 .documents {
-	--tint: #5da6ff;
+	--tint: #398af1;
+	--sky: #b8f3fa;
+	--base: #e2edff;
 }
 .connectors {
 	--tint: #37c6a3;
@@ -238,12 +260,32 @@ const id = useId();
 
 .dashboards {
 	--tint: #cc5d4f;
-	background: radial-gradient(ellipse at 68% 15%, #ffe1ab, transparent 82%), #ffe1e3;
+	--sky: #ffe1ab;
+	--base: #ffe1e3;
+}
+
+.instructions,
+.documents,
+.dashboards {
+	background: radial-gradient(ellipse at 68% 15%, var(--sky), transparent 82%), var(--base);
+}
+
+[data-theme="dark"] .instructions {
+	--tint: #78b9fa;
+	--sky: #233970;
+	--base: #1b263e;
+}
+
+[data-theme="dark"] .documents {
+	--tint: #69c5ff;
+	--sky: #183956;
+	--base: #16253e;
 }
 
 [data-theme="dark"] .dashboards {
 	--tint: #ffb987;
-	background: radial-gradient(ellipse at 68% 15%, #754127, transparent 82%), #41252c;
+	--sky: #754127;
+	--base: #41252c;
 }
 
 [data-theme="dark"] .paper {
@@ -265,7 +307,7 @@ const id = useId();
 .piece.pencil {
 	transform-box: view-box;
 	transform-origin: 0 0;
-	filter: drop-shadow(-2px 3px 2px #69320630);
+	filter: drop-shadow(-2px 3px 2px #233e8030);
 }
 
 .piece {

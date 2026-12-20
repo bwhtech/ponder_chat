@@ -35,7 +35,6 @@ button.dashboard-action:active {
 	color: var(--dashboard-ink);
 }
 
-[data-step="dashboards"],
 [data-slot="dashboard-chat-context"] {
 	background-color: var(--dashboard-wash);
 	border-color: var(--dashboard-active);
@@ -59,9 +58,5 @@ button.dashboard-chat-toggle[aria-pressed="true"] {
 
 	button.dashboard-chat-toggle:hover {
 		background-color: color-mix(in srgb, var(--dashboard-accent) 90%, var(--dashboard-on-accent));
-	}
-
-	[data-step="dashboards"]:hover {
-		border-color: var(--dashboard-ink);
 	}
 }

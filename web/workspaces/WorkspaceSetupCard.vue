@@ -22,6 +22,17 @@ const props = defineProps<{ step: SetupStep; busy?: boolean; dropping?: boolean;
 const emit = defineEmits<{ act: [] }>();
 
 const label = computed(() => (props.busy ? "Uploading…" : props.dropping ? "Drop to upload" : props.step.action));
+const actionIcon = computed(() => {
+	switch (props.step.key) {
+		case "documents":
+			return "lucide-upload";
+		case "instructions":
+		case "dashboards":
+			return "lucide-plus";
+		default:
+			return undefined;
+	}
+});
 const titleId = computed(() => `workspace-setup-${props.step.key}${props.compact ? "-row" : ""}`);
 const descriptionId = computed(() => `${titleId.value}-description`);
 </script>
@@ -29,11 +40,12 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 <template>
 	<article
 		class="group relative flex rounded-6 border border-outline-gray-1 bg-surface-base p-2 shadow-sm dark:border-outline-gray-2"
-		:class="
+		:class="[
+			{ themed: actionIcon },
 			compact || horizontal
 				? 'items-center gap-3 pe-3 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 motion-reduce:transition-none'
-				: 'flex-col transition-[transform,border-color] duration-[120ms] ease-out-strong can-hover:hover:border-outline-gray-2 has-[button:active]:scale-[0.99] motion-reduce:transition-none'
-		"
+				: 'flex-col transition-[transform,border-color] duration-[120ms] ease-out-strong can-hover:hover:border-outline-gray-2 has-[button:active]:scale-[0.99] motion-reduce:transition-none',
+		]"
 		:aria-labelledby="untitled ? undefined : titleId"
 		data-slot="workspace-setup-step"
 		:data-step="step.key"
@@ -67,17 +79,17 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 			<Button
 				v-if="!compact"
 				variant="ghost"
-				:icon-left="step.key === 'dashboards' ? 'lucide-plus' : undefined"
-				:icon-right="step.key === 'dashboards' ? undefined : 'lucide-chevron-right'"
+				:icon-left="actionIcon"
+				:icon-right="actionIcon ? undefined : 'lucide-chevron-right'"
 				:label="label"
 				:loading="busy"
-				:class="step.key === 'dashboards' ? 'dashboard-action' : '!text-ink-gray-7'"
+				:class="actionIcon ? 'setup-action' : '!text-ink-gray-7'"
 				class="shrink-0 after:absolute after:inset-0 after:rounded-6 after:content-['']"
 				@click="emit('act')"
 			/>
 			<template v-else>
 				<LoadingIndicator v-if="busy" class="size-4 shrink-0 text-ink-gray-5" />
-				<span v-else-if="step.key === 'dashboards'" class="lucide-plus dashboard-ink size-4 shrink-0" aria-hidden="true" />
+				<span v-else-if="actionIcon" :class="actionIcon" class="setup-icon size-4 shrink-0" aria-hidden="true" />
 				<span v-else class="lucide-chevron-right size-4 shrink-0 text-ink-gray-4" aria-hidden="true" />
 				<!-- Over the whole row: the row is the button. -->
 				<button
@@ -98,7 +110,7 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 				<Button
 					:label="label"
 					:loading="busy"
-					:class="{ 'dashboard-action': step.key === 'dashboards' }"
+					:class="{ 'setup-action': actionIcon }"
 					class="after:absolute after:inset-0 after:rounded-6 after:content-['']"
 					@click="emit('act')"
 				/>
@@ -106,3 +118,67 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 		</div>
 	</article>
 </template>
+
+<style scoped>
+[data-step="instructions"] {
+	--ink: #233e80;
+	--wash: #f4f6ff;
+	--tint: #e0e8ff;
+	--edge: #cfdaf9;
+}
+
+[data-theme="dark"] [data-step="instructions"] {
+	--ink: #b5cbff;
+	--wash: #1e2539;
+	--tint: #2c395a;
+	--edge: #364972;
+}
+
+[data-step="documents"] {
+	--ink: #1f509b;
+	--wash: #f2f8ff;
+	--tint: #ddefff;
+	--edge: #c9e0fa;
+}
+
+[data-theme="dark"] [data-step="documents"] {
+	--ink: #9fdcff;
+	--wash: #172635;
+	--tint: #1d395a;
+	--edge: #275177;
+}
+
+[data-step="dashboards"] {
+	--ink: var(--dashboard-ink);
+	--wash: var(--dashboard-wash);
+	--tint: var(--dashboard-tint);
+	--edge: var(--dashboard-active);
+}
+
+.themed {
+	background-color: var(--wash);
+	border-color: var(--edge);
+}
+
+.setup-icon,
+button.setup-action {
+	color: var(--ink);
+}
+
+button.setup-action {
+	background-color: var(--tint);
+}
+
+button.setup-action:active {
+	background-color: var(--edge);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.themed:hover {
+		border-color: var(--ink);
+	}
+	button.setup-action:hover {
+		background-color: var(--edge);
+	}
+}
+</style>
