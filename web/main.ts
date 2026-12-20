@@ -3,7 +3,6 @@ import App from "./App.vue";
 import { loadLogos } from "./brand";
 import "./option-highlight";
 import "./style.css";
-import "./workspaces/dashboard-theme.css";
 
 // The width of a thin scrollbar, which the transcript reserves on both sides (style.css, .scroll-gutter-match).
 const probe = Object.assign(document.createElement("div"), { className: "scrollbar-thin" });

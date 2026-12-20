@@ -76,12 +76,7 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 						<div class="space-y-1.5">
 							<div class="text-sm leading-tighter text-ink-gray-6">Icon</div>
 							<span class="flex h-7 items-center gap-1.5 rounded-4 bg-surface-gray-2 px-2.5 text-ink-gray-7">
-								<WorkspaceIcon
-									:name="dashboard?.dashboard?.icon"
-									:fallback="dashboard ? 'lucide-layout-dashboard' : 'lucide-folder'"
-									class="size-4"
-									:class="{ 'dashboard-ink': dashboard }"
-								/>
+								<WorkspaceIcon :name="dashboard?.dashboard?.icon" :fallback="dashboard ? 'lucide-layout-dashboard' : 'lucide-folder'" class="size-4" />
 								<span class="lucide-chevron-down size-3" />
 							</span>
 						</div>

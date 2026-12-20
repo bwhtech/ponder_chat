@@ -59,7 +59,7 @@ function pick(name: string | null) {
 						class="flex h-7 items-center gap-1.5 rounded-4 bg-surface-gray-2 px-2.5 text-ink-gray-7 transition-colors hover:bg-surface-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4 active:bg-surface-gray-4 motion-reduce:transition-none max-sm:h-11"
 						@click="choosing = true"
 					>
-						<WorkspaceIcon :name="icon" :fallback="dashboard ? 'lucide-layout-dashboard' : 'lucide-folder'" class="size-4" :class="{ 'dashboard-ink': dashboard }" />
+						<WorkspaceIcon :name="icon" :fallback="dashboard ? 'lucide-layout-dashboard' : 'lucide-folder'" class="size-4" />
 						<span class="lucide-chevron-down size-3 text-ink-gray-6" aria-hidden="true" />
 					</button>
 				</div>

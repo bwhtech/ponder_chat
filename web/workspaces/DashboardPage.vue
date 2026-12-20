@@ -293,7 +293,7 @@ onBeforeUnmount(() => {
 						<h1 class="sr-only">{{ heading?.title ?? "Dashboard" }}</h1>
 						<Breadcrumbs v-if="crumbs && crumbs.current" class="-ml-0.5 [&_a>span]:truncate [&_a]:min-w-0 [&_a]:max-w-[50%]" :items="[crumbs.parent, { label: crumbs.current }]">
 							<template #prefix="{ item }">
-								<WorkspaceIcon v-if="!item.href && heading?.icon" :name="heading.icon" class="dashboard-ink mr-1.5 size-4 shrink-0" />
+								<WorkspaceIcon v-if="!item.href && heading?.icon" :name="heading.icon" class="mr-1.5 size-4 shrink-0 text-ink-gray-6" />
 							</template>
 						</Breadcrumbs>
 						<!-- Loading: "Workspace / bar", drawn here, so the trail does not jump when the title comes. -->
@@ -333,10 +333,10 @@ onBeforeUnmount(() => {
 						</Dropdown>
 						<Button
 							ref="chatToggle"
-							variant="solid"
+							:variant="chatOpen ? 'subtle' : 'ghost'"
 							icon-left="lucide-message-square"
 							label="Chat"
-							class="dashboard-chat-toggle touch-target ml-1"
+							class="touch-target ml-1"
 							:aria-pressed="chatOpen"
 							:disabled="!dashboard"
 							data-slot="dashboard-chat-toggle"
