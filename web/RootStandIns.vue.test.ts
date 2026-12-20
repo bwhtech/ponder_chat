@@ -96,6 +96,7 @@ describe("ChatsPanel", () => {
 			resetsAt: new Date(Date.now() + 3600_000).toISOString(),
 			request: null,
 		},
+		dashboards: { enabled: false, embedOrigin: null },
 	};
 
 	const stubs = {

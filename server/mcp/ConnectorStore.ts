@@ -11,7 +11,8 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Secrets from "../secrets/Secrets.ts";
-import type { AuthKind, ConnectorStatus as Status, Rule, Transport } from "../../shared/connectors.ts";
+import { attachConnectorKeys } from "../workspaces/dashboards/tables.ts";
+import type { AuthKind, ConnectorStatus as Status, Rule, SharedConnectorScope, Transport } from "../../shared/connectors.ts";
 
 /**
  * Connectors: the MCP servers each person connected, in Postgres. Every query is here.
@@ -29,13 +30,13 @@ import type { AuthKind, ConnectorStatus as Status, Rule, Transport } from "../..
  */
 export type { AuthKind, Rule, Status, Transport };
 
-const TransportSchema = Schema.Literals(["http", "sse"]);
-const AuthKindSchema = Schema.Literals(["none", "headers", "oauth"]);
-const StatusSchema = Schema.Literals(["connected", "needs_sign_in", "error"]);
-const RuleSchema = Schema.Literals(["allow", "ask", "off"]);
+export const TransportSchema = Schema.Literals(["http", "sse"]);
+export const AuthKindSchema = Schema.Literals(["none", "headers", "oauth"]);
+export const StatusSchema = Schema.Literals(["connected", "needs_sign_in", "error"]);
+export const RuleSchema = Schema.Literals(["allow", "ask", "off"]);
 
 /** A tool as the server listed it, kept as plain data (tools.ts toToolInfo). */
-const ToolInfoSchema = Schema.Struct({
+export const ToolInfoSchema = Schema.Struct({
 	name: Schema.String,
 	title: Schema.optional(Schema.String),
 	description: Schema.optional(Schema.String),
@@ -52,7 +53,7 @@ export type ToolInfo = {
 	destructive: boolean;
 };
 
-const ServerInfoSchema = Schema.Struct({
+export const ServerInfoSchema = Schema.Struct({
 	name: Schema.optional(Schema.String),
 	title: Schema.optional(Schema.String),
 	version: Schema.optional(Schema.String),
@@ -63,14 +64,14 @@ export type ServerInfo = { name?: string; title?: string; version?: string; inst
 /** The SDK's OAuth objects, as it gave them: only that each is an object is checked. The SDK owns their shape. */
 const sdkObject = <T>() => Schema.declare((value): value is T => Predicate.isObject(value));
 
-const CredentialsSchema = Schema.Struct({
+export const CredentialsSchema = Schema.Struct({
 	headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 	client: Schema.optional(sdkObject<OAuthClientInformation>()),
 	clientIsDynamic: Schema.optional(Schema.Boolean),
 	authServer: Schema.optional(sdkObject<OAuthAuthorizationServerInformation>()),
 	tokens: Schema.optional(sdkObject<OAuthTokens>()),
 });
-const CredentialsJson = Schema.fromJsonString(CredentialsSchema);
+export const CredentialsJson = Schema.fromJsonString(CredentialsSchema);
 
 export type Credentials = {
 	headers?: Record<string, string>;
@@ -84,6 +85,8 @@ export type Credentials = {
 export type Connection = {
 	id: string;
 	userId: string;
+	/** Set when this connection is the person's own authentication for a shared connector template; null for personal connectors. */
+	sharedConnectorId: string | null;
 	name: string;
 	/** The start of each of its tool names, such as linear__create_issue. Never changes. */
 	slug: string;
@@ -110,9 +113,10 @@ export type Connection = {
 	sealed: string | null;
 };
 
-const Row = Schema.Struct({
+export const Row = Schema.Struct({
 	id: Schema.String,
 	user_id: Schema.String,
+	shared_connector_id: Schema.NullOr(Schema.String),
 	name: Schema.String,
 	slug: Schema.String,
 	url: Schema.String,
@@ -135,9 +139,10 @@ const Row = Schema.Struct({
 	updated_at: Schema.Date,
 });
 
-const fromRow = (row: typeof Row.Type): Connection => ({
+export const fromRow = (row: typeof Row.Type): Connection => ({
 	id: row.id,
 	userId: row.user_id,
+	sharedConnectorId: row.shared_connector_id,
 	name: row.name,
 	slug: row.slug,
 	url: row.url,
@@ -162,6 +167,7 @@ const fromRow = (row: typeof Row.Type): Connection => ({
 
 export type NewConnection = {
 	userId: string;
+	sharedConnectorId?: string | null;
 	name: string;
 	slug: string;
 	url: string;
@@ -179,14 +185,29 @@ export type ConnectionPatch = { name?: string; enabled?: boolean; toolRules?: Re
 // OAuth sign-ins in progress.
 
 const DraftSchema = Schema.Struct({ name: Schema.String, url: Schema.String, transport: TransportSchema, oauthClientId: Schema.NullOr(Schema.String) });
+const SharedScopeSchema = Schema.Literals(["workspace", "org"]);
+const SharedSignInSchema = Schema.Struct({
+	scope: SharedScopeSchema,
+	connectorId: Schema.String,
+	workspaceId: Schema.optional(Schema.String),
+	workspaceSlug: Schema.optional(Schema.String),
+});
 const SignInSecretJson = Schema.fromJsonString(
 	Schema.Struct({
 		verifier: Schema.optional(Schema.String),
 		redirectUrl: Schema.String,
 		credentials: CredentialsSchema,
 		draft: Schema.optional(DraftSchema),
+		shared: Schema.optional(SharedSignInSchema),
 	}),
 );
+
+export type SharedSignInTarget = {
+	scope: SharedConnectorScope;
+	connectorId: string;
+	workspaceId?: string;
+	workspaceSlug?: string;
+};
 
 export type SignInSecret = {
 	verifier?: string;
@@ -194,11 +215,18 @@ export type SignInSecret = {
 	credentials: Credentials;
 	/** For a new connection: what the person entered. Absent when they sign in again to an existing one. */
 	draft?: { name: string; url: string; transport: Transport; oauthClientId: string | null };
+	/** Set when the person is authenticating a shared connector template (workspace or org). */
+	shared?: SharedSignInTarget;
 };
 
-export type SignIn = { connectionId: string | null; secret: SignInSecret };
+export type SignIn = { connectionId: string | null; sharedConnectorId: string | null; secret: SignInSecret };
 
-const SignInRow = Schema.Struct({ connection_id: Schema.NullOr(Schema.String), secret: Schema.String, expires_at: Schema.Date });
+const SignInRow = Schema.Struct({
+	connection_id: Schema.NullOr(Schema.String),
+	shared_connector_id: Schema.NullOr(Schema.String),
+	secret: Schema.String,
+	expires_at: Schema.Date,
+});
 const OfUser = Schema.Struct({ id: Schema.String, userId: Schema.String });
 
 const SIGN_IN_MINUTES = 10;
@@ -226,9 +254,13 @@ export class ConnectorStore extends Context.Service<
 		readonly connectionsToRetry: (userId: string, waitMs: number) => Effect.Effect<Connection[], SqlError>;
 		/** The person's connection, or none when it is not theirs. */
 		readonly getConnection: (id: string, userId: string) => Effect.Effect<Option.Option<Connection>, SqlError>;
+		/** The person's personal connection (never a shared connector's), or none. */
+		readonly getPersonalConnection: (id: string, userId: string) => Effect.Effect<Option.Option<Connection>, SqlError>;
+		/** The person's connection for one shared connector template, if they authenticated it. */
+		readonly getSharedConnection: (userId: string, sharedConnectorId: string) => Effect.Effect<Option.Option<Connection>, SqlError>;
 		readonly takenSlugs: (userId: string) => Effect.Effect<Set<string>, SqlError>;
 		readonly hasConnectionTo: (userId: string, url: string) => Effect.Effect<boolean, SqlError>;
-		/** Saves a new connection. None when the person already has one for this URL or slug. */
+		/** Saves a new connection. None when the person already has one for this URL, workspace connector or slug. */
 		readonly insertConnection: (input: NewConnection) => Effect.Effect<Option.Option<Connection>, SqlError | Secrets.UnreadableSecret>;
 		/** New credentials, and with them the status: a sign-in that worked, a refresh, or tokens that were refused. */
 		readonly saveCredentials: (
@@ -246,7 +278,15 @@ export class ConnectorStore extends Context.Service<
 		readonly updateConnection: (id: string, userId: string, patch: ConnectionPatch) => Effect.Effect<Option.Option<Connection>, SqlError>;
 		/** False when the connection is not the person's. */
 		readonly deleteConnection: (id: string, userId: string) => Effect.Effect<boolean, SqlError>;
-		readonly saveSignIn: (state: string, userId: string, connectionId: string | null, secret: SignInSecret) => Effect.Effect<void, SqlError | Secrets.UnreadableSecret>;
+		/** False when the connection is not the person's personal connection. */
+		readonly deletePersonalConnection: (id: string, userId: string) => Effect.Effect<boolean, SqlError>;
+		readonly saveSignIn: (
+			state: string,
+			userId: string,
+			connectionId: string | null,
+			secret: SignInSecret,
+			sharedConnectorId?: string | null,
+		) => Effect.Effect<void, SqlError | Secrets.UnreadableSecret>;
 		/** Takes the sign-in out, so its state works once. None when it is unknown, expired, or someone else's. */
 		readonly takeSignIn: (state: string, userId: string) => Effect.Effect<Option.Option<SignIn>, SqlError>;
 	}
@@ -280,10 +320,59 @@ const make = Effect.gen(function* () {
 				last_used_at timestamptz,
 				created_at timestamptz not null default now(),
 				updated_at timestamptz not null default now(),
-				unique (user_id, slug),
-				unique (user_id, url)
+				unique (user_id, slug)
 			)`;
 		yield* sql`alter table mcp_connections add column if not exists icon text`;
+		// Shared MCP server templates: workspace-scoped (workspace_id is set) or org-wide (workspace_id is null).
+		yield* sql`
+			create table if not exists shared_connectors (
+				id text primary key,
+				workspace_id text,
+				name text not null,
+				url text not null,
+				transport text not null default 'http' check (transport in ('http', 'sse')),
+				auth text not null check (auth in ('none', 'headers', 'oauth')),
+				credentials text,
+				header_names text[] not null default '{}',
+				oauth_client_id text,
+				server_info jsonb,
+				tools jsonb not null default '[]',
+				tools_checked_at timestamptz,
+				icon text,
+				created_by text not null references users (id),
+				created_at timestamptz not null default now(),
+				updated_at timestamptz not null default now()
+			)`;
+		yield* sql`create unique index if not exists shared_connectors_workspace_url on shared_connectors (workspace_id, url) where workspace_id is not null`;
+		yield* sql`create unique index if not exists shared_connectors_org_url on shared_connectors (url) where workspace_id is null`;
+		yield* sql`create index if not exists shared_connectors_workspace on shared_connectors (workspace_id, created_at, id) where workspace_id is not null`;
+		yield* sql`create index if not exists shared_connectors_org on shared_connectors (created_at, id) where workspace_id is null`;
+		// Under an advisory lock so concurrent starts do not race on the FK or unique constraint swap.
+		yield* sql.withTransaction(
+			Effect.gen(function* () {
+				yield* sql`select pg_advisory_xact_lock(hashtext('ponder.mcp.shared_connectors'))`;
+				yield* sql.unsafe(`
+					do $$ begin
+						if exists (select 1 from information_schema.tables where table_schema = current_schema() and table_name = 'workspaces')
+							and not exists (select 1 from pg_constraint where conname = 'shared_connectors_workspace_id_fkey' and conrelid = 'shared_connectors'::regclass) then
+							alter table shared_connectors add constraint shared_connectors_workspace_id_fkey foreign key (workspace_id) references workspaces (id) on delete cascade;
+						end if;
+					end $$`);
+				yield* sql`alter table mcp_connections add column if not exists shared_connector_id text references shared_connectors (id) on delete cascade`;
+				yield* sql.unsafe(`
+					do $$ begin
+						if exists (select 1 from pg_constraint where conname = 'mcp_connections_user_id_url_key' and conrelid = 'mcp_connections'::regclass) then
+							alter table mcp_connections drop constraint mcp_connections_user_id_url_key;
+						end if;
+					end $$`);
+			}),
+		);
+		// Workspace Dashboards hold their Connector: on a new database their tables came first (Workspaces.migrate).
+		yield* attachConnectorKeys(sql);
+		// One personal connection per URL, and one shared connection per template, per person.
+		yield* sql`create unique index if not exists mcp_connections_personal_url on mcp_connections (user_id, url) where shared_connector_id is null`;
+		yield* sql`create unique index if not exists mcp_connections_shared_user on mcp_connections (user_id, shared_connector_id) where shared_connector_id is not null`;
+		yield* sql`create index if not exists mcp_connections_shared_connector on mcp_connections (shared_connector_id) where shared_connector_id is not null`;
 		yield* sql`
 			create table if not exists mcp_sign_ins (
 				state_hash text primary key,
@@ -292,6 +381,7 @@ const make = Effect.gen(function* () {
 				secret text not null,
 				expires_at timestamptz not null
 			)`;
+		yield* sql`alter table mcp_sign_ins add column if not exists shared_connector_id text references shared_connectors (id) on delete cascade`;
 		yield* sql`delete from mcp_sign_ins where expires_at < now()`;
 	});
 
@@ -311,20 +401,31 @@ const make = Effect.gen(function* () {
 	const findMany = (execute: (request: { userId: string }) => Effect.Effect<ReadonlyArray<unknown>, SqlError>) =>
 		SqlSchema.findAll({ Request: Schema.Struct({ userId: Schema.String }), Result: Row, execute });
 
-	const findAllOf = findMany(({ userId }) => sql`select * from mcp_connections where user_id = ${userId} order by created_at`);
+	const findAllOf = findMany(({ userId }) => sql`select * from mcp_connections where user_id = ${userId} and shared_connector_id is null order by created_at`);
 	const findForReply = findMany(({ userId }) => sql`
-		select * from mcp_connections where user_id = ${userId} and enabled order by slug`);
+		select * from mcp_connections where user_id = ${userId} and shared_connector_id is null and enabled order by slug`);
 	const findToRetry = SqlSchema.findAll({
 		Request: Schema.Struct({ userId: Schema.String, waitMs: Schema.Number }),
 		Result: Row,
 		execute: ({ userId, waitMs }) => sql`
-			select * from mcp_connections where user_id = ${userId} and enabled and status = 'error'
+			select * from mcp_connections where user_id = ${userId} and shared_connector_id is null and enabled and status = 'error'
 				and updated_at < now() - make_interval(secs => ${waitMs / 1000})`,
 	});
 	const findOne = SqlSchema.findOneOption({
 		Request: OfUser,
 		Result: Row,
 		execute: ({ id, userId }) => sql`select * from mcp_connections where id = ${id} and user_id = ${userId}`,
+	});
+	const findPersonal = SqlSchema.findOneOption({
+		Request: OfUser,
+		Result: Row,
+		execute: ({ id, userId }) => sql`select * from mcp_connections where id = ${id} and user_id = ${userId} and shared_connector_id is null`,
+	});
+	const findForSharedConnector = SqlSchema.findOneOption({
+		Request: Schema.Struct({ userId: Schema.String, sharedConnectorId: Schema.String }),
+		Result: Row,
+		execute: ({ userId, sharedConnectorId }) =>
+			sql`select * from mcp_connections where user_id = ${userId} and shared_connector_id = ${sharedConnectorId}`,
 	});
 
 	const rows = <E>(found: Effect.Effect<Array<typeof Row.Type>, E | Schema.SchemaError>) =>
@@ -357,13 +458,23 @@ const make = Effect.gen(function* () {
 		return Option.map(row, fromRow);
 	});
 
+	const getPersonalConnection = Effect.fn("ConnectorStore.getPersonalConnection")(function* (id: string, userId: string) {
+		const row = yield* findPersonal({ id, userId }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		return Option.map(row, fromRow);
+	});
+
+	const getSharedConnection = Effect.fn("ConnectorStore.getSharedConnection")(function* (userId: string, sharedConnectorId: string) {
+		const row = yield* findForSharedConnector({ userId, sharedConnectorId }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		return Option.map(row, fromRow);
+	});
+
 	const takenSlugs = Effect.fn("ConnectorStore.takenSlugs")(function* (userId: string) {
 		const found = yield* sql<{ slug: string }>`select slug from mcp_connections where user_id = ${userId}`;
 		return new Set(found.map((row) => row.slug));
 	});
 
 	const hasConnectionTo = Effect.fn("ConnectorStore.hasConnectionTo")(function* (userId: string, url: string) {
-		const found = yield* sql`select 1 from mcp_connections where user_id = ${userId} and url = ${url}`;
+		const found = yield* sql`select 1 from mcp_connections where user_id = ${userId} and shared_connector_id is null and url = ${url}`;
 		return found.length > 0;
 	});
 
@@ -371,9 +482,9 @@ const make = Effect.gen(function* () {
 		const id = randomUUID();
 		const sealed = yield* sealCredentials(id, input.credentials);
 		return yield* firstRow(sql`
-			insert into mcp_connections (id, user_id, name, slug, url, transport, auth, credentials, header_names, oauth_client_id,
+			insert into mcp_connections (id, user_id, shared_connector_id, name, slug, url, transport, auth, credentials, header_names, oauth_client_id,
 				expires_at, server_info, tools, tools_checked_at, icon)
-			values (${id}, ${input.userId}, ${input.name}, ${input.slug}, ${input.url}, ${input.transport}, ${input.auth},
+			values (${id}, ${input.userId}, ${input.sharedConnectorId ?? null}, ${input.name}, ${input.slug}, ${input.url}, ${input.transport}, ${input.auth},
 				${sealed}, ${Object.keys(input.credentials.headers ?? {})}, ${input.oauthClientId},
 				${tokenExpiry(input.credentials)}, ${input.serverInfo ? sql.json(input.serverInfo) : null}, ${sql.json(input.tools)}, now(), ${input.icon})
 			on conflict do nothing
@@ -436,26 +547,38 @@ const make = Effect.gen(function* () {
 		return deleted.length > 0;
 	});
 
-	const saveSignIn = Effect.fn("ConnectorStore.saveSignIn")(function* (state: string, userId: string, connectionId: string | null, secret: SignInSecret) {
+	const deletePersonalConnection = Effect.fn("ConnectorStore.deletePersonalConnection")(function* (id: string, userId: string) {
+		const deleted = yield* sql`delete from mcp_connections where id = ${id} and user_id = ${userId} and shared_connector_id is null returning id`;
+		return deleted.length > 0;
+	});
+
+	const saveSignIn = Effect.fn("ConnectorStore.saveSignIn")(function* (
+		state: string,
+		userId: string,
+		connectionId: string | null,
+		secret: SignInSecret,
+		sharedConnectorId: string | null = null,
+	) {
 		const stateHash = hashState(state);
 		const sealed = yield* secrets.seal(signInContext(stateHash), JSON.stringify(secret));
 		yield* sql`delete from mcp_sign_ins where expires_at < now()`;
 		yield* sql`
-			insert into mcp_sign_ins (state_hash, user_id, connection_id, secret, expires_at)
-			values (${stateHash}, ${userId}, ${connectionId}, ${sealed},
+			insert into mcp_sign_ins (state_hash, user_id, connection_id, shared_connector_id, secret, expires_at)
+			values (${stateHash}, ${userId}, ${connectionId}, ${sharedConnectorId}, ${sealed},
 				now() + make_interval(mins => ${SIGN_IN_MINUTES}))`;
 	});
 
 	const takeSignIn = Effect.fn("ConnectorStore.takeSignIn")(function* (state: string, userId: string) {
 		const stateHash = hashState(state);
 		const [found] = yield* sql`
-			delete from mcp_sign_ins where state_hash = ${stateHash} and user_id = ${userId} returning connection_id, secret, expires_at`;
+			delete from mcp_sign_ins where state_hash = ${stateHash} and user_id = ${userId}
+			returning connection_id, shared_connector_id, secret, expires_at`;
 		if (!found) return Option.none<SignIn>();
 		const row = yield* Schema.decodeUnknownEffect(SignInRow)(found).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		if (row.expires_at.getTime() < (yield* Clock.currentTimeMillis)) return Option.none<SignIn>();
 		return yield* secrets.unseal(signInContext(stateHash), row.secret).pipe(
 			Effect.flatMap((json) => decodeSignInSecret(json)),
-			Effect.map((secret) => Option.some<SignIn>({ connectionId: row.connection_id, secret: secret as SignInSecret })),
+			Effect.map((secret) => Option.some<SignIn>({ connectionId: row.connection_id, sharedConnectorId: row.shared_connector_id, secret: secret as SignInSecret })),
 			Effect.catchTags({ UnreadableSecret: () => Effect.succeed(Option.none<SignIn>()), SchemaError: Effect.die }),
 		);
 	});
@@ -467,6 +590,8 @@ const make = Effect.gen(function* () {
 		connectionsForReply,
 		connectionsToRetry,
 		getConnection,
+		getPersonalConnection,
+		getSharedConnection,
 		takenSlugs,
 		hasConnectionTo,
 		insertConnection,
@@ -478,6 +603,7 @@ const make = Effect.gen(function* () {
 		markUsed,
 		updateConnection,
 		deleteConnection,
+		deletePersonalConnection,
 		saveSignIn,
 		takeSignIn,
 	});

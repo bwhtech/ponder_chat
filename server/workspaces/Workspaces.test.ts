@@ -28,6 +28,7 @@ const Threads = await import("../threads/Threads.ts");
 const AdminEvents = await import("../admin/AdminEvents.ts");
 const Runs = await import("../telemetry/Runs.ts");
 const Workspaces = await import("./Workspaces.ts");
+const ConnectorStore = await import("../mcp/ConnectorStore.ts");
 const Invites = await import("../people/Invites.ts");
 const Teams = await import("../teams/Teams.ts");
 const { peopleApi, workspacesApi } = await import("./routes.ts");
@@ -149,6 +150,7 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 				// Before Workspaces, as at start-up: a document's log references `runs`.
 				yield* Runs.Runs.use((runs) => runs.migrate);
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
+				yield* ConnectorStore.ConnectorStore.use((store) => store.migrate);
 				// The team tables (teams/tables.ts): a person's access reads their teams' grants.
 				yield* Invites.Invites.use((invites) => invites.migrate);
 				yield* Teams.Teams.use((teams) => teams.migrate);

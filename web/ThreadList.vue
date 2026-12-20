@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Dropdown, SidebarItem, SidebarLabel, Skeleton, TextInput } from "frappe-ui";
+import { Dropdown, ScrollArea, SidebarItem, SidebarLabel, Skeleton, TextInput } from "frappe-ui";
 import { dialog } from "./dialogs";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, h, nextTick, ref, watch, type SetupContext } from "vue";
 import { excerptPieces, useThreadSearch } from "./thread-search";
 import ThreadRowsSkeleton from "./ThreadRowsSkeleton.vue";
 import { useThreads, type ThreadSummary } from "./threads";
@@ -29,6 +29,20 @@ const { threads, listLoaded, current, prefetch, rename, remove } = useThreads();
 const query = ref("");
 const searching = computed(() => Boolean(query.value.trim()));
 const search = useThreadSearch(query);
+
+// Desktop sidebar uses frappe-ui's ScrollArea (auto-hiding overlay bar, matching /admin);
+// the phone bottom sheet scrolls as one native surface.
+const ScrollWrap = (wrapProps: { enabled: boolean }, { slots }: SetupContext) =>
+	wrapProps.enabled
+		? h(
+				ScrollArea,
+				{
+					class: "-mx-2 min-h-0 flex-1",
+					viewportClass: "scroll-fade-y px-2 pb-3 [--scroll-fade-range:32px] [--scroll-fade-size:32px]",
+				},
+				slots,
+			)
+		: slots.default?.();
 
 // The open chat stays in view: on load, and when it is opened from elsewhere (a link, a search hit).
 const list = ref<HTMLElement>();
@@ -97,12 +111,9 @@ function askDelete(thread: ThreadSummary) {
 				<template #prefix><span class="lucide-search size-4 text-ink-gray-5" aria-hidden="true" /></template>
 			</TextInput>
 		</div>
-		<div
-			ref="list"
-			class="flex flex-col gap-4"
-			:class="{ 'scroll-fade-y scrollbar-thin -mx-2 min-h-0 flex-1 overflow-y-auto px-2 pb-3 [--scroll-fade-range:32px] [--scroll-fade-size:32px]': scroll }"
-		>
-			<!-- What scrolls with the chats, above them: the workspaces (ChatsPanel.vue). The search finds chats only, so it hides them. -->
+		<ScrollWrap :enabled="scroll">
+			<div ref="list" class="flex flex-col gap-4">
+				<!-- What scrolls with the chats, above them: the workspaces (ChatsPanel.vue). The search finds chats only, so it hides them. -->
 			<slot v-if="!searching" />
 			<div v-if="searching" data-slot="thread-search-results" class="space-y-0.5" :aria-busy="search.searching.value">
 				<!-- The first answer: rows shaped like results. A newer search over results already shown dims them instead. -->
@@ -150,7 +161,7 @@ function askDelete(thread: ThreadSummary) {
 						<SidebarItem
 							v-for="thread in group.threads"
 							:key="thread.id"
-							class="!h-7 scroll-my-10 [@media(pointer:coarse)]:!h-11"
+							class="menu-over-title !h-7 scroll-my-10 [@media(pointer:coarse)]:!h-11"
 							:label="thread.title"
 							:active="props.highlight && thread.id === current"
 							@click="emit('select', thread.id)"
@@ -161,7 +172,7 @@ function askDelete(thread: ThreadSummary) {
 							<!-- SidebarItem keeps an 8px gap for an icon; these rows have none, so the title takes it back
 							     and starts on the sidebar's 16px edge with the search icon, the group label and the credits. -->
 							<!-- A schedule's chat has a clock after its title, and a dot until it is opened (threads.ts marks it read). -->
-							<span class="-ml-2 flex min-w-0 items-center gap-1.5">
+							<span class="-ml-2 flex min-w-0 flex-1 items-center gap-1.5" data-slot="row-title">
 								<!-- A run's date is what tells it from the other runs: it stays whole while the name truncates. -->
 								<span class="flex min-w-0 text-sm leading-tighter" :class="{ 'font-medium text-ink-gray-9': thread.unread }">
 									<span class="truncate">{{ runName(thread) }}</span>
@@ -175,7 +186,7 @@ function askDelete(thread: ThreadSummary) {
 									<template #trigger>
 										<button
 											type="button"
-											class="relative flex size-6 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-opacity duration-150 ease-out-strong after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 hover:bg-surface-gray-3 hover:text-ink-gray-8 focus-visible:opacity-100 active:bg-surface-gray-4 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
+											class="relative flex size-6 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-[color,opacity] duration-150 ease-out-strong after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 hover:text-ink-gray-8 focus-visible:opacity-100 active:text-ink-gray-9 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
 											:class="{ 'opacity-100': props.highlight && thread.id === current }"
 											:aria-label="`Actions for ${thread.title}`"
 										>
@@ -189,6 +200,7 @@ function askDelete(thread: ThreadSummary) {
 				</div>
 			</TransitionGroup>
 			<ThreadRowsSkeleton v-if="!listLoaded && !searching" />
-		</div>
+			</div>
+		</ScrollWrap>
 	</nav>
 </template>

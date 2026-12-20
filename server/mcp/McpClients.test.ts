@@ -83,6 +83,7 @@ function connection(id: string, auth: Connection["auth"] = "none"): Connection {
 	return {
 		id,
 		userId: "someone",
+		sharedConnectorId: null,
 		name: "Fake",
 		slug: "fake",
 		url: "https://mcp.example.com/mcp",

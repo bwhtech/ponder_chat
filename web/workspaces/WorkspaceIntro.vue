@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useId } from "vue";
-import WorkspaceIntroArt from "./WorkspaceIntroArt.vue";
+import WorkspaceSetupArt from "./WorkspaceSetupArt.vue";
 
 /**
  * The sidebar's workspaces while the person has none (WorkspaceRows.vue): a card, as the
@@ -21,7 +21,7 @@ const id = useId();
 		:aria-labelledby="`${id}-title`"
 		data-slot="workspace-intro"
 	>
-		<WorkspaceIntroArt />
+		<WorkspaceSetupArt kind="documents" />
 		<button
 			type="button"
 			class="absolute right-3 top-3 z-10 flex size-6 items-center justify-center rounded-4 text-ink-gray-5 after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-3 hover:text-ink-gray-8 active:bg-surface-gray-4"
@@ -33,16 +33,16 @@ const id = useId();
 		</button>
 		<div class="pb-0.5 pt-3">
 			<h3 :id="`${id}-title`" class="text-base font-medium text-ink-gray-9">Workspaces</h3>
-			<p :id="`${id}-description`" class="mt-1 text-pretty text-p-sm text-ink-gray-6">An organised place for instructions, a knowledge base and people.</p>
+			<p :id="`${id}-description`" class="mt-1 text-pretty text-p-sm text-ink-gray-6">Keep chats, sources and instructions together for a project.</p>
 			<!-- Its click area stretches over the card (the card is `relative`, the button is not). -->
 			<button
 				type="button"
-				class="mt-3 inline-flex h-7 shrink-0 items-center justify-center gap-2 rounded-4 bg-surface-gray-2 px-2 text-base text-ink-gray-8 transition-colors after:absolute after:inset-0 after:rounded-6 after:content-[''] hover:bg-surface-gray-3 active:bg-surface-gray-4"
+				class="mt-3 inline-flex h-7 w-full shrink-0 items-center justify-center gap-2 rounded-4 bg-surface-gray-2 px-2 text-base text-ink-gray-8 transition-colors after:absolute after:inset-0 after:rounded-6 after:content-[''] hover:bg-surface-gray-3 active:bg-surface-gray-4"
 				:aria-describedby="`${id}-description`"
 				data-slot="workspace-intro-create"
 				@click="emit('create')"
 			>
-				New workspace
+				<span class="lucide-plus size-3.5" aria-hidden="true" />New workspace
 			</button>
 		</div>
 	</article>

@@ -24,7 +24,7 @@ import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
  * Indexing (WorkspacePage.vue); `changed` hands it the new list after each change here.
  */
 /** `compact`: the empty card is a row, in a one-column page (WorkspaceAbout.vue). */
-const props = defineProps<{ workspaceId: string; documents: WorkspaceDocument[]; editable: boolean; dropping: boolean; compact?: boolean }>();
+const props = defineProps<{ workspaceId: string; documents: WorkspaceDocument[]; editable: boolean; dropping: boolean; compact?: boolean; wide?: boolean }>();
 const emit = defineEmits<{ changed: [documents: WorkspaceDocument[]] }>();
 
 const picker = ref<HTMLInputElement>();
@@ -93,18 +93,28 @@ function askDelete(document: WorkspaceDocument) {
 </script>
 
 <template>
-	<section class="space-y-3" aria-labelledby="workspace-documents-heading" data-slot="workspace-documents">
+	<section class="flex flex-col gap-3" aria-labelledby="workspace-documents-heading" data-slot="workspace-documents">
 		<div class="flex h-7 items-center justify-between">
 			<h2 id="workspace-documents-heading" class="text-base-semibold text-ink-gray-9">Sources</h2>
 			<template v-if="editable">
-				<Button v-if="documents.length" variant="ghost" icon-left="lucide-upload" label="Upload" class="touch-target -mr-2" :loading="uploading > 0" @click="picker?.click()" />
+				<Button
+					v-if="documents.length"
+					variant="ghost"
+					icon-left="lucide-upload"
+					label="Upload"
+					class="touch-target"
+					:class="{ '-mr-2': wide || compact }"
+					:loading="uploading > 0"
+					@click="picker?.click()"
+				/>
 				<input ref="picker" type="file" class="hidden" multiple :accept="DOCUMENT_TYPES" aria-label="Upload files" data-slot="document-picker" @change="picked" />
 			</template>
 		</div>
 
-		<div class="relative">
+		<div class="relative flex flex-1 flex-col">
 			<WorkspaceSetupCard
 				v-if="!documents.length"
+				class="flex-1"
 				:step="UPLOAD"
 				untitled
 				:compact="compact"

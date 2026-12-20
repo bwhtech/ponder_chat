@@ -22,7 +22,12 @@ import "./slide.css";
  * app, and Details' code the first time they open. The first time, the panel slides in,
  * unless its stand-in (PanelPlaceholder.vue) already has while this code loaded. While pdf.js
  * or Details load, their skeleton shows at once (no delay).
+ *
+ * `embedded`: inside a Dashboard's chat drawer (DashboardChatDrawer.vue), over its chat. It
+ * fills the drawer, takes focus as it opens, and "Back to chat" (or Escape) closes it, in
+ * place of ×.
  */
+const props = defineProps<{ embedded?: boolean }>();
 const PdfPages = defineAsyncComponent({ loader: () => import("./PdfPages.vue"), loadingComponent: PdfPagesPlaceholder, delay: 0 });
 const DocumentDetails = defineAsyncComponent({ loader: () => import("../workspaces/DocumentDetails.vue"), loadingComponent: DocumentDetailsPlaceholder, delay: 0 });
 const SourcePage = defineAsyncComponent(() => import("../workspaces/SourcePage.vue"));
@@ -49,7 +54,7 @@ const aside = ref<HTMLElement>();
 const covers = matchMedia("(max-width: 1023.98px)");
 watch(
 	() => Boolean(item.value),
-	(open) => open && covers.matches && void nextTick(() => aside.value?.focus({ preventScroll: true })),
+	(open) => open && (props.embedded || covers.matches) && void nextTick(() => aside.value?.focus({ preventScroll: true })),
 	{ immediate: true },
 );
 watch(item, () => {
@@ -88,17 +93,36 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-	<Transition name="side-panel" :appear="!panelStandIn.shown">
+	<Transition
+		:name="embedded ? undefined : 'side-panel'"
+		:appear="embedded || !panelStandIn.shown"
+		:enter-from-class="embedded ? 'translate-x-2 opacity-0 motion-reduce:translate-x-0' : undefined"
+		:enter-active-class="embedded ? 'transition-[opacity,transform] duration-200 ease-out-strong motion-reduce:transition-opacity' : undefined"
+	>
 		<aside
 			v-if="item"
 			ref="aside"
 			data-slot="side-panel"
+			:data-embedded="embedded || undefined"
 			:aria-label="header.label"
 			tabindex="-1"
-			class="outline-none fixed inset-0 z-30 flex flex-col bg-surface-base pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] pt-[env(safe-area-inset-top,0px)] lg:static lg:z-auto lg:w-[clamp(380px,46vw,880px)] lg:shrink-0 lg:border-l lg:border-outline-gray-1 lg:p-0"
+			:class="
+				embedded
+					? 'outline-none flex min-h-0 flex-1 flex-col bg-surface-base'
+					: 'outline-none fixed inset-0 z-30 flex flex-col bg-surface-base pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] pt-[env(safe-area-inset-top,0px)] lg:static lg:z-auto lg:w-[clamp(380px,46vw,880px)] lg:shrink-0 lg:border-l lg:border-outline-gray-1 lg:p-0'
+			"
 		>
-			<header class="flex min-h-12 shrink-0 items-center gap-2 border-b border-outline-gray-1 pl-4 pr-2 sm:pl-5">
-				<span :class="[header.icon, header.ink, 'size-4 shrink-0']" aria-hidden="true" />
+			<header class="flex min-h-12 shrink-0 items-center gap-2 border-b border-outline-gray-1 pr-2" :class="embedded ? 'pl-2' : 'pl-4 sm:pl-5'">
+				<Button
+					v-if="embedded"
+					variant="ghost"
+					icon-left="lucide-arrow-left"
+					label="Back to chat"
+					class="touch-target shrink-0"
+					data-slot="drawer-preview-back"
+					@click="closePanel"
+				/>
+				<span v-if="!embedded" :class="[header.icon, header.ink, 'size-4 shrink-0']" aria-hidden="true" />
 				<h2 class="min-w-0 truncate text-base-medium text-ink-gray-9" :title="header.title">{{ header.title }}</h2>
 				<span v-if="header.meta" class="shrink-0 whitespace-nowrap text-sm text-ink-gray-5">{{ header.meta }}</span>
 				<div class="ml-auto flex shrink-0 items-center gap-0.5 pl-2 [@media(pointer:coarse)]:gap-4">
@@ -114,14 +138,30 @@ onBeforeUnmount(() => {
 						data-slot="document-log-toggle"
 						@click="logOpen = !logOpen"
 					/>
-					<Button v-if="artifact" variant="ghost" :icon="copied ? 'lucide-check' : 'lucide-copy'" :tooltip="copied ? 'Copied' : header.copyLabel" :aria-label="header.copyLabel" :disabled="artifact.writing" class="touch-target" @click="copy" />
-					<a v-if="header.download" :href="header.download.url" :download="header.download.name" :aria-label="`Download ${header.download.name}`" title="Download" class="panel-icon touch-target">
+					<Button
+						v-if="artifact"
+						variant="ghost"
+						:icon="copied ? 'lucide-check' : 'lucide-copy'"
+						:tooltip="copied ? 'Copied' : header.copyLabel"
+						:aria-label="header.copyLabel"
+						:disabled="artifact.writing"
+						class="touch-target"
+						@click="copy"
+					/>
+					<a
+						v-if="header.download"
+						:href="header.download.url"
+						:download="header.download.name"
+						:aria-label="`Download ${header.download.name}`"
+						title="Download"
+						class="panel-icon touch-target"
+					>
 						<span class="lucide-download size-4" aria-hidden="true" />
 					</a>
 					<a v-if="file" :href="file.url" target="_blank" rel="noreferrer noopener" aria-label="Open in a new tab" title="Open in a new tab" class="panel-icon touch-target">
 						<span class="lucide-external-link size-4" aria-hidden="true" />
 					</a>
-					<Button variant="ghost" icon="lucide-x" tooltip="Close (Esc)" aria-label="Close" class="touch-target" @click="closePanel" />
+					<Button v-if="!embedded" variant="ghost" icon="lucide-x" tooltip="Close (Esc)" aria-label="Close" class="touch-target" @click="closePanel" />
 				</div>
 			</header>
 

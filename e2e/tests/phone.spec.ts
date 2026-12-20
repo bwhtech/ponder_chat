@@ -59,8 +59,9 @@ test("on a phone, a new workspace's setup cards come first, over its sections, a
 	await uploadReady(page, id, pdfFile("Tuesday list.pdf", "# Tuesday\n\nKnee arthroscopy at 10:30."));
 	await page.goto(`/?w=${slug}`);
 	const setup = page.locator('[data-slot="workspace-setup"]');
-	await expect(setup.locator('[data-slot="workspace-setup-count"]')).toHaveText("2 of 3 done");
-	// One column: the setup card, then the workspace's sections that have something in them.
+	await expect(setup.locator('[data-slot="workspace-setup-step"]')).toHaveCount(3);
+	await expect(setup.locator('[data-slot="workspace-setup-count"]')).toHaveCount(0);
+	// One column: the setup cards, then the workspace's sections that have something in them.
 	expect((await setup.boundingBox())!.y + (await setup.boundingBox())!.height).toBeLessThanOrEqual((await about(page).boundingBox())!.y);
 	await expect(about(page).locator('[data-slot="document-name"]')).toHaveCount(2);
 
@@ -70,16 +71,16 @@ test("on a phone, a new workspace's setup cards come first, over its sections, a
 	await expect(page.getByRole("dialog", { name: `Share “${name}”` })).toBeVisible();
 });
 
-test("on a phone, a new workspace's three setup steps are rows, all in view above the message box, with nothing to scroll sideways", async ({ page, person }) => {
+test("on a phone, a new workspace's five setup pieces are rows, all in view above the message box, with nothing to scroll sideways", async ({ page, person }) => {
 	const name = `Clinic rota ${person.id.slice(0, 6)}`;
 	const { slug } = await createWorkspace(page, name);
 	await page.goto(`/?w=${slug}`);
 	const setup = page.locator('[data-slot="workspace-setup"]');
-	await expect(setup.locator('[data-slot="workspace-setup-count"]')).toHaveText("0 of 3 done");
-	await expect(setup.getByRole("heading", { level: 3 })).toHaveText(["Instructions", "Sources", "People"]);
+	await expect(setup.locator('[data-slot="workspace-setup-count"]')).toHaveCount(0);
+	await expect(setup.getByRole("heading", { level: 3 })).toHaveText(["Instructions", "Sources", "Connectors", "People", "Dashboards"]);
 
 	const boxTop = (await workspacePage.box(page).boundingBox())!.y;
-	for (const action of ["Add instructions", "Upload files", "Share workspace"]) {
+	for (const action of ["Add instructions", "Upload files", "Add connector", "Share workspace", "Add dashboard"]) {
 		const row = setup.getByRole("button", { name: action });
 		await expect(row).toBeInViewport({ ratio: 1 });
 		const { y, height } = (await row.boundingBox())!;

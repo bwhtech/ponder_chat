@@ -15,6 +15,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompactionState, CompactRequest } from "../compaction/compaction.ts";
 import * as Connectors from "../mcp/Connectors.ts";
+import * as WorkspaceConnectors from "../mcp/WorkspaceConnectors.ts";
 import * as Memory from "../memory.ts";
 import * as RunPython from "../python/tool.ts";
 import * as Skills from "../skills.ts";
@@ -138,6 +139,14 @@ const services = Layer.mergeAll(
 		} as unknown as Connectors.Connectors["Service"]),
 	),
 	Layer.succeed(
+		WorkspaceConnectors.WorkspaceConnectors,
+		WorkspaceConnectors.WorkspaceConnectors.of({
+			catalogFor: () => Effect.succeed({ tools: [], connectors: [], leftOut: 0 }),
+			callTool: (connectionId: string, tool: string, input: unknown, owner: string, approved: boolean, workspaceId?: string) =>
+				Effect.sync(() => (record("callConnectorTool", connectionId, tool, input, owner, approved, workspaceId), "connector said ok")),
+		} as unknown as WorkspaceConnectors.WorkspaceConnectors["Service"]),
+	),
+	Layer.succeed(
 		Skills.Skills,
 		Skills.Skills.of({
 			active: Effect.suspend(() => (thread.skillsFail ? Effect.die(new Error("skills down")) : Effect.succeed([{ name: "notes", description: "Notes", automatic: true, body: "Write notes." }]))),
@@ -209,6 +218,15 @@ describe("turnContextStep", () => {
 		expect(asked("workspaceTurn")).toEqual([[{ owner: "p1", workspaceId: "w1", threadId: "t1", research: false }]]);
 		expect(context.toolsTurn).toMatchObject({ workspaceId: "w1", sources: true, sourcesOnly: true });
 		expect(asked("loadThreadContext")[0]?.[1]).toMatchObject({ excerpts: "<workspace_excerpts>x</workspace_excerpts>", keepReasoningOf: "m7" });
+	});
+
+	it("puts the <dashboard> note with the latest message only, and leaves the system prompt as it is", async () => {
+		const dashboard = { title: "Sales", description: "", connectorName: "ERP", connectorSlug: "erp", path: "/app/sales-invoice", currentPath: "/app/sales-invoice/SINV-1" };
+		const context = await Steps.turnContextStep(sink().writable, { ...turn, dashboard }, { modelId: "test/model" });
+		expect(context.connectors).toMatch(/^<dashboard title="Sales" connector="ERP" connector_slug="erp">/);
+		expect(context.connectors).toContain("Current path: /app/sales-invoice/SINV-1");
+		expect(context.system).toBe("system for t1: remember well; sourcesOnly=false");
+		expect(asked("loadThreadContext")[0]?.[1]).toMatchObject({ connectors: context.connectors });
 	});
 
 	it("says a saved summary to the page, as the reply that wrote it did", async () => {
@@ -292,7 +310,7 @@ describe("the tool steps", () => {
 			["python", { code: "print(1+1)", inputs: [] }, { threadId: "t1", owner: "p1" }],
 			["executeWebSearch", { query: "ramen" }, { threadId: "t1", owner: "p1" }],
 			["executeWebFetch", { url: "https://example.com" }],
-			["callConnectorTool", "c1", "create_issue", { title: "x" }, "p1", true],
+			["callConnectorTool", "c1", "create_issue", { title: "x" }, "p1", true, undefined],
 			["listSchedulesForChat", "p1"],
 			["createScheduleFromChat", "p1", input],
 		]);

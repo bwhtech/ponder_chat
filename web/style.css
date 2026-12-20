@@ -10,46 +10,46 @@
 /* The header's hairline shows once the transcript scrolls under it, as on Claude.ai: the greeting and a
    short chat have none. Browsers without scroll-driven animations keep the line. */
 @supports (animation-timeline: scroll()) {
-  [data-slot='chat-column'] {
-    timeline-scope: --transcript;
-  }
-  [data-slot='chat-column'] :is([data-slot='message-scroller-viewport'], [data-slot='memory-view'], [data-slot='workspace-view']) {
-    scroll-timeline: --transcript block;
-  }
-  [data-slot='chat-column'] > [data-slot='chat-header'] {
-    border-bottom-color: transparent;
-    animation: header-edge linear both;
-    animation-timeline: --transcript;
-    animation-range: 0px 24px;
-  }
+	[data-slot="chat-column"] {
+		timeline-scope: --transcript;
+	}
+	[data-slot="chat-column"] :is([data-slot="message-scroller-viewport"], [data-slot="memory-view"], [data-slot="workspace-view"]) {
+		scroll-timeline: --transcript block;
+	}
+	[data-slot="chat-column"] > [data-slot="chat-header"] {
+		border-bottom-color: transparent;
+		animation: header-edge linear both;
+		animation-timeline: --transcript;
+		animation-range: 0px 24px;
+	}
 }
 
 /* The transcript also fades out under the header, as it does at the composer. The package's viewport fades only at
    the bottom (scroll-fade-b); this runs both fades. The top one is 0 at rest and grows over the first 40px scrolled,
    so the greeting and a short chat stay sharp. */
 @supports (animation-timeline: scroll()) {
-  [data-slot='chat-column'] [data-slot='message-scroller-viewport'] {
-    --scroll-fade-size: 40px;
-    animation:
-      ai-scroll-fade-t 1ms ease-in-out,
-      ai-scroll-fade-b 1ms ease-in-out;
-    animation-timeline: scroll(self y), scroll(self y);
-    animation-range:
-      0 40px,
-      calc(100% - var(--scroll-fade-range, 96px)) 100%;
-    animation-fill-mode: both;
-  }
+	[data-slot="chat-column"] [data-slot="message-scroller-viewport"] {
+		--scroll-fade-size: 40px;
+		animation:
+			ai-scroll-fade-t 1ms ease-in-out,
+			ai-scroll-fade-b 1ms ease-in-out;
+		animation-timeline: scroll(self y), scroll(self y);
+		animation-range:
+			0 40px,
+			calc(100% - var(--scroll-fade-range, 96px)) 100%;
+		animation-fill-mode: both;
+	}
 }
 
 /* The workspace page fades only under its header. Its message box floats at the bottom of the same scroller, and a
    fade there would fade the box too; the box's own backdrop fades the page out above it (workspaces/WorkspacePage.vue). */
 @supports (animation-timeline: scroll()) {
-  [data-slot='chat-column'] [data-slot='workspace-view'] {
-    animation: ai-scroll-fade-t 1ms ease-in-out;
-    animation-timeline: scroll(self y);
-    animation-range: 0 40px;
-    animation-fill-mode: both;
-  }
+	[data-slot="chat-column"] [data-slot="workspace-view"] {
+		animation: ai-scroll-fade-t 1ms ease-in-out;
+		animation-timeline: scroll(self y);
+		animation-range: 0 40px;
+		animation-fill-mode: both;
+	}
 }
 
 /* From sm, the transcript and Memory reserve a scrollbar gutter on both sides. Their 720px column then starts one
@@ -58,224 +58,224 @@
    (--scroll-gutter, measured in main.ts; 0 with overlay scrollbars) and every part starts on one edge.
    This class owns the column's width and side padding: do not add mx-auto, w-full, max-w-* or px-* next to it. */
 .scroll-gutter-match {
-  margin-inline: auto;
-  width: 100%;
-  max-width: 720px;
-  padding-inline: 1rem;
+	margin-inline: auto;
+	width: 100%;
+	max-width: 720px;
+	padding-inline: 1rem;
 }
 @media (min-width: 640px) {
-  .scroll-gutter-match {
-    max-width: calc(720px + 2 * var(--scroll-gutter, 0px));
-    padding-inline: calc(1.25rem + var(--scroll-gutter, 0px));
-  }
+	.scroll-gutter-match {
+		max-width: calc(720px + 2 * var(--scroll-gutter, 0px));
+		padding-inline: calc(1.25rem + var(--scroll-gutter, 0px));
+	}
 }
 
 /* A memory note that arrives after a reply rises in; notes already there on load do not. */
 @keyframes memory-saved-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
 }
-[data-slot='memory-saved'][data-new] {
-  animation: memory-saved-in 150ms var(--ease-out-strong);
+[data-slot="memory-saved"][data-new] {
+	animation: memory-saved-in 150ms var(--ease-out-strong);
 }
 @media (prefers-reduced-motion: reduce) {
-  @keyframes memory-saved-in {
-    from {
-      opacity: 0;
-    }
-  }
+	@keyframes memory-saved-in {
+		from {
+			opacity: 0;
+		}
+	}
 }
 
 /* Each step of an artifact being written rises in as it starts; with reduced motion it fades in. */
 @keyframes artifact-step-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
 }
-[data-slot='artifact-step'] {
-  animation: artifact-step-in 150ms var(--ease-out-strong);
+[data-slot="artifact-step"] {
+	animation: artifact-step-in 150ms var(--ease-out-strong);
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-slot='artifact-step'] {
-    animation-name: fade-in;
-  }
+	[data-slot="artifact-step"] {
+		animation-name: fade-in;
+	}
 }
 
 /* A workspace's setup greets the first time its page shows it (WorkspacePage.vue, WorkspaceSetup.vue):
-   the heading leads, the cards follow 60, 110 and 150ms behind it, and the sections under the setup
+   the heading leads, the cards follow 60, 110, 150 and 185ms behind it, and the sections under the setup
    come with the last card, rising least. It is the column's one entrance: the column does not fade
    as well. `backwards` holds each part hidden through its delay and lets go at the end, so the
    cards' own leave and move transitions, and the sections' own, are not overridden. With reduced
    motion they fade in together, without moving. */
 @keyframes setup-rise {
-  from {
-    opacity: 0;
-    transform: translateY(var(--rise));
-  }
+	from {
+		opacity: 0;
+		transform: translateY(var(--rise));
+	}
 }
-[data-greet] [data-slot='workspace-setup-intro'] {
-  --rise: 8px;
-  animation: setup-rise 300ms var(--ease-out-strong) backwards;
+[data-greet] [data-slot="workspace-setup-intro"] {
+	--rise: 8px;
+	animation: setup-rise 300ms var(--ease-out-strong) backwards;
 }
-[data-greet] [data-slot='workspace-setup-step'] {
-  --rise: 6px;
-  animation: setup-rise 260ms var(--ease-out-strong) var(--greet-delay, 0ms) backwards;
+[data-greet] [data-slot="workspace-setup-step"] {
+	--rise: 6px;
+	animation: setup-rise 260ms var(--ease-out-strong) var(--greet-delay, 0ms) backwards;
 }
-[data-greet] > [data-slot='workspace-about'] {
-  --rise: 4px;
-  animation: setup-rise 240ms var(--ease-out-strong) 180ms backwards;
+[data-greet] > [data-slot="workspace-about"] {
+	--rise: 4px;
+	animation: setup-rise 240ms var(--ease-out-strong) 200ms backwards;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-greet] [data-slot='workspace-setup-intro'],
-  [data-greet] [data-slot='workspace-setup-step'],
-  [data-greet] > [data-slot='workspace-about'] {
-    animation: fade-in 200ms var(--ease-out-strong) backwards;
-  }
+	[data-greet] [data-slot="workspace-setup-intro"],
+	[data-greet] [data-slot="workspace-setup-step"],
+	[data-greet] > [data-slot="workspace-about"] {
+		animation: fade-in 200ms var(--ease-out-strong) backwards;
+	}
 }
 
 /* A step that runs says so with its shimmering title ("Searching Sources"), so it shows no
    "Preparing" or "Running" badge as well (frappe-ui-ai-elements' ToolHeader). Badges that ask for
    something or say how a step ended ("Needs approval", "Stopped") stay. */
-[data-slot='tool-header'] [data-slot='trace-line'][data-status='running'] > [data-slot='trace-title'] ~ * {
-  display: none;
+[data-slot="tool-header"] [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] ~ * {
+	display: none;
 }
 
 /* A reply that arrives in this visit rises in; the ones already there on load do not, and your own
    message shows at once.
    A reply's copy and model row fades in when the reply ends. */
 @keyframes message-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
 }
 @keyframes fade-in {
-  from {
-    opacity: 0;
-  }
+	from {
+		opacity: 0;
+	}
 }
-[data-slot='message-scroller-item'][data-new='assistant'] {
-  animation: message-in 220ms var(--ease-out-strong);
+[data-slot="message-scroller-item"][data-new="assistant"] {
+	animation: message-in 220ms var(--ease-out-strong);
 }
-[data-slot='message-scroller-item'][data-new] [data-reply-actions] {
-  animation: fade-in 200ms var(--ease-out-strong);
+[data-slot="message-scroller-item"][data-new] [data-reply-actions] {
+	animation: fade-in 200ms var(--ease-out-strong);
 }
 
 /* A reply's buttons (Copy and the thumbs): one light gray on hover and a step darker on press, the same for
    all three. Hover only with a mouse, so a tap leaves no gray behind (frappe-ui's ghost Button hovers on any
    pointer). Press shows on pointer-down. */
-[data-slot='reply-buttons'] button:is(:hover, :active) {
-  background-color: transparent;
+[data-slot="reply-buttons"] button:is(:hover, :active) {
+	background-color: transparent;
 }
 @media (hover: hover) and (pointer: fine) {
-  [data-slot='reply-buttons'] button:hover {
-    background-color: var(--surface-gray-2);
-  }
+	[data-slot="reply-buttons"] button:hover {
+		background-color: var(--surface-gray-2);
+	}
 }
-[data-slot='reply-buttons'] button:active {
-  background-color: var(--surface-gray-3);
+[data-slot="reply-buttons"] button:active {
+	background-color: var(--surface-gray-3);
 }
 /* Touch: each button's area is 44px tall and as wide as its half of the 8px gap allows, so neighbours
    never overlap and the icons sit 36px apart, not 44px. */
 @media (pointer: coarse) {
-  [data-slot='reply-buttons'] button::after {
-    inset: -8px -4px;
-  }
+	[data-slot="reply-buttons"] button::after {
+		inset: -8px -4px;
+	}
 }
 
 /* Reply thumbs up / down (ReplyFeedback.vue): tactile press on pointer-down, directional tilt,
    and smooth fill transition. Pure CSS transitions so rapid clicks retarget from the live value. */
-[data-slot='feedback-icon'] {
-  transition: transform 180ms var(--ease-out-strong);
+[data-slot="feedback-icon"] {
+	transition: transform 180ms var(--ease-out-strong);
 }
-[data-slot='feedback-fill'] {
-  transition: fill-opacity 160ms var(--ease-out-strong);
+[data-slot="feedback-fill"] {
+	transition: fill-opacity 160ms var(--ease-out-strong);
 }
-[data-slot='feedback-up']:active [data-slot='feedback-icon'] {
-  transform: scale(0.9) rotate(-8deg) translateY(-1px);
-  transition-duration: 100ms;
+[data-slot="feedback-up"]:active [data-slot="feedback-icon"] {
+	transform: scale(0.9) rotate(-8deg) translateY(-1px);
+	transition-duration: 100ms;
 }
-[data-slot='feedback-down']:active [data-slot='feedback-icon'] {
-  transform: scale(0.9) rotate(8deg) translateY(1px);
-  transition-duration: 100ms;
+[data-slot="feedback-down"]:active [data-slot="feedback-icon"] {
+	transform: scale(0.9) rotate(8deg) translateY(1px);
+	transition-duration: 100ms;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-slot='feedback-icon'] {
-    transform: none !important;
-    transition: none !important;
-  }
-  [data-slot='feedback-fill'] {
-    transition: fill-opacity 120ms ease;
-  }
-  [data-slot='message-scroller-item'][data-new='assistant'] {
-    animation-name: fade-in;
-  }
-  /* The phone's sheet slides in and out; with reduced motion it only appears. */
-  .bottom-sheet-overlay[data-state],
-  .bottom-sheet-content[data-state] {
-    animation-duration: 1ms !important;
-  }
-  [data-slot='message-scroller-item'][data-new] [data-reply-actions] {
-    animation: none;
-  }
+	[data-slot="feedback-icon"] {
+		transform: none !important;
+		transition: none !important;
+	}
+	[data-slot="feedback-fill"] {
+		transition: fill-opacity 120ms ease;
+	}
+	[data-slot="message-scroller-item"][data-new="assistant"] {
+		animation-name: fade-in;
+	}
+	/* The phone's sheet slides in and out; with reduced motion it only appears. */
+	.bottom-sheet-overlay[data-state],
+	.bottom-sheet-content[data-state] {
+		animation-duration: 1ms !important;
+	}
+	[data-slot="message-scroller-item"][data-new] [data-reply-actions] {
+		animation: none;
+	}
 }
 
 /* The app shell does not scroll, so stop iOS bouncing it and Android pulling to refresh it.
    Scroll areas inside (the transcript, the sheet) keep their own bounce. */
 html,
 body {
-  overscroll-behavior: none;
+	overscroll-behavior: none;
 }
 
 /* The page behind the app shell is the shell's colour. iOS shows it in a strip under the status bar
    of the installed app (and fades it into the header), and Safari tints its bars from it. */
 html {
-  background-color: var(--surface-base);
+	background-color: var(--surface-base);
 }
 
 /* Controls are not text: a long press must not select a label or open the link callout. */
-:is(button, [role='button'], [role='menuitem'], [role='tab'], [data-slot='sidebar-item']) {
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
+:is(button, [role="button"], [role="menuitem"], [role="tab"], [data-slot="sidebar-item"]) {
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
 }
 
 /* Touch has no hover, so a sidebar row (a chat in the sheet) shows the press instead. */
-[data-slot='sidebar-item'][data-state='inactive']:active {
-  background-color: var(--surface-gray-3);
+[data-slot="sidebar-item"][data-state="inactive"]:active {
+	background-color: var(--surface-gray-3);
 }
 
 /* In dark mode the sidebar's chat titles and quiet text are one step brighter, so they do not read as disabled. */
-[data-theme='dark'] [data-slot='thread-list'] {
-  --ink-gray-5: var(--ink-gray-6);
+[data-theme="dark"] [data-slot="thread-list"] {
+	--ink-gray-5: var(--ink-gray-6);
 }
-[data-theme='dark'] [data-slot='thread-list'] [data-slot='sidebar-item'][data-state='inactive'] {
-  color: var(--ink-gray-7);
+[data-theme="dark"] [data-slot="thread-list"] [data-slot="sidebar-item"][data-state="inactive"] {
+	color: var(--ink-gray-7);
 }
 
 /* Settings, Connectors or Schedules with none yet: the empty state fills the panel under the heading, so it
    sits in the middle of the panel and not near the top. The panel body's own bottom padding is
    taken back, so the space above and below is the same. */
-[data-slot='connectors-empty'],
-[data-slot='schedules-empty'] {
-  min-height: calc(min(640px, 100dvh - 8rem) - 7.5rem);
-  margin-bottom: -4rem;
+[data-slot="connectors-empty"],
+[data-slot="schedules-empty"] {
+	min-height: calc(min(640px, 100dvh - 8rem) - 7.5rem);
+	margin-bottom: -4rem;
 }
 @media (max-width: 639px) {
-  [data-slot='connectors-empty'],
-  [data-slot='schedules-empty'] {
-    min-height: calc(100dvh - 12rem);
-  }
+	[data-slot="connectors-empty"],
+	[data-slot="schedules-empty"] {
+		min-height: calc(100dvh - 12rem);
+	}
 }
 
 /* The phone's sheet leaves on ease-in, which starts slowly. It leaves quickly on ease-out instead, as dialogs do (base.css). */
-.bottom-sheet-overlay[data-state='closed'],
-.bottom-sheet-content[data-state='closed'] {
-  animation-duration: 180ms;
-  animation-timing-function: var(--ease-out-strong);
+.bottom-sheet-overlay[data-state="closed"],
+.bottom-sheet-content[data-state="closed"] {
+	animation-duration: 180ms;
+	animation-timing-function: var(--ease-out-strong);
 }
 
 /* Citations (web/cite/highlight.ts): the quote whose comment is being written, and the
@@ -298,5 +298,89 @@ html {
 	}
 	:root:has(.dialog-frame-overlay, .dialog-overlay[data-state="open"]) [data-sonner-toaster][data-x-position="center"] {
 		left: 50%;
+	}
+}
+
+/* A chat or workspace row's menu (ThreadList.vue, WorkspaceRows.vue) takes no width of its own: the title runs to the row's end,
+   and while the dots show they sit over its last letters, which fade out under them. */
+.menu-over-title {
+	position: relative;
+}
+.menu-over-title > [data-slot="sidebar-item-suffix"] {
+	position: absolute;
+	inset-block: 0;
+	inset-inline-end: 0;
+}
+.menu-over-title [data-slot="row-title"] {
+	margin-inline-end: 0.5rem;
+	mask-image: linear-gradient(to left, transparent 1.75rem, black 3rem);
+	mask-size: calc(100% + 3rem) 100%;
+	mask-repeat: no-repeat;
+	mask-position: left;
+	transition: mask-position 150ms var(--ease-out-strong);
+}
+.menu-over-title:is(:hover, :focus-within, [data-state="active"], :has([aria-expanded="true"])) [data-slot="row-title"] {
+	mask-position: right;
+}
+@media (pointer: coarse) {
+	.menu-over-title [data-slot="row-title"] {
+		mask-position: right;
+	}
+}
+/* Keep the plus and fold chevrons in one column. The second column holds New or the row menu.
+   Leave both columns in flow so long workspace names truncate before the controls. */
+.workspace-actions,
+[data-slot="sidebar-item-suffix"]:has(> [data-slot="workspace-tree-toggle"]) {
+	display: grid;
+	grid-template-columns: 2rem 2.5rem;
+	justify-items: center;
+	gap: 0;
+	padding-inline: 0;
+}
+@media (pointer: coarse) {
+	.workspace-actions,
+	[data-slot="sidebar-item-suffix"]:has(> [data-slot="workspace-tree-toggle"]) {
+		grid-template-columns: repeat(2, 2.75rem);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.menu-over-title [data-slot="row-title"] {
+		transition: none;
+	}
+}
+
+/* Workspace connectors (SharedConnectorRow.vue): immediate tactile press on action buttons, subtle hover on pointer devices,
+   and a full 44px coarse-pointer touch target on the Frappe UI Switch root itself (avoiding non-interactive wrapper dead zones). */
+[data-slot="connector-auth-btn"] {
+	transition:
+		transform 120ms var(--ease-out-strong),
+		background-color 150ms ease,
+		opacity 150ms ease;
+}
+[data-slot="connector-auth-btn"]:active:not(:disabled) {
+	transform: scale(0.97);
+}
+@media (pointer: coarse) {
+	[data-slot="shared-connector"] [data-slot="control"] {
+		position: relative;
+	}
+	[data-slot="shared-connector"] [data-slot="control"]::after {
+		content: "";
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		transform: translate(-50%, -50%);
+		width: max(100% + 16px, 44px);
+		height: max(100% + 16px, 44px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	[data-slot="connector-auth-btn"] {
+		transition:
+			background-color 150ms ease,
+			opacity 150ms ease;
+	}
+	[data-slot="connector-auth-btn"]:active:not(:disabled) {
+		transform: none;
 	}
 }

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { count } from "../numbers";
 import { workspaceDialog } from "./dialogs";
 import { DOCUMENT_TYPES } from "./documents";
 import { useFileDrop } from "./file-drop";
@@ -9,21 +8,19 @@ import { pickedFiles } from "./upload";
 import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
 
 /**
- * "Set up this workspace": a card for each step still to do, over the workspace's sections,
- * for a person who can edit it (WorkspaceOnboarding.vue). Each card's button opens what the
- * page opens elsewhere: the instructions dialog, the file picker, Share. A done step's card
- * leaves (the others slide into its place), and its segment of the progress fills. The
- * Sources card stays while its files go up. Files picked, or dropped on the cards, go to
- * `upload` (WorkspaceOnboarding.vue), which settles once they are all up or refused.
+ * "Set up this workspace": an optional card for each piece not yet added, over the workspace's
+ * sections, for a person who can edit it (WorkspaceOnboarding.vue). Each card's button opens
+ * what the page opens elsewhere: the instructions dialog, the file picker, Add connector, Share, Add dashboard.
+ * A done piece's card leaves (the others slide into its place). The Sources card stays while its
+ * files go up. Files picked, or dropped on the cards, go to `upload` (WorkspaceOnboarding.vue),
+ * which settles once they are all up or refused.
  *
- * One column for each step this person has (two or three), so a workspace looks the same after
- * a reload as it did when a card left. The steps are rows instead, one under the other, when
- * the column is too narrow for that (a phone, or a sidebar and side panel beside it), and when
- * one step is left: a lone card would leave a hole beside it.
+ * Each step has its own row. Wide cards show the action beside the description,
+ * narrow ones make the entire row the action.
  *
  * The cards rise into place one after another the first time the page shows them (a new
- * workspace is seen once or twice, so it can greet); later they only fade and slide, as steps
- * are done.
+ * workspace is seen once or twice, so it can greet); later they only fade and slide, as pieces
+ * are added.
  */
 /**
  * `dragging`: files are dragged somewhere over the page, and a drop there uploads them
@@ -31,19 +28,10 @@ import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
  * and no step's button can take it (the one left is busy uploading): the message box should.
  */
 const props = defineProps<{ steps: SetupStep[]; uploading: number; upload: (files: File[]) => Promise<void>; dragging?: boolean }>();
-const emit = defineEmits<{ instructions: []; share: []; askNext: [] }>();
+const emit = defineEmits<{ instructions: []; connectors: []; share: []; dashboards: []; askNext: [] }>();
 
-const done = computed(() => props.steps.filter((step) => step.done).length);
-const filled = (index: number) => index < done.value;
 const cards = computed(() => props.steps.filter((step) => !step.done || (step.key === "documents" && props.uploading > 0)));
 
-/**
- * Cards side by side need this much each, for their scenes; less, and the steps are rows. The
- * steps draw once the width is known (before the first paint), so they do not slide from rows
- * into cards as the page opens.
- */
-const CARD_MIN_PX = 200;
-const GAP_PX = 16;
 const section = ref<HTMLElement>();
 const width = ref(0);
 const widthObserver = new ResizeObserver(([entry]) => (width.value = entry?.contentRect.width ?? 0));
@@ -60,13 +48,11 @@ onBeforeUnmount(() => widthObserver.disconnect());
  * shorter than the last, so the group reads as one wave. A card that later becomes a row (a new
  * element) just fades, as steps are done. With reduced motion, everything fades in together.
  */
-const GREET_DELAYS_MS = [60, 110, 150];
-const narrow = computed(() => width.value < props.steps.length * CARD_MIN_PX + (props.steps.length - 1) * GAP_PX);
-const rows = computed(() => cards.value.length === 1 || narrow.value);
+const GREET_DELAYS_MS = [60, 110, 150, 185, 215];
+const rows = computed(() => width.value < 540);
 
 /**
- * The steps' height follows them over 300ms: when the second-last card leaves and the last
- * one becomes a row, the sections under them rise rather than jump. A card or row that
+ * The steps' height follows them over 300ms: when a card leaves, the sections under them rise rather than jump. A card or row that
  * changes layout cross-fades (it has a new key). If its button had focus, the new one takes it.
  */
 const list = ref<HTMLElement>();
@@ -121,6 +107,8 @@ function act(step: SetupStep) {
 	actedOn = step.key;
 	if (step.key === "instructions") emit("instructions");
 	else if (step.key === "documents") picker.value?.click();
+	else if (step.key === "connectors") emit("connectors");
+	else if (step.key === "dashboards") emit("dashboards");
 	else emit("share");
 }
 const stillToDo = (key: string) => props.steps.some((step) => step.key === key && !step.done);
@@ -170,15 +158,30 @@ function pinBeforeLeave(element: Element) {
 const REFOCUS_MS = 800;
 let focusLeaves = false;
 let refocusFrame = 0;
+let stopWaiting: (() => void) | undefined;
 function refocusAfterLeave() {
-	cancelAnimationFrame(refocusFrame);
+	// A card that leaves with no focus to move, such as the last one turning into a row, keeps the wait of the one before it.
 	if (!focusLeaves) return;
+	cancelAnimationFrame(refocusFrame);
+	stopWaiting?.();
+	if (workspaceDialog.open) {
+		stopWaiting = watch(
+			() => workspaceDialog.open,
+			(open) => {
+				if (open) return;
+				stopWaiting?.();
+				refocusAfterLeave();
+			},
+		);
+		return;
+	}
 	focusLeaves = false;
 	actedOn = "";
 	const until = performance.now() + REFOCUS_MS;
 	const check = () => {
+		const openDialog = document.querySelector('[role="dialog"]:not([data-state="closed"])');
 		const lost = document.activeElement === document.body || document.activeElement === null;
-		if (lost) {
+		if (!openDialog && lost) {
 			const next = section.value?.querySelector<HTMLElement>('[data-slot="workspace-setup-step"]:not([inert]) button:not(:disabled)');
 			next?.focus();
 			if (!next || document.activeElement !== next) return emit("askNext");
@@ -188,29 +191,17 @@ function refocusAfterLeave() {
 	};
 	check();
 }
-onBeforeUnmount(() => cancelAnimationFrame(refocusFrame));
+onBeforeUnmount(() => {
+	cancelAnimationFrame(refocusFrame);
+	stopWaiting?.();
+});
 </script>
 
 <template>
 	<section ref="section" aria-labelledby="workspace-setup-heading" data-slot="workspace-setup" v-on="drop.listeners">
 		<div data-slot="workspace-setup-intro">
-			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-				<h2 id="workspace-setup-heading" class="text-lg-semibold text-ink-gray-9">Set up this workspace</h2>
-				<div class="flex shrink-0 items-center gap-2">
-					<!-- A segment for each step; as many as are done fill, from the left, whichever steps they were. -->
-					<div class="flex gap-1" aria-hidden="true" data-slot="workspace-setup-progress">
-						<span
-							v-for="(step, index) in steps"
-							:key="step.key"
-							class="h-1.5 w-5 rounded-full transition-colors duration-300 ease-out-strong motion-reduce:transition-none"
-							:class="filled(index) ? 'bg-surface-gray-7' : 'bg-surface-gray-3'"
-							:data-filled="filled(index) || undefined"
-						/>
-					</div>
-					<p class="text-sm tabular-nums text-ink-gray-6" data-slot="workspace-setup-count">{{ count(done) }} of {{ count(steps.length) }} done</p>
-				</div>
-			</div>
-			<p class="mt-1 text-p-sm text-ink-gray-6">You can ask questions now and set these up any time.</p>
+			<h2 id="workspace-setup-heading" class="text-xl-semibold text-ink-gray-9">Set up this workspace</h2>
+			<p class="mt-1 text-p-sm text-ink-gray-6">Start chatting now or add what you need below.</p>
 		</div>
 
 		<div
@@ -222,8 +213,7 @@ onBeforeUnmount(() => cancelAnimationFrame(refocusFrame));
 				<TransitionGroup
 					v-if="width"
 					tag="div"
-					class="relative"
-					:class="rows ? 'flex flex-col gap-3' : ['grid gap-4', steps.length < 3 ? 'grid-cols-2' : 'grid-cols-3']"
+					class="relative flex flex-col gap-3"
 					move-class="transition-transform duration-300 ease-out-strong motion-reduce:transition-none"
 					enter-active-class="transition-[opacity,transform] duration-200 ease-out-strong motion-reduce:transition-opacity"
 					enter-from-class="scale-[0.97] opacity-0 motion-reduce:scale-100"
@@ -235,6 +225,7 @@ onBeforeUnmount(() => cancelAnimationFrame(refocusFrame));
 					<WorkspaceSetupCard
 						v-for="(step, index) in cards"
 						:key="`${step.key}:${rows ? 'row' : 'card'}`"
+						horizontal
 						:style="{ '--greet-delay': `${GREET_DELAYS_MS[index] ?? 0}ms` }"
 						:step="step"
 						:compact="rows"

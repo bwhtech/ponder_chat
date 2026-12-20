@@ -147,7 +147,7 @@ describe.skipIf(!base)("ConnectorStore", () => {
 				const secret = { verifier: "v", redirectUrl: "http://localhost/cb", credentials: { client: { client_id: "c" } }, draft: { name: "S", url: "https://s.example/mcp", transport: "http" as const, oauthClientId: null } };
 				yield* store.saveSignIn(`state-${run}`, person, null, secret);
 				assert.isTrue(Option.isNone(yield* store.takeSignIn(`state-${run}`, other)));
-				assert.deepStrictEqual(yield* store.takeSignIn(`state-${run}`, person), Option.some({ connectionId: null, secret }));
+				assert.deepStrictEqual(yield* store.takeSignIn(`state-${run}`, person), Option.some({ connectionId: null, sharedConnectorId: null, secret }));
 				assert.isTrue(Option.isNone(yield* store.takeSignIn(`state-${run}`, person)));
 				// An expired one is none.
 				yield* store.saveSignIn(`old-${run}`, person, null, secret);

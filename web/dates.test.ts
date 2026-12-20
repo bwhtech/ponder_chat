@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clockTime, dayAndTime, fromNow, fullDate, shortDay, when } from "./dates";
+import { clockTime, dayAndTime, fromNow, fullDate, shortDay, when, whenShort } from "./dates";
 
 // Local times, so the expectations hold in any time zone.
 const NOW = new Date(2026, 10, 20, 12, 0, 0);
@@ -31,6 +31,17 @@ describe("when", () => {
 	it("is a date from a week back, with the year when not this year", () => {
 		expect(when(at(2026, 10, 5, 9))).toBe("5 Nov");
 		expect(when(at(2025, 0, 2, 9))).toBe("2 Jan 2025");
+	});
+});
+
+describe("whenShort", () => {
+	it("formats compact relative times for phone rows, falling back to dates past a week", () => {
+		expect(whenShort(ago(10 * SECOND))).toBe("now");
+		expect(whenShort(ago(5 * MINUTE))).toBe("5m");
+		expect(whenShort(ago(3 * HOUR))).toBe("3h");
+		expect(whenShort(ago(3 * DAY))).toBe("3d");
+		expect(whenShort(at(2026, 10, 5, 9))).toBe("5 Nov");
+		expect(whenShort(at(2025, 0, 2, 9))).toBe("2 Jan 2025");
 	});
 });
 

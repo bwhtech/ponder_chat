@@ -10,6 +10,7 @@ import type { Services } from "../runtime/layer.ts";
 import { route } from "../runtime/route.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
 import * as Connectors from "./Connectors.ts";
+import * as WorkspaceConnectors from "./WorkspaceConnectors.ts";
 import { ConnectorFailed, ConnectorProblem, describeError, NeedsSignIn } from "./errors.ts";
 import { probe } from "./probe.ts";
 import { validate } from "../validate.ts";
@@ -86,16 +87,15 @@ function answer<T extends object, E>(c: Context<Env>, effect: Effect.Effect<T, E
 	);
 }
 
-const problemAnswer = (c: Context<Env>, error: string) => c.json({ error }, 400);
-const failureAnswer = (c: Context<Env>, error: string) => c.json({ error }, 502);
+const errorAnswer = (c: Context<Env>, error: string, status: 400 | 502) => c.json({ error }, status);
 
-function refusal(c: Context<Env>, cause: Cause.Cause<unknown>): Effect.Effect<ReturnType<typeof problemAnswer> | ReturnType<typeof failureAnswer>> {
+function refusal(c: Context<Env>, cause: Cause.Cause<unknown>): Effect.Effect<ReturnType<typeof errorAnswer>> {
 	if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause as Cause.Cause<never>);
 	const error = Cause.squash(cause);
 	const zod = error instanceof ConnectorFailed ? error.cause : error;
-	if (zod instanceof z.ZodError) return Effect.succeed(problemAnswer(c, zod.issues[0]?.message ?? "That request is not valid."));
-	if (error instanceof ConnectorProblem || error instanceof NeedsSignIn) return Effect.succeed(problemAnswer(c, error.message));
-	return Effect.as(Effect.logWarning("connectors:", error), failureAnswer(c, describeError(error)));
+	if (zod instanceof z.ZodError) return Effect.succeed(errorAnswer(c, zod.issues[0]?.message ?? "That request is not valid.", 400));
+	if (error instanceof ConnectorProblem || error instanceof NeedsSignIn) return Effect.succeed(errorAnswer(c, error.message, 400));
+	return Effect.as(Effect.logWarning("connectors:", error), errorAnswer(c, describeError(error), 502));
 }
 
 /**
@@ -112,34 +112,65 @@ export function oauthCallback(c: Context) {
 			const found = yield* Auth.Auth.use((auth) => auth.getSession(c.req.raw.headers));
 			const session = Option.getOrUndefined(found);
 			let message: SignInMessage;
+			let workspaceSlug: string | undefined;
 			if (!session) message = failed("Sign in to Ponder first, then connect again.");
 			else if (query.error) {
-				if (query.state) yield* ConnectorStore.ConnectorStore.use((store) => store.takeSignIn(query.state!, session.user.id));
-				message = failed(query.error === "access_denied" ? "The sign-in was cancelled. Nothing was saved." : `The server ended the sign-in: ${query.error_description || query.error}`);
+				let sharedTarget: ConnectorStore.SharedSignInTarget | undefined;
+				if (query.state) {
+					const taken = yield* ConnectorStore.ConnectorStore.use((store) => store.takeSignIn(query.state!, session.user.id));
+					sharedTarget = Option.getOrUndefined(taken)?.secret.shared;
+					workspaceSlug = sharedTarget?.workspaceSlug;
+				}
+				message = {
+					...failed(query.error === "access_denied" ? "The sign-in was cancelled. Nothing was saved." : `The server ended the sign-in: ${query.error_description || query.error}`),
+					...(sharedTarget && {
+						scope: sharedTarget.scope,
+						sharedConnectorId: sharedTarget.connectorId,
+						...(sharedTarget.workspaceId && { workspaceId: sharedTarget.workspaceId }),
+					}),
+				};
 			} else if (!query.code || !query.state) message = failed("The sign-in came back without a code. Try again.");
 			else {
 				const params = { state: query.state, code: query.code, issuer: query.iss };
-				message = yield* connectors((service) => service.completeSignIn(session.user.id, params)).pipe(
-					Effect.map(({ id }): SignInMessage => ({ type: "ponder:connector-sign-in", ok: true, id })),
-					Effect.catchCause((cause): Effect.Effect<SignInMessage> => {
+				const completed = yield* WorkspaceConnectors.WorkspaceConnectors.use((service) => service.completeSignIn(session.user.id, params)).pipe(
+					Effect.map((done): { message: SignInMessage; workspaceSlug?: string } => ({
+						message: {
+							type: "ponder:connector-sign-in",
+							ok: true,
+							id: done.id,
+							...(done.scope && { scope: done.scope }),
+							...(done.sharedConnectorId && { sharedConnectorId: done.sharedConnectorId }),
+							...(done.workspaceId && { workspaceId: done.workspaceId }),
+						},
+						workspaceSlug: done.workspaceSlug,
+					})),
+					Effect.catchCause((cause): Effect.Effect<{ message: SignInMessage; workspaceSlug?: string }> => {
 						if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause as Cause.Cause<never>);
 						const error = Cause.squash(cause);
-						return Effect.as(Effect.logWarning("connectors: sign-in:", error), failed(describeError(error)));
+						return Effect.as(Effect.logWarning("connectors: sign-in:", error), { message: failed(describeError(error)) });
 					}),
 				);
+				message = completed.message;
+				workspaceSlug = completed.workspaceSlug;
 			}
 			if (query.state) message.state = query.state;
-			return c.html(callbackPage(message), 200, { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+			return c.html(callbackPage(message, workspaceSlug), 200, { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
 		}),
 	);
 }
 
 const failed = (error: string): SignInMessage => ({ type: "ponder:connector-sign-in", ok: false, error });
 
-function callbackPage(message: SignInMessage) {
+function callbackPage(message: SignInMessage, workspaceSlug?: string) {
 	// JSON in a script: "<" is escaped, so no value can close the script tag.
 	const data = JSON.stringify(message).replace(/</g, "\\u003c");
-	const back = new URLSearchParams({ settings: "connectors", ...(message.id && { connector: message.id }), ...(message.error && { connector_error: message.error }) });
+	const back = workspaceSlug
+		? new URLSearchParams({
+				w: workspaceSlug,
+				...(message.ok && message.sharedConnectorId && { workspace_connector: message.sharedConnectorId }),
+				...(message.error && { connector_error: message.error }),
+			})
+		: new URLSearchParams({ settings: "connectors", ...(message.id && { connector: message.id }), ...(message.error && { connector_error: message.error }) });
 	return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Ponder Chat</title>
 <style>body{font:15px system-ui,sans-serif;color:#555;display:grid;place-items:center;height:100vh;margin:0}</style></head>

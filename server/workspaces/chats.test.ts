@@ -30,6 +30,7 @@ const Replies = await import("../workflow/replies.ts");
 const WorkflowRuns = await import("../workflow/WorkflowRuns.ts");
 const Threads = await import("../threads/Threads.ts");
 const Workspaces = await import("./Workspaces.ts");
+const ConnectorStore = await import("../mcp/ConnectorStore.ts");
 const Invites = await import("../people/Invites.ts");
 const Teams = await import("../teams/Teams.ts");
 const AdminEvents = await import("../admin/AdminEvents.ts");
@@ -104,6 +105,7 @@ describe.skipIf(!base)("chats in a workspace", () => {
 				// Before Workspaces, as at start-up: a document's log references `runs`.
 				yield* Runs.Runs.use((runs) => runs.migrate);
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
+				yield* ConnectorStore.ConnectorStore.use((store) => store.migrate);
 				// The team tables (teams/tables.ts): a person's access reads their teams' grants.
 				yield* Invites.Invites.use((invites) => invites.migrate);
 				yield* Teams.Teams.use((teams) => teams.migrate);

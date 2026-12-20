@@ -37,9 +37,9 @@ To use another Postgres, set `E2E_DATABASE_URL`. The database's name must end in
 1. Drops the test database and makes it again.
 2. Creates the workflow's tables (`npx bootstrap`).
 3. Starts the fake OpenRouter (`e2e/fake/server.ts`) on port 3598.
-4. Starts the test MCP servers (`e2e/mcp/server.ts`) on ports 3599 and 3600, and a stand-in for Microsoft's sign-in (`e2e/microsoft/server.ts`) on port 3601 (`E2E_MICROSOFT_PORT`). Ponder reaches it through `PONDER_MICROSOFT_AUTHORITY`, once a test sets up sign-in with Microsoft (`tests/microsoft-sign-in.spec.ts`).
+4. Starts the test MCP servers (`e2e/mcp/server.ts`) on ports 3599, 3600, 3603 (`E2E_MCP_OAUTH2_PORT`) and 3604 (`E2E_MCP_NOT_FRAPPE_PORT`), and a stand-in for Microsoft's sign-in (`e2e/microsoft/server.ts`) on port 3601 (`E2E_MICROSOFT_PORT`). Ponder reaches it through `PONDER_MICROSOFT_AUTHORITY`, once a test sets up sign-in with Microsoft (`tests/microsoft-sign-in.spec.ts`).
 5. Starts a stand-in for RAG Max (`server/rag/fake-rag-max.ts`) on port 3602 (`E2E_RAG_PORT`), which reads, searches and answers from workspace documents. It reads each PDF by itself in about a second. It fails the first reading of a PDF that holds `RAGMAX-FAIL`, keeps one that holds `RAGMAX-SLOW` Indexing, and finds no answer to a question that holds `RAGMAX-NOT-FOUND`. Its answer cites page 2 of the first ready document (`tests/workspaces-documents.spec.ts`).
-6. Starts Ponder's build on port 3597. Ponder sends every OpenRouter call and every email to the fake, through `OPENROUTER_BASE_URL` and `CLOUDFLARE_API_URL`, and its documents to the stand-in for RAG Max, through `RAG_URL` and `RAG_API_KEY`. `MCP_ALLOW_PRIVATE_NETWORKS=1` lets connectors reach the test MCP servers on 127.0.0.1.
+6. Starts Ponder's build on port 3597. Ponder sends every OpenRouter call and every email to the fake, through `OPENROUTER_BASE_URL` and `CLOUDFLARE_API_URL`, and its documents to the stand-in for RAG Max, through `RAG_URL` and `RAG_API_KEY`. `MCP_ALLOW_PRIVATE_NETWORKS=1` lets connectors reach the test MCP servers on 127.0.0.1. Dashboards are on: their frames come from `http://embed.localhost:3597` (`PONDER_EMBED_HOST`), and Ponder listens on both loopback addresses (`HOST=::`), because `embed.localhost` resolves to `::1` first.
 
 Tracing is on, and Ponder sends its traces to the fake, at `/v1/traces`. `fake.spans()` reads them (`tests/tracing.spec.ts`). To see the tests' traces in a local Jaeger instead, set `E2E_OTEL_ENDPOINT=http://127.0.0.1:4318` (README, "Tracing"). Then `tracing.spec.ts` fails, because the fake gets no spans.
 
@@ -113,6 +113,9 @@ expect(JSON.stringify(call.messages)).toContain("pear,7");
 | `http://127.0.0.1:3599/open/mcp` | None. |
 | `http://127.0.0.1:3599/key/mcp` | The header `Authorization: Bearer shop-key`. |
 | `http://127.0.0.1:3600/mcp` | OAuth, with dynamic client registration. Its sign-in page says yes at once. |
+| `http://127.0.0.1:3600/scoped/mcp` | The same, but its tokens have the scope `mcp`: the Frappe site below takes them for MCP only. |
+| `http://127.0.0.1:3603/mcp` | OAuth, on a second Frappe site. |
+| `http://127.0.0.1:3604/mcp` | OAuth, on a server that is not a Frappe site. |
 
 The model calls a connector's tool through `connector_call`, with the tool's name `<slug>__<tool>`. The slug comes from the connector's name. For a connector named "Shop":
 
@@ -124,6 +127,10 @@ await fake.chat({ match: order, steps: [{ toolCalls: [call] }, { text: "It shipp
 To search first, add a step with `{ name: "connector_search", input: { query: "find order" } }`.
 
 `GET http://127.0.0.1:3599/__mcp/calls?match=<text>` lists the tool calls that the servers ran, with their arguments. All tests share the servers, so put a value that is unique to the test in the arguments, such as an order number, and match on it. `e2e/tests/connectors.spec.ts` has examples.
+
+### Test a Dashboard
+
+The OAuth servers on 3600 and 3603 are also stand-ins for stock Frappe sites (`e2e/mcp/frappe.ts`), for Workspace Dashboards. Each sign-in is a Frappe user of its own (`user1@frappe.test`, `user2@…`), so two people see two users. The site answers `ping`, `frappe.auth.get_logged_user`, `frappe.client.get_value` and `POST /api/method/demo.query`, and draws pages under `/insights/` and `/desk/`, with Frappe's own `X-Frame-Options` and Guest cookies. A page's script checks the cookies as Desk does, calls `demo.query`, changes its route with its "Q4 in APAC" button, and links to another site. `GET /__frappe/requests?since=&path=` lists what reached the site. `e2e/dashboards.ts` adds Connectors and Dashboards through the API, signs a person in to a Connector without its popup, and reads the page in the frame. `tests/workspace-dashboards*.spec.ts` have examples.
 
 CI also runs `server/mcp.check.ts`, which checks what the browser can't reach, such as token refresh and the private-network guard.
 
