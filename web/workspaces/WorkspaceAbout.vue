@@ -75,7 +75,7 @@ const loneEmptyInstructions = computed(
 const loneEmptyDocuments = computed(() => showEmpty.value && props.workspace.documents.length === 0 && emptyCount.value === 1 && !shared.value);
 const instructionsCompact = computed(() => oneColumn.value || loneEmptyInstructions.value);
 const instructionsWide = computed(() => Boolean(instructions.value) || loneEmptyInstructions.value);
-const documentsCompact = computed(() => oneColumn.value || loneEmptyDocuments.value);
+const documentsCompact = computed(() => oneColumn.value || emptyCount.value === 1);
 const documentsWide = computed(() => (props.workspace.documents.length > 0 && !shared.value && instructionsWide.value) || loneEmptyDocuments.value);
 const singleColumnsBeforeConnectors = computed(
 	() => Number(showInstructions.value && !instructionsWide.value) + Number(showDocuments.value && !documentsWide.value) + Number(shared.value),
@@ -151,7 +151,7 @@ defineExpose<AboutHandle>({
 	>
 		<!-- Two columns only when the column itself is wide enough, not the window: with the side panel open, the
 		     column is narrow on a wide screen, and two columns would cut every name short. -->
-		<div class="grid gap-y-8" :class="gridLayoutClass">
+		<div class="grid gap-y-6" :class="gridLayoutClass">
 			<Transition :appear="opened" v-bind="COME_IN">
 				<WorkspaceInstructions
 					v-if="showInstructions"

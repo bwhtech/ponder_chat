@@ -117,10 +117,10 @@ onBeforeUnmount(() => clearTimeout(greetTimer));
 
 /**
  * What Tab reaches scrolls clear of the message box: the page keeps scroll padding at the
- * bottom as tall as the box's row and its fade (40px). The box grows with its text, files and
+ * bottom as tall as the box's row and its fade and inset (24px). The box grows with its text, files and
  * the credits alert, so the padding follows its height.
  */
-const FADE_PX = 40;
+const FADE_PX = 24;
 const dock = ref<HTMLElement | null>(null);
 const dockHeight = ref(0);
 const dockObserver = new ResizeObserver(([entry]) => (dockHeight.value = entry ? Math.ceil(entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height) : 0));
@@ -343,19 +343,21 @@ function addDashboard() {
 }
 
 /**
- * A new name from the title shows at once; the sidebar and a chat's breadcrumb follow once it
- * is saved. If saving fails, the old name comes back.
+ * A new name or icon from the title shows at once; the sidebar and a chat's breadcrumb follow once it
+ * is saved. If saving fails, only the edited field rolls back.
  */
-async function rename(name: string) {
+async function updateHeading(change: { name: string } | { icon: string | null }) {
 	const before = detail.value;
 	if (!before) return;
 	changes++;
-	detail.value = { ...before, name };
+	const field = "name" in change ? "name" : "icon";
+	detail.value = { ...before, ...change };
+	const pending = detail.value[field];
 	try {
-		const saved = await updateWorkspace(before.id, { name });
-		if (detail.value?.id === saved.id) detail.value = saved;
+		const saved = await updateWorkspace(before.id, change);
+		if (detail.value?.id === saved.id && detail.value[field] === pending) detail.value = { ...detail.value, [field]: saved[field] };
 	} catch (error) {
-		if (detail.value?.id === before.id) detail.value = { ...detail.value, name: before.name };
+		if (detail.value?.id === before.id && detail.value[field] === pending) detail.value = { ...detail.value, [field]: before[field] };
 		toast.error((error as Error).message);
 	}
 }
@@ -430,7 +432,15 @@ function askDelete() {
 		<div class="scroll-gutter-match flex min-w-0 items-center gap-2">
 			<slot name="start" />
 			<h1 v-if="missing || loadError" class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9 md:sr-only">Workspace</h1>
-			<WorkspaceHeading v-else-if="summary" :workspace="summary" :ready="Boolean(detail)" @rename="rename" @share="share" @delete="askDelete" />
+			<WorkspaceHeading
+				v-else-if="summary"
+				:workspace="summary"
+				:ready="Boolean(detail)"
+				@rename="updateHeading({ name: $event })"
+				@icon="updateHeading({ icon: $event })"
+				@share="share"
+				@delete="askDelete"
+			/>
 			<div v-else class="flex min-w-0 flex-1 items-center justify-between gap-2">
 				<div class="flex min-w-0 items-center gap-2">
 					<Skeleton class="size-6 shrink-0 rounded-4" />
@@ -467,16 +477,16 @@ function askDelete() {
 		@dragleave="pageDragLeave"
 		@dragover="pageDragOver"
 		@drop="pageDrop"
-		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-y-contain [--scroll-fade-size:40px] sm:[scrollbar-gutter:stable_both-edges]"
+		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-y-contain [--scroll-fade-size:12px] sm:[scrollbar-gutter:stable_both-edges]"
 		:style="{ scrollPaddingBottom: `${dockHeight + FADE_PX}px` }"
 	>
 		<div class="flex min-h-full flex-col">
 			<div ref="dock" class="pointer-events-none sticky bottom-0 z-20 order-last" data-slot="workspace-dock">
 				<div class="mx-auto w-full max-w-[720px] px-4 sm:px-5">
 					<div class="pointer-events-auto relative min-w-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5">
-						<!-- The page's background behind the box, fading in over 40px above it, as a chat fades out above its box. -->
+						<!-- The page's background behind the box, fading in over 12px above it, as a chat fades out above its box. -->
 						<div
-							class="pointer-events-none absolute -inset-x-4 -top-10 bottom-0 -z-10 bg-surface-base [mask-image:linear-gradient(to_bottom,transparent,#000_40px)] sm:-inset-x-5"
+							class="pointer-events-none absolute -inset-x-4 -top-6 bottom-0 -z-10 bg-surface-base [mask-image:linear-gradient(to_bottom,transparent,#000_12px)] sm:-inset-x-5"
 							aria-hidden="true"
 						/>
 						<WorkspaceComposer
@@ -499,7 +509,7 @@ function askDelete() {
 				<!-- Fades in when the workspace and the person's chats in it are here, unless the setup greets; a workspace
 				     made here, or opened before, shows at once. -->
 				<Transition :css="!greeting" enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
-					<div v-if="ready && detail" :key="detail.id" class="flex flex-col gap-8" :data-greet="greeting || undefined">
+					<div v-if="ready && detail" :key="detail.id" class="flex flex-col gap-6" :data-greet="greeting || undefined">
 						<WorkspaceChats v-if="chats.length" :chats="chats" :shared="isShared(detail)" @open="emit('openChat', $event)" />
 						<WorkspaceOnboarding
 							v-else

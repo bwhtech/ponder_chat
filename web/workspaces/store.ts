@@ -31,7 +31,7 @@ export type TeamMatch = Answer<typeof client.api.teams.$get>["teams"][number];
 /** General access: "ask" while everyone in the organisation can ask in it. */
 export type OrgAccess = "none" | "ask";
 /** Every workspace starts private: an admin opens it to everyone from Share. */
-export type WorkspaceInput = { name: string; instructions: string };
+export type WorkspaceInput = { name: string; instructions: string; icon?: string | null };
 
 export const workspaces = ref<WorkspaceSummary[]>([]);
 /** The list came from the server: until then the sidebar shows skeleton rows. */
@@ -189,7 +189,7 @@ export function openingWorkspace(idOrSlug: string) {
 const madeHere = new Map<string, WorkspaceDetail>();
 
 export async function createWorkspace(input: WorkspaceInput) {
-	const { workspace } = await unwrap(client.api.workspaces.$post({ json: { ...input, icon: null } }), "The workspace could not be made.");
+	const { workspace } = await unwrap(client.api.workspaces.$post({ json: { ...input, icon: input.icon ?? null } }), "The workspace could not be made.");
 	madeHere.set(workspace.slug, workspace);
 	await loadWorkspaces();
 	return workspace;

@@ -10,7 +10,7 @@ const bars = [19, 32, 24, 40, 31, 47];
 </script>
 
 <template>
-	<div class="scene relative isolate overflow-hidden rounded-4" :class="[kind, compact ? 'size-16' : 'h-32']" aria-hidden="true">
+	<div class="scene relative isolate overflow-hidden rounded-4" :class="[kind, compact ? 'size-16' : 'h-24']" aria-hidden="true">
 		<svg class="absolute inset-0 size-full" :viewBox="compact ? '0 -26 180 180' : '0 0 180 128'" fill="none" stroke-linecap="round" stroke-linejoin="round">
 			<!-- The tip and the end of the ink move the same distance in the notebook's coordinates. -->
 			<g v-if="kind === 'instructions'" transform="rotate(-7 83 66)">
@@ -216,6 +216,10 @@ const bars = [19, 32, 24, 40, 31, 47];
 
 .scene {
 	background: color-mix(in srgb, var(--tint) 12%, var(--surface-base));
+}
+
+[data-theme="dark"] .paper {
+	opacity: 0.9;
 }
 
 .scene::before {

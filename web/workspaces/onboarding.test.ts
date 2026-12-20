@@ -120,7 +120,7 @@ describe("who can use a workspace, in a word and an icon", () => {
 		expect(accessIcon(summary("ask", "ask", 0))).toBe("lucide-building-2");
 		expect(accessIcon(summary("ask", "owner", 3))).toBe("lucide-building-2");
 		expect(accessIcon(summary("none", "owner", 2))).toBe("lucide-users");
-		expect(accessIcon(summary("none", "owner", 0))).toBe("lucide-lock");
+		expect(accessIcon(summary("none", "owner", 0))).toBe("lucide-folder");
 		expect(sharedWith(summary("ask", "edit", 2))).toBe("Everyone");
 		expect(sharedWith(summary("none", "ask", 2))).toBe("Shared with you");
 		expect(sharedWith(summary("none", "owner", 1))).toBe("You and 1 person");

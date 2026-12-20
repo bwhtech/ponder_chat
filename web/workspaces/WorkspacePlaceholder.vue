@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Skeleton } from "frappe-ui";
 import { computed } from "vue";
 import { accessIcon, workspaceByKey } from "./store";
@@ -18,8 +19,8 @@ const workspace = computed(() => workspaceByKey(props.slugOrId));
 		<div class="scroll-gutter-match flex min-w-0 items-center gap-2">
 			<slot name="start" />
 			<template v-if="workspace">
-				<span class="flex size-6 shrink-0 items-center justify-center rounded-4 bg-surface-gray-2 text-ink-gray-7" aria-hidden="true">
-					<span :class="[accessIcon(workspace), 'size-3.5']" />
+				<span class="flex size-7 shrink-0 [@media(pointer:coarse)]:size-10 items-center justify-center rounded-4 bg-surface-gray-2 text-ink-gray-7" aria-hidden="true">
+					<WorkspaceIcon :name="workspace.icon" :fallback="accessIcon(workspace)" class="size-4" />
 				</span>
 				<h1 class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9">{{ workspace.name }}</h1>
 			</template>

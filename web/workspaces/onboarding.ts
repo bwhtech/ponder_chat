@@ -21,9 +21,9 @@ export type SetupStep = {
 const TEXT: Record<SetupStepKey, Omit<SetupStep, "key" | "done">> = {
 	instructions: { title: "Instructions", description: "Tell Ponder how to answer here.", action: "Add instructions" },
 	documents: { title: "Sources", description: "Add files for Ponder to answer from.", action: "Upload files" },
-	connectors: { title: "Connectors", description: "Connect tools to use here.", action: "Add connector" },
-	people: { title: "People", description: "Choose who can ask here.", action: "Share workspace" },
-	dashboards: { title: "Dashboards", description: "Show a live Frappe page next to the chats.", action: "Add dashboard" },
+	connectors: { title: "Connectors", description: "Give Ponder access to your tools.", action: "Add connector" },
+	people: { title: "People", description: "Invite people to this workspace.", action: "Share workspace" },
+	dashboards: { title: "Dashboards", description: "Open a live Frappe page beside your chat.", action: "Add dashboard" },
 };
 
 /** One step, as its card shows it. */

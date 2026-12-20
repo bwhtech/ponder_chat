@@ -25,7 +25,7 @@ const dashboards = computed(() => props.workspace.dashboards);
 
 /** Each person's own connection, in a word, when it stops the Dashboard from opening. */
 const STATUS_NOTE: Record<Exclude<DashboardStatus, "connected">, { text: string; tone: string }> = {
-	not_connected: { text: "Not connected", tone: "text-ink-gray-6" },
+	not_connected: { text: "Not connected", tone: "rounded-3 bg-surface-amber-2 px-1.5 py-0.5 text-ink-amber-8 dark:text-ink-amber-7" },
 	needs_sign_in: { text: "Sign-in ended", tone: "text-ink-amber-8 dark:text-ink-amber-7" },
 	disabled: { text: "Turned off", tone: "text-ink-gray-6" },
 	error: { text: "Not working", tone: "text-ink-red-6" },

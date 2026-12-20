@@ -165,6 +165,8 @@ const skills = await vi.hoisted(async () => {
 });
 
 vi.mock("frappe-ui", () => ({
+	Popover: stubs.slotted("Popover"),
+	BottomSheet: stubs.slotted("BottomSheet"),
 	Button: stubs.Button,
 	Dialog: stubs.Dialog,
 	Dropdown: stubs.Dropdown,

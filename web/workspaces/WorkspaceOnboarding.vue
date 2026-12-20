@@ -122,9 +122,9 @@ defineExpose<UploadHandle>({ upload });
 </script>
 
 <template>
-	<!-- The page puts 32px between this and the sections; the setup and the errors carry it at their
-	     bottom instead (-mb-8), so it folds away with them. -->
-	<div v-if="steps.length" class="-mb-8">
+	<!-- The page puts 24px between this and the sections; the setup and the errors carry it at their
+	     bottom instead (-mb-6), so it folds away with them. -->
+	<div v-if="steps.length" class="-mb-6">
 		<p class="sr-only" role="status" data-slot="workspace-setup-status">{{ announcement }}</p>
 		<Transition
 			leave-active-class="grid transition-[grid-template-rows,opacity] duration-[300ms,150ms] ease-out-strong motion-reduce:transition-[opacity] motion-reduce:duration-150 motion-reduce:ease-out-strong [&>*]:min-h-0 [&>*]:overflow-hidden"
@@ -137,7 +137,7 @@ defineExpose<UploadHandle>({ upload });
 				<div>
 					<WorkspaceSetup
 						ref="setup"
-						:class="errors.length ? 'pb-3' : 'pb-8'"
+						:class="errors.length ? 'pb-3' : 'pb-6'"
 						:steps="steps"
 						:uploading="uploading"
 						:upload="upload"
@@ -151,7 +151,7 @@ defineExpose<UploadHandle>({ upload });
 				</div>
 			</div>
 		</Transition>
-		<ul v-if="errors.length" class="space-y-1 pb-8" role="alert" data-slot="document-upload-errors">
+		<ul v-if="errors.length" class="space-y-1 pb-6" role="alert" data-slot="document-upload-errors">
 			<li v-for="error in errors" :key="error" class="break-words text-p-sm text-ink-red-6">{{ error }}</li>
 		</ul>
 	</div>

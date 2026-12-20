@@ -5,7 +5,8 @@ import type { SetupStep } from "./onboarding";
 import WorkspaceSetupArt from "./WorkspaceSetupArt.vue";
 
 /**
- * One setup step to do (WorkspaceSetup.vue): its scene, its title, what it is for, and what
+ * One setup step (WorkspaceSetup.vue). Horizontal cards put the action next to the text.
+ * Each card has its scene, its title, what it is for, and what
  * does it. As a card, its button is under the text, and its click area covers the whole card,
  * which the hover moves too. `compact`, a row: the scene in a small tile, and the row is the
  * button, named for what it does ("Add instructions"), with the line under the title as its
@@ -17,7 +18,7 @@ import WorkspaceSetupArt from "./WorkspaceSetupArt.vue";
  * already names the step. A card has no title: the scene, the line and the button. A row puts
  * what it does ("Add instructions") where the title was, and is named for that alone.
  */
-const props = defineProps<{ step: SetupStep; busy?: boolean; dropping?: boolean; compact?: boolean; untitled?: boolean }>();
+const props = defineProps<{ step: SetupStep; busy?: boolean; dropping?: boolean; compact?: boolean; horizontal?: boolean; untitled?: boolean }>();
 const emit = defineEmits<{ act: [] }>();
 
 const label = computed(() => (props.busy ? "Uploading…" : props.dropping ? "Drop to upload" : props.step.action));
@@ -29,7 +30,7 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 	<article
 		class="group relative flex rounded-6 border border-outline-gray-1 bg-surface-base p-2 shadow-sm dark:border-outline-gray-2"
 		:class="
-			compact
+			compact || horizontal
 				? 'items-center gap-3 pe-3 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 motion-reduce:transition-none'
 				: 'flex-col transition-[transform,border-color] duration-[120ms] ease-out-strong can-hover:hover:border-outline-gray-2 has-[button:active]:scale-[0.99] motion-reduce:transition-none'
 		"
@@ -39,7 +40,7 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 		:data-layout="compact ? 'row' : 'card'"
 	>
 		<div class="relative shrink-0">
-			<WorkspaceSetupArt :kind="step.key" :compact="compact" />
+			<WorkspaceSetupArt :kind="step.key" :compact="compact || horizontal" />
 			<Transition
 				enter-from-class="opacity-0"
 				enter-active-class="transition-opacity duration-[120ms] ease-out-strong motion-reduce:transition-none"
@@ -57,23 +58,34 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 			</Transition>
 		</div>
 
-		<template v-if="compact">
+		<template v-if="compact || horizontal">
 			<div class="min-w-0 flex-1">
 				<h3 v-if="!untitled" :id="titleId" class="text-base font-medium text-ink-gray-9">{{ step.title }}</h3>
 				<p v-else class="text-base font-medium text-ink-gray-9">{{ step.action }}</p>
 				<p :id="descriptionId" class="mt-0.5 text-pretty text-p-sm text-ink-gray-6">{{ busy || dropping ? label : step.description }}</p>
 			</div>
-			<LoadingIndicator v-if="busy" class="size-4 shrink-0 text-ink-gray-5" />
-			<span v-else class="lucide-chevron-right size-4 shrink-0 text-ink-gray-4" aria-hidden="true" />
-			<!-- Over the whole row: the row is the button. -->
-			<button
-				type="button"
-				class="absolute inset-0 cursor-pointer rounded-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
-				:aria-label="untitled ? step.action : `${step.title}: ${step.action}`"
-				:aria-describedby="descriptionId"
-				:disabled="busy"
+			<Button
+				v-if="!compact"
+				variant="ghost"
+				icon-right="lucide-chevron-right"
+				:label="label"
+				:loading="busy"
+				class="shrink-0 !text-ink-gray-7 after:absolute after:inset-0 after:rounded-6 after:content-['']"
 				@click="emit('act')"
 			/>
+			<template v-else>
+				<LoadingIndicator v-if="busy" class="size-4 shrink-0 text-ink-gray-5" />
+				<span v-else class="lucide-chevron-right size-4 shrink-0 text-ink-gray-4" aria-hidden="true" />
+				<!-- Over the whole row: the row is the button. -->
+				<button
+					type="button"
+					class="absolute inset-0 cursor-pointer rounded-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+					:aria-label="untitled ? step.action : `${step.title}: ${step.action}`"
+					:aria-describedby="descriptionId"
+					:disabled="busy"
+					@click="emit('act')"
+				/>
+			</template>
 		</template>
 		<div v-else class="flex flex-1 flex-col px-2 pb-2 pt-3">
 			<h3 v-if="!untitled" :id="titleId" class="text-base font-medium text-ink-gray-9">{{ step.title }}</h3>

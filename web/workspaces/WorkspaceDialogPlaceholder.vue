@@ -71,13 +71,21 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 			</div>
 			<div class="space-y-4">
 				<template v-if="form">
-					<div class="space-y-1.5">
-						<div class="text-sm leading-tighter text-ink-gray-6">Name</div>
-						<div class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base text-ink-gray-4">{{ NAME_PLACEHOLDER }}</div>
+					<div class="grid grid-cols-[auto_1fr] items-start gap-3">
+						<div class="space-y-1.5">
+							<div class="text-sm leading-tighter text-ink-gray-6">Icon</div>
+							<span class="flex h-7 items-center gap-1.5 rounded-4 bg-surface-gray-2 px-2.5 text-ink-gray-7"
+								><span class="lucide-folder size-4" /><span class="lucide-chevron-down size-3"
+							/></span>
+						</div>
+						<div class="min-w-0 flex-1 space-y-1.5">
+							<div class="text-sm leading-tighter text-ink-gray-6">Name</div>
+							<div class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base text-ink-gray-4">{{ NAME_PLACEHOLDER }}</div>
+						</div>
 					</div>
 					<div class="space-y-1.5">
 						<div class="text-sm leading-tighter text-ink-gray-6">Instructions (optional)</div>
-						<div class="h-[calc(6lh+0.875rem)] overflow-hidden rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 py-1.5 text-p-sm text-ink-gray-4">
+						<div class="h-[calc(5lh+0.875rem)] overflow-hidden rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 py-1.5 text-p-sm text-ink-gray-4">
 							{{ INSTRUCTIONS_PLACEHOLDER }}
 						</div>
 					</div>
@@ -173,6 +181,7 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 					<Button variant="solid" theme="gray" label="Done" @click="closeWorkspaceDialog" />
 				</div>
 				<div v-else class="flex justify-end gap-2 pt-2">
+					<span v-if="form" class="mr-auto flex items-center gap-1.5 text-xs text-ink-gray-6"><span class="lucide-lock size-3" />Private until you share it</span>
 					<Button label="Cancel" @click="closeWorkspaceDialog" />
 					<Button
 						variant="solid"

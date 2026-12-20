@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown, SidebarItem, SidebarLabel } from "frappe-ui";
 import { computed } from "vue";
 import type { WorkspaceDashboardSidebarItem } from "../../shared/dashboards";
@@ -72,8 +73,11 @@ function prefetch(workspace: WorkspaceSummary) {
 						<Button
 							v-if="workspaces.length"
 							variant="ghost"
-							icon="lucide-plus"
+							icon-left="lucide-plus"
+							label="New"
+							size="sm"
 							aria-label="New workspace"
+							title="New workspace"
 							class="touch-target !text-ink-gray-6 hover:!text-ink-gray-8"
 							@click="emit('create')"
 						/>
@@ -121,7 +125,7 @@ function prefetch(workspace: WorkspaceSummary) {
 					@focusin="prefetch(workspace)"
 					@touchstart.passive="prefetch(workspace)"
 				>
-					<template #prefix><span :class="[accessIcon(workspace), 'size-4 text-ink-gray-6']" aria-hidden="true" /></template>
+					<template #prefix><WorkspaceIcon :name="workspace.icon" :fallback="accessIcon(workspace)" class="size-4 text-ink-gray-6" /></template>
 					<!-- The name gives way before the pin, so the pin stays in view; the row's name says "pinned" for screen readers. -->
 					<span class="flex min-w-0 flex-1 items-center" data-slot="row-title">
 						<span class="truncate text-sm leading-tighter">{{ workspace.name }}</span>
@@ -171,7 +175,7 @@ function prefetch(workspace: WorkspaceSummary) {
 					data-slot="workspace-tree"
 				>
 					<div class="min-h-0 overflow-hidden">
-						<div class="space-y-0.5 pt-0.5">
+						<div class="relative space-y-0.5 pt-0.5 before:absolute before:inset-y-1 before:start-4 before:border-s before:border-outline-gray-2">
 							<SidebarItem
 								v-for="dashboard in treeOf(workspace)"
 								:key="dashboard.id"
@@ -182,7 +186,7 @@ function prefetch(workspace: WorkspaceSummary) {
 								data-slot="workspace-tree-dashboard"
 								@click="emit('selectDashboard', workspace.slug, dashboard.slug)"
 							>
-								<template #prefix><span class="lucide-layout-dashboard size-4 text-ink-gray-6" aria-hidden="true" /></template>
+								<template #prefix><span class="lucide-layout-dashboard size-3.5 text-ink-gray-5" aria-hidden="true" /></template>
 							</SidebarItem>
 						</div>
 					</div>

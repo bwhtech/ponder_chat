@@ -15,18 +15,22 @@ const stubs = await vi.hoisted(async () => {
 		name: "Button",
 		props: { label: { type: String, default: "" }, disabled: Boolean },
 		emits: ["click", "focus"],
-		setup: (props, { emit }) => () =>
-			vue.h("button", { type: "button", "data-stub": "Button", disabled: props.disabled, onClick: () => emit("click"), onFocus: () => emit("focus") }, props.label),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "Button", disabled: props.disabled, onClick: () => emit("click"), onFocus: () => emit("focus") }, props.label),
 	});
 	type Option = { label: string; onClick: () => void };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
 		props: { options: { type: Array as () => Option[], default: () => [] } },
-		setup: (props, { slots }) => () =>
-			vue.h("div", { "data-stub": "Dropdown" }, [
-				slots.default?.(),
-				...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
-			]),
+		setup:
+			(props, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Dropdown" }, [
+					slots.default?.(),
+					...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+				]),
 	});
 	const plain = (name: string) => vue.defineComponent({ name, setup: () => () => vue.h("div", { "data-stub": name }) });
 	/** A section: a button for each event it sends, and an `upload` (or `focus`) for the page to call. */
@@ -64,9 +68,17 @@ const mocks = vi.hoisted(() => ({
 	danger: vi.fn<(args: { message: string; onConfirm: () => Promise<void> }) => void>(),
 	toastError: vi.fn<(message: string) => void>(),
 	toastSuccess: vi.fn<(message: string) => void>(),
-	openWorkspaceDialog: vi.fn<
-		(request: { kind: string; workspaceId?: string; onSaved: (value: unknown) => void; onAuthenticateNow?: (connector: unknown) => void; onGone?: () => void; quiet?: boolean }) => void
-	>(),
+	openWorkspaceDialog:
+		vi.fn<
+			(request: {
+				kind: string;
+				workspaceId?: string;
+				onSaved: (value: unknown) => void;
+				onAuthenticateNow?: (connector: unknown) => void;
+				onGone?: () => void;
+				quiet?: boolean;
+			}) => void
+		>(),
 }));
 
 const threads = await vi.hoisted(async () => {
@@ -74,11 +86,19 @@ const threads = await vi.hoisted(async () => {
 	return { chats: ref<ThreadSummary[]>([]), loaded: ref(false) };
 });
 
-vi.mock("frappe-ui", () => ({ Button: stubs.Button, Dropdown: stubs.Dropdown, Skeleton: stubs.plain("Skeleton") }));
+vi.mock("frappe-ui", () => ({
+	Popover: stubs.plain("Popover"),
+	BottomSheet: stubs.plain("BottomSheet"),
+	Button: stubs.Button,
+	Dropdown: stubs.Dropdown,
+	Skeleton: stubs.plain("Skeleton"),
+}));
 vi.mock("./WorkspaceAbout.vue", () => ({ default: stubs.section("WorkspaceAbout", ["instructions", "documents"], { documents: [] }) }));
 vi.mock("./WorkspaceChats.vue", () => ({ default: stubs.section("WorkspaceChats", ["open"], { open: "chat-1" }) }));
 vi.mock("./WorkspaceComposer.vue", () => ({ default: stubs.section("WorkspaceComposer", ["ask"], { ask: { text: "Hi" } }) }));
-vi.mock("./WorkspaceOnboarding.vue", () => ({ default: stubs.section("WorkspaceOnboarding", ["instructions", "connectors", "share", "documents", "finished"], { documents: [] }) }));
+vi.mock("./WorkspaceOnboarding.vue", () => ({
+	default: stubs.section("WorkspaceOnboarding", ["instructions", "connectors", "share", "documents", "finished"], { documents: [] }),
+}));
 vi.mock("./WorkspaceSkeleton.vue", () => ({ default: stubs.plain("WorkspaceSkeleton") }));
 vi.mock("../threads", () => ({
 	useThreads: () => ({ refresh: () => mocks.refreshThreads() }),
@@ -243,7 +263,10 @@ describe("WorkspacePage", () => {
 	it("shows a copy from memory at once, keeps it when offline, and drops an answer for a workspace no longer open", async () => {
 		writeWorkspace(detail({ name: "Cached" }));
 		const slow = deferred<WorkspaceDetail>();
-		mocks.openingWorkspace.mockReturnValueOnce(slow.promise).mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce(detail({ id: "w2", slug: "plans", name: "Plans" }));
+		mocks.openingWorkspace
+			.mockReturnValueOnce(slow.promise)
+			.mockRejectedValueOnce(new Error("Offline"))
+			.mockResolvedValueOnce(detail({ id: "w2", slug: "plans", name: "Plans" }));
 		const wrapper = page();
 		expect(wrapper.findComponent(WorkspaceHeading).props("workspace").name).toBe("Cached");
 		await wrapper.setProps({ slugOrId: "research-again" });
@@ -254,7 +277,10 @@ describe("WorkspacePage", () => {
 		expect(wrapper.text()).not.toContain("Stale");
 
 		const late = deferred<WorkspaceDetail>();
-		mocks.openingWorkspace.mockReset().mockReturnValueOnce(late.promise).mockResolvedValueOnce(detail({ id: "w2", slug: "plans", name: "Plans" }));
+		mocks.openingWorkspace
+			.mockReset()
+			.mockReturnValueOnce(late.promise)
+			.mockResolvedValueOnce(detail({ id: "w2", slug: "plans", name: "Plans" }));
 		await wrapper.setProps({ slugOrId: "slow" });
 		await wrapper.setProps({ slugOrId: "plans" });
 		late.reject(new Error("late failure"));
@@ -411,7 +437,10 @@ describe("WorkspacePage", () => {
 
 	it("reads again when back online or on the tab, and leaves the copy when the read fails", async () => {
 		mocks.openingWorkspace.mockResolvedValue(detail());
-		mocks.fetchWorkspace.mockResolvedValueOnce(detail({ name: "Fresh" })).mockRejectedValueOnce(new Error("Offline")).mockRejectedValueOnce(new ApiError("Gone", 404));
+		mocks.fetchWorkspace
+			.mockResolvedValueOnce(detail({ name: "Fresh" }))
+			.mockRejectedValueOnce(new Error("Offline"))
+			.mockRejectedValueOnce(new ApiError("Gone", 404));
 		const wrapper = page();
 		await flushPromises();
 		window.dispatchEvent(new Event("online"));
@@ -494,22 +523,25 @@ describe("WorkspaceHeading", () => {
 	it("shares, renames from the menu once focus is back on ⋯, and deletes", async () => {
 		vi.useFakeTimers();
 		let wide = false;
-		let onChange: Listener = () => undefined;
+		const listeners = new Set<Listener>();
 		vi.stubGlobal("matchMedia", () => ({
 			get matches() {
 				return wide;
 			},
-			addEventListener: (_: string, listener: Listener) => (onChange = listener),
-			removeEventListener: () => undefined,
+			addEventListener: (_: string, listener: Listener) => listeners.add(listener),
+			removeEventListener: (_: string, listener: Listener) => listeners.delete(listener),
 		}));
 		const wrapper = mount(WorkspaceHeading, { props: { workspace: detail(), ready: true }, attachTo: document.body });
 		await wrapper.get("[data-option=Share]").trigger("click");
 		expect(wrapper.emitted("share")).toHaveLength(1);
 		wide = true;
-		onChange();
+		for (const listener of listeners) listener();
 		await nextTick();
 		expect(wrapper.find("[data-option=Share]").exists()).toBe(false);
-		await wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "Share")?.trigger("click");
+		await wrapper
+			.findAll("[data-stub=Button]")
+			.find((button) => button.text() === "Share")
+			?.trigger("click");
 		expect(wrapper.emitted("share")).toHaveLength(2);
 
 		const menu = wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "");

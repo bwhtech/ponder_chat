@@ -433,7 +433,7 @@ function onSaved() {
 			<SidePanel v-if="panelUsed && !panelInDrawer" />
 		</div>
 
-		<BottomSheet v-if="sheetUsed" v-model:open="sheetOpen" title="Chats">
+		<BottomSheet v-if="sheetUsed" v-model:open="sheetOpen" title="Chats and workspaces">
 			<ChatsPanel
 				sheet
 				:name="name"

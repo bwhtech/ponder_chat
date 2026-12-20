@@ -15,11 +15,8 @@ import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
  * files go up. Files picked, or dropped on the cards, go to `upload` (WorkspaceOnboarding.vue),
  * which settles once they are all up or refused.
  *
- * Two columns for two or four pieces (a balanced 2×2 grid in the 720px column) and three for
- * three. With five, the first three take a third each and the last two take half each. The
- * cards are rows instead, one under the other, when the column is too narrow for that (a phone,
- * or a sidebar and side panel beside it), and when one piece is left: a lone card would leave a
- * hole beside it.
+ * Each step has its own row. Wide cards show the action beside the description,
+ * narrow ones make the entire row the action.
  *
  * The cards rise into place one after another the first time the page shows them (a new
  * workspace is seen once or twice, so it can greet); later they only fade and slide, as pieces
@@ -35,13 +32,6 @@ const emit = defineEmits<{ instructions: []; connectors: []; share: []; dashboar
 
 const cards = computed(() => props.steps.filter((step) => !step.done || (step.key === "documents" && props.uploading > 0)));
 
-/**
- * Cards side by side need this much each, for their scenes; less, and the steps are rows. The
- * steps draw once the width is known (before the first paint), so they do not slide from rows
- * into cards as the page opens.
- */
-const CARD_MIN_PX = 200;
-const GAP_PX = 16;
 const section = ref<HTMLElement>();
 const width = ref(0);
 const widthObserver = new ResizeObserver(([entry]) => (width.value = entry?.contentRect.width ?? 0));
@@ -59,15 +49,10 @@ onBeforeUnmount(() => widthObserver.disconnect());
  * element) just fades, as steps are done. With reduced motion, everything fades in together.
  */
 const GREET_DELAYS_MS = [60, 110, 150, 185, 215];
-const columns = computed(() => (cards.value.length === 3 || cards.value.length === 5 ? 3 : 2));
-// Six tracks let thirds and halves share a grid and keep the same gap as cards leave.
-const span = (index: number) => (columns.value === 3 && index < 3 ? "col-span-2" : "col-span-3");
-const narrow = computed(() => width.value < columns.value * CARD_MIN_PX + (columns.value - 1) * GAP_PX);
-const rows = computed(() => cards.value.length === 1 || narrow.value);
+const rows = computed(() => width.value < 540);
 
 /**
- * The steps' height follows them over 300ms: when the second-last card leaves and the last
- * one becomes a row, the sections under them rise rather than jump. A card or row that
+ * The steps' height follows them over 300ms: when a card leaves, the sections under them rise rather than jump. A card or row that
  * changes layout cross-fades (it has a new key). If its button had focus, the new one takes it.
  */
 const list = ref<HTMLElement>();
@@ -215,8 +200,8 @@ onBeforeUnmount(() => {
 <template>
 	<section ref="section" aria-labelledby="workspace-setup-heading" data-slot="workspace-setup" v-on="drop.listeners">
 		<div data-slot="workspace-setup-intro">
-			<h2 id="workspace-setup-heading" class="text-base-semibold text-ink-gray-9">Set up this workspace</h2>
-			<p class="mt-1 text-p-sm text-ink-gray-6">You can ask questions now and set these up any time.</p>
+			<h2 id="workspace-setup-heading" class="text-xl-semibold text-ink-gray-9">Set up this workspace</h2>
+			<p class="mt-1 text-p-sm text-ink-gray-6">Start chatting now or add what you need below.</p>
 		</div>
 
 		<div
@@ -228,8 +213,7 @@ onBeforeUnmount(() => {
 				<TransitionGroup
 					v-if="width"
 					tag="div"
-					class="relative"
-					:class="rows ? 'flex flex-col gap-3' : 'grid grid-cols-6 gap-4'"
+					class="relative flex flex-col gap-3"
 					move-class="transition-transform duration-300 ease-out-strong motion-reduce:transition-none"
 					enter-active-class="transition-[opacity,transform] duration-200 ease-out-strong motion-reduce:transition-opacity"
 					enter-from-class="scale-[0.97] opacity-0 motion-reduce:scale-100"
@@ -241,7 +225,7 @@ onBeforeUnmount(() => {
 					<WorkspaceSetupCard
 						v-for="(step, index) in cards"
 						:key="`${step.key}:${rows ? 'row' : 'card'}`"
-						:class="!rows && span(index)"
+						horizontal
 						:style="{ '--greet-delay': `${GREET_DELAYS_MS[index] ?? 0}ms` }"
 						:step="step"
 						:compact="rows"
