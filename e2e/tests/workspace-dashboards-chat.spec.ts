@@ -133,6 +133,48 @@ test("the chat beside a Dashboard knows its page, runs its Connector's tools, an
 	});
 });
 
+test("resizing chat leaves the dashboard open and keeps the draft across the mobile breakpoint", async ({ page, person, db }) => {
+	const { workspace, sales } = await dashboards(page, person.id, db);
+	await page.setViewportSize({ width: 1600, height: 900 });
+	await page.goto(dashboardHref(workspace.slug, sales.slug));
+	await dashboardPage.signedIn(page);
+	const drillDown = dashboardPage.frame(page).getByRole("button", { name: "Q4 in APAC" });
+	await drillDown.press("Enter");
+	const resize = page.getByRole("separator", { name: "Resize dashboard chat" });
+	await dashboardPage.chatToggle(page).click();
+	const draft = drawer(page).locator('[data-slot="prompt-input"] textarea');
+	await draft.fill("How is Q4 going?");
+	const width = () => drawer(page).evaluate((element) => element.clientWidth);
+
+	// Drag across the live iframe, then back past the minimum chat width.
+	const handle = await resize.boundingBox();
+	const y = handle!.y + handle!.height / 2;
+	await page.mouse.move(handle!.x, y);
+	await page.mouse.down();
+	await page.mouse.move(handle!.x - 250, y, { steps: 5 });
+	await expect.poll(width).toBe(720);
+	await page.mouse.move(handle!.x + 400, y, { steps: 5 });
+	await page.mouse.up();
+	await expect.poll(width).toBe(380);
+	await resize.press("ArrowLeft");
+	await expect.poll(width).toBeGreaterThan(380);
+	const chosen = await width();
+
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(resize).toBeHidden();
+	await expect.poll(width).toBe(390);
+	await page.setViewportSize({ width: 1600, height: 900 });
+	await expect(resize).toBeVisible();
+	await expect.poll(width).toBe(chosen);
+	await expect(draft).toHaveValue("How is Q4 going?");
+	await expect(dashboardPage.frame(page).locator("#route")).toHaveText("/insights/sales/q4?region=apac");
+
+	await drawer(page).getByRole("button", { name: "Close chat" }).click();
+	await expect(resize).toBeHidden();
+	await dashboardPage.chatToggle(page).click();
+	await expect.poll(width).toBe(chosen);
+});
+
 test.describe("on a phone", () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 

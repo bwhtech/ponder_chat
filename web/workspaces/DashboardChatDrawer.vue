@@ -128,7 +128,7 @@ watch(threadId, () => closePanel());
 <template>
 	<aside
 		ref="root"
-		class="fixed inset-0 z-30 flex flex-col bg-surface-base pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] pt-[env(safe-area-inset-top,0px)] outline-none lg:static lg:z-auto lg:w-[clamp(380px,38vw,600px)] lg:shrink-0 lg:border-l lg:border-outline-gray-1 lg:p-0"
+		class="fixed inset-0 z-30 flex flex-col bg-surface-base pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] pt-[env(safe-area-inset-top,0px)] outline-none lg:static lg:z-auto lg:min-w-0 lg:flex-1 lg:p-0"
 		tabindex="-1"
 		:aria-label="`Chat about ${dashboard.title}`"
 		data-slot="dashboard-chat-drawer"

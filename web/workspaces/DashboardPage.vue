@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown, LoadingIndicator, Skeleton } from "frappe-ui";
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { SplitterGroup, SplitterPanel, SplitterResizeHandle } from "reka-ui";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { DashboardLaunchBlockReason } from "../../shared/dashboards";
 import { dashboardsFeature } from "../account";
 import { Breadcrumbs } from "../breadcrumbs";
@@ -261,10 +262,25 @@ const chatOpen = ref(false);
 const chatToggle = ref<{ $el?: HTMLElement }>();
 const wide = matchMedia("(min-width: 1024px)");
 const beside = ref(wide.matches);
-const onWidth = () => (beside.value = wide.matches);
-wide.addEventListener("change", onWidth);
-onBeforeUnmount(() => wide.removeEventListener("change", onWidth));
+
+// Observe after Reka mounts so it measures the new desktop width before restoring the chat panel.
+let viewport: ResizeObserver | undefined;
+onMounted(() => {
+	viewport = new ResizeObserver(() => (beside.value = wide.matches));
+	viewport.observe(document.documentElement);
+});
+onBeforeUnmount(() => viewport?.disconnect());
 const covered = computed(() => chatOpen.value && !beside.value);
+
+// Reopen at the last desktop width on this dashboard. A full-screen chat never changes it.
+const split = computed(() => chatOpen.value && beside.value);
+const chatPanel = shallowRef<HTMLElement>();
+let chatWidth: number | undefined;
+const initialChatWidth = () => chatWidth ?? Math.min(600, Math.max(380, window.innerWidth * 0.38));
+
+function rememberWidth(width: number) {
+	if (wide.matches) chatWidth = width;
+}
 
 function closeChat() {
 	chatOpen.value = false;
@@ -284,8 +300,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-	<div class="flex min-h-0 min-w-0 flex-1" data-slot="dashboard-page">
-		<div class="flex min-w-0 flex-1 flex-col" :inert="covered || undefined">
+	<!-- Keep the frame mounted across layout changes. Its launch URL works only once. -->
+	<SplitterGroup direction="horizontal" :keyboard-resize-by="2" class="min-h-0 min-w-0 flex-1" data-slot="dashboard-page">
+		<SplitterPanel id="dashboard-main" :order="1" :min-size="40" class="flex min-w-0 flex-col" :inert="covered || undefined">
 			<header data-slot="chat-header" class="flex min-h-12 shrink-0 border-b border-outline-gray-1">
 				<div class="flex min-w-0 flex-1 items-center gap-2 px-4 sm:px-5">
 					<slot name="start" />
@@ -406,13 +423,70 @@ onBeforeUnmount(() => {
 					</EmptyState>
 				</div>
 			</div>
-		</div>
+		</SplitterPanel>
 
-		<DashboardChatDrawer v-if="chatOpen && dashboard && workspace" :workspace="workspace" :dashboard="dashboard" :current-path="currentPath" @close="closeChat" />
-	</div>
+		<!-- Keep the handle mounted so Reka can bind its keyboard controls when the split opens. -->
+		<SplitterResizeHandle
+			v-show="split"
+			:disabled="!split"
+			aria-label="Resize dashboard chat"
+			aria-orientation="vertical"
+			title="Drag to resize chat"
+			class="chat-divider relative z-10 -me-px w-px shrink-0 bg-[var(--outline-gray-1)] focus-visible:outline-none"
+		/>
+		<template v-if="chatOpen && dashboard && workspace">
+			<SplitterPanel
+				v-if="beside"
+				id="dashboard-chat-panel"
+				:order="2"
+				size-unit="px"
+				:default-size="initialChatWidth()"
+				:min-size="380"
+				:max-size="720"
+				class="min-w-[380px] max-w-[720px]"
+				@resize="rememberWidth"
+			>
+				<div ref="chatPanel" class="flex h-full" />
+			</SplitterPanel>
+			<!-- Moving the mounted chat between its desktop panel and the mobile overlay keeps the draft and any streaming reply. -->
+			<Teleport :to="chatPanel ?? 'body'" :disabled="!chatPanel">
+				<DashboardChatDrawer :workspace="workspace" :dashboard="dashboard" :current-path="currentPath" @close="closeChat" />
+			</Teleport>
+		</template>
+	</SplitterGroup>
 </template>
 
 <style scoped>
+/* Extend the hit area over the iframe so it never takes the initial pointer press. */
+.chat-divider::before {
+	content: "";
+	position: absolute;
+	inset: 0 -5px;
+	cursor: ew-resize;
+}
+.chat-divider::after {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: -1px;
+	width: 3px;
+	height: 1.5rem;
+	transform: translateY(-50%);
+	border-radius: 2px;
+	background: var(--outline-gray-3);
+}
+.chat-divider:is(:focus-visible, [data-state="hover"], [data-state="drag"]) {
+	background: var(--outline-gray-4);
+}
+.chat-divider:is(:focus-visible, [data-state="hover"], [data-state="drag"])::after {
+	background: var(--ink-gray-6);
+}
+@media (pointer: coarse) {
+	.chat-divider::before {
+		inset-inline: -15px;
+	}
+}
+
 /* A link styled as frappe-ui's ghost icon Button, as the side panel's (SidePanel.vue). */
 .dashboard-icon {
 	display: flex;
