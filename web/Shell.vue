@@ -4,7 +4,7 @@ import { Button, Skeleton } from "frappe-ui";
 import { toast } from "./toasts";
 import { provideFileViewer } from "frappe-ui-ai-elements";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { dashboardsFeature, me, refreshCredits, signOut } from "./account";
+import { dashboardsFeature, me, refreshCredits, signOut, sites } from "./account";
 import BreadcrumbsStandIn from "./BreadcrumbsStandIn.vue";
 import { openSettings, SETTINGS_TABS, settings, type SettingsTab } from "./settings/state";
 import ChatView from "./ChatView.vue";
@@ -24,10 +24,13 @@ import {
 	dashboardInUrl,
 	dropDashboardKey,
 	openDashboardKey,
+	openSiteId,
 	openWorkspace,
 	openWorkspaceKey,
 	showDashboard,
+	showSite,
 	showWorkspace,
+	siteInUrl,
 	workspaceById,
 	workspaceHref,
 	workspaceInUrl,
@@ -62,6 +65,8 @@ const WorkspacePage = defineAsyncComponent({ loader: () => import("./workspaces/
 const WorkspaceDialogs = defineAsyncComponent({ loader: () => import("./workspaces/WorkspaceDialogs.vue"), loadingComponent: WorkspaceDialogPlaceholder, delay: 100 });
 // A Dashboard, full width (?w=<slug>&d=<slug>), its own chunk with its chat drawer; its header and body show at once meanwhile.
 const DashboardPage = defineAsyncComponent({ loader: () => import("./workspaces/DashboardPage.vue"), loadingComponent: DashboardPlaceholder, delay: 0 });
+// A Frappe site in a frame (?site=<id>), only for the people who open one.
+const SitePage = defineAsyncComponent(() => import("./sites/SitePage.vue"));
 // Each stays once it has opened, so it can play its closing transition.
 const settingsUsed = ref(false);
 const panelUsed = ref(false);
@@ -137,6 +142,7 @@ addEventListener("popstate", () => {
 	else settings.open = false;
 	openWorkspaceKey.value = workspaceInUrl();
 	openDashboardKey.value = dashboardsFeature.value.enabled ? dashboardInUrl() : "";
+	openSiteId.value = siteInUrl();
 	openOldMemoryLink();
 });
 // A Dashboard's address on a server without Dashboards opens its workspace's page.
@@ -154,7 +160,10 @@ watch(
 		history.replaceState(history.state, "", url);
 	},
 );
-const page = computed(() => (!openWorkspaceKey.value ? "chat" : dashboardsFeature.value.enabled && openDashboardKey.value ? "dashboard" : "workspace"));
+const page = computed(() => {
+	if (openWorkspaceKey.value) return dashboardsFeature.value.enabled && openDashboardKey.value ? "dashboard" : "workspace";
+	return openSiteId.value ? "site" : "chat";
+});
 // The side panel shows a file or an artifact of the open chat or workspace, so it closes when that changes.
 watch([current, page, openWorkspaceKey, openDashboardKey], closePanel);
 /**
@@ -213,6 +222,11 @@ function pickWorkspace(slug: string) {
 function pickDashboard(workspaceSlug: string, dashboardSlug: string) {
 	sheetOpen.value = false;
 	showDashboard(workspaceSlug, dashboardSlug);
+}
+
+function pickSite(id: string) {
+	sheetOpen.value = false;
+	showSite(id);
 }
 
 function newWorkspace() {
@@ -319,10 +333,12 @@ function onSaved() {
 				:highlight="page === 'chat'"
 				:highlight-workspace="page === 'workspace'"
 				:highlight-dashboard="page === 'dashboard'"
+				:highlight-site="page === 'site'"
 				@select="pick"
 				@new-chat="newThread"
 				@select-workspace="pickWorkspace"
 				@select-dashboard="pickDashboard"
+				@select-site="pickSite"
 				@new-workspace="newWorkspace"
 				@open-usage="showSettings('usage')"
 			/>
@@ -367,6 +383,16 @@ function onSaved() {
 							@click="newThread"
 					/></template>
 				</WorkspacePage>
+				<SitePage v-else-if="page === 'site'" :key="openSiteId" :site="sites.find((site) => site.id === openSiteId)">
+					<template #start
+						><Button
+							class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
+							variant="ghost"
+							icon="lucide-panel-left"
+							aria-label="Chats"
+							@click="sheetOpen = true"
+					/></template>
+				</SitePage>
 				<template v-else>
 					<!-- The title sits in the same 720px column as the chat, so it shares its leading edge.
 					     On phones the icon buttons pull out by their inner padding, so their glyphs sit on that edge too. -->
@@ -441,10 +467,12 @@ function onSaved() {
 				:highlight="page === 'chat'"
 				:highlight-workspace="page === 'workspace'"
 				:highlight-dashboard="page === 'dashboard'"
+				:highlight-site="page === 'site'"
 				@select="pick"
 				@new-chat="newThread"
 				@select-workspace="pickWorkspace"
 				@select-dashboard="pickDashboard"
+				@select-site="pickSite"
 				@new-workspace="newWorkspace"
 				@open-usage="showSettings('usage')"
 			/>

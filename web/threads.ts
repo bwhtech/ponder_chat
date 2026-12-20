@@ -6,7 +6,7 @@ import { fromBoot } from "./boot";
 import { isRecord } from "./json";
 import { forgetThread, peekThread, readThread, threadFrom, writeThread, type CachedThread } from "./thread-cache";
 import { forgetChat, peekWorkspaceChats, writeWorkspaceChats } from "./workspaces/cache";
-import { openDashboardKey, openWorkspaceKey } from "./workspaces/store";
+import { openDashboardKey, openSiteId, openWorkspaceKey } from "./workspaces/store";
 
 /**
  * The person's threads and the one open now. The open thread lives in the URL
@@ -87,13 +87,13 @@ async function init() {
 	listLoaded.value = threads.value.length > 0;
 	const params = new URL(location.href).searchParams;
 	const id = params.get("t");
-	// A workspace page has no thread open until one is picked or started.
-	await Promise.all([refresh(), id ? open(id, { push: false }) : params.has("w") ? undefined : start({ push: false })]);
+	// A workspace page or a Frappe site has no thread open until one is picked or started.
+	await Promise.all([refresh(), id ? open(id, { push: false }) : params.has("w") || params.has("site") ? undefined : start({ push: false })]);
 	addEventListener("popstate", () => {
 		const params = new URL(location.href).searchParams;
 		const id = params.get("t");
 		if (id && id !== current.value) void open(id, { push: false });
-		else if (!id && !params.has("w")) start({ push: false });
+		else if (!id && !params.has("w") && !params.has("site")) start({ push: false });
 	});
 }
 
@@ -423,8 +423,10 @@ function setUrl(id: string, push: boolean) {
 	const url = new URL(location.href);
 	url.searchParams.delete("w");
 	url.searchParams.delete("d");
+	url.searchParams.delete("site");
 	openWorkspaceKey.value = "";
 	openDashboardKey.value = "";
+	openSiteId.value = "";
 	url.searchParams.set("t", id);
 	if (push) history.pushState(null, "", url);
 	else history.replaceState(null, "", url);

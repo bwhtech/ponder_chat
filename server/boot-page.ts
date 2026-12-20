@@ -82,7 +82,8 @@ export type BootData = {
 /**
  * GET /api/me: who is signed in, their role (read from the database, not the cookie), what
  * they reach in /admin (the chat's Admin item: org admins and team admins), their
- * credits for today, and whether this server shows Workspace Dashboards (PONDER_EMBED_HOST).
+ * credits for today, whether this server shows Workspace Dashboards (PONDER_EMBED_HOST), and
+ * the Frappe sites that open in a frame (PONDER_FRAPPE_SITES).
  */
 export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pick<Auth.SignedIn, "id" | "email" | "name">) {
 	const { role, scope, credits } = yield* Effect.all(
@@ -93,9 +94,9 @@ export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pic
 		},
 		{ concurrency: "unbounded" },
 	);
-	const embedHost = (yield* PonderConfig.PonderConfig).embedHost;
+	const { embedHost, frappeSites } = yield* PonderConfig.PonderConfig;
 	const dashboards: DashboardsFeature = { enabled: Option.isSome(embedHost), embedOrigin: Option.match(embedHost, { onNone: () => null, onSome: embedOriginOf }) };
-	return { user: { id, email, name, role, adminScope: Option.getOrNull(scope) }, credits, dashboards };
+	return { user: { id, email, name, role, adminScope: Option.getOrNull(scope) }, credits, dashboards, sites: frappeSites };
 });
 
 /** GET /api/skills: the skills that are on, for the $ menu. Names and descriptions, not the instructions. */

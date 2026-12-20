@@ -41,6 +41,8 @@ export const openWorkspaceKey = ref(workspaceInUrl());
 export const openWorkspace = computed(() => workspaceByKey(openWorkspaceKey.value));
 /** The Dashboard open full width in that workspace, from `?d=`: its slug, or its id in an older link. Empty otherwise. */
 export const openDashboardKey = ref(dashboardInUrl());
+/** The open Frappe site (`?site=<id>`, sites/SitePage.vue), in place of a chat or a workspace; empty when none is open. */
+export const openSiteId = ref(siteInUrl());
 
 export const isAdmin = computed(() => me.value?.user.role === "admin");
 
@@ -76,13 +78,30 @@ export function dashboardInUrl() {
 	return params.has("w") ? (params.get("d") ?? "") : "";
 }
 
+export function siteInUrl() {
+	return new URL(location.href).searchParams.get("site") ?? "";
+}
+
+/** Opens a Frappe site: `?site=<id>`, in place of the open chat, workspace page or Dashboard. */
+export function showSite(id: string) {
+	openSiteId.value = id;
+	openWorkspaceKey.value = "";
+	openDashboardKey.value = "";
+	const url = new URL(location.href);
+	for (const key of ["t", "w", "d"]) url.searchParams.delete(key);
+	url.searchParams.set("site", id);
+	if (url.href !== location.href) history.pushState(null, "", url);
+}
+
 /** Opens the workspace page: `?w=<slug>`, in place of the open chat or Dashboard. */
 export function showWorkspace(slug: string) {
 	openWorkspaceKey.value = slug;
 	openDashboardKey.value = "";
+	openSiteId.value = "";
 	const url = new URL(location.href);
 	url.searchParams.delete("t");
 	url.searchParams.delete("d");
+	url.searchParams.delete("site");
 	url.searchParams.set("w", slug);
 	if (url.href !== location.href) history.pushState(null, "", url);
 }
@@ -96,8 +115,10 @@ export function workspaceHref(slug: string) {
 export function showDashboard(workspaceSlug: string, dashboardSlug: string) {
 	openWorkspaceKey.value = workspaceSlug;
 	openDashboardKey.value = dashboardSlug;
+	openSiteId.value = "";
 	const url = new URL(location.href);
 	url.searchParams.delete("t");
+	url.searchParams.delete("site");
 	url.searchParams.set("w", workspaceSlug);
 	url.searchParams.set("d", dashboardSlug);
 	if (url.href !== location.href) history.pushState(null, "", url);

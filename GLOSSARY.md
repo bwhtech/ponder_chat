@@ -18,6 +18,10 @@ An MCP server that Ponder calls tools on. A personal Connector belongs to one pe
 
 A live page of a Frappe site that a Workspace shows next to its chats, such as an Insights dashboard or a Desk report. It uses one OAuth Connector of the Workspace, and each person sees the page as themselves, with their own sign-in to that Connector. A chat from a Dashboard knows which Dashboard it is and which page it shows. Do not call it a page, a web page, a view or a widget. Code: `server/workspaces/dashboards/`, `server/embed/`. Decisions: `docs/adr/0001-per-user-oauth-for-workspace-dashboards.md`, `docs/adr/0002-dedicated-embed-host-for-dashboard-proxy.md`.
 
+## Site
+
+A Frappe site that opens in a frame from the sidebar, with the sign-in that the person's browser already has there (`PONDER_FRAPPE_SITES`). It belongs to no Workspace, and chats know nothing of it. It is not a Dashboard. Code: `web/sites/`. Decision: `docs/adr/0003-frappe-sites-in-a-frame.md`.
+
 ## Embed host
 
 The host that Dashboards' frames load from (`PONDER_EMBED_HOST`). It serves nothing but Dashboards, through a proxy to the Frappe site. Without it, there are no Dashboards. Code: `server/embed/`.

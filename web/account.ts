@@ -32,6 +32,8 @@ export const me = ref<Me | null | undefined>(undefined);
  * Dashboard shows anywhere on the page.
  */
 export const dashboardsFeature = computed<DashboardsFeature>(() => me.value?.dashboards ?? { enabled: false, embedOrigin: null });
+/** The Frappe sites that open in a frame (GET /api/me, the boot data). */
+export const sites = computed(() => me.value?.sites ?? []);
 /** Why the last loadMe could not tell who is signed in (offline, or the server failed); empty when it could. */
 export const meError = ref("");
 

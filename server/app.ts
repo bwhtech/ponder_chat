@@ -62,14 +62,17 @@ const app = new Hono<Env>();
 
 // The embed host (PONDER_EMBED_HOST) serves Dashboards' frames and nothing else (embed/app.ts): first of
 // all, so none of the app's routes, headers or pages answers on it. On every other host, the page policy
-// below lets frames load from it.
+// below lets frames load from it, and from the Frappe sites that open in a frame.
 const embedHostFirst: MiddlewareHandler<Env> = async (c, next) => {
-	const embedHost = await route(
+	const { embedHost, siteOrigins } = await route(
 		c,
-		PonderConfig.PonderConfig.useSync((config) => Option.getOrUndefined(config.embedHost)),
+		PonderConfig.PonderConfig.useSync((config) => ({
+			embedHost: Option.getOrUndefined(config.embedHost),
+			siteOrigins: config.frappeSites.map((site) => new URL(site.address).origin),
+		})),
 	);
 	if (embedHost && isSameHost(new URL(c.req.url).host, embedHost)) return embedApp.fetch(c.req.raw);
-	c.set("frameSrc", embedHost ? embedOriginOf(embedHost) : "'none'");
+	c.set("frameSrc", [...(embedHost ? [embedOriginOf(embedHost)] : []), ...siteOrigins].join(" ") || "'none'");
 	await next();
 };
 app.use("*", embedHostFirst);
@@ -92,12 +95,13 @@ app.use("*", async (c, next) => {
  * from this server, data and blob URLs, and the CDNs an HTML artifact may use (its frame
  * is held to this policy too). Scripts, styles and fetch are left as they are.
  *
- * No frame may load an address but the embed host's. An HTML artifact runs script in its
+ * No frame may load an address but the embed host's and the listed Frappe sites'. An HTML artifact runs script in its
  * frame, and could send the frame itself to https://evil.example/?d=<something private>.
  * Its own policy (web/artifacts/html.ts) cannot stop that, but this one can: a browser
  * checks where a frame goes against the page that holds it. Every other frame in the app
  * is a srcdoc frame, which loads no address, so they all still show. A Dashboard's frame
- * loads from PONDER_EMBED_HOST, which serves only Dashboards (embed/app.ts); without it,
+ * loads from PONDER_EMBED_HOST, which serves only Dashboards (embed/app.ts), and a Frappe
+ * site's from its own origin (PONDER_FRAPPE_SITES, docs/adr/0003); without either,
  * `frameSrc` is 'none'.
  */
 const pagePolicy = (frameSrc: string) =>

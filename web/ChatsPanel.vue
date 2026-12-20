@@ -5,6 +5,7 @@ import { appName } from "./brand";
 import BrandLogo from "./BrandLogo.vue";
 import CreditMeter from "./CreditMeter.vue";
 import ThreadList from "./ThreadList.vue";
+import SiteRows from "./sites/SiteRows.vue";
 import WorkspaceRows from "./workspaces/WorkspaceRows.vue";
 
 /**
@@ -13,14 +14,15 @@ import WorkspaceRows from "./workspaces/WorkspaceRows.vue";
  * chunk: a phone draws it only when the sheet opens, and a wide screen fetches it beside the
  * page's first code (server/boot-page.ts), so it does not wait for it (Shell.vue).
  * `highlight` marks the open chat; `highlightWorkspace` the open workspace page; `highlightDashboard`
- * the open Dashboard, under its workspace.
+ * the open Dashboard, under its workspace; `highlightSite` the open Frappe site.
  */
-defineProps<{ sheet?: boolean; name: string; menu: DropdownOptions; highlight: boolean; highlightWorkspace: boolean; highlightDashboard?: boolean }>();
+defineProps<{ sheet?: boolean; name: string; menu: DropdownOptions; highlight: boolean; highlightWorkspace: boolean; highlightDashboard?: boolean; highlightSite?: boolean }>();
 const emit = defineEmits<{
 	select: [id: string];
 	newChat: [];
 	selectWorkspace: [id: string];
 	selectDashboard: [workspaceSlug: string, dashboardSlug: string];
+	selectSite: [id: string];
 	newWorkspace: [];
 	openUsage: [];
 }>();
@@ -31,6 +33,7 @@ const emit = defineEmits<{
 		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" />
 		<div class="flex min-h-0 flex-1 flex-col px-2">
 			<ThreadList scroll :highlight="highlight" @select="emit('select', $event)">
+				<SiteRows :highlight="highlightSite" @select="emit('selectSite', $event)" />
 				<WorkspaceRows
 					:highlight="highlightWorkspace"
 					:highlight-dashboard="highlightDashboard"
@@ -62,6 +65,7 @@ const emit = defineEmits<{
 		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" class="-mx-1 -mt-2" />
 		<Button variant="outline" size="md" icon-left="lucide-square-pen" class="w-full !justify-start !px-2 bg-surface-base" @click="emit('newChat')">New chat</Button>
 		<ThreadList :highlight="highlight" @select="emit('select', $event)">
+			<SiteRows :highlight="highlightSite" @select="emit('selectSite', $event)" />
 			<WorkspaceRows
 				:highlight="highlightWorkspace"
 				:highlight-dashboard="highlightDashboard"
