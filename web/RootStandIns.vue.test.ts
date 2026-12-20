@@ -97,6 +97,7 @@ describe("ChatsPanel", () => {
 			request: null,
 		},
 		dashboards: { enabled: false, embedOrigin: null },
+		sites: [],
 	};
 
 	const stubs = {

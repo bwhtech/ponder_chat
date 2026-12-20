@@ -7,9 +7,11 @@ import {
 	dashboardInUrl,
 	dropDashboardKey,
 	openDashboardKey,
+	openSiteId,
 	openWorkspaceKey,
 	replaceDashboardKey,
 	showDashboard,
+	showSite,
 	showWorkspace,
 	workspaces,
 	type WorkspaceDetail,
@@ -63,6 +65,17 @@ describe("a Dashboard's address", () => {
 		showWorkspace("eng");
 		expect(location.search).toBe("?w=eng");
 		expect(openDashboardKey.value).toBe("");
+	});
+
+	it("gives way to a Frappe site, and takes its place again", () => {
+		showDashboard("eng", "sales");
+		showSite("erp.example.org");
+		expect(location.search).toBe("?site=erp.example.org");
+		expect(openDashboardKey.value).toBe("");
+
+		showDashboard("eng", "sales");
+		expect(location.search).toBe("?w=eng&d=sales");
+		expect(openSiteId.value).toBe("");
 	});
 
 	it("reads a d only beside a w", () => {

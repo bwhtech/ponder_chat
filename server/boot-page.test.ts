@@ -71,7 +71,7 @@ function install({ build = true, person = { id: "ana", role: "user" }, microsoft
 		stub(Accounts.Accounts, { roleOf: () => Effect.succeed(person?.role ?? "user") }),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.fromNullishOr(person?.scope)) }),
 		stub(Credits.Credits, { status: () => Effect.succeed(CREDITS) }),
-		stub(PonderConfig.PonderConfig, { embedHost: Option.none() }),
+		stub(PonderConfig.PonderConfig, { embedHost: Option.none(), frappeSites: [] }),
 		stub(Threads.Threads, {
 			list: () =>
 				threadsFail ? Effect.die(new Error("the database is gone")) : Effect.succeed(expected<Threads.ThreadSummary[]>([{ id: "t1", title: threadTitle }])),
@@ -133,7 +133,7 @@ describe("the chat page", () => {
 		install();
 		const { data } = await page();
 		assert.deepStrictEqual(data, {
-			me: { user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null }, credits: CREDITS, dashboards: { enabled: false, embedOrigin: null } },
+			me: { user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null }, credits: CREDITS, dashboards: { enabled: false, embedOrigin: null }, sites: [] },
 			logos: LOGOS,
 			appName: "Ponder Chat",
 			threads: expected<Threads.ThreadSummary[]>([{ id: "t1", title: "Plans" }]),
@@ -178,6 +178,7 @@ describe("meOf and skillOptions", () => {
 			user: { id: "lead", email: "lead@example.invalid", name: "Lead", role: "user", adminScope: "team" },
 			credits: CREDITS,
 			dashboards: { enabled: false, embedOrigin: null },
+			sites: [],
 		});
 	});
 

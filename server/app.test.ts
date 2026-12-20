@@ -21,6 +21,7 @@ import * as Redacted from "effect/Redacted";
 import { Client } from "pg";
 import * as AdminActions from "./admin/AdminActions.ts";
 import app from "./app.ts";
+import type { FrappeSite } from "../shared/sites.ts";
 import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
@@ -58,6 +59,7 @@ type Stubs = {
 	limits?: Partial<Record<RateLimits.LimitName, number>>;
 	/** Which Postgres the routes that read it themselves get: the test's own, one that is down, or none. */
 	database?: "test" | "down";
+	frappeSites?: FrappeSite[];
 	credits?: Partial<Credits.Credits["Service"]>;
 	threads?: Partial<Threads.Threads["Service"]>;
 	replies?: Partial<Replies.Replies["Service"]>;
@@ -105,7 +107,7 @@ const replyStream = () =>
 
 /** Makes the app's runtime one of stand-ins, with the test's changes to them. */
 function install(stubs: Stubs = {}) {
-	const { signedIn = true, limits = {}, database } = stubs;
+	const { signedIn = true, limits = {}, database, frappeSites = [] } = stubs;
 	const user = { id: "ana", email: "ana@example.invalid", name: "Ana" };
 	const layers = [
 		stub(Auth.Auth, {
@@ -113,7 +115,7 @@ function install(stubs: Stubs = {}) {
 			getSession: () => Effect.succeed(Option.none()),
 			handler: (request) => Effect.as(called("authHandler", request.method, new URL(request.url).pathname), Response.json({ session: null })),
 		}),
-		stub(PonderConfig.PonderConfig, { hosts: ["chat.example.org"], embedHost: Option.none() }),
+		stub(PonderConfig.PonderConfig, { hosts: ["chat.example.org"], embedHost: Option.none(), frappeSites }),
 		stub(RateLimits.RateLimits, { take: (limit) => Effect.succeed(limits[limit] ?? 0) }),
 		stub(Branding.Branding, {
 			appName: Effect.succeed("Ponder Chat"),
@@ -218,6 +220,11 @@ describe("the app", () => {
 			assert.include(answer.headers.get("Content-Security-Policy"), "frame-src 'none'");
 		});
 
+		it("lets frames load only the listed Frappe sites", async () => {
+			install({ database: "down", frappeSites: [{ id: "erp.example.org", name: "ERP", address: "https://erp.example.org/app", hideTop: 0 }] });
+			assert.include((await text("GET", "/health")).headers.get("Content-Security-Policy"), "frame-src https://erp.example.org;");
+		});
+
 		it("answers 503 to /health when the database is down", async () => {
 			install({ database: "down" });
 			assert.deepStrictEqual((await text("GET", "/health")).body, "database unavailable");
@@ -291,6 +298,7 @@ describe("the app", () => {
 				user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null },
 				credits: CREDITS,
 				dashboards: { enabled: false, embedOrigin: null },
+				sites: [],
 			});
 		});
 

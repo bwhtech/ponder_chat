@@ -2,6 +2,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
+import type { FrappeSite } from "../shared/sites";
 import type { Me } from "./account";
 import type { ThreadSummary } from "./threads";
 
@@ -145,6 +146,7 @@ const {
 
 	const openWorkspaceKey = vue.ref<string | null>(null);
 	const openDashboardKey = vue.ref("");
+	const openSiteId = vue.ref("");
 	const openWorkspace = vue.ref<{ id: string; slug: string; name: string; dashboards: { id: string; slug: string }[] } | null>(null);
 
 	const DashboardPage = vue.defineComponent({
@@ -152,6 +154,8 @@ const {
 		props: { workspaceKey: String, dashboardKey: String },
 		setup: (props) => () => vue.h("div", { "data-stub": "dashboard-page", "data-workspace": props.workspaceKey, "data-dashboard": props.dashboardKey }),
 	});
+
+	const SitePage = vue.defineComponent((props: { site?: FrappeSite }) => () => vue.h("div", { "data-stub": "site-page", "data-site": props.site?.name }), { props: ["site"] });
 
 	return {
 		uiStubs: { Button, Skeleton },
@@ -174,6 +178,7 @@ const {
 		accountState: {
 			me: vue.ref<Me | null | undefined>(null),
 			dashboardsFeature: vue.ref({ enabled: false, embedOrigin: null as string | null }),
+			sites: vue.ref<FrappeSite[]>([]),
 			refreshCredits: vi.fn(() => Promise.resolve()),
 			signOut: vi.fn(() => Promise.resolve()),
 		},
@@ -197,6 +202,9 @@ const {
 			workspaceById: vi.fn<(id?: string) => { id: string; slug: string; name: string } | undefined>(() => undefined),
 			workspaceHref: (slug: string) => `/?w=${slug}`,
 			workspaceInUrl: () => new URL(location.href).searchParams.get("w"),
+			openSiteId,
+			siteInUrl: () => new URL(location.href).searchParams.get("site") ?? "",
+			showSite: vi.fn(),
 			openDashboardKey,
 			dashboardInUrl: () => new URL(location.href).searchParams.get("d") ?? "",
 			dropDashboardKey: vi.fn(() => {
@@ -229,6 +237,7 @@ const {
 			ChatView,
 			WorkspacePage,
 			DashboardPage,
+			SitePage,
 			BottomSheet,
 			Breadcrumbs,
 			SettingsModal,
@@ -283,6 +292,7 @@ vi.mock("./SidebarPlaceholder.vue", () => ({ __esModule: true, default: stubComp
 vi.mock("./workspaces/WorkspacePlaceholder.vue", () => ({ __esModule: true, default: stubComponents.WorkspacePlaceholder }));
 vi.mock("./workspaces/WorkspacePage.vue", () => ({ __esModule: true, default: stubComponents.WorkspacePage }));
 vi.mock("./workspaces/DashboardPage.vue", () => ({ __esModule: true, default: stubComponents.DashboardPage }));
+vi.mock("./sites/SitePage.vue", () => ({ __esModule: true, default: stubComponents.SitePage }));
 vi.mock("./workspaces/WorkspaceDialogs.vue", () => ({ __esModule: true, default: stubComponents.WorkspaceDialogs }));
 vi.mock("./settings/SettingsModal.vue", () => ({ __esModule: true, default: stubComponents.SettingsModal }));
 vi.mock("./side-panel/SidePanel.vue", () => ({ __esModule: true, default: stubComponents.SidePanel }));
@@ -328,6 +338,7 @@ describe("Shell", () => {
 			user: { id: "u1", email: "admin@example.com", name: "Ada", role: "admin", adminScope: "org" },
 			credits: { used: 0, limit: 100, remaining: 100, extra: 0, resetsAt: new Date().toISOString(), request: null },
 			dashboards: { enabled: false, embedOrigin: null },
+			sites: [],
 		};
 		accountState.refreshCredits.mockReset().mockResolvedValue(undefined);
 		accountState.signOut.mockReset().mockResolvedValue(undefined);
@@ -353,6 +364,7 @@ describe("Shell", () => {
 
 		workspaceState.openWorkspaceKey.value = null;
 		workspaceState.openDashboardKey.value = "";
+		workspaceState.openSiteId.value = "";
 		workspaceState.openWorkspace.value = null;
 		workspaceState.dropDashboardKey.mockClear();
 		accountState.dashboardsFeature.value = { enabled: false, embedOrigin: null };
@@ -555,6 +567,21 @@ describe("Shell", () => {
 		dispatchEvent(new PopStateEvent("popstate"));
 		await flushPromises();
 		expect(wrapper.find("[data-stub='dashboard-page']").exists()).toBe(true);
+		wrapper.unmount();
+	});
+
+	it("opens a Frappe site at ?site=, and follows Back to the chat", async () => {
+		accountState.sites.value = [{ id: "erp.example.org", name: "ERP", address: "https://erp.example.org/app", hideTop: 0 }];
+		workspaceState.openSiteId.value = "erp.example.org";
+		const wrapper = mount(Shell);
+		await flushPromises();
+		expect(wrapper.get("[data-stub='site-page']").attributes("data-site")).toBe("ERP");
+
+		history.pushState(null, "", "/?t=t1");
+		dispatchEvent(new PopStateEvent("popstate"));
+		await flushPromises();
+		expect(wrapper.find("[data-stub='site-page']").exists()).toBe(false);
+		expect(wrapper.find("[data-stub='chat-view']").exists()).toBe(true);
 		wrapper.unmount();
 	});
 

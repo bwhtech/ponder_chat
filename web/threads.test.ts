@@ -15,13 +15,14 @@ const mocks = vi.hoisted(() => ({
 	read: vi.fn((_input: unknown) => Promise.resolve({})),
 	openWorkspaceKey: { value: "x" },
 	openDashboardKey: { value: "" },
+	openSiteId: { value: "" },
 }));
 vi.mock("./boot", () => ({ fromBoot: mocks.fromBoot }));
 vi.mock("./api", () => ({
 	unwrap: (call: Promise<unknown>) => call,
 	client: { api: { threads: { $get: mocks.list, ":id": { $patch: mocks.patch, $delete: mocks.remove, read: { $post: mocks.read } } } } },
 }));
-vi.mock("./workspaces/store", () => ({ openWorkspaceKey: mocks.openWorkspaceKey, openDashboardKey: mocks.openDashboardKey }));
+vi.mock("./workspaces/store", () => ({ openWorkspaceKey: mocks.openWorkspaceKey, openDashboardKey: mocks.openDashboardKey, openSiteId: mocks.openSiteId }));
 
 type Threads = typeof import("./threads");
 let threads: Threads;

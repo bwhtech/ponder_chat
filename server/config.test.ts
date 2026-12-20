@@ -160,4 +160,11 @@ describe("the embed host", () => {
 		assert.strictEqual(PonderConfig.embedSameSite("10.0.0.2", "https://10.0.0.1"), "None");
 		assert.strictEqual(PonderConfig.embedSameSite("embed.example.org", "not a url"), "None");
 	});
+
+	it.effect("reads the Frappe sites, each with its host as its id", () =>
+		Effect.gen(function* () {
+			const config = yield* read({ PONDER_FRAPPE_SITES: '[{"name":"ERP","url":"https://erp.example.org/app/selling","hideTop":56}]' });
+			assert.deepStrictEqual(config.frappeSites, [{ id: "erp.example.org", name: "ERP", address: "https://erp.example.org/app/selling", hideTop: 56 }]);
+		}),
+	);
 });
