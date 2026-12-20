@@ -121,17 +121,17 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 
 <style scoped>
 [data-step="instructions"] {
-	--ink: #233e80;
-	--wash: #f4f6ff;
-	--tint: #e0e8ff;
-	--edge: #cfdaf9;
+	--ink: #5940a4;
+	--wash: #f8f6ff;
+	--tint: #ede5ff;
+	--edge: #ded3fa;
 }
 
 [data-theme="dark"] [data-step="instructions"] {
-	--ink: #b5cbff;
-	--wash: #1e2539;
-	--tint: #2c395a;
-	--edge: #364972;
+	--ink: #d7c0ff;
+	--wash: #272339;
+	--tint: #392e55;
+	--edge: #514278;
 }
 
 [data-step="documents"] {

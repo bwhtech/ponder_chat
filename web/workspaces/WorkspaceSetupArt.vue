@@ -11,47 +11,56 @@ const id = useId();
 <template>
 	<div class="scene relative isolate overflow-hidden rounded-4" :class="[kind, compact ? 'size-16' : 'h-24']" aria-hidden="true">
 		<svg class="absolute inset-0 size-full" :viewBox="compact ? '0 -26 180 180' : '0 0 180 128'" fill="none" stroke-linecap="round" stroke-linejoin="round">
-			<!-- Honey's notebook in Ink. The pencil tip follows the end of the line. -->
+			<!-- Iris. The top book lifts as the middle one slides out. -->
 			<g v-if="kind === 'instructions'" transform="translate(0 -5)">
 				<defs>
-					<linearGradient :id="`${id}-page`" x1=".2" x2=".45" y2="1">
-						<stop stop-color="#fff" />
-						<stop offset="1" stop-color="#e4efff" />
+					<linearGradient :id="`${id}-violet`" x1=".2" y1="0" x2=".45" y2="1">
+						<stop stop-color="#9582fa" />
+						<stop offset="1" stop-color="#5842b5" />
 					</linearGradient>
-					<linearGradient :id="`${id}-blue`" x1=".2" x2=".45" y2="1">
-						<stop stop-color="#80c6ff" />
-						<stop offset="1" stop-color="#4166d3" />
+					<linearGradient :id="`${id}-lilac`" x1=".2" y1="0" x2=".45" y2="1">
+						<stop stop-color="#d2b6ff" />
+						<stop offset="1" stop-color="#9367ec" />
 					</linearGradient>
-					<linearGradient :id="`${id}-cover`" x1=".2" x2=".45" y2="1">
-						<stop stop-color="#5d83e7" />
-						<stop offset="1" stop-color="#253875" />
+					<linearGradient :id="`${id}-bookmark`" x1=".2" y1="0" x2=".45" y2="1">
+						<stop stop-color="#ffe1a2" />
+						<stop offset="1" stop-color="#ffb541" />
+					</linearGradient>
+					<linearGradient :id="`${id}-indigo`" x1=".2" y1="0" x2=".45" y2="1">
+						<stop stop-color="#8faaff" />
+						<stop offset="1" stop-color="#536cde" />
 					</linearGradient>
 				</defs>
-				<g transform="rotate(-7 84 72)" class="paper">
-					<rect x="39" y="23" width="86" height="96" rx="10" :fill="`url(#${id}-cover)`" stroke="#233e80" stroke-width="2" />
-					<rect x="39" y="21" width="86" height="91" rx="9" :fill="`url(#${id}-page)`" stroke="#94b5ea" stroke-width="1.5" />
-					<path d="M56 19v11m17-11v11m17-11v11m17-11v11" stroke="#253875" stroke-width="6" />
-					<path d="M56 18v9m17-9v9m17-9v9m17-9v9" stroke="#6099f3" stroke-width="4" />
-					<path d="M54 46h34" stroke="#233e80" stroke-width="6" />
-					<path d="M54 59h54m-54 10h39m-39 10h30" stroke="#9bb9e7" stroke-width="4" />
-					<path class="piece origin-left scale-x-[.77] pose:scale-x-100" d="M55 94q10-11 13-4t11 1t12 2t17-1" stroke="#4166d3" stroke-width="4" />
-					<g transform="translate(96 92)">
-						<g class="detail pencil piece pose:translate-x-3 pose:-rotate-1">
-							<g transform="rotate(-45)">
-								<path d="M0 0l20-10h64v20H20Z" fill="#ffe2a6" stroke="#c88439" stroke-width="1.5" />
-								<path d="M0 0l8-4v8Z" fill="#233e80" />
-								<path d="M20-10h61v20H20q-6-4 0-7-6-4 0-7-6-3 0-6" :fill="`url(#${id}-blue)`" />
-								<path d="M22-6h45" stroke="#bce9ff" stroke-width="4" />
-								<path d="M22 7h47" stroke="#3656b6" stroke-width="5" />
-								<path d="M79-10h9a8 8 0 0 1 8 8v4a8 8 0 0 1-8 8h-9Z" fill="#ffbf52" stroke="#c88439" stroke-width="1.5" />
-								<rect x="68" y="-11" width="13" height="22" rx="2" fill="#afc7e9" stroke="#526f9f" stroke-width="1.5" />
-								<path d="M70-6h8m7 0h4" stroke="white" stroke-width="3" />
+				<g class="paper piece origin-center pose:-translate-y-[3px] pose:rotate-[3deg]">
+					<g transform="rotate(-4 90 70)">
+						<g class="piece origin-bottom pose:scale-y-90">
+							<rect x="29" y="88" width="123" height="28" rx="7" :fill="`url(#${id}-violet)`" stroke="#553baa" stroke-width="2" />
+							<path d="M142 94H60a8 8 0 0 0 0 16h82q-4-7 0-16" fill="#fff9ee" />
+							<path d="M61 102h74" stroke="#e2caf5" stroke-width="2" />
+							<path d="M38 96v11m6-11v11" stroke="#e5d4ff" stroke-width="3" />
+						</g>
+						<g class="piece pose:translate-x-[9px]">
+							<rect x="37" y="60" width="108" height="28" rx="6" :fill="`url(#${id}-indigo)`" stroke="#4553b1" stroke-width="2" />
+							<path d="M44 66h73a8 8 0 0 1 0 16H44q4-8 0-16" fill="#fff9ff" />
+							<path d="M48 74h65" stroke="#d3cef4" stroke-width="2" />
+							<path d="M130 67v13m6-13v13" stroke="#c3d6ff" stroke-width="3" />
+						</g>
+						<g class="detail piece origin-bottom-left pose:-rotate-[5deg] pose:-translate-y-1">
+							<g transform="rotate(-7 90 62)">
+								<rect x="29" y="31" width="116" height="30" rx="7" :fill="`url(#${id}-lilac)`" stroke="#8351cd" stroke-width="2" />
+								<path d="M138 37H64a9 9 0 0 0 0 18h74q-5-9 0-18" fill="#fffaf4" />
+								<path d="M65 46h66" stroke="#e3c9f8" stroke-width="2" />
+								<path d="M40 39v14m7-14v14" stroke="#f6dbff" stroke-width="3" />
+								<path d="M90 47q0-3 5-3h20q-6 0-6 4v26l-10-7-9 7Z" :fill="`url(#${id}-bookmark)`" stroke="#ea9531" stroke-width="1.5" />
 							</g>
 						</g>
 					</g>
 				</g>
-				<path class="piece origin-center pose:scale-125" d="M26 41l-7-5m15-1-3-9m-9 24-9 1" stroke="#4378dc" stroke-width="4" />
-				<path class="piece origin-center pose:scale-125" d="M141 81q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9" fill="#70b5ff" />
+				<g class="piece origin-center pose:scale-110">
+					<path transform="translate(34 26) scale(1.0)" d="M0-11Q1-1 10 0Q1 1 0 11Q-1 1-10 0Q-1-1 0-11" fill="#9664ee" />
+					<path transform="translate(49 20) scale(0.5)" d="M0-11Q1-1 10 0Q1 1 0 11Q-1 1-10 0Q-1-1 0-11" fill="#53a5fd" />
+					<path transform="translate(154 58) scale(0.7)" d="M0-11Q1-1 10 0Q1 1 0 11Q-1 1-10 0Q-1-1 0-11" fill="#8b66dc" />
+				</g>
 			</g>
 
 			<!-- Cove. The center sheet clears the lip of the folder even at rest. -->
@@ -238,9 +247,9 @@ const id = useId();
 
 <style scoped>
 .instructions {
-	--tint: #4765c4;
-	--sky: #c0e5ff;
-	--base: #dfe4ff;
+	--tint: #8560e0;
+	--sky: #e2d5ff;
+	--base: #e9eaff;
 }
 .documents {
 	--tint: #398af1;
@@ -271,9 +280,9 @@ const id = useId();
 }
 
 [data-theme="dark"] .instructions {
-	--tint: #78b9fa;
-	--sky: #233970;
-	--base: #1b263e;
+	--tint: #bb9df6;
+	--sky: #44317a;
+	--base: #282546;
 }
 
 [data-theme="dark"] .documents {
@@ -302,12 +311,6 @@ const id = useId();
 
 .paper {
 	filter: drop-shadow(0 2px 2px #1e20441a) drop-shadow(0 6px 6px #1e204414);
-}
-
-.piece.pencil {
-	transform-box: view-box;
-	transform-origin: 0 0;
-	filter: drop-shadow(-2px 3px 2px #233e8030);
 }
 
 .piece {
