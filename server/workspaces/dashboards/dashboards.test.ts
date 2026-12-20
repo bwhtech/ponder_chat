@@ -730,6 +730,17 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			assert.strictEqual(((await whoami.json()) as { message: string }).message, "passthrough-ana");
 			const posted = await embed("/api/method/echo", cookie, { method: "POST", body: JSON.stringify({ a: 1 }), headers: { "content-type": "application/json", origin: EMBED } });
 			assert.deepStrictEqual(await posted.json(), { method: "POST", body: '{"a":1}', contentType: "application/json" });
+			// WSGI/Frappe drops chunked form-encoded POST bodies: the proxy must send an exact Content-Length instead.
+			const formBody = "routes=%5B%7B%22route%22%3A%22List%2FUser%2FList%22%7D%5D";
+			const form = await embed("/api/method/echo", cookie, {
+				method: "POST",
+				body: formBody,
+				headers: { "content-type": "application/x-www-form-urlencoded", origin: EMBED },
+			});
+			assert.deepStrictEqual(await form.json(), { method: "POST", body: formBody, contentType: "application/x-www-form-urlencoded" });
+			const seenForm = site.seen.filter((each) => each.path === "/api/method/echo").at(-1)!;
+			assert.strictEqual(seenForm.headers["content-length"], String(Buffer.byteLength(formBody)));
+			assert.isUndefined(seenForm.headers["transfer-encoding"]);
 			const empty = await embed("/app/empty", cookie);
 			assert.strictEqual(empty.status, 204);
 			const head = await embed("/app/home", cookie, { method: "HEAD" });

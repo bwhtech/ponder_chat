@@ -10,6 +10,7 @@ import {
 	isDocumentRequest,
 	isServiceWorkerRequest,
 	launchPage,
+	readBounded,
 	readPage,
 	routeScript,
 	takesRouteScript,
@@ -244,6 +245,29 @@ function chunked(chunks: ReadonlyArray<string>, { open = false } = {}) {
 	});
 	return { stream, state };
 }
+
+describe("readBounded", () => {
+	it("returns exact bytes within the limit, resumes past it, and cancels on abort", async () => {
+		const small = chunked(["a=1", "&b=2"]);
+		const whole = await readBounded(small.stream, 100, new AbortController().signal);
+		assert.strictEqual(whole.kind, "whole");
+		assert.strictEqual(new TextDecoder().decode((whole as Extract<typeof whole, { kind: "whole" }>).bytes), "a=1&b=2");
+
+		const large = chunked(["123456", "789012"]);
+		const over = await readBounded(large.stream, 5, new AbortController().signal);
+		assert.strictEqual(over.kind, "too_big");
+		assert.strictEqual(await new Response((over as Extract<typeof over, { kind: "too_big" }>).body).text(), "123456789012");
+
+		const slow = chunked(["x"], { open: true });
+		const controller = new AbortController();
+		const reading = readBounded(slow.stream, 10, controller.signal);
+		controller.abort(new Error("too slow"));
+		let failed = false;
+		await reading.catch(() => (failed = true));
+		assert.isTrue(failed);
+		assert.isTrue(slow.state.cancelled);
+	});
+});
 
 describe("readPage", () => {
 	it("gives a page within the limit whole, as text", async () => {

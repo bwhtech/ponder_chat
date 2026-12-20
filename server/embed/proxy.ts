@@ -145,17 +145,20 @@ export function takesRouteScript(path: string, contentType: string | null, conte
 
 /** The most of a page that the proxy holds to add the route script. A bigger page goes through as it came. */
 export const MAX_ROUTE_SCRIPT_BYTES = 5 * 1024 * 1024;
+/** The most of a request body that the proxy holds so it can send Content-Length. WSGI/Frappe drops chunked form POST bodies. */
+export const MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024;
 
+/** A stream read up to a byte limit: all of it, or, past the limit, a stream of all of it as it came. */
+export type ReadBytes = { kind: "whole"; bytes: Uint8Array<ArrayBuffer> } | { kind: "too_big"; body: ReadableStream<Uint8Array> };
 /** A page as readPage found it: all of it, or, past the limit, a stream of all of it as it came. */
 export type ReadPage = { kind: "whole"; html: string } | { kind: "too_big"; body: ReadableStream<Uint8Array> };
 
 /**
- * Reads a page to add the route script to, up to `max` bytes. Past that, the page goes on as
- * it came: a stream of the chunks read so far, then the rest of the site's body, never held.
- * When `signal` aborts (the read took too long, or the request went away), the site's body
- * is cancelled and the promise rejects.
+ * Reads a body up to `max` bytes. Past that, it goes on as it came: a stream of the chunks
+ * read so far, then the rest of the body, never held. When `signal` aborts (the read took
+ * too long, or the request went away), the body is cancelled and the promise rejects.
  */
-export async function readPage(body: ReadableStream<Uint8Array>, max: number, signal: AbortSignal): Promise<ReadPage> {
+export async function readBounded(body: ReadableStream<Uint8Array>, max: number, signal: AbortSignal): Promise<ReadBytes> {
 	const reader = body.getReader();
 	const stop = () => void reader.cancel(signal.reason).catch(() => undefined);
 	if (signal.aborted) stop();
@@ -166,10 +169,7 @@ export async function readPage(body: ReadableStream<Uint8Array>, max: number, si
 		for (;;) {
 			const { done, value } = await reader.read();
 			if (signal.aborted) throw signal.reason;
-			if (done) {
-				const html = new TextDecoder().decode(concat(chunks, size));
-				return { kind: "whole", html };
-			}
+			if (done) return { kind: "whole", bytes: concat(chunks, size) };
 			chunks.push(value);
 			size += value.byteLength;
 			if (size > max) return { kind: "too_big", body: resumed(chunks, reader) };
@@ -182,8 +182,19 @@ export async function readPage(body: ReadableStream<Uint8Array>, max: number, si
 	}
 }
 
-function concat(chunks: ReadonlyArray<Uint8Array>, size: number) {
-	const bytes = new Uint8Array(size);
+/**
+ * Reads a page to add the route script to, up to `max` bytes. Past that, the page goes on as
+ * it came: a stream of the chunks read so far, then the rest of the site's body, never held.
+ * When `signal` aborts (the read took too long, or the request went away), the site's body
+ * is cancelled and the promise rejects.
+ */
+export async function readPage(body: ReadableStream<Uint8Array>, max: number, signal: AbortSignal): Promise<ReadPage> {
+	const read = await readBounded(body, max, signal);
+	return read.kind === "whole" ? { kind: "whole", html: new TextDecoder().decode(read.bytes) } : read;
+}
+
+function concat(chunks: ReadonlyArray<Uint8Array>, size: number): Uint8Array<ArrayBuffer> {
+	const bytes = new Uint8Array(new ArrayBuffer(size));
 	let offset = 0;
 	for (const chunk of chunks) {
 		bytes.set(chunk, offset);

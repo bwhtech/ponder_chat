@@ -21,7 +21,9 @@ import {
 	isDocumentRequest,
 	isServiceWorkerRequest,
 	launchPage,
+	MAX_REQUEST_BODY_BYTES,
 	MAX_ROUTE_SCRIPT_BYTES,
+	readBounded,
 	readPage,
 	takesRouteScript,
 	upstreamHeaders,
@@ -127,15 +129,27 @@ export const embedApp = new Hono()
 				const target = upstreamUrl(session.frappeOrigin, `${requested.pathname}${requested.search}`);
 				if (!target) return c.text("Bad request", 400, policy(parent));
 				const method = c.req.method.toUpperCase();
-				const init = {
-					method,
-					headers: upstreamHeaders(c.req.raw.headers, access.accessToken, target.host),
-					body: method === "GET" || method === "HEAD" ? undefined : c.req.raw.body,
-					redirect: "manual",
-					duplex: "half",
-				} as RequestInit;
+				const requestHeaders = upstreamHeaders(c.req.raw.headers, access.accessToken, target.host);
+				let requestInit: RequestInit;
+				if (method === "GET" || method === "HEAD" || !c.req.raw.body) {
+					requestInit = { method, headers: requestHeaders, redirect: "manual" };
+				} else {
+					const incoming = c.req.raw.body;
+					const buffered = yield* Effect.tryPromise({ try: (signal) => readBounded(incoming, MAX_REQUEST_BODY_BYTES, signal), catch: (error) => error }).pipe(
+						Effect.timeout(PAGE_READ_TIMEOUT),
+						Effect.result,
+					);
+					if (Result.isFailure(buffered)) {
+						const timedOut = Cause.isTimeoutError(buffered.failure);
+						return c.text(timedOut ? "The request took too long." : "The request body could not be read.", timedOut ? 408 : 400, policy(parent));
+					}
+					requestInit =
+						buffered.success.kind === "whole"
+							? { method, headers: requestHeaders, body: buffered.success.bytes, redirect: "manual" }
+							: ({ method, headers: requestHeaders, body: buffered.success.body, redirect: "manual", duplex: "half" } as RequestInit);
+				}
 				const fetched = yield* Effect.tryPromise({
-					try: (signal) => withPeer("mcp", () => guard.fetch(target, { ...init, signal })),
+					try: (signal) => withPeer("mcp", () => guard.fetch(target, { ...requestInit, signal })),
 					catch: (error) => error,
 				}).pipe(Effect.timeout(UPSTREAM_TIMEOUT), Effect.result);
 				if (Result.isFailure(fetched)) {
