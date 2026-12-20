@@ -143,7 +143,8 @@ test("resizing chat leaves the dashboard open and keeps the draft across the mob
 	const resize = page.getByRole("separator", { name: "Resize dashboard chat" });
 	await dashboardPage.chatToggle(page).click();
 	const draft = drawer(page).locator('[data-slot="prompt-input"] textarea');
-	await draft.fill("How is Q4 going?");
+	await expect(draft).toBeFocused();
+	await page.keyboard.type("How is Q4 going?");
 	const width = () => drawer(page).evaluate((element) => element.clientWidth);
 	await expect.poll(width).toBe(380);
 
@@ -172,7 +173,9 @@ test("resizing chat leaves the dashboard open and keeps the draft across the mob
 
 	await drawer(page).getByRole("button", { name: "Close chat" }).click();
 	await expect(resize).toBeHidden();
+	await expect(dashboardPage.chatToggle(page)).toBeFocused();
 	await dashboardPage.chatToggle(page).click();
+	await expect(draft).toBeFocused();
 	await expect.poll(width).toBe(chosen);
 });
 
@@ -188,7 +191,7 @@ test.describe("on a phone", () => {
 		await dashboardPage.chatToggle(page).click();
 		const box = await drawer(page).boundingBox();
 		expect(box).toEqual({ x: 0, y: 0, width: 390, height: 844 });
-		await expect(drawer(page)).toBeFocused();
+		await expect(drawer(page).getByRole("textbox", { name: "Message" })).toBeFocused();
 		await expect(page.locator('[data-slot="dashboard-page"] > [inert]')).toHaveCount(1);
 
 		await drawer(page).getByRole("button", { name: "Close chat" }).click();
@@ -197,7 +200,7 @@ test.describe("on a phone", () => {
 		await expect(page.locator('[data-slot="dashboard-page"] > [inert]')).toHaveCount(0);
 
 		await dashboardPage.chatToggle(page).click();
-		await expect(drawer(page)).toBeVisible();
+		await expect(drawer(page).getByRole("textbox", { name: "Message" })).toBeFocused();
 		await page.keyboard.press("Escape");
 		await expect(drawer(page)).toHaveCount(0);
 		await expect(dashboardPage.frame(page).locator("#session")).toHaveAttribute("data-state", "ok");

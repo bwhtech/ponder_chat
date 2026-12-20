@@ -102,12 +102,17 @@ function openFull(event: MouseEvent) {
 	void openThread(threadId.value);
 }
 
-/** Below lg the drawer covers the page: it takes focus, and gives it back on close. */
+/** Below lg the drawer covers the page and Escape returns to the Dashboard. */
 const covering = matchMedia("(max-width: 1023.98px)");
 const root = ref<HTMLElement>();
 onMounted(() => {
 	panelInDrawer.value = true;
-	if (covering.matches) void nextTick(() => root.value?.focus({ preventScroll: true }));
+	// Wait for the desktop drawer to move into its splitter panel. On touch screens
+	// the composer normally skips autofocus, but opening Chat explicitly asks to type.
+	void nextTick(() => {
+		const prompt = root.value?.querySelector<HTMLTextAreaElement>('[data-slot="prompt-input-textarea"] textarea:enabled');
+		(prompt ?? root.value)?.focus({ preventScroll: true });
+	});
 });
 onBeforeUnmount(() => {
 	closePanel();
