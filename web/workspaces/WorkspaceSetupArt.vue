@@ -1,224 +1,266 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { useId } from "vue";
 import type { SetupStepKey } from "./onboarding";
 
-/**
- * The small scene at the top of a setup card (WorkspaceSetupCard.vue), drawn with CSS, in the
- * gray tones, so it follows dark mode. Instructions: a Markdown note with a pencil. Sources:
- * a fan of files and a tile to add one. Connectors: a plugged tool tile linked to an open slot.
- * People: faces and a free seat. Dashboards: a small page with bars beside a chat bubble. The
- * card is the `group`: on its hover the scene moves a little
- * toward what the step does (the pencil writes, the files spread, the connector plugs in, the
- * faces make room, the bars grow), where the pointer can hover and motion is allowed (the `pose:` variant,
- * tailwind.config.js). Decoration only: hidden from screen readers.
- *
- * `compact`: a 64px tile for a row (WorkspaceSetup.vue). The scene is drawn at about half size and
- * simpler, so it reads as one bold mark: one note, one file and the tile, one connector and the
- * slot, two faces and the seat; no labels, no floor shadow, and thicker, darker lines.
- *
- * In dark mode the objects get their own lighter surfaces, so they stand out from the stage,
- * and the shadow on the floor is dark, not a glow.
- */
-const props = defineProps<{ kind: SetupStepKey; compact?: boolean }>();
-
-// Each class is written out whole: Tailwind only makes the names it can read.
-const MOVE = "transition-transform duration-300 ease-out-strong motion-reduce:transition-none";
-const PAPER = "bg-surface-base ring-1 ring-outline-gray-1 dark:bg-surface-gray-3 dark:ring-outline-gray-3";
-const line = computed(() => (props.compact ? "h-1.5 rounded-full bg-surface-gray-5 dark:bg-surface-gray-6" : "h-1 rounded-full bg-surface-gray-3 dark:bg-surface-gray-5"));
-/**
- * The fan at 216px card width: 48×72 files, 24px apart, so the middle one leaves the side
- * ones' labels clear. They lean 7°, 10° on hover, from their foot; the box starts 10px in, as
- * the left file leans out of it, so the fan and the tile keep 14px or more from the stage's sides.
- */
-const FILES = [
-	{ type: "PDF", tag: "self-start", place: "left-0 z-0 origin-bottom -rotate-[7deg] pose:-rotate-[10deg]" },
-	{ type: "MD", tag: "self-start", place: "left-6 z-10 -translate-y-1 shadow-md pose:-translate-y-2" },
-	{ type: "DOC", tag: "self-end", place: "left-12 z-0 origin-bottom rotate-[7deg] pose:rotate-[10deg]" },
-];
-// The faces move apart, to make room for whoever is added next.
-const FACES = [
-	{ initial: "A", tone: "bg-surface-gray-3 text-ink-gray-7 dark:bg-surface-gray-4", place: "pose:-translate-x-1.5" },
-	{ initial: "M", tone: "z-10 bg-surface-gray-5 text-ink-gray-1 dark:text-ink-gray-8", place: "-ms-4 pose:-translate-x-1 pose:-translate-y-1" },
-	{ initial: "J", tone: "z-[1] bg-surface-gray-2 text-ink-gray-6 dark:bg-surface-gray-3 dark:text-ink-gray-7", place: "-ms-4" },
-];
-/** The add tile and the free seat: a dashed edge that darkens on hover; in a tile, thicker and darker. */
-const dashed = computed(() =>
-	props.compact
-		? "border-2 border-outline-gray-4 text-ink-gray-6 dark:border-outline-gray-5 dark:text-ink-gray-7"
-		: "border border-outline-gray-3 text-ink-gray-5 group-hover:border-outline-gray-5 group-hover:text-ink-gray-8 dark:border-outline-gray-4",
-);
-/** In a tile, each scene at about half size, as large as fits with a few pixels of air around it. */
-const TILE_SCALE: Record<SetupStepKey, string> = {
-	instructions: "scale-[0.46]",
-	documents: "scale-[0.48]",
-	connectors: "scale-[0.42]",
-	people: "scale-[0.44]",
-	dashboards: "scale-[0.44]",
-};
-/** The Dashboard's bars, from their foot: each grows a little on hover. */
-const BARS = [
-	{ height: "h-4", pose: "pose:h-5" },
-	{ height: "h-7", pose: "pose:h-8" },
-	{ height: "h-5", pose: "pose:h-7" },
-	{ height: "h-8", pose: "pose:h-9" },
-];
-const files = computed(() => (props.compact ? FILES.filter((file) => file.type === "MD") : FILES));
-const faces = computed(() => (props.compact ? FACES.slice(0, 2) : FACES));
+// The same drawings fit the setup grid and the 64px empty-section tiles. Scope paint
+// references to this instance since a card and its replacement can briefly coexist.
+defineProps<{ kind: SetupStepKey; compact?: boolean }>();
+const id = useId();
+const bars = [19, 32, 24, 40, 31, 47];
 </script>
 
 <template>
-	<div class="relative isolate overflow-hidden rounded-4 bg-surface-gray-1" :class="compact ? 'size-16' : 'h-32'" aria-hidden="true">
-		<!-- The scene is drawn at the card's size; in a tile it is scaled down from its middle. -->
-		<div
-			class="flex items-center justify-center"
-			:class="compact ? ['absolute left-1/2 top-1/2 h-32 w-[200px] -translate-x-1/2 -translate-y-1/2', TILE_SCALE[kind]] : 'absolute inset-0'"
-		>
-			<!-- The scene's shadow on the floor. -->
-			<span v-if="!compact" class="absolute bottom-3 h-2.5 w-28 rounded-full bg-surface-gray-4 opacity-50 blur-md dark:bg-black dark:opacity-40" />
+	<div class="scene relative isolate overflow-hidden rounded-4" :class="[kind, compact ? 'size-16' : 'h-32']" aria-hidden="true">
+		<svg class="absolute inset-0 size-full" :viewBox="compact ? '0 -26 180 180' : '0 0 180 128'" fill="none" stroke-linecap="round" stroke-linejoin="round">
+			<!-- The tip and the end of the ink move the same distance in the notebook's coordinates. -->
+			<g v-if="kind === 'instructions'" transform="rotate(-7 83 66)">
+				<g class="paper">
+					<rect x="45" y="24" width="79" height="89" rx="8" fill="#e69a35" />
+					<rect x="45" y="21" width="79" height="89" rx="8" fill="#ffe2a3" stroke="#eba74c" />
+					<rect x="45" y="18" width="79" height="89" rx="8" fill="#fffefa" stroke="#e9dcc8" />
+					<path d="M46 46h77M46 59h77M46 72h77M46 85h77M46 98h77" stroke="#d7e5f3" />
+					<path d="M60 19v87" stroke="#ffb5a6" />
+					<g v-for="x in [57, 71, 85, 99, 113]" :key="x">
+						<circle :cx="x" cy="26" r="3" fill="#d3cbc3" />
+						<path :d="`M${x} 25v-9`" stroke="#54566a" stroke-width="4" />
+						<path :d="`M${x - 0.6} 23v-7`" stroke="#a2a3ad" stroke-width="1.4" />
+					</g>
+					<path d="M67 40h29" stroke="#505971" stroke-width="5" />
+					<path d="M67 54h44M67 67h33" stroke="#9eabc1" stroke-width="3.5" />
+					<path class="piece origin-left scale-x-50 pose:scale-x-100" d="M67 81q8-10 14-3t13 1t15-1" stroke="#5279df" stroke-width="3" />
+				</g>
+				<g transform="translate(88 78)">
+					<g class="detail pencil piece pose:translate-x-[21px] pose:rotate-[7deg]">
+						<g transform="rotate(-42)">
+							<path d="M0 0l17-8h56V8H17Z" fill="#ffdaaa" stroke="#c98131" />
+							<path d="M0 0l7-3v6Z" fill="#343650" stroke="#343650" />
+							<path d="M17-8h52V8H17q-4-4 0-5q-5-3 0-6q-4-1 0-5" fill="#ffbb27" />
+							<path d="M17-7h48v4H17q-4-1 0-4" fill="#ffe885" />
+							<path d="M17 3h48v5H17q-4-4 0-5" fill="#ee8816" />
+							<path d="M70-8h8q6 0 6 6v4q0 6-6 6h-8Z" fill="#ff8274" stroke="#db645f" />
+							<rect x="62" y="-8.5" width="10" height="17" rx="2" fill="#a2b1c6" stroke="#68778e" />
+							<path d="M64-5h6M74-5h5" stroke="white" opacity=".7" stroke-width="2" />
+						</g>
+					</g>
+				</g>
+			</g>
 
-			<div v-if="kind === 'instructions'" class="relative">
-				<div
-					v-if="!compact"
-					:class="[
-						MOVE,
-						'absolute inset-0 -translate-x-2.5 -rotate-[7deg] rounded-4 bg-surface-gray-3 dark:bg-surface-gray-2 dark:ring-1 dark:ring-outline-gray-2 pose:-translate-x-4 pose:-rotate-[11deg]',
-					]"
+			<!-- A report, a sheet and a photo fan out behind the folder lip. -->
+			<g v-else-if="kind === 'documents'" class="paper">
+				<defs>
+					<linearGradient :id="id" x2="0" y2="1">
+						<stop stop-color="#98ceff" />
+						<stop offset="1" stop-color="#4c91f8" />
+					</linearGradient>
+				</defs>
+				<path d="M36 97V44q0-7 7-7h27q4 0 7 4l5 5h54q8 0 8 8v43Z" fill="#4484db" stroke="#3975ce" />
+				<g class="piece origin-bottom -rotate-[13deg] pose:-translate-x-2 pose:-translate-y-2 pose:-rotate-[21deg]">
+					<rect x="51" y="32" width="46" height="60" rx="5" fill="#fff" stroke="#ccd4e5" />
+					<rect x="57" y="39" width="22" height="12" rx="3" fill="#ff7566" />
+					<path d="M61 45h13" stroke="white" stroke-width="2.5" />
+					<path d="M58 57h28m-28 6h20" stroke="#c1ccdc" stroke-width="3" />
+				</g>
+				<g class="piece origin-bottom rotate-[13deg] pose:translate-x-2 pose:-translate-y-2 pose:rotate-[21deg]">
+					<rect x="85" y="32" width="48" height="58" rx="5" fill="white" stroke="#ccd4e5" />
+					<rect x="91" y="38" width="36" height="31" rx="2" fill="#c6efdf" />
+					<path d="M91 41h36" stroke="#39b58c" stroke-width="6" stroke-linecap="butt" />
+					<path d="M92 51h34m-34 7h34m-12-13v21" stroke="#fff" stroke-width="2" />
+				</g>
+				<g class="detail piece pose:-translate-y-3 pose:delay-[40ms]">
+					<rect x="64" y="21" width="52" height="67" rx="5" fill="white" stroke="#c3cee2" />
+					<rect x="69" y="26" width="42" height="39" rx="2" fill="#d4eaff" />
+					<circle cx="99" cy="36" r="5" fill="#ffb52e" />
+					<path d="M69 51l11-12 22 22H69Z" fill="#88b3ff" />
+					<path d="M69 62l27-18 15 11v10H69Z" fill="#5986d9" />
+				</g>
+				<g class="piece origin-bottom pose:scale-y-[.87]">
+					<path d="M33 65q-1-7 6-7h102q7 0 6 7l-4 36q-1 7-8 7H45q-7 0-8-7Z" :fill="`url(#${id})`" stroke="#4182de" />
+					<path d="M35 64q0-4 5-4h100q5 0 5 4" stroke="#c3e6ff" stroke-width="2" />
+					<path d="M81 72h18" stroke="#3276d9" stroke-width="5" />
+					<path d="M81 71h18" stroke="white" stroke-width="3.5" />
+				</g>
+			</g>
+
+			<!-- The pins slide under the socket. The leads run out of the picture at top and bottom. -->
+			<g v-else-if="kind === 'connectors'" transform="rotate(-13 90 64)">
+				<defs>
+					<linearGradient :id="id" x2="0" y2="1">
+						<stop stop-color="#87e7cb" />
+						<stop offset=".48" stop-color="#48c5a4" />
+						<stop offset="1" stop-color="#16a17e" />
+					</linearGradient>
+				</defs>
+				<g class="piece pose:translate-x-4">
+					<path d="M5 171C5 101 4 64 41 64" stroke="#288d78" stroke-width="12" />
+					<path d="M5 171C5 101 4 63 41 63" stroke="#5dccae" stroke-width="8" />
+					<path d="M6 171C6 99 6 61 41 61" stroke="#a0f4dc" stroke-width="2" />
+					<path d="M70 55h18m-18 18h18" stroke="#b37c34" stroke-width="7" />
+					<path d="M70 54h18m-18 18h18" stroke="#ffcd65" stroke-width="4" />
+					<rect x="34" y="53" width="17" height="22" rx="5" fill="#26aa88" stroke="#208a72" />
+					<path d="M39 57v14m4-14v14" stroke="#127d68" stroke-width="2" />
+					<path d="M45 59q0-16 17-16h12v42H62q-17 0-17-16Z" :fill="`url(#${id})`" stroke="#198d73" />
+					<path d="M51 53q3-6 13-6" stroke="#baf6df" stroke-width="3" />
+					<rect x="68" y="41" width="7" height="46" rx="3" :fill="`url(#${id})`" stroke="#128466" />
+				</g>
+				<g class="piece pose:-translate-x-[14px]">
+					<path d="M175-46C175 26 176 64 141 64" stroke="#799099" stroke-width="12" />
+					<path d="M175-46C175 26 176 63 141 63" stroke="#c3d3da" stroke-width="9" />
+					<path d="M173-46C173 26 174 61 141 61" stroke="#fff" stroke-width="3" />
+					<rect x="130" y="53" width="17" height="22" rx="5" fill="#b9c9d0" stroke="#879ca5" />
+					<path d="M138 57v14m4-14v14" stroke="#8ba1ab" stroke-width="2" />
+					<path d="M136 59q0-16-17-16h-11v42h11q17 0 17-16Z" fill="#dbe5e8" stroke="#879ca5" />
+					<path d="M108 44h11q16 0 16 15v4q0 11-16 11h-11Z" fill="#fff" />
+					<rect x="105" y="41" width="7" height="46" rx="3" fill="#edf3f7" stroke="#90a5af" />
+					<circle cx="123" cy="63" r="4" fill="#a5b8c2" />
+					<circle class="piece opacity-0 pose:opacity-100 pose:delay-[120ms]" cx="123" cy="63" r="4" fill="#1abe85" />
+				</g>
+				<path
+					class="detail piece origin-center scale-75 pose:scale-110 pose:delay-[80ms]"
+					d="M84 35l-4-7m12 6 1-10m6 13 6-7M84 94l-5 6m13-5v10m7-12 5 6"
+					stroke="#f8ac26"
+					stroke-width="3.5"
 				/>
-				<div :class="[MOVE, PAPER, 'relative flex h-[5.75rem] w-[5.5rem] flex-col gap-1.5 rounded-4 p-2.5 shadow-lg pose:-translate-y-1 pose:rotate-1']">
-					<div class="flex items-center gap-1">
-						<span v-if="!compact" class="text-2xs font-semibold leading-none text-ink-gray-5">#</span>
-						<span class="w-9 rounded-full" :class="compact ? 'h-2 bg-surface-gray-6 dark:bg-surface-gray-7' : 'h-1.5 bg-surface-gray-5 dark:bg-surface-gray-6'" />
-					</div>
-					<span :class="[line, 'mt-0.5 w-full']" />
-					<span :class="[line, 'w-11/12']" />
-					<span :class="[line, 'w-full']" />
-					<!-- The line being written: it grows as the pencil moves along it. -->
-					<span :class="[MOVE, line, 'w-full origin-left scale-x-[0.35] pose:scale-x-[0.8]']" />
-				</div>
-				<span
-					:class="[
-						MOVE,
-						'absolute -bottom-2 -right-4 flex size-8 items-center justify-center rounded-full bg-surface-base text-ink-gray-7 shadow-md ring-1 ring-outline-gray-1 dark:bg-surface-gray-4 dark:text-ink-gray-8 dark:ring-outline-gray-4 pose:-translate-x-3 pose:-rotate-12',
-					]"
-				>
-					<span class="lucide-pencil size-3.5" />
-				</span>
-			</div>
+			</g>
 
-			<div v-else-if="kind === 'documents'" class="flex items-end">
-				<div class="relative h-[4.5rem]" :class="compact ? 'w-12' : 'ms-2.5 w-24'">
-					<div
-						v-for="file in files"
-						:key="file.type"
-						:class="[MOVE, PAPER, compact ? 'left-0 z-10' : file.place, 'absolute bottom-0 flex h-[4.25rem] w-12 flex-col gap-1 rounded-3 p-1.5 shadow-sm']"
-					>
-						<span
-							v-if="!compact"
-							:class="file.tag"
-							class="rounded-1 bg-surface-gray-2 px-[3px] text-[8px] font-semibold leading-[13px] text-ink-gray-6 dark:bg-surface-gray-5 dark:text-ink-gray-8"
-						>
-							{{ file.type }}
-						</span>
-						<span :class="[line, 'mt-0.5 w-full']" />
-						<span :class="[line, 'w-3/4']" />
-						<span :class="[line, 'w-full']" />
-						<span :class="[line, 'w-1/2']" />
-					</div>
-				</div>
-				<div
-					class="ms-[18px] flex h-[4.25rem] w-10 items-center justify-center rounded-3 border-dashed transition-[border-color,color,transform] duration-300 ease-out-strong pose:-translate-y-1"
-					:class="dashed"
-				>
-					<span class="lucide-plus" :class="compact ? 'size-6' : 'size-4'" />
-				</div>
-			</div>
+			<!-- Three portraits, with their own cut-paper rims. -->
+			<g v-else-if="kind === 'people'" class="paper" fill="#302b40">
+				<g class="piece origin-center -translate-x-[9px] -rotate-[7deg] pose:-translate-x-[15px] pose:-translate-y-1 pose:-rotate-[15deg]">
+					<circle cx="48" cy="66" r="30" fill="#ffd37e" stroke="white" stroke-width="4" />
+					<path d="M25 67q0-27 21-27t22 32l4 9q-21 26-47 1Z" />
+					<path d="M30 88q16-20 36 0-17 13-36 0" fill="#f37161" />
+					<rect x="43" y="71" width="10" height="13" rx="5" fill="#e69a72" />
+					<path d="M32 63q12-2 17-12 4 9 15 11v4a16 14 0 0 1-32 0Z" fill="#ffbc91" />
+					<path d="M42 64v2m13-2v2m-10 5q3 3 6 0" stroke="#392c40" stroke-width="2.4" />
+					<path d="M31 55l5-5" stroke="#ff8872" stroke-width="3" />
+				</g>
+				<g class="piece origin-center translate-x-[9px] rotate-[7deg] pose:translate-x-[15px] pose:-translate-y-1 pose:rotate-[15deg]">
+					<circle cx="132" cy="66" r="30" fill="#a5e5da" stroke="white" stroke-width="4" />
+					<path d="M113 87q19-22 38 0-18 15-38 0" fill="#3c70cf" />
+					<rect x="127" y="70" width="10" height="14" rx="5" fill="#b26a4c" />
+					<rect x="116" y="47" width="32" height="33" rx="15" fill="#cd8460" />
+					<path d="M115 65c-7-5-5-13 0-14q-1-8 8-8 7-8 14-1 9-2 11 6 9 4 2 15l-4 3-3-10q-8 3-11-2-7 6-13 2l-2 10Z" />
+					<path d="M125 64v2m13-2v2m-10 5q3 3 6 0" stroke="#302b40" stroke-width="2.4" />
+				</g>
+				<g class="piece origin-bottom pose:-translate-y-2 pose:scale-105 pose:delay-[40ms]">
+					<circle cx="90" cy="65" r="35" fill="#bfb3ff" stroke="white" stroke-width="4.5" />
+					<path d="M65 89q24-26 50 0-24 22-50 0" fill="#6354c4" />
+					<rect x="84" y="71" width="12" height="16" rx="6" fill="#ea9b79" />
+					<rect x="71" y="41" width="38" height="40" rx="18" fill="#ffd1a8" />
+					<path d="M71 66Q62 49 75 43q3-9 17-7 14 1 17 10 5 9 0 19l-4-10q-9-1-15-8-4 8-14 9Z" />
+					<path d="M82 63v2m16-2v2m-12 7q4 4 8 0" stroke="#302b40" stroke-width="2.6" />
+					<g stroke="#302b40" stroke-width="2" fill="none">
+						<circle cx="81" cy="64" r="6.5" />
+						<circle cx="99" cy="64" r="6.5" />
+						<path d="M88 63q2-2 4 0M74 63l-4-1m36 1 4-1" />
+					</g>
+				</g>
+				<g class="detail piece origin-center translate-x-[9px] pose:translate-x-[15px] pose:-translate-y-2 pose:rotate-12 pose:delay-[80ms]">
+					<circle cx="147" cy="88" r="13" fill="#5085ef" stroke="white" stroke-width="3" />
+					<path d="M142 88h10m-5-5v10" stroke="white" stroke-width="3" />
+				</g>
+			</g>
 
-			<div v-else-if="kind === 'connectors'" class="flex items-center">
-				<div class="relative">
-					<div
-						v-if="!compact"
-						:class="[
-							MOVE,
-							'absolute -left-2.5 -top-2 flex size-11 -rotate-[8deg] items-center justify-center rounded-4 bg-surface-gray-3 text-ink-gray-5 dark:bg-surface-gray-2 dark:ring-1 dark:ring-outline-gray-2 pose:-translate-x-1.5 pose:-rotate-[12deg]',
-						]"
-					>
-						<span class="lucide-blocks size-4" />
-					</div>
-					<div :class="[MOVE, PAPER, 'relative flex size-[3.25rem] items-center justify-center rounded-4 shadow-lg pose:-translate-y-1 pose:rotate-[2deg]']">
-						<span class="lucide-plug text-ink-gray-7 dark:text-ink-gray-8" :class="compact ? 'size-6' : 'size-5'" />
-						<span
-							v-if="!compact"
-							class="absolute -bottom-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-surface-gray-6 text-ink-gray-1 ring-2 ring-[--surface-gray-1] dark:bg-surface-gray-7 dark:text-ink-gray-9"
-						>
-							<span class="lucide-check size-3" />
-						</span>
-					</div>
-				</div>
-				<!-- The bridge linking the connected tile to the open slot. -->
-				<div class="flex items-center" :class="compact ? 'mx-1' : 'mx-1.5'">
-					<span v-if="!compact" class="size-1.5 rounded-full bg-surface-gray-4 dark:bg-surface-gray-5" />
-					<span :class="compact ? 'h-[3px] w-3.5 rounded-full bg-surface-gray-5 dark:bg-surface-gray-6' : 'h-0.5 w-5 bg-surface-gray-3 dark:bg-surface-gray-5'" />
-					<span v-if="!compact" class="size-1.5 rounded-full bg-surface-gray-4 dark:bg-surface-gray-5" />
-				</div>
-				<div
-					class="flex size-[3.25rem] items-center justify-center rounded-4 border-dashed transition-[border-color,color,transform] duration-300 ease-out-strong pose:-translate-x-0.5 pose:-translate-y-1"
-					:class="dashed"
-				>
-					<span class="lucide-plus" :class="compact ? 'size-6' : 'size-4'" />
-				</div>
-			</div>
-
-			<div v-else-if="kind === 'dashboards'" class="relative flex items-end">
-				<!-- A page of the site: a header line, bars on a baseline, and a line of text under them. -->
-				<div :class="[MOVE, PAPER, 'relative flex h-[5.25rem] w-[7.5rem] flex-col gap-1.5 rounded-4 p-2.5 shadow-lg pose:-translate-y-1']">
-					<div class="flex items-center gap-1">
-						<span class="size-1.5 rounded-full bg-surface-gray-5 dark:bg-surface-gray-6" />
-						<span class="w-10 rounded-full" :class="compact ? 'h-2 bg-surface-gray-6 dark:bg-surface-gray-7' : 'h-1.5 bg-surface-gray-5 dark:bg-surface-gray-6'" />
-					</div>
-					<div class="flex flex-1 items-end gap-1.5 border-b border-outline-gray-2 pb-0.5 dark:border-outline-gray-4">
-						<span
-							v-for="(bar, index) in BARS"
-							:key="index"
-							:class="[bar.height, bar.pose, compact ? 'bg-surface-gray-6 dark:bg-surface-gray-7' : 'bg-surface-gray-4 dark:bg-surface-gray-6']"
-							class="w-3.5 rounded-t-1 transition-[height] duration-300 ease-out-strong motion-reduce:transition-none"
-						/>
-					</div>
-					<span v-if="!compact" :class="[line, 'w-3/4']" />
-				</div>
-				<!-- The chat beside it. -->
-				<span
-					v-if="!compact"
-					:class="[
-						MOVE,
-						'absolute -bottom-2 -right-5 flex size-8 items-center justify-center rounded-full bg-surface-base text-ink-gray-7 shadow-md ring-1 ring-outline-gray-1 dark:bg-surface-gray-4 dark:text-ink-gray-8 dark:ring-outline-gray-4 pose:-translate-x-1 pose:-translate-y-1',
-					]"
-				>
-					<span class="lucide-message-square size-3.5" />
-				</span>
-			</div>
-
-			<div v-else class="flex">
-				<span
-					v-for="face in faces"
-					:key="face.initial"
-					:class="[
-						MOVE,
-						face.tone,
-						face.place,
-						'relative flex size-12 items-center justify-center rounded-full border-[3px] border-[--surface-gray-1] text-lg font-medium shadow-sm',
-					]"
-				>
-					<!-- In a tile the letters would be a few pixels high: plain discs, as the files have no labels. -->
-					<template v-if="!compact">{{ face.initial }}</template>
-				</span>
-				<!-- The free seat: a dashed circle, as the Sources tile, tucked behind the faces on desktop and lifted in compact tiles so user-plus stays unclipped. -->
-				<span
-					class="relative flex size-12 items-center justify-center rounded-full border-dashed bg-surface-gray-1 transition-[border-color,color,transform] duration-300 ease-out-strong pose:translate-x-1"
-					:class="[dashed, compact ? '-ms-2 z-20' : '-ms-4']"
-				>
-					<span class="lucide-user-plus" :class="compact ? 'size-6' : 'size-5'" />
-				</span>
-			</div>
-		</div>
+			<!-- Bars grow from the baseline in sequence, then the chat lifts. -->
+			<g v-else class="paper">
+				<defs>
+					<linearGradient :id="id" x2="0" y2="1">
+						<stop stop-color="#a497ff" />
+						<stop offset="1" stop-color="#7362da" />
+					</linearGradient>
+				</defs>
+				<g class="piece origin-center -rotate-[4deg] pose:-translate-y-1 pose:rotate-0">
+					<rect x="28" y="23" width="117" height="84" rx="9" fill="#c6bfe3" />
+					<rect x="28" y="20" width="117" height="84" rx="9" fill="white" stroke="#c6bfe3" />
+					<path d="M29 36h115M40 53h92m-92 19h92M40 91h92" stroke="#e8e7f2" />
+					<circle cx="39" cy="28" r="2.5" fill="#ff8073" />
+					<circle cx="47" cy="28" r="2.5" fill="#ffbd50" />
+					<circle cx="55" cy="28" r="2.5" fill="#56c6a9" />
+					<rect
+						v-for="(height, i) in bars"
+						:key="i"
+						:x="43 + i * 15"
+						:y="91 - height"
+						width="10"
+						:height="height"
+						rx="3"
+						:fill="`url(#${id})`"
+						:style="{ transitionDelay: `${i * 30}ms` }"
+						class="piece origin-bottom scale-y-75 pose:scale-y-100"
+					/>
+				</g>
+				<g class="detail piece origin-center rotate-[7deg] pose:-translate-y-3 pose:-rotate-[5deg] pose:delay-[120ms]">
+					<path d="M126 76h22a10 10 0 0 1 10 10v10a10 10 0 0 1-10 10h-12l-10 7v-7a10 10 0 0 1-10-10V86a10 10 0 0 1 10-10Z" fill="#6653d6" stroke="white" stroke-width="3" />
+					<circle v-for="x in [129, 137, 145]" :key="x" :cx="x" cy="91" r="2.5" fill="white" />
+				</g>
+			</g>
+		</svg>
 	</div>
 </template>
+
+<style scoped>
+.instructions {
+	--tint: #ffb13c;
+}
+.documents {
+	--tint: #5da6ff;
+}
+.connectors {
+	--tint: #37c6a3;
+}
+.people {
+	--tint: #ff9279;
+}
+.dashboards {
+	--tint: #9781ff;
+}
+
+.scene {
+	background: color-mix(in srgb, var(--tint) 12%, var(--surface-base));
+}
+
+.scene::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background: radial-gradient(circle, color-mix(in srgb, var(--tint) 35%, transparent) 0.8px, transparent 1px) center / 12px 12px;
+	mask-image: radial-gradient(ellipse, black, transparent 85%);
+}
+
+.paper {
+	filter: drop-shadow(0 2px 2px #1e20441a) drop-shadow(0 6px 6px #1e204414);
+}
+
+.piece.pencil {
+	transform-box: view-box;
+	transform-origin: 0 0;
+	filter: drop-shadow(-2px 3px 2px #69320630);
+}
+
+.piece {
+	transform-box: fill-box;
+	transition-property: transform, opacity;
+	transition-duration: 260ms, 150ms;
+	transition-timing-function: var(--ease-out-strong), ease;
+}
+
+/* Let one detail follow its card on the first greeting, including on touch screens.
+   Individual translate keeps the hover/focus transform free during the entrance. */
+@media (prefers-reduced-motion: no-preference) {
+	[data-greet] .detail {
+		animation: arrive 260ms var(--ease-out-strong) calc(var(--greet-delay, 0ms) + 80ms) backwards;
+	}
+}
+
+@keyframes arrive {
+	from {
+		opacity: 0;
+		translate: 0 9px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.piece {
+		transition: none;
+	}
+}
+</style>

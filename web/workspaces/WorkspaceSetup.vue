@@ -16,7 +16,7 @@ import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
  * which settles once they are all up or refused.
  *
  * Two columns for two or four pieces (a balanced 2×2 grid in the 720px column) and three for
- * three or five (3 + 2, with Dashboards), fixed so a workspace looks the same after a reload as it did when a card left. The
+ * three. With five, the first three take a third each and the last two take half each. The
  * cards are rows instead, one under the other, when the column is too narrow for that (a phone,
  * or a sidebar and side panel beside it), and when one piece is left: a lone card would leave a
  * hole beside it.
@@ -60,6 +60,8 @@ onBeforeUnmount(() => widthObserver.disconnect());
  */
 const GREET_DELAYS_MS = [60, 110, 150, 185, 215];
 const columns = computed(() => (cards.value.length === 3 || cards.value.length === 5 ? 3 : 2));
+// Six tracks let thirds and halves share a grid and keep the same gap as cards leave.
+const span = (index: number) => (columns.value === 3 && index < 3 ? "col-span-2" : "col-span-3");
 const narrow = computed(() => width.value < columns.value * CARD_MIN_PX + (columns.value - 1) * GAP_PX);
 const rows = computed(() => cards.value.length === 1 || narrow.value);
 
@@ -227,7 +229,7 @@ onBeforeUnmount(() => {
 					v-if="width"
 					tag="div"
 					class="relative"
-					:class="rows ? 'flex flex-col gap-3' : ['grid gap-4', columns === 3 ? 'grid-cols-3' : 'grid-cols-2']"
+					:class="rows ? 'flex flex-col gap-3' : 'grid grid-cols-6 gap-4'"
 					move-class="transition-transform duration-300 ease-out-strong motion-reduce:transition-none"
 					enter-active-class="transition-[opacity,transform] duration-200 ease-out-strong motion-reduce:transition-opacity"
 					enter-from-class="scale-[0.97] opacity-0 motion-reduce:scale-100"
@@ -239,6 +241,7 @@ onBeforeUnmount(() => {
 					<WorkspaceSetupCard
 						v-for="(step, index) in cards"
 						:key="`${step.key}:${rows ? 'row' : 'card'}`"
+						:class="!rows && span(index)"
 						:style="{ '--greet-delay': `${GREET_DELAYS_MS[index] ?? 0}ms` }"
 						:step="step"
 						:compact="rows"
