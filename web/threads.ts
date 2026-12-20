@@ -75,7 +75,8 @@ export function useThreads() {
 		start,
 		added,
 		rename,
-		remove,
+		trash,
+		restore,
 		init,
 	};
 }
@@ -161,9 +162,9 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 }
 
 /**
- * Goes up each time this page deletes, renames or starts a chat. A workspace's list asked for
+ * Goes up each time this page trashes, restores, renames or starts a chat. A workspace's list asked for
  * before then may not have the change: it is neither shared with a later ask nor kept, and
- * the change asks again (useWorkspaceThreads). A deleted chat leaves every list at once.
+ * the change asks again (useWorkspaceThreads). A chat moved to the trash leaves every list at once.
  */
 const chatsChanged = ref(0);
 const deleted = shallowRef<ReadonlySet<string>>(new Set());
@@ -370,8 +371,9 @@ async function rename(id: string, title: string) {
 	await refresh();
 }
 
-async function remove(id: string) {
-	await unwrap(client.api.threads[":id"].$delete({ param: { id: encodeURIComponent(id) } }), "The thread could not be deleted.");
+/** Moves the chat to the trash (Settings → Trash), where it stays for 30 days. */
+async function trash(id: string) {
+	await unwrap(client.api.threads[":id"].$delete({ param: { id: encodeURIComponent(id) } }), "The chat could not be moved to the trash.");
 	forgetThread(id);
 	forgetChat(id);
 	deleted.value = new Set([...deleted.value, id]);
@@ -383,6 +385,14 @@ async function remove(id: string) {
 		if (next) await open(next.id);
 		else start();
 	}
+}
+
+/** Brings the chat back from the trash, to its place in the lists. */
+async function restore(id: string) {
+	await unwrap(client.api.threads[":id"].restore.$post({ param: { id: encodeURIComponent(id) } }), "The chat could not be restored.");
+	deleted.value = new Set([...deleted.value].filter((each) => each !== id));
+	chatChanged();
+	await refresh();
 }
 
 /**

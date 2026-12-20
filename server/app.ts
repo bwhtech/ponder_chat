@@ -345,8 +345,49 @@ const api = app
 		),
 	)
 
-	// A reply still running stops first (workflow/replies.ts).
+	// To the trash, where it stays for 30 days (threads/Threads.ts). A reply still running stops first (workflow/replies.ts).
 	.delete("/api/threads/:id", (c) =>
+		route(
+			c,
+			Effect.map(
+				Replies.Replies.use((replies) => replies.trash(c.req.param("id"), userOf(c))),
+				(trashed) => (trashed ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404)),
+			),
+		),
+	)
+
+	.post("/api/threads/:id/restore", (c) =>
+		route(
+			c,
+			Effect.map(
+				Threads.Threads.use((threads) => threads.restore(c.req.param("id"), userOf(c))),
+				(restored) => (restored ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404)),
+			),
+		),
+	)
+
+	// The person's trash (Settings → Trash), and deleting from it for good.
+	.get("/api/trash", (c) =>
+		route(
+			c,
+			Effect.map(
+				Threads.Threads.use((threads) => threads.trashed(userOf(c))),
+				(threads) => c.json({ threads }),
+			),
+		),
+	)
+
+	.delete("/api/trash", (c) =>
+		route(
+			c,
+			Effect.map(
+				Replies.Replies.use((replies) => replies.emptyTrash(userOf(c))),
+				(deleted) => c.json({ deleted }),
+			),
+		),
+	)
+
+	.delete("/api/trash/:id", (c) =>
 		route(
 			c,
 			Effect.map(

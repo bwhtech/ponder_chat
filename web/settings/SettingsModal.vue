@@ -10,11 +10,12 @@ import SchedulesPanel from "../schedules/SchedulesPanel.vue";
 import AccountPanel from "./AccountPanel.vue";
 import MemoryPanel from "./MemoryPanel.vue";
 import TeamsPanel from "./TeamsPanel.vue";
+import TrashPanel from "./TrashPanel.vue";
 import { leaving, SETTINGS_TABS, settings, type SettingsTab } from "./state";
 import UsagePanel from "./UsagePanel.vue";
 
 /**
- * Settings: frappe-ui's SettingsDialog, as on /admin, with Account, Usage, Memory, Teams and Connectors.
+ * Settings: frappe-ui's SettingsDialog, as on /admin, with Account, Usage, Memory, Teams, Connectors, Schedules and Trash.
  * Cmd+Shift+, (Ctrl+Shift+,) opens it too. On a phone it fills the screen. A chat that a
  * memory came from opens in the page, and Settings closes.
  */
@@ -100,6 +101,7 @@ onBeforeUnmount(() => clearTimeout(poll));
 				<SchedulePage v-if="settings.schedule && !schedulesError" :key="settings.schedule" :id="settings.schedule" @open-thread="openThread" />
 				<SchedulesPanel v-else />
 			</SettingsPanel>
+			<SettingsPanel value="trash"><TrashPanel /></SettingsPanel>
 		</SettingsContent>
 		<!-- Close. A phone has no backdrop to tap, since the dialog fills the screen (style.css). After the content, so the dialog does not open with focus on it. -->
 		<Button data-slot="settings-close" class="absolute right-2 top-2 z-10 after:absolute after:inset-0 after:content-[''] sm:right-8 sm:top-9 [@media(pointer:coarse)]:after:-inset-2" variant="ghost" icon="lucide-x" aria-label="Close settings" @click="setOpen(false)" />

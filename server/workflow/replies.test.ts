@@ -293,6 +293,51 @@ describe.skipIf(!base)("replies that race", () => {
 			}).pipe(onFakeWorkflow),
 		);
 
+		it.effect("the trash stops a chat's reply, and a message sent to the chat after starts nothing", () =>
+			Effect.gen(function* () {
+				const threadId = `thread-trash-${tag}`;
+				const owner = `test-trash-${tag}`;
+				const replies = yield* Replies.Replies;
+				const started = yield* replies.start({ threadId, owner, messages: [message("m1", "Hi")] });
+				const cancels = workflow.cancelled.length;
+				assert.isTrue(yield* replies.trash(threadId, owner));
+				assert.deepStrictEqual(workflow.cancelled.slice(cancels), [started.runId]);
+				const runs = workflow.started.length;
+				const refused = yield* Effect.flip(replies.start({ threadId, owner, messages: [message("m1", "Hi"), message("m2", "From a page left open")] }));
+				assert.strictEqual(refused._tag, "ThreadNotYours");
+				assert.strictEqual(workflow.started.length, runs);
+			}).pipe(onFakeWorkflow),
+		);
+
+		it.effect("emptying the trash deletes its chats for good, and no other chat", () =>
+			Effect.gen(function* () {
+				const owner = `test-empty-trash-${tag}`;
+				const replies = yield* Replies.Replies;
+				const threads = yield* Threads.Threads;
+				for (const name of ["kept", "trashed"]) yield* threads.save(`thread-${name}-${tag}`, owner, [message("m1", name)]);
+				yield* threads.trash(`thread-trashed-${tag}`, owner);
+				assert.strictEqual(yield* replies.emptyTrash(owner), 1);
+				assert.isTrue(Option.isNone(yield* threads.owner(`thread-trashed-${tag}`)));
+				assert.deepStrictEqual((yield* threads.list(owner)).map((thread) => thread.id), [`thread-kept-${tag}`]);
+			}).pipe(onFakeWorkflow),
+		);
+
+		it.effect("the sweep deletes for good the chats in the trash for 30 days", () =>
+			Effect.gen(function* () {
+				const owner = `test-expired-${tag}`;
+				const replies = yield* Replies.Replies;
+				const threads = yield* Threads.Threads;
+				const sql = yield* PgClient.PgClient;
+				for (const name of ["expired", "recent"]) {
+					yield* threads.save(`thread-${name}-${tag}`, owner, [message("m1", name)]);
+					yield* threads.trash(`thread-${name}-${tag}`, owner);
+				}
+				yield* sql`update threads set deleted_at = now() - interval '30 days' where id = ${`thread-expired-${tag}`}`;
+				yield* replies.removeExpired;
+				assert.deepStrictEqual((yield* threads.trashed(owner)).map((thread) => thread.id), [`thread-recent-${tag}`]);
+			}).pipe(onFakeWorkflow),
+		);
+
 		it.effect("someone else's thread is not started, stopped or deleted", () =>
 			Effect.gen(function* () {
 				const threadId = `thread-other-${tag}`;

@@ -5,10 +5,11 @@ import { computed, h, nextTick, ref, watch, type SetupContext } from "vue";
 import { excerptPieces, useThreadSearch } from "./thread-search";
 import ThreadRowsSkeleton from "./ThreadRowsSkeleton.vue";
 import { useThreads, type ThreadSummary } from "./threads";
+import { toast } from "./toasts";
 
 /**
  * The person's threads, grouped by when they were last active, with a search box above.
- * Each row has rename, export and delete. A schedule's chat shows a calendar clock, and a dot while it is unread. While the box has text, the list shows the
+ * Each row has rename, export and move to trash, which an Undo in its toast takes back. A schedule's chat shows a calendar clock, and a dot while it is unread. While the box has text, the list shows the
  * chats that match, each with an excerpt.
  */
 const props = withDefaults(
@@ -25,7 +26,7 @@ const emit = defineEmits<{
 	select: [id: string];
 }>();
 
-const { threads, listLoaded, current, prefetch, rename, remove } = useThreads();
+const { threads, listLoaded, current, prefetch, rename, trash, restore } = useThreads();
 const query = ref("");
 const searching = computed(() => Boolean(query.value.trim()));
 const search = useThreadSearch(query);
@@ -77,7 +78,7 @@ function menu(thread: ThreadSummary) {
 		{ label: "Rename", icon: "lucide-pencil", onClick: () => askRename(thread) },
 		// The export's code loads when it is chosen.
 		{ label: "Export as Markdown", icon: "lucide-download", onClick: () => void import("./export-markdown").then((module) => module.downloadThreadMarkdown(thread.id, thread.title)) },
-		{ label: "Delete", icon: "lucide-trash-2", theme: "red" as const, onClick: () => askDelete(thread) },
+		{ label: "Move to trash", icon: "lucide-trash-2", theme: "red" as const, onClick: () => void moveToTrash(thread) },
 	];
 }
 
@@ -95,11 +96,14 @@ const RUN_DATE = / · \d{1,2} [A-Z][a-z]{2,3}(?:, \d{1,2}:\d{2} [AP]M)?$/;
 const runDate = (thread: ThreadSummary) => (thread.scheduleId ? (RUN_DATE.exec(thread.title)?.[0] ?? "") : "");
 const runName = (thread: ThreadSummary) => thread.title.slice(0, thread.title.length - runDate(thread).length);
 
-function askDelete(thread: ThreadSummary) {
-	dialog.danger({
-		title: "Delete this thread?",
-		message: `"${thread.title}" and its messages will be deleted.`,
-		onConfirm: () => remove(thread.id),
+async function moveToTrash(thread: ThreadSummary) {
+	try {
+		await trash(thread.id);
+	} catch (error) {
+		return void toast.error(error instanceof Error ? error.message : String(error));
+	}
+	toast.success(`Moved “${thread.title}” to the trash`, {
+		action: { label: "Undo", onClick: () => void restore(thread.id).catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error))) },
 	});
 }
 </script>
