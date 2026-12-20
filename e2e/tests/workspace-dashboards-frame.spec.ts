@@ -173,6 +173,7 @@ test("a launch for another Frappe site clears what the last one left on the embe
 	const users = await addDashboard(page, workspace.id, { title: "Users", sharedConnectorId: first.id, path: "/desk/users" });
 	const branch = await addDashboard(page, workspace.id, { title: "Branch sales", sharedConnectorId: second.id, path: "/insights/sales" });
 	const embedFrame = () => page.frames().find((each) => each.url().startsWith(e2e.embedUrl))!;
+	const siteAsset = () => embedFrame().evaluate(async () => (await fetch("/assets/site.txt")).text());
 	const launched = () => page.waitForResponse((response) => response.url().startsWith(`${e2e.embedUrl}/_ponder/launch`));
 
 	await test.step("The first launch, with no session yet, clears the origin's storage", async () => {
@@ -181,6 +182,7 @@ test("a launch for another Frappe site clears what the last one left on the embe
 		expect((await (await launch).allHeaders())["clear-site-data"]).toBe('"storage"');
 		await dashboardPage.signedIn(page);
 		await embedFrame().evaluate(() => localStorage.setItem("left-by", "the first site"));
+		expect(await siteAsset()).toBe(new URL(e2e.mcpOAuthUrl).host);
 	});
 
 	await test.step("A launch of the same site keeps it", async () => {
@@ -196,6 +198,7 @@ test("a launch for another Frappe site clears what the last one left on the embe
 		await page.goto(dashboardHref(workspace.slug, branch.slug));
 		expect((await (await launch).allHeaders())["clear-site-data"]).toBe('"storage"');
 		expect(await dashboardPage.signedIn(page)).toMatch(/@second\.frappe\.test$/);
+		expect(await siteAsset()).toBe(new URL(e2e.mcpOAuth2Url).host);
 		// The page's own call through the proxy needs ponder_embed, which the same answer set.
 		expect((await dashboardPage.query(page)).ok).toBe(true);
 		const seen = await embedFrame().evaluate(() => ({ stored: localStorage.getItem("left-by"), cookie: document.cookie }));

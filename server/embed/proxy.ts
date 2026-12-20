@@ -63,6 +63,9 @@ const RESPONSE_DROPPED = new Set([
 	"www-authenticate",
 	"strict-transport-security",
 	"service-worker-allowed",
+	"cdn-cache-control",
+	"cloudflare-cdn-cache-control",
+	"surrogate-control",
 ]);
 
 /**
@@ -98,6 +101,8 @@ export function downstreamHeaders(upstream: Headers): Headers {
 	upstream.forEach((value, name) => {
 		if (!RESPONSE_DROPPED.has(name.toLowerCase())) headers.append(name, value);
 	});
+	// Every site shares these URLs. Even a static asset can belong to a different site on the next launch.
+	headers.set("cache-control", "no-store");
 	return headers;
 }
 

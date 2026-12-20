@@ -53,6 +53,11 @@ export function addFrappe(app: Express, verify: Verify) {
 
 	const refused = (res: Response) => void res.status(401).json({ exc_type: "AuthenticationError" });
 
+	// Both sites serve this path with a long cache lifetime, but different contents.
+	app.get("/assets/site.txt", (req, res) => {
+		res.set("Cache-Control", "public, max-age=31536000, immutable").type("text").send(req.headers.host);
+	});
+
 	app.get("/api/method/ping", (_req, res) => void res.json({ message: "pong" }));
 
 	app.get("/api/method/frappe.auth.get_logged_user", (req, res) => {

@@ -86,7 +86,7 @@ export const embedApp = new Hono()
 				const embedHost = Option.getOrElse(config.embedHost, () => new URL(c.req.url).host);
 				const sameSite = embedSameSite(embedHost, opened.session.parentOrigin);
 				// A new session, another person or Ponder session, or another site: what the last page kept on the shared origin goes.
-				// "storage" leaves the cookies, which this answer sets, and the HTTP cache.
+				// "storage" leaves the launch cookies intact. Proxied responses already use no-store.
 				const prior = yield* openSession(cookieValue(c.req.header("cookie"), SESSION_COOKIE));
 				if (
 					Option.isNone(prior) ||

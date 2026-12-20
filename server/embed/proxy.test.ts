@@ -93,7 +93,17 @@ describe("downstreamHeaders", () => {
 			"x-page-name": "home",
 		});
 		const headers = downstreamHeaders(upstream);
-		assert.deepStrictEqual([...headers.keys()].sort(), ["content-type", "x-page-name"]);
+		assert.deepStrictEqual([...headers.keys()].sort(), ["cache-control", "content-type", "x-page-name"]);
+	});
+
+	it("prevents a browser or CDN from reusing one site's assets on another Dashboard", () => {
+		const upstream = new Headers({
+			"cache-control": "public, max-age=31536000, immutable",
+			"cdn-cache-control": "public, max-age=86400",
+			"cloudflare-cdn-cache-control": "public, max-age=86400",
+			"surrogate-control": "max-age=86400",
+		});
+		assert.deepStrictEqual([...downstreamHeaders(upstream)], [["cache-control", "no-store"]]);
 	});
 });
 
