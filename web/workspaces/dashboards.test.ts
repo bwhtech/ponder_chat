@@ -151,9 +151,11 @@ describe("a Dashboard that can't open", () => {
 });
 
 describe("tabs that show Dashboards", () => {
+	// Vitest threads share Node's BroadcastChannels. Keep these simulated tabs out of DashboardPage's browser.
+	const channelName = `${DASHBOARD_EMBED_CHANNEL}:${crypto.randomUUID()}`;
 	const opened: BroadcastChannel[] = [];
 	const open = () => {
-		const channel = new BroadcastChannel(DASHBOARD_EMBED_CHANNEL);
+		const channel = new BroadcastChannel(channelName);
 		opened.push(channel);
 		return channel;
 	};
