@@ -44,7 +44,7 @@ const treeOf = (workspace: WorkspaceSummary) => (dashboardsFeature.value.enabled
 				</div>
 				<template v-if="dashboardsUnfolded(workspace.id)">
 					<div v-for="dashboard in treeOf(workspace)" :key="dashboard.id" class="ms-6 flex h-7 items-center rounded-4 pl-2 pr-6 text-ink-gray-6 [@media(pointer:coarse)]:h-11">
-						<span class="lucide-layout-dashboard dashboard-ink size-3.5 shrink-0" aria-hidden="true" />
+						<WorkspaceIcon :name="dashboard.icon" fallback="lucide-layout-dashboard" class="dashboard-ink size-3.5 shrink-0" />
 						<span class="ml-2 truncate text-sm leading-tighter">{{ dashboard.title }}</span>
 					</div>
 				</template>

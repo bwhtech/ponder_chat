@@ -118,6 +118,53 @@ test("an editor adds a Dashboard, connecting its Frappe site on the way, renames
 	});
 });
 
+test("a dashboard icon follows the dashboard across the workspace, sidebar, header and chat until reset", async ({ page, person }) => {
+	void person;
+	const workspace = await createWorkspace(page, "Fulfilment");
+	await addConnector(page, workspace.id, "Orders", FRAPPE);
+	await page.goto(`/?w=${workspace.slug}`);
+	await setupStep(page, "dashboards").getByRole("button", { name: "Add dashboard" }).click();
+	const form = page.locator('[data-slot="dashboard-form"]');
+	const choose = form.getByRole("button", { name: "Choose dashboard icon" });
+	await form.getByLabel("Title").fill("Shipments");
+	await form.getByLabel("Page").fill("/app/shipments");
+	await choose.click();
+	const search = page.getByRole("combobox", { name: "Search icons" });
+	await search.fill("truck");
+	await expect(page.getByRole("option", { name: "truck", exact: true })).toBeVisible();
+	await search.press("Enter");
+	await expect(form.getByLabel("Page")).toHaveValue("/app/shipments");
+	await form.getByRole("button", { name: "Add dashboard" }).click();
+	const tree = sidebarRow(page, "Fulfilment").locator('[data-slot="workspace-tree-dashboard"]');
+	await expect(dashboardRows(page).locator('[data-icon="truck"]')).toBeVisible();
+	await expect(tree.locator('[data-icon="truck"]')).toBeVisible();
+	await tree.click();
+	const crumb = page.locator('[data-slot="dashboard-breadcrumb"]');
+	await expect(crumb.locator('[data-icon="truck"]')).toBeVisible();
+	await dashboardPage.chatToggle(page).click();
+	await expect(dashboardPage.drawer(page).locator('[data-icon="truck"]')).toBeVisible();
+	await dashboardPage.chatToggle(page).click();
+	async function editIcon() {
+		await page.locator('[data-slot="dashboard-menu"]').click();
+		await page.getByRole("menuitem", { name: "Edit" }).click();
+		await choose.click();
+	}
+	await editIcon();
+	await expect(page.getByRole("option", { name: "truck", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.getByRole("option", { name: "package", exact: true }).click();
+	await form.getByRole("button", { name: "Save" }).click();
+	await expect(tree.locator('[data-icon="package"]')).toBeVisible();
+	await page.reload();
+	await expect(crumb.locator('[data-icon="package"]')).toBeVisible();
+	await editIcon();
+	await page.getByRole("button", { name: "Reset to default" }).click();
+	await form.getByRole("button", { name: "Save" }).click();
+	await expect(form).toHaveCount(0);
+	await page.reload();
+	await expect(tree).toHaveText("Shipments");
+	await expect(tree.locator("[data-icon]")).toHaveCount(0);
+});
+
 test("/admin sees the Dashboards of a workspace open to everyone, and only a count of private ones", async ({ page, admin, browser, db, fake }) => {
 	// Names of this test's own: other runs' workspaces open to everyone show on the same page.
 	const tag = admin.id.slice(0, 6);

@@ -1,5 +1,6 @@
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import * as Effect from "effect/Effect";
+import icons from "lucide-static/tags.json" with { type: "json" };
 import { z } from "zod";
 import type { SignedInEnv } from "../../auth.ts";
 import * as Auth from "../../auth/Auth.ts";
@@ -31,11 +32,17 @@ const launchLimited = limitPerPerson("dashboardLaunch", (c: Context<Env>) => c.g
 const body = <Schema extends z.ZodType>(schema: Schema) => validate("json", schema, { error: "Check the values and try again." });
 
 const title = z.string().trim().min(1).max(80);
+const icon = z
+	.string()
+	.max(40)
+	.refine((name) => Object.hasOwn(icons, name), "Choose a Lucide icon.")
+	.nullable()
+	.optional();
 const description = z.string().trim().max(500);
 const sharedConnectorId = z.string().trim().min(1).max(200);
 const path = z.string().trim().min(1).max(2_000);
-const createBody = z.object({ title, description: description.default(""), sharedConnectorId, path });
-const updateBody = z.object({ title: title.optional(), description: description.optional(), sharedConnectorId: sharedConnectorId.optional(), path: path.optional() });
+const createBody = z.object({ title, icon, description: description.default(""), sharedConnectorId, path });
+const updateBody = z.object({ title: title.optional(), icon, description: description.optional(), sharedConnectorId: sharedConnectorId.optional(), path: path.optional() });
 
 const notFound = (_: unknown, c: Context) => c.json({ error: "Not found" }, 404);
 const errors = {

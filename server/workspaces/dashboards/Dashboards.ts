@@ -82,7 +82,7 @@ export class DashboardProblem extends Schema.TaggedError<DashboardProblem>()("Da
 	}
 }
 
-export type NewDashboard = { title: string; description: string; sharedConnectorId: string; path: string };
+export type NewDashboard = { title: string; icon?: string | null; description: string; sharedConnectorId: string; path: string };
 export type DashboardChanges = Partial<NewDashboard>;
 export type DashboardError = Workspaces.WorkspaceNotFound | Workspaces.WorkspaceRefused | DashboardNotFound | DashboardProblem | SqlError;
 
@@ -376,8 +376,8 @@ const make = Effect.gen(function* () {
 						input.title,
 						(slug) =>
 							sql`
-								insert into workspace_dashboards (id, workspace_id, slug, title, description, shared_connector_id, path, created_by)
-								values (${id}, ${workspaceId}, ${slug}, ${input.title}, ${input.description}, ${connector.id}, ${path}, ${actor.id})
+								insert into workspace_dashboards (id, workspace_id, slug, title, icon, description, shared_connector_id, path, created_by)
+								values (${id}, ${workspaceId}, ${slug}, ${input.title}, ${input.icon ?? null}, ${input.description}, ${connector.id}, ${path}, ${actor.id})
 								on conflict (workspace_id, slug) do nothing
 								returning id`.pipe(Effect.map((inserted) => inserted.length > 0)),
 						"dashboard",
@@ -413,18 +413,18 @@ const make = Effect.gen(function* () {
 					yield* workspaces.admit(actor.id, workspaceId, "edit");
 					if (recheck) yield* holdConnector(workspaceId, connectorId);
 					const [before] = yield* sql`
-						select id, workspace_id, slug, title, description, shared_connector_id, path, created_at, updated_at from workspace_dashboards
+						select id, workspace_id, slug, title, icon, description, shared_connector_id, path, created_at, updated_at from workspace_dashboards
 						where id = ${existing.id} and workspace_id = ${workspaceId} for no key update`.pipe(decodeRows(DashboardRow));
 					if (!before) return yield* Effect.fail(new DashboardNotFound());
 					const fields = Object.fromEntries(
-						Object.entries({ title: changes.title, description: changes.description, shared_connector_id: recheck ? connectorId : undefined, path }).filter(
+						Object.entries({ title: changes.title, icon: changes.icon, description: changes.description, shared_connector_id: recheck ? connectorId : undefined, path }).filter(
 							([, value]) => value !== undefined,
 						),
 					);
 					const assignments = Object.keys(fields).length > 0 ? sql`${sql.update(fields)}, updated_at = now()` : sql`updated_at = now()`;
 					yield* sql`update workspace_dashboards set ${assignments} where id = ${existing.id}`;
 					const [after] = yield* sql`
-						select id, workspace_id, slug, title, description, shared_connector_id, path, created_at, updated_at from workspace_dashboards
+						select id, workspace_id, slug, title, icon, description, shared_connector_id, path, created_at, updated_at from workspace_dashboards
 						where id = ${existing.id}`.pipe(decodeRows(DashboardRow));
 					return { before, after: after! };
 				}),
@@ -447,7 +447,7 @@ const make = Effect.gen(function* () {
 				yield* workspaces.admit(actor.id, workspaceId, "edit");
 				const [row] = yield* sql`
 					delete from workspace_dashboards where id = ${existing.id} and workspace_id = ${workspaceId}
-					returning id, workspace_id, slug, title, description, shared_connector_id, path, created_at, updated_at`.pipe(decodeRows(DashboardRow));
+					returning id, workspace_id, slug, title, icon, description, shared_connector_id, path, created_at, updated_at`.pipe(decodeRows(DashboardRow));
 				return row ?? (yield* new DashboardNotFound());
 			}),
 		);

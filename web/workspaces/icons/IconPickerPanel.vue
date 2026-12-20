@@ -16,7 +16,7 @@ void import("lucide-static/tags.json").then(
 	(data) => (tags.value = data.default),
 	() => (failed.value = true),
 );
-const sections = computed(() => iconSections(query.value, tags.value, props.value ?? props.defaultIcon));
+const sections = computed(() => iconSections(query.value, tags.value, props.value ?? props.defaultIcon, props.defaultIcon));
 const search = ref<HTMLInputElement>();
 onMounted(() => {
 	if (props.inline && !props.phone) search.value?.focus({ preventScroll: true });

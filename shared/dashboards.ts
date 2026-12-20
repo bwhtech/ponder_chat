@@ -22,7 +22,7 @@ export type DashboardStatus = "connected" | "not_connected" | "needs_sign_in" | 
 export type DashboardLaunchBlockReason = DashboardStatus | "scope_restricted";
 
 /** A row of the sidebar's tree, under its Workspace. */
-export type WorkspaceDashboardSidebarItem = { id: string; slug: string; title: string; sharedConnectorId: string; path: string };
+export type WorkspaceDashboardSidebarItem = Pick<WorkspaceDashboardView, "id" | "slug" | "title" | "icon" | "sharedConnectorId" | "path">;
 
 /** One Dashboard, as the person who asks sees it, with their own status. */
 export type WorkspaceDashboardView = {
@@ -30,6 +30,8 @@ export type WorkspaceDashboardView = {
 	/** Its address on the page. Made from the first title, and kept on a rename. */
 	slug: string;
 	title: string;
+	/** A Lucide name, or null for the dashboard grid. */
+	icon: string | null;
 	description: string;
 	sharedConnectorId: string;
 	connectorName: string;

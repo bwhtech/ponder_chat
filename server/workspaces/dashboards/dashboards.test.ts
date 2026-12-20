@@ -469,7 +469,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			const list = await call<{ workspaces: WorkspaceSummary[] }>("bob", "GET", "/api/workspaces");
 			const entry = list.body.workspaces.find((each) => each.id === workspaceId)!;
 			assert.deepStrictEqual(entry.dashboards, [
-				{ id: dashboard.id, slug: dashboard.slug, title: dashboard.title, sharedConnectorId: dashboard.sharedConnectorId, path: dashboard.path },
+				{ id: dashboard.id, slug: dashboard.slug, title: dashboard.title, icon: null, sharedConnectorId: dashboard.sharedConnectorId, path: dashboard.path },
 			]);
 		});
 
@@ -525,6 +525,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			assert.match((await create({ path: "javascript:alert(1)" })).body.error, /starts with \//);
 			assert.strictEqual((await create({ path: `/${"a".repeat(1_500)}` })).status, 400);
 			assert.strictEqual((await create({ title: "" })).status, 400);
+			assert.strictEqual((await create({ icon: "not-an-icon" })).status, 400);
 
 			const wrongSite = await connectors((s) => s.add(actor("ana"), workspaceId, { name: "Other", url: `${notFrappe.base}/mcp`, transport: "http", auth: "oauth" }));
 			const notOne = await create({ sharedConnectorId: wrongSite.id });
@@ -916,8 +917,13 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			assert.strictEqual(bobs.response.status, 200);
 			assert.strictEqual(bobs.response.headers.get("clear-site-data"), '"storage"');
 			const secondSession = `clear-ana-2-${tag}`;
-			await database((sql) => sql`insert into sessions (id, token, "userId", "expiresAt") values (${secondSession}, ${`token-${secondSession}`}, ${who.ana}, now() + interval '1 day')`);
-			const reSigned = await open(((await launch("ana", workspaceId, dashboard.id, "chat.example.org", secondSession)).body as Extract<DashboardLaunchResult, { ok: true }>).launchUrl, reload.cookie);
+			await database(
+				(sql) => sql`insert into sessions (id, token, "userId", "expiresAt") values (${secondSession}, ${`token-${secondSession}`}, ${who.ana}, now() + interval '1 day')`,
+			);
+			const reSigned = await open(
+				((await launch("ana", workspaceId, dashboard.id, "chat.example.org", secondSession)).body as Extract<DashboardLaunchResult, { ok: true }>).launchUrl,
+				reload.cookie,
+			);
 			assert.strictEqual(reSigned.response.status, 200);
 			assert.strictEqual(reSigned.response.headers.get("clear-site-data"), '"storage"');
 		});

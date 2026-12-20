@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown } from "frappe-ui";
 import { computed } from "vue";
 import type { DashboardStatus } from "../../shared/dashboards";
@@ -119,7 +120,7 @@ defineExpose({ add });
 					@click="open($event, dashboard)"
 				>
 					<span class="dashboard-badge flex size-8 shrink-0 self-start items-center justify-center rounded-full" aria-hidden="true">
-						<span class="lucide-layout-dashboard size-4" />
+						<WorkspaceIcon :name="dashboard.icon" fallback="lucide-layout-dashboard" class="size-4" />
 					</span>
 					<span class="min-w-0 flex-1">
 						<span class="flex min-w-0 items-baseline gap-2">

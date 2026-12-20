@@ -27,6 +27,7 @@ const dashboard = (changes: Partial<WorkspaceDashboard> = {}): WorkspaceDashboar
 	id: "d1",
 	slug: "sales",
 	title: "Sales",
+	icon: null,
 	description: "",
 	sharedConnectorId: "c1",
 	connectorName: "ERP",
@@ -99,8 +100,9 @@ describe("the copies of a workspace's Dashboards", () => {
 
 		rememberDashboard("w1", dashboard());
 		rememberDashboard("w1", dashboard({ id: "d2", slug: "stock", title: "Stock" }));
-		rememberDashboard("w1", dashboard({ title: "Sales this month" }));
+		rememberDashboard("w1", dashboard({ title: "Sales this month", icon: "chart-line" }));
 
+		expect(workspaces.value[0]?.dashboards[0]?.icon).toBe("chart-line");
 		expect(workspaces.value[0]?.dashboards.map((each) => each.title)).toEqual(["Sales this month", "Stock"]);
 		expect(peekWorkspace("w1")?.dashboards.map((each) => each.title)).toEqual(["Sales this month", "Stock"]);
 

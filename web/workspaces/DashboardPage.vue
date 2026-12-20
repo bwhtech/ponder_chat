@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown, LoadingIndicator, Skeleton } from "frappe-ui";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { DashboardLaunchBlockReason } from "../../shared/dashboards";
@@ -43,8 +44,8 @@ const workspace = computed(() => detail.value ?? summary.value);
 const editable = computed(() => Boolean(workspace.value && canEdit(workspace.value)));
 const byKey = (each: { id: string; slug: string }) => each.slug === props.dashboardKey || each.id === props.dashboardKey;
 const dashboard = shallowRef<WorkspaceDashboard | undefined>(detail.value?.dashboards.find(byKey));
-/** The title the sidebar has, before the Dashboard itself loads. */
-const title = computed(() => dashboard.value?.title ?? summary.value?.dashboards.find(byKey)?.title);
+/** The title and icon the sidebar has, before the Dashboard itself loads. */
+const heading = computed(() => dashboard.value ?? summary.value?.dashboards.find(byKey));
 
 type Phase =
 	| { kind: "loading" }
@@ -252,7 +253,7 @@ const menu = computed(() => [
 const crumbs = computed(() => {
 	const shown = workspace.value;
 	if (!shown) return null;
-	return { parent: { label: shown.name, href: workspaceHref(shown.slug), onClick: () => showWorkspace(shown.slug) }, current: title.value };
+	return { parent: { label: shown.name, href: workspaceHref(shown.slug), onClick: () => showWorkspace(shown.slug) }, current: heading.value?.title };
 });
 
 /** The chat beside the Dashboard: closed at first. Below lg it covers the page, which then takes no focus or clicks. */
@@ -289,8 +290,12 @@ onBeforeUnmount(() => {
 				<div class="flex min-w-0 flex-1 items-center gap-2 px-4 sm:px-5">
 					<slot name="start" />
 					<nav class="flex min-w-0 flex-1" aria-label="Breadcrumb" data-slot="dashboard-breadcrumb">
-						<h1 class="sr-only">{{ title ?? "Dashboard" }}</h1>
-						<Breadcrumbs v-if="crumbs && crumbs.current" class="-ml-0.5 [&_a>span]:truncate [&_a]:min-w-0 [&_a]:max-w-[50%]" :items="[crumbs.parent, { label: crumbs.current }]" />
+						<h1 class="sr-only">{{ heading?.title ?? "Dashboard" }}</h1>
+						<Breadcrumbs v-if="crumbs && crumbs.current" class="-ml-0.5 [&_a>span]:truncate [&_a]:min-w-0 [&_a]:max-w-[50%]" :items="[crumbs.parent, { label: crumbs.current }]">
+							<template #prefix="{ item }">
+								<WorkspaceIcon v-if="!item.href && heading?.icon" :name="heading.icon" class="dashboard-ink mr-1.5 size-4 shrink-0" />
+							</template>
+						</Breadcrumbs>
 						<!-- Loading: "Workspace / bar", drawn here, so the trail does not jump when the title comes. -->
 						<div v-else class="flex min-w-0 items-center text-lg-medium leading-tighter">
 							<span class="truncate px-0.5 py-1 text-ink-gray-5">{{ workspace?.name ?? "" }}</span>

@@ -105,6 +105,7 @@ const dashboard = (changes: Partial<WorkspaceDashboard> = {}): WorkspaceDashboar
 	id: "d1",
 	slug: "sales",
 	title: "Sales",
+	icon: null,
 	description: "",
 	sharedConnectorId: "c1",
 	connectorName: "ERP",
@@ -124,7 +125,7 @@ const summary = {
 	slug: "eng",
 	name: "Eng",
 	access: "owner",
-	dashboards: [{ id: "d1", slug: "sales", title: "Sales", sharedConnectorId: "c1", path: "/app/sales-invoice" }],
+	dashboards: [{ id: "d1", slug: "sales", title: "Sales", icon: null, sharedConnectorId: "c1", path: "/app/sales-invoice" }],
 } as unknown as WorkspaceSummary;
 const detail = { ...summary, connectors: [{ id: "c1", name: "ERP", connectionId: "k1" }], documents: [], members: [], teams: [] } as unknown as WorkspaceDetail;
 

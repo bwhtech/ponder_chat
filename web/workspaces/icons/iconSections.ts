@@ -90,13 +90,35 @@ const groups = [
 	},
 ];
 
+const dashboardGroups = [
+	{
+		label: "Dashboards",
+		icons: [
+			"layout-dashboard",
+			"chart-column",
+			"chart-area",
+			"chart-scatter",
+			"gauge",
+			"trending-up",
+			"table-properties",
+			"list-checks",
+			"activity",
+			"funnel",
+			"receipt-text",
+			"panels-top-left",
+		],
+	},
+	...groups,
+];
+
 export const iconLabel = (name: string) => name.replaceAll("-", " ");
 
-export function iconSections(query: string, tags: Record<string, string[]>, value?: string | null) {
+export function iconSections(query: string, tags: Record<string, string[]>, value?: string | null, defaultIcon?: string) {
 	const needle = query.trim().toLowerCase().replace(/\s+/g, "-");
 	if (!needle) {
-		const extra = value && Object.hasOwn(tags, value) && !groups.some((group) => group.icons.includes(value));
-		return extra ? [{ label: "Selected", icons: [value] }, ...groups] : groups;
+		const suggestions = defaultIcon === "layout-dashboard" ? dashboardGroups : groups;
+		const extra = value && Object.hasOwn(tags, value) && !suggestions.some((group) => group.icons.includes(value));
+		return extra ? [{ label: "Selected", icons: [value] }, ...suggestions] : suggestions;
 	}
 	const matches = Object.keys(tags).filter((name) => name.includes(needle) || tags[name]?.some((tag) => tag.toLowerCase().replaceAll(" ", "-").includes(needle)));
 	const score = (name: string) => (name === needle ? 0 : name.startsWith(needle) ? 1 : name.includes(needle) ? 2 : 3);

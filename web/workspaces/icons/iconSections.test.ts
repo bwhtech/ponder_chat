@@ -6,10 +6,13 @@ import { iconSections } from "./iconSections";
 describe("Workspace icon catalog", () => {
 	it("offers only symbols present in the shipped Lucide sprite", () => {
 		const ids = new Set(Array.from(sprite.matchAll(/<symbol id="([^"]+)"/g), (match) => match[1]));
-		const suggested = iconSections("", tags).flatMap(({ icons }) => icons);
-		expect(suggested.filter((name) => !ids.has(name))).toEqual([]);
+		for (const fallback of ["folder", "layout-dashboard"]) {
+			const suggested = iconSections("", tags, null, fallback).flatMap(({ icons }) => icons);
+			expect(suggested).toContain(fallback);
+			expect(suggested.filter((name) => !ids.has(name))).toEqual([]);
+			expect(new Set(suggested).size).toBe(suggested.length);
+		}
 		expect(Object.keys(tags).filter((name) => !ids.has(name))).toEqual([]);
-		expect(new Set(suggested).size).toBe(suggested.length);
 	});
 
 	it("ranks names ahead of tags and keeps a custom selection available when browsing", () => {

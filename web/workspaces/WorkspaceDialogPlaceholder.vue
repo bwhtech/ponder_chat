@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button } from "frappe-ui";
 import { displayName } from "../../shared/display-name";
 import { computed } from "vue";
@@ -70,19 +71,32 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 				</Button>
 			</div>
 			<div class="space-y-4">
-				<template v-if="form">
+				<template v-if="form || dashboard">
 					<div class="grid grid-cols-[auto_1fr] items-start gap-3">
 						<div class="space-y-1.5">
 							<div class="text-sm leading-tighter text-ink-gray-6">Icon</div>
-							<span class="flex h-7 items-center gap-1.5 rounded-4 bg-surface-gray-2 px-2.5 text-ink-gray-7"
-								><span class="lucide-folder size-4" /><span class="lucide-chevron-down size-3"
-							/></span>
+							<span class="flex h-7 items-center gap-1.5 rounded-4 bg-surface-gray-2 px-2.5 text-ink-gray-7">
+								<WorkspaceIcon
+									:name="dashboard?.dashboard?.icon"
+									:fallback="dashboard ? 'lucide-layout-dashboard' : 'lucide-folder'"
+									class="size-4"
+									:class="{ 'dashboard-ink': dashboard }"
+								/>
+								<span class="lucide-chevron-down size-3" />
+							</span>
 						</div>
 						<div class="min-w-0 flex-1 space-y-1.5">
-							<div class="text-sm leading-tighter text-ink-gray-6">Name</div>
-							<div class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base text-ink-gray-4">{{ NAME_PLACEHOLDER }}</div>
+							<div class="text-sm leading-tighter text-ink-gray-6">{{ dashboard ? "Title" : "Name" }}</div>
+							<div
+								class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base"
+								:class="dashboard?.dashboard ? 'text-ink-gray-8' : 'text-ink-gray-4'"
+							>
+								{{ dashboard ? (dashboard.dashboard?.title ?? DASHBOARD_TITLE_PLACEHOLDER) : NAME_PLACEHOLDER }}
+							</div>
 						</div>
 					</div>
+				</template>
+				<template v-if="form">
 					<div class="space-y-1.5">
 						<div class="text-sm leading-tighter text-ink-gray-6">Instructions (optional)</div>
 						<div class="h-[calc(5lh+0.875rem)] overflow-hidden rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 py-1.5 text-p-sm text-ink-gray-4">
@@ -107,15 +121,6 @@ const nameOf = (person: Person) => displayName(person.name, person.email);
 					</div>
 				</template>
 				<template v-else-if="dashboard">
-					<div class="space-y-1.5">
-						<div class="text-sm leading-tighter text-ink-gray-6">Title</div>
-						<div
-							class="flex h-7 items-center truncate rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 text-base"
-							:class="dashboard.dashboard ? 'text-ink-gray-8' : 'text-ink-gray-4'"
-						>
-							{{ dashboard.dashboard?.title ?? DASHBOARD_TITLE_PLACEHOLDER }}
-						</div>
-					</div>
 					<div class="space-y-1.5">
 						<div class="text-sm leading-tighter text-ink-gray-6">Description (optional)</div>
 						<div class="h-[calc(2lh+0.875rem)] rounded-4 border border-[--surface-gray-2] bg-surface-gray-2 px-2 py-1.5 text-p-sm" />

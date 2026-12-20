@@ -16,6 +16,7 @@ const SidebarRow = Schema.Struct({
 	workspace_id: Schema.String,
 	slug: Schema.String,
 	title: Schema.String,
+	icon: Schema.NullOr(Schema.String),
 	shared_connector_id: Schema.String,
 	path: Schema.String,
 });
@@ -25,6 +26,7 @@ export const DashboardRow = Schema.Struct({
 	workspace_id: Schema.String,
 	slug: Schema.String,
 	title: Schema.String,
+	icon: Schema.NullOr(Schema.String),
 	description: Schema.String,
 	shared_connector_id: Schema.String,
 	path: Schema.String,
@@ -59,11 +61,11 @@ export function dashboardStore(sql: PgClient.PgClient): DashboardStore {
 		const byWorkspace = new Map<string, WorkspaceDashboardSidebarItem[]>();
 		if (workspaceIds.length === 0) return byWorkspace;
 		const rows = yield* sql`
-			select id, workspace_id, slug, title, shared_connector_id, path from workspace_dashboards
+			select id, workspace_id, slug, title, icon, shared_connector_id, path from workspace_dashboards
 			where workspace_id = any(${workspaceIds}) order by created_at, id`.pipe(decodeRows(SidebarRow));
 		for (const row of rows) {
 			const list = byWorkspace.get(row.workspace_id) ?? [];
-			list.push({ id: row.id, slug: row.slug, title: row.title, sharedConnectorId: row.shared_connector_id, path: row.path });
+			list.push({ id: row.id, slug: row.slug, title: row.title, icon: row.icon, sharedConnectorId: row.shared_connector_id, path: row.path });
 			byWorkspace.set(row.workspace_id, list);
 		}
 		return byWorkspace;
@@ -71,7 +73,7 @@ export function dashboardStore(sql: PgClient.PgClient): DashboardStore {
 
 	const views = Effect.fnUntraced(function* (workspaceId: string, userId: string) {
 		const rows = yield* sql`
-			select d.id, d.workspace_id, d.slug, d.title, d.description, d.shared_connector_id, d.path, d.created_at, d.updated_at,
+			select d.id, d.workspace_id, d.slug, d.title, d.icon, d.description, d.shared_connector_id, d.path, d.created_at, d.updated_at,
 				sc.name as connector_name, sc.url as connector_url, sc.auth as connector_auth,
 				c.slug as connection_slug, c.status as connection_status, c.enabled as connection_enabled, c.last_error as connection_last_error
 			from workspace_dashboards d
@@ -84,7 +86,7 @@ export function dashboardStore(sql: PgClient.PgClient): DashboardStore {
 
 	const find = Effect.fnUntraced(function* (workspaceId: string, idOrSlug: string) {
 		const [row] = yield* sql`
-			select id, workspace_id, slug, title, description, shared_connector_id, path, created_at, updated_at from workspace_dashboards
+			select id, workspace_id, slug, title, icon, description, shared_connector_id, path, created_at, updated_at from workspace_dashboards
 			where workspace_id = ${workspaceId} and (id = ${idOrSlug} or slug = ${idOrSlug})
 			order by (id = ${idOrSlug}) desc limit 1`.pipe(decodeRows(DashboardRow));
 		return row;
@@ -107,6 +109,7 @@ function viewOf(row: ViewRow): WorkspaceDashboardView {
 		id: row.id,
 		slug: row.slug,
 		title: row.title,
+		icon: row.icon,
 		description: row.description,
 		sharedConnectorId: row.shared_connector_id,
 		connectorName: row.connector_name,

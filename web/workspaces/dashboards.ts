@@ -21,7 +21,7 @@ import { setSidebarDashboards, workspaceById } from "./store";
  * tabs that show a Dashboard too. The address of an open Dashboard (`?w=&d=`) is in store.ts.
  */
 export type WorkspaceDashboard = WorkspaceDashboardView;
-export type DashboardInput = { title: string; description: string; sharedConnectorId: string; path: string };
+export type DashboardInput = Pick<WorkspaceDashboard, "title" | "icon" | "description" | "sharedConnectorId" | "path">;
 
 export const MAX_DASHBOARD_TITLE = 80;
 export const MAX_DASHBOARD_DESCRIPTION = 500;
@@ -60,8 +60,8 @@ export async function launchDashboard(workspaceId: string, idOrSlug: string): Pr
 }
 
 /** The sidebar's row of a Dashboard. */
-export function sidebarItem(dashboard: Pick<WorkspaceDashboard, "id" | "slug" | "title" | "sharedConnectorId" | "path">): WorkspaceDashboardSidebarItem {
-	return { id: dashboard.id, slug: dashboard.slug, title: dashboard.title, sharedConnectorId: dashboard.sharedConnectorId, path: dashboard.path };
+export function sidebarItem(dashboard: WorkspaceDashboardSidebarItem): WorkspaceDashboardSidebarItem {
+	return { id: dashboard.id, slug: dashboard.slug, title: dashboard.title, icon: dashboard.icon, sharedConnectorId: dashboard.sharedConnectorId, path: dashboard.path };
 }
 
 /** The list with `item` in place of the one with its id, or added last: the server lists them oldest first. */

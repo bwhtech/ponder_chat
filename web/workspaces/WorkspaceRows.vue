@@ -187,7 +187,7 @@ function prefetch(workspace: WorkspaceSummary) {
 								data-slot="workspace-tree-dashboard"
 								@click="emit('selectDashboard', workspace.slug, dashboard.slug)"
 							>
-								<template #prefix><span class="lucide-layout-dashboard dashboard-ink size-3.5" aria-hidden="true" /></template>
+								<template #prefix><WorkspaceIcon :name="dashboard.icon" fallback="lucide-layout-dashboard" class="dashboard-ink size-3.5" /></template>
 							</SidebarItem>
 						</div>
 					</div>

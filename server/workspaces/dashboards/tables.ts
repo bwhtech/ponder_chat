@@ -31,6 +31,7 @@ export const migrateDashboards = Effect.fnUntraced(function* (sql: PgClient.PgCl
 			updated_at timestamptz not null default now(),
 			unique (workspace_id, slug)
 		)`;
+	yield* sql`alter table workspace_dashboards add column if not exists icon text`;
 	// The Workspace's list, oldest first, and the check that a Connector has no Dashboards.
 	yield* sql`create index if not exists workspace_dashboards_workspace on workspace_dashboards (workspace_id, created_at)`;
 	yield* sql`create index if not exists workspace_dashboards_connector on workspace_dashboards (shared_connector_id)`;
