@@ -6,7 +6,6 @@ import type { SetupStepKey } from "./onboarding";
 // references to this instance since a card and its replacement can briefly coexist.
 defineProps<{ kind: SetupStepKey; compact?: boolean }>();
 const id = useId();
-const bars = [19, 32, 24, 40, 31, 47];
 </script>
 
 <template>
@@ -160,38 +159,60 @@ const bars = [19, 32, 24, 40, 31, 47];
 				</g>
 			</g>
 
-			<!-- Bars grow from the baseline in sequence, then the chat lifts. -->
-			<g v-else class="paper">
+			<!-- Sorbet: the two areas rise in sequence and the chat bubble lifts. -->
+			<g v-else transform="translate(0 -5)">
 				<defs>
-					<linearGradient :id="id" x2="0" y2="1">
-						<stop stop-color="#a497ff" />
-						<stop offset="1" stop-color="#7362da" />
+					<linearGradient :id="`${id}-light`" x2=".5" y2="1">
+						<stop stop-color="#fffefa" />
+						<stop offset="1" stop-color="#fff4e8" />
+					</linearGradient>
+					<linearGradient :id="`${id}-peach`" x2=".2" y2="1">
+						<stop stop-color="#ffb745" />
+						<stop offset="1" stop-color="#ffdf91" />
+					</linearGradient>
+					<linearGradient :id="`${id}-berry`" x2=".3" y2="1">
+						<stop stop-color="#fc736d" />
+						<stop offset="1" stop-color="#e84c69" />
+					</linearGradient>
+					<linearGradient :id="`${id}-wine`" x2=".8" y2="1">
+						<stop stop-color="#a14078" />
+						<stop offset="1" stop-color="#632551" />
 					</linearGradient>
 				</defs>
-				<g class="piece origin-center -rotate-[4deg] pose:-translate-y-1 pose:rotate-0">
-					<rect x="28" y="23" width="117" height="84" rx="9" fill="#c6bfe3" />
-					<rect x="28" y="20" width="117" height="84" rx="9" fill="white" stroke="#c6bfe3" />
-					<path d="M29 36h115M40 53h92m-92 19h92M40 91h92" stroke="#e8e7f2" />
-					<circle cx="39" cy="28" r="2.5" fill="#ff8073" />
-					<circle cx="47" cy="28" r="2.5" fill="#ffbd50" />
-					<circle cx="55" cy="28" r="2.5" fill="#56c6a9" />
-					<rect
-						v-for="(height, i) in bars"
-						:key="i"
-						:x="43 + i * 15"
-						:y="91 - height"
-						width="10"
-						:height="height"
-						rx="3"
-						:fill="`url(#${id})`"
-						:style="{ transitionDelay: `${i * 30}ms` }"
-						class="piece origin-bottom scale-y-75 pose:scale-y-100"
-					/>
+				<g class="paper piece origin-center pose:-translate-y-[3px] pose:rotate-[3deg]">
+					<g transform="rotate(5 90 70)">
+						<rect x="29" y="25" width="124" height="88" rx="13" fill="#e1a58d" />
+						<rect x="29" y="21" width="124" height="88" rx="13" :fill="`url(#${id}-light)`" stroke="#f4c3a9" stroke-width="1.5" />
+						<rect x="41" y="32" width="32" height="5" rx="2.5" fill="#813459" />
+						<rect x="76" y="32" width="13" height="5" rx="2.5" fill="#f3cdbf" />
+						<circle cx="131" cy="35" r="3" fill="#ffb44d" />
+						<circle cx="141" cy="35" r="3" fill="#f77073" />
+						<path d="M40 49H142M40 66H142M40 83H142" stroke="#f4dccc" stroke-width="1.5" stroke-dasharray="3 4" />
+						<g class="swell piece origin-bottom pose:scale-y-110"><path d="M40 82Q57 55 70 60C90 68 88 43 103 45S120 72 142 47V97H40Z" :fill="`url(#${id}-peach)`" /></g>
+						<g class="swell piece origin-bottom pose:scale-y-[1.18] pose:delay-[50ms]">
+							<path d="M40 86C55 85 60 70 73 70S85 87 103 73 126 78 142 55V97H40Z" :fill="`url(#${id}-berry)`" />
+							<path d="M40 86C55 85 60 70 73 70S85 87 103 73 126 78 142 55" stroke="#fffbf1" stroke-width="3" stroke-linecap="round" />
+							<circle cx="141" cy="55" r="4.8" fill="#ca3f64" stroke="#fff9ee" stroke-width="2.3" />
+						</g>
+					</g>
+					<g class="detail piece origin-bottom pose:-translate-y-2 pose:-rotate-[8deg] pose:delay-[100ms]">
+						<g transform="rotate(-9 47 102)">
+							<path
+								d="M32 84h27a12 12 0 0 1 12 12v9a12 12 0 0 1-12 12H46l-12 9v-9h-2a12 12 0 0 1-12-12v-9a12 12 0 0 1 12-12Z"
+								:fill="`url(#${id}-wine)`"
+								stroke="white"
+								stroke-width="3"
+								stroke-linejoin="round"
+							/>
+							<g fill="#fff3cd">
+								<circle cx="35" cy="101" r="3" />
+								<circle cx="45" cy="101" r="3" />
+								<circle cx="55" cy="101" r="3" />
+							</g>
+						</g>
+					</g>
 				</g>
-				<g class="detail piece origin-center rotate-[7deg] pose:-translate-y-3 pose:-rotate-[5deg] pose:delay-[120ms]">
-					<path d="M126 76h22a10 10 0 0 1 10 10v10a10 10 0 0 1-10 10h-12l-10 7v-7a10 10 0 0 1-10-10V86a10 10 0 0 1 10-10Z" fill="#6653d6" stroke="white" stroke-width="3" />
-					<circle v-for="x in [129, 137, 145]" :key="x" :cx="x" cy="91" r="2.5" fill="white" />
-				</g>
+				<path class="piece origin-center pose:scale-125" d="M20 31l-6-4m11-3-3-7M17 39H9" stroke="#ff8852" stroke-width="3.8" stroke-linecap="round" />
 			</g>
 		</svg>
 	</div>
@@ -210,12 +231,19 @@ const bars = [19, 32, 24, 40, 31, 47];
 .people {
 	--tint: #ff9279;
 }
-.dashboards {
-	--tint: #9781ff;
-}
 
 .scene {
 	background: color-mix(in srgb, var(--tint) 12%, var(--surface-base));
+}
+
+.dashboards {
+	--tint: #cc5d4f;
+	background: radial-gradient(ellipse at 68% 15%, #ffe1ab, transparent 82%), #ffe1e3;
+}
+
+[data-theme="dark"] .dashboards {
+	--tint: #ffb987;
+	background: radial-gradient(ellipse at 68% 15%, #754127, transparent 82%), #41252c;
 }
 
 [data-theme="dark"] .paper {
@@ -250,8 +278,20 @@ const bars = [19, 32, 24, 40, 31, 47];
 /* Let one detail follow its card on the first greeting, including on touch screens.
    Individual translate keeps the hover/focus transform free during the entrance. */
 @media (prefers-reduced-motion: no-preference) {
+	[data-greet] .swell {
+		animation: rise 270ms var(--ease-out-strong) var(--greet-delay, 0ms) backwards;
+	}
+	[data-greet] .swell + .swell {
+		animation-delay: calc(var(--greet-delay, 0ms) + 75ms);
+	}
 	[data-greet] .detail {
 		animation: arrive 260ms var(--ease-out-strong) calc(var(--greet-delay, 0ms) + 80ms) backwards;
+	}
+}
+
+@keyframes rise {
+	from {
+		scale: 1 0.28;
 	}
 }
 

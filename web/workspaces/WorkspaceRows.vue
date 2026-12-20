@@ -115,6 +115,7 @@ function prefetch(workspace: WorkspaceSummary) {
 		>
 			<div v-for="workspace in workspaces" :key="workspace.id" data-slot="workspace-tree-item">
 				<SidebarItem
+					:class="{ 'dashboard-nav': treeOf(workspace).length }"
 					class="menu-over-title !h-7 [@media(pointer:coarse)]:!h-11"
 					:label="workspace.name"
 					:aria-label="workspace.pinned ? `${workspace.name}, pinned` : workspace.name"
@@ -179,14 +180,14 @@ function prefetch(workspace: WorkspaceSummary) {
 							<SidebarItem
 								v-for="dashboard in treeOf(workspace)"
 								:key="dashboard.id"
-								class="ms-6 !h-7 [@media(pointer:coarse)]:!h-11"
+								class="dashboard-nav ms-6 !h-7 [@media(pointer:coarse)]:!h-11"
 								:label="dashboard.title"
 								:active="isOpenDashboard(workspace, dashboard)"
 								:title="dashboard.title"
 								data-slot="workspace-tree-dashboard"
 								@click="emit('selectDashboard', workspace.slug, dashboard.slug)"
 							>
-								<template #prefix><span class="lucide-layout-dashboard size-3.5 text-ink-gray-5" aria-hidden="true" /></template>
+								<template #prefix><span class="lucide-layout-dashboard dashboard-ink size-3.5" aria-hidden="true" /></template>
 							</SidebarItem>
 						</div>
 					</div>

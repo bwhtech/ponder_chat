@@ -328,10 +328,10 @@ onBeforeUnmount(() => {
 						</Dropdown>
 						<Button
 							ref="chatToggle"
-							:variant="chatOpen ? 'subtle' : 'ghost'"
+							variant="solid"
 							icon-left="lucide-message-square"
 							label="Chat"
-							class="touch-target ml-1"
+							class="dashboard-chat-toggle touch-target ml-1"
 							:aria-pressed="chatOpen"
 							:disabled="!dashboard"
 							data-slot="dashboard-chat-toggle"

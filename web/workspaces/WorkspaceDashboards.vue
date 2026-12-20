@@ -97,7 +97,7 @@ defineExpose({ add });
 				variant="ghost"
 				icon-left="lucide-plus"
 				label="Add dashboard"
-				class="touch-target -mr-2"
+				class="dashboard-action touch-target -mr-2"
 				data-slot="workspace-add-dashboard"
 				@click="add"
 			/>
@@ -118,7 +118,7 @@ defineExpose({ add });
 					data-slot="dashboard-open"
 					@click="open($event, dashboard)"
 				>
-					<span class="flex size-8 shrink-0 self-start items-center justify-center rounded-4 bg-surface-gray-2 text-ink-gray-6" aria-hidden="true">
+					<span class="dashboard-badge flex size-8 shrink-0 self-start items-center justify-center rounded-full" aria-hidden="true">
 						<span class="lucide-layout-dashboard size-4" />
 					</span>
 					<span class="min-w-0 flex-1">

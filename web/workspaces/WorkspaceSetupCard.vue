@@ -67,14 +67,17 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 			<Button
 				v-if="!compact"
 				variant="ghost"
-				icon-right="lucide-chevron-right"
+				:icon-left="step.key === 'dashboards' ? 'lucide-plus' : undefined"
+				:icon-right="step.key === 'dashboards' ? undefined : 'lucide-chevron-right'"
 				:label="label"
 				:loading="busy"
-				class="shrink-0 !text-ink-gray-7 after:absolute after:inset-0 after:rounded-6 after:content-['']"
+				:class="step.key === 'dashboards' ? 'dashboard-action' : '!text-ink-gray-7'"
+				class="shrink-0 after:absolute after:inset-0 after:rounded-6 after:content-['']"
 				@click="emit('act')"
 			/>
 			<template v-else>
 				<LoadingIndicator v-if="busy" class="size-4 shrink-0 text-ink-gray-5" />
+				<span v-else-if="step.key === 'dashboards'" class="lucide-plus dashboard-ink size-4 shrink-0" aria-hidden="true" />
 				<span v-else class="lucide-chevron-right size-4 shrink-0 text-ink-gray-4" aria-hidden="true" />
 				<!-- Over the whole row: the row is the button. -->
 				<button
@@ -92,7 +95,13 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 			<p class="text-pretty text-p-sm text-ink-gray-6" :class="{ 'mt-1': !untitled }">{{ step.description }}</p>
 			<div class="mt-auto pt-4">
 				<!-- Its click area stretches over the card (the card is `relative`, the button is not). -->
-				<Button :label="label" :loading="busy" class="after:absolute after:inset-0 after:rounded-6 after:content-['']" @click="emit('act')" />
+				<Button
+					:label="label"
+					:loading="busy"
+					:class="{ 'dashboard-action': step.key === 'dashboards' }"
+					class="after:absolute after:inset-0 after:rounded-6 after:content-['']"
+					@click="emit('act')"
+				/>
 			</div>
 		</div>
 	</article>

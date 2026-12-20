@@ -1,0 +1,67 @@
+/* Sorbet belongs to Ponder's dashboard controls. The Frappe frame and connection
+   status indicators keep their own palettes. */
+:root {
+	--dashboard-ink: #963351;
+	--dashboard-tint: #ffe6dd;
+	--dashboard-wash: #fff7f2;
+	--dashboard-active: #ffdfd3;
+	--dashboard-accent: #9d3459;
+	--dashboard-on-accent: #fff;
+}
+
+[data-theme="dark"] {
+	--dashboard-ink: #ffb99f;
+	--dashboard-tint: #492a31;
+	--dashboard-wash: #322328;
+	--dashboard-active: #503037;
+	--dashboard-accent: #ffab95;
+	--dashboard-on-accent: #531c30;
+}
+
+.dashboard-ink,
+.dashboard-badge,
+button.dashboard-action {
+	color: var(--dashboard-ink);
+}
+
+.dashboard-badge,
+button.dashboard-action {
+	background-color: var(--dashboard-tint);
+}
+
+.dashboard-nav[data-state="active"],
+button.dashboard-action:active {
+	background-color: var(--dashboard-active);
+	color: var(--dashboard-ink);
+}
+
+[data-step="dashboards"],
+[data-slot="dashboard-chat-context"] {
+	background-color: var(--dashboard-wash);
+	border-color: var(--dashboard-active);
+}
+
+button.dashboard-chat-toggle {
+	background-color: var(--dashboard-accent);
+	color: var(--dashboard-on-accent);
+}
+
+button.dashboard-chat-toggle[aria-pressed="true"] {
+	background-color: var(--dashboard-tint);
+	color: var(--dashboard-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	button.dashboard-action:hover,
+	button.dashboard-chat-toggle[aria-pressed="true"]:hover {
+		background-color: var(--dashboard-active);
+	}
+
+	button.dashboard-chat-toggle:hover {
+		background-color: color-mix(in srgb, var(--dashboard-accent) 90%, var(--dashboard-on-accent));
+	}
+
+	[data-step="dashboards"]:hover {
+		border-color: var(--dashboard-ink);
+	}
+}

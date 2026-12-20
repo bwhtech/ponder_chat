@@ -176,8 +176,8 @@ watch(threadId, () => closePanel());
 			</div>
 		</header>
 		<!-- Which Dashboard the chat sees: it goes with each message, not in the transcript. -->
-		<p class="flex min-h-8 shrink-0 items-center gap-1.5 border-b border-outline-gray-1 bg-surface-gray-1 px-4 text-xs text-ink-gray-6" data-slot="dashboard-chat-context">
-			<span class="lucide-layout-dashboard size-3.5 shrink-0 text-ink-gray-5" aria-hidden="true" />
+		<p class="flex min-h-8 shrink-0 items-center gap-1.5 border-b border-outline-gray-1 px-4 text-xs text-ink-gray-6" data-slot="dashboard-chat-context">
+			<span class="lucide-layout-dashboard dashboard-ink size-3.5 shrink-0" aria-hidden="true" />
 			<span class="min-w-0 truncate"
 				>Viewing: <span class="font-medium text-ink-gray-8">{{ dashboard.title }}</span></span
 			>
