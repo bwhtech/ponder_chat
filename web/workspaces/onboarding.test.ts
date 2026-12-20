@@ -29,6 +29,7 @@ function workspace(changes: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 		teams: [],
 		documents: [],
 		connectors: [],
+		dashboards: [],
 		...changes,
 	};
 }
@@ -74,9 +75,7 @@ describe("a new workspace's setup steps", () => {
 	});
 
 	it("a step is done once it has something: instructions, a document of any status, a connector, someone to share with", () => {
-		const steps = setupSteps(
-			workspace({ instructions: "## Cite the **leave** policy", documents: [document("a.md", "reading")], connectors: [connector()], memberCount: 1 }),
-		);
+		const steps = setupSteps(workspace({ instructions: "## Cite the **leave** policy", documents: [document("a.md", "reading")], connectors: [connector()], memberCount: 1 }));
 		expect(steps.map((step) => step.done)).toEqual([true, true, true, true]);
 	});
 
@@ -94,6 +93,20 @@ describe("a new workspace's setup steps", () => {
 		]);
 	});
 
+	it("adds Dashboards as the fifth step only where Dashboards are on, done once the workspace has one", () => {
+		expect(setupSteps(workspace(), true).map((step) => [step.key, step.done, step.action])).toEqual([
+			["instructions", false, "Add instructions"],
+			["documents", false, "Upload files"],
+			["connectors", false, "Add connector"],
+			["people", false, "Share workspace"],
+			["dashboards", false, "Add dashboard"],
+		]);
+		expect(setupSteps(workspace(), false).map((step) => step.key)).toEqual(["instructions", "documents", "connectors", "people"]);
+		const dashboard = { id: "d1", slug: "sales", title: "Sales", sharedConnectorId: "c1", path: "/app" } as WorkspaceDetail["dashboards"][number];
+		expect(setupSteps(workspace({ dashboards: [dashboard] }), true).at(-1)).toMatchObject({ key: "dashboards", done: true });
+		expect(setupSteps(workspace({ access: "ask", canShare: false }), true)).toEqual([]);
+	});
+
 	it("an editor shares, so has the People step too; a person who can only ask has no steps", () => {
 		expect(setupSteps(workspace({ access: "edit", canShare: true })).map((step) => step.key)).toEqual(["instructions", "documents", "connectors", "people"]);
 		expect(setupSteps(workspace({ access: "ask", canShare: false }))).toEqual([]);
@@ -107,7 +120,7 @@ describe("who can use a workspace, in a word and an icon", () => {
 		expect(accessIcon(summary("ask", "ask", 0))).toBe("lucide-building-2");
 		expect(accessIcon(summary("ask", "owner", 3))).toBe("lucide-building-2");
 		expect(accessIcon(summary("none", "owner", 2))).toBe("lucide-users");
-		expect(accessIcon(summary("none", "owner", 0))).toBe("lucide-lock");
+		expect(accessIcon(summary("none", "owner", 0))).toBe("lucide-folder");
 		expect(sharedWith(summary("ask", "edit", 2))).toBe("Everyone");
 		expect(sharedWith(summary("none", "ask", 2))).toBe("Shared with you");
 		expect(sharedWith(summary("none", "owner", 1))).toBe("You and 1 person");

@@ -16,7 +16,7 @@ const { prefetch } = useThreads();
 </script>
 
 <template>
-	<section v-if="chats.length" class="space-y-3" aria-labelledby="workspace-chats-heading" data-slot="workspace-chats">
+	<section v-if="chats.length" class="space-y-1.5" aria-labelledby="workspace-chats-heading" data-slot="workspace-chats">
 		<div class="flex h-7 items-center justify-between gap-3">
 			<h2 id="workspace-chats-heading" class="text-base-semibold text-ink-gray-9">Your chats</h2>
 			<p v-if="shared" class="flex items-center gap-1.5 text-xs text-ink-gray-6" data-slot="workspace-chats-private">
@@ -28,7 +28,7 @@ const { prefetch } = useThreads();
 			<li v-for="chat in chats" :key="chat.id">
 				<button
 					type="button"
-					class="flex min-h-11 w-full items-start gap-2.5 rounded-4 px-2 py-2.5 text-left transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-2 active:bg-surface-gray-3 motion-reduce:transition-none sm:h-10 sm:min-h-0 sm:items-center sm:py-0"
+					class="flex min-h-11 w-full items-start gap-2.5 rounded-4 px-2 py-2.5 text-left transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-2 active:bg-surface-gray-3 motion-reduce:transition-none sm:h-9 sm:min-h-0 sm:items-center sm:py-0"
 					@click="emit('open', chat.id)"
 					@pointerenter="prefetch(chat.id)"
 					@focus="prefetch(chat.id)"

@@ -6,7 +6,7 @@ import { fromBoot } from "./boot";
 import { isRecord } from "./json";
 import { forgetThread, peekThread, readThread, threadFrom, writeThread, type CachedThread } from "./thread-cache";
 import { forgetChat, peekWorkspaceChats, writeWorkspaceChats } from "./workspaces/cache";
-import { openWorkspaceKey } from "./workspaces/store";
+import { openDashboardKey, openWorkspaceKey } from "./workspaces/store";
 
 /**
  * The person's threads and the one open now. The open thread lives in the URL
@@ -264,6 +264,17 @@ async function reload(id: string) {
 	revision.value++;
 }
 
+/**
+ * A saved chat's messages for a chat that opens beside a Dashboard (DashboardChatDrawer.vue),
+ * not as the open thread: the server's copy, or this device's when the server can't be reached.
+ * Undefined when neither has it.
+ */
+export async function threadForDrawer(id: string): Promise<CachedThread | undefined> {
+	const cached = peekThread(id) ?? (await readThread(id));
+	const fresh = await fetchThread(id, cached?.etag ?? null);
+	return fresh && fresh !== "same" ? fresh : cached;
+}
+
 /** Fetches a thread into the cache ahead of a click: on hover, focus or touch in the list. */
 function prefetch(id: string) {
 	if (id === current.value || peekThread(id) || inflight.has(id)) return;
@@ -411,7 +422,9 @@ function isThreadSummary(value: unknown): value is ThreadSummary {
 function setUrl(id: string, push: boolean) {
 	const url = new URL(location.href);
 	url.searchParams.delete("w");
+	url.searchParams.delete("d");
 	openWorkspaceKey.value = "";
+	openDashboardKey.value = "";
 	url.searchParams.set("t", id);
 	if (push) history.pushState(null, "", url);
 	else history.replaceState(null, "", url);

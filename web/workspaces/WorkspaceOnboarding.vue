@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { dashboardsFeature } from "../account";
 import { workspaceDialog } from "./dialogs";
 import type { WorkspaceDocument } from "./documents";
 import type { SetupHandle, UploadHandle } from "./handles";
@@ -24,9 +25,9 @@ import WorkspaceSetup from "./WorkspaceSetup.vue";
  */
 /** `dragging`: files are dragged over the page, and a drop anywhere on it comes here (WorkspacePage.vue). */
 const props = defineProps<{ workspace: WorkspaceDetail; dragging?: boolean }>();
-const emit = defineEmits<{ instructions: []; connectors: []; share: []; documents: [documents: WorkspaceDocument[]]; finished: [] }>();
+const emit = defineEmits<{ instructions: []; connectors: []; share: []; dashboards: []; documents: [documents: WorkspaceDocument[]]; finished: [] }>();
 
-const steps = computed(() => setupSteps(props.workspace));
+const steps = computed(() => setupSteps(props.workspace, dashboardsFeature.value.enabled));
 const { uploading, errors, upload } = useDocumentUpload(
 	() => props.workspace.id,
 	() => props.workspace.documents,
@@ -39,11 +40,14 @@ const ADDED: Record<SetupStepKey, string> = {
 	documents: "Sources added.",
 	connectors: "Connector added.",
 	people: "People added.",
+	dashboards: "Dashboard added.",
 };
 const doneKeys = computed(() => steps.value.filter((step) => step.done).map((step) => step.key));
 const announcement = ref("");
 watch([doneKeys, toDo], ([now, wanted], [before, wanted0]) => {
-	const parts = now.filter((key) => !before.includes(key)).map((key) => (key === "people" && props.workspace.orgAccess !== "none" ? "Shared with everyone in the organisation." : ADDED[key]));
+	const parts = now
+		.filter((key) => !before.includes(key))
+		.map((key) => (key === "people" && props.workspace.orgAccess !== "none" ? "Shared with everyone in the organisation." : ADDED[key]));
 	if (wanted0 && !wanted) parts.push("Workspace set up.");
 	if (parts.length) announce(parts.join(" "));
 });
@@ -118,9 +122,9 @@ defineExpose<UploadHandle>({ upload });
 </script>
 
 <template>
-	<!-- The page puts 32px between this and the sections; the setup and the errors carry it at their
-	     bottom instead (-mb-8), so it folds away with them. -->
-	<div v-if="steps.length" class="-mb-8">
+	<!-- The page puts 24px between this and the sections; the setup and the errors carry it at their
+	     bottom instead (-mb-6), so it folds away with them. -->
+	<div v-if="steps.length" class="-mb-6">
 		<p class="sr-only" role="status" data-slot="workspace-setup-status">{{ announcement }}</p>
 		<Transition
 			leave-active-class="grid transition-[grid-template-rows,opacity] duration-[300ms,150ms] ease-out-strong motion-reduce:transition-[opacity] motion-reduce:duration-150 motion-reduce:ease-out-strong [&>*]:min-h-0 [&>*]:overflow-hidden"
@@ -133,7 +137,7 @@ defineExpose<UploadHandle>({ upload });
 				<div>
 					<WorkspaceSetup
 						ref="setup"
-						:class="errors.length ? 'pb-3' : 'pb-8'"
+						:class="errors.length ? 'pb-3' : 'pb-6'"
 						:steps="steps"
 						:uploading="uploading"
 						:upload="upload"
@@ -141,12 +145,13 @@ defineExpose<UploadHandle>({ upload });
 						@instructions="emit('instructions')"
 						@connectors="emit('connectors')"
 						@share="emit('share')"
+						@dashboards="emit('dashboards')"
 						@ask-next="emit('finished')"
 					/>
 				</div>
 			</div>
 		</Transition>
-		<ul v-if="errors.length" class="space-y-1 pb-8" role="alert" data-slot="document-upload-errors">
+		<ul v-if="errors.length" class="space-y-1 pb-6" role="alert" data-slot="document-upload-errors">
 			<li v-for="error in errors" :key="error" class="break-words text-p-sm text-ink-red-6">{{ error }}</li>
 		</ul>
 	</div>

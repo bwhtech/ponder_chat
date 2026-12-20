@@ -45,7 +45,7 @@ export function toActivity(row: EventRow, names: Map<string, Named>, workspaces 
 	};
 }
 
-/** The events of workspaces open to everyone (workspaces/Workspaces.ts, mcp/WorkspaceConnectors.ts). */
+/** The events of workspaces open to everyone (workspaces/Workspaces.ts, mcp/WorkspaceConnectors.ts, workspaces/dashboards/Dashboards.ts). */
 export const WORKSPACE_ACTIONS = new Set([
 	"create-workspace",
 	"update-workspace",
@@ -54,8 +54,19 @@ export const WORKSPACE_ACTIONS = new Set([
 	"add-workspace-connector",
 	"update-workspace-connector",
 	"remove-workspace-connector",
+	"add-workspace-dashboard",
+	"update-workspace-dashboard",
+	"remove-workspace-dashboard",
 ]);
-const NAMED_WORKSPACE_ACTIONS = new Set(["share-workspace", "add-workspace-connector", "update-workspace-connector", "remove-workspace-connector"]);
+const NAMED_WORKSPACE_ACTIONS = new Set([
+	"share-workspace",
+	"add-workspace-connector",
+	"update-workspace-connector",
+	"remove-workspace-connector",
+	"add-workspace-dashboard",
+	"update-workspace-dashboard",
+	"remove-workspace-dashboard",
+]);
 
 /** The ids of the workspaces these events are about, to learn which are open to everyone now. */
 export function workspaceIds(rows: ReadonlyArray<EventRow>) {

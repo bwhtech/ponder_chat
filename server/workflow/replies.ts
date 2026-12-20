@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { AUTO_MODEL_ID, isAuto } from "../../shared/auto-model.ts";
 import { THREAD_CHANGED } from "../../shared/replies.ts";
+import type { DashboardContextInput } from "../../shared/dashboards.ts";
 import { webModeFor, type KeptWebMode } from "../../shared/web-mode.ts";
 import * as PonderConfig from "../config.ts";
 import * as Credits from "../credits/Credits.ts";
@@ -37,6 +38,7 @@ import { refusedMessage } from "./sent-message.ts";
 import { mergeThread } from "./thread-merge.ts";
 import * as WorkflowRuns from "./WorkflowRuns.ts";
 import { atLeast } from "../workspaces/access.ts";
+import * as Dashboards from "../workspaces/dashboards/Dashboards.ts";
 import * as Workspaces from "../workspaces/Workspaces.ts";
 import { SCHEDULED_FUNCTION_ID } from "../telemetry/Runs.ts";
 
@@ -137,6 +139,8 @@ export type StartInput = {
 	model?: string;
 	/** The workspace of a new chat. Read on its first message only: a chat's workspace never changes. */
 	workspaceId?: string;
+	/** The Dashboard the person writes from: only in a chat of its Workspace, read from the database (Dashboards.contextFor). */
+	dashboardContext?: DashboardContextInput;
 };
 
 /** A reply that nobody waits for: a schedule's run (schedules/run.ts), in a new chat of its own. */
@@ -241,6 +245,7 @@ const make = Effect.gen(function* () {
 	const cache = yield* ThreadCache.ThreadCache;
 	const pythonStates = yield* PythonState.PythonState;
 	const workspaces = yield* Workspaces.Workspaces;
+	const dashboards = yield* Dashboards.Dashboards;
 	const sql = yield* PgClient.PgClient;
 	// Work that the request does not wait for (a thread's title) runs here, and stops with the runtime.
 	const scope = yield* Effect.scope;
@@ -351,6 +356,8 @@ const make = Effect.gen(function* () {
 	const startRun = Effect.fnUntraced(function* (input: StartInput, model: Models.ChatModel, python: boolean, requested: number) {
 		const { threadId, owner, messages } = input;
 		const { workspaceId, isNew } = yield* workspaceFor(input);
+		// A Dashboard of the chat's own Workspace only, as the server reads it; any other is left out, not refused.
+		const dashboard = input.dashboardContext && workspaceId ? Option.getOrUndefined(yield* dashboards.contextFor(owner, workspaceId, input.dashboardContext)) : undefined;
 		const continued = continuedFrom(messages);
 		const previous = Option.getOrUndefined(yield* runs.active(threadId));
 		if (previous && sameContinuation(previous.continued, continued)) return { runId: previous.runId, model: previous.model, followed: true };
@@ -395,6 +402,7 @@ const make = Effect.gen(function* () {
 				continued,
 				answeredBy,
 				workspaceId,
+				...(dashboard && { dashboard }),
 				// The choice of the person's latest message: a Retry and a reply carried on after an approval read it again.
 				web: webModeFor(merged),
 			});

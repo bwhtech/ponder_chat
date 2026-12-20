@@ -14,13 +14,14 @@ const mocks = vi.hoisted(() => ({
 	remove: vi.fn((_input: unknown) => Promise.resolve({})),
 	read: vi.fn((_input: unknown) => Promise.resolve({})),
 	openWorkspaceKey: { value: "x" },
+	openDashboardKey: { value: "" },
 }));
 vi.mock("./boot", () => ({ fromBoot: mocks.fromBoot }));
 vi.mock("./api", () => ({
 	unwrap: (call: Promise<unknown>) => call,
 	client: { api: { threads: { $get: mocks.list, ":id": { $patch: mocks.patch, $delete: mocks.remove, read: { $post: mocks.read } } } } },
 }));
-vi.mock("./workspaces/store", () => ({ openWorkspaceKey: mocks.openWorkspaceKey }));
+vi.mock("./workspaces/store", () => ({ openWorkspaceKey: mocks.openWorkspaceKey, openDashboardKey: mocks.openDashboardKey }));
 
 type Threads = typeof import("./threads");
 let threads: Threads;
@@ -82,7 +83,10 @@ describe("init", () => {
 	});
 
 	it("shows the list kept on this device first, dropping entries of another shape", async () => {
-		localStorage.setItem("ponder-chat:threads", JSON.stringify([summary("kept"), summary("bad", { messages: "2" as unknown as number }), { id: 1 }, summary("w", { workspaceId: "w1", scheduleId: "s1", unread: true })]));
+		localStorage.setItem(
+			"ponder-chat:threads",
+			JSON.stringify([summary("kept"), summary("bad", { messages: "2" as unknown as number }), { id: 1 }, summary("w", { workspaceId: "w1", scheduleId: "s1", unread: true })]),
+		);
 		let answer!: (value: ListAnswer) => void;
 		mocks.list.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
 		const t = threads.useThreads();

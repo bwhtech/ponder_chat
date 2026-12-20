@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown, SidebarItem, SidebarLabel } from "frappe-ui";
 import { computed } from "vue";
+import type { WorkspaceDashboardSidebarItem } from "../../shared/dashboards";
+import { dashboardsFeature } from "../account";
 import { prefetchWorkspaceChats } from "../threads";
-import { accessIcon, openWorkspace, pinWorkspace, prefetchWorkspace, sharedWith, workspaces, workspacesLoaded, type WorkspaceSummary } from "./store";
+import { accessIcon, openDashboardKey, openWorkspace, pinWorkspace, prefetchWorkspace, sharedWith, workspaces, workspacesLoaded, type WorkspaceSummary } from "./store";
+import { dashboardsUnfolded, unfoldDashboards } from "./tree";
 import { hideIntro, introHidden } from "./intro";
 import WorkspaceIntro from "./WorkspaceIntro.vue";
 import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
@@ -20,9 +24,14 @@ import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
  *
  * Pointing at a row, focusing it or touching it fetches the workspace and the person's chats
  * in it ahead of the click, so its page shows at once, as a chat row does (ThreadList.vue).
+ *
+ * Where this server shows Dashboards, a workspace that has some lists them under its row,
+ * indented, each opening full width (`selectDashboard`). They show until the person folds them
+ * with the row's chevron, which this device remembers (tree.ts). A workspace with none has no
+ * chevron and looks as it always did. `highlightDashboard` marks the open Dashboard's row.
  */
-const props = defineProps<{ highlight: boolean }>();
-const emit = defineEmits<{ select: [slug: string]; create: [] }>();
+const props = defineProps<{ highlight: boolean; highlightDashboard?: boolean }>();
+const emit = defineEmits<{ select: [slug: string]; selectDashboard: [workspaceSlug: string, dashboardSlug: string]; create: [] }>();
 
 function menu(workspace: WorkspaceSummary) {
 	return workspace.pinned
@@ -43,6 +52,11 @@ const UNFOLD = { enterActiveClass: FOLD_MOTION, enterFromClass: "grid-rows-[0fr]
 
 const isOpen = (workspace: WorkspaceSummary) => props.highlight && workspace.id === openWorkspace.value?.id;
 
+/** The workspace's Dashboards in the tree: none where this server shows none. */
+const treeOf = (workspace: WorkspaceSummary) => (dashboardsFeature.value.enabled ? workspace.dashboards : []);
+const isOpenDashboard = (workspace: WorkspaceSummary, dashboard: WorkspaceDashboardSidebarItem) =>
+	Boolean(props.highlightDashboard) && workspace.id === openWorkspace.value?.id && (openDashboardKey.value === dashboard.slug || openDashboardKey.value === dashboard.id);
+
 function prefetch(workspace: WorkspaceSummary) {
 	prefetchWorkspace(workspace);
 	prefetchWorkspaceChats(workspace.id);
@@ -59,9 +73,12 @@ function prefetch(workspace: WorkspaceSummary) {
 						<Button
 							v-if="workspaces.length"
 							variant="ghost"
-							icon="lucide-plus"
+							icon-left="lucide-plus"
+							label="New"
+							size="sm"
 							aria-label="New workspace"
-							class="touch-target !text-ink-gray-6 hover:!text-ink-gray-8"
+							title="New workspace"
+							class="workspace-actions touch-target !text-ink-gray-6 hover:!text-ink-gray-8"
 							@click="emit('create')"
 						/>
 					</div>
@@ -96,40 +113,87 @@ function prefetch(workspace: WorkspaceSummary) {
 			enter-from-class="-translate-y-1 opacity-0"
 			move-class="transition-transform duration-200 ease-out-strong motion-reduce:transition-none"
 		>
-			<SidebarItem
-				v-for="workspace in workspaces"
-				:key="workspace.id"
-				class="menu-over-title !h-7 [@media(pointer:coarse)]:!h-11"
-				:label="workspace.name"
-				:aria-label="workspace.pinned ? `${workspace.name}, pinned` : workspace.name"
-				:active="isOpen(workspace)"
-				:title="`${workspace.name} · ${sharedWith(workspace)}`"
-				@click="emit('select', workspace.slug)"
-				@pointerenter="prefetch(workspace)"
-				@focusin="prefetch(workspace)"
-				@touchstart.passive="prefetch(workspace)"
-			>
-				<template #prefix><span :class="[accessIcon(workspace), 'size-4 text-ink-gray-6']" aria-hidden="true" /></template>
-				<!-- The name gives way before the pin, so the pin stays in view; the row's name says "pinned" for screen readers. -->
-				<span class="flex min-w-0 flex-1 items-center" data-slot="row-title">
-					<span class="truncate text-sm leading-tighter">{{ workspace.name }}</span>
-					<span v-if="workspace.pinned" class="lucide-pin ml-1.5 size-3.5 shrink-0 text-ink-gray-5" aria-hidden="true" data-slot="workspace-pin" />
-				</span>
-				<template #suffix>
-					<Dropdown :options="menu(workspace)" align="end">
-						<template #trigger>
-							<button
-								type="button"
-								class="relative flex size-6 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-[color,opacity] duration-150 ease-out-strong after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 hover:text-ink-gray-8 focus-visible:opacity-100 active:text-ink-gray-9 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
-								:class="{ 'opacity-100': isOpen(workspace) }"
-								:aria-label="`Actions for “${workspace.name}”`"
+			<div v-for="workspace in workspaces" :key="workspace.id" data-slot="workspace-tree-item">
+				<SidebarItem
+					class="!h-7 [@media(pointer:coarse)]:!h-11"
+					:class="{ 'menu-over-title': !treeOf(workspace).length }"
+					:label="workspace.name"
+					:aria-label="workspace.pinned ? `${workspace.name}, pinned` : workspace.name"
+					:active="isOpen(workspace)"
+					:title="`${workspace.name} · ${sharedWith(workspace)}`"
+					@click="emit('select', workspace.slug)"
+					@pointerenter="prefetch(workspace)"
+					@focusin="prefetch(workspace)"
+					@touchstart.passive="prefetch(workspace)"
+				>
+					<template #prefix><WorkspaceIcon :name="workspace.icon" :fallback="accessIcon(workspace)" class="size-4 text-ink-gray-6" /></template>
+					<!-- The name gives way before the pin, so the pin stays in view; the row's name says "pinned" for screen readers. -->
+					<span class="flex min-w-0 flex-1 items-center" data-slot="row-title">
+						<span class="truncate text-sm leading-tighter">{{ workspace.name }}</span>
+						<span v-if="workspace.pinned" class="lucide-pin ml-1.5 size-3.5 shrink-0 text-ink-gray-5" aria-hidden="true" data-slot="workspace-pin" />
+					</span>
+					<template #suffix>
+						<!-- Folds the workspace's Dashboards away, or shows them: only on a workspace that has some. -->
+						<button
+							v-if="treeOf(workspace).length"
+							type="button"
+							class="relative flex size-6 items-center justify-center rounded-4 text-ink-gray-5 transition-colors duration-150 ease-out-strong after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 hover:text-ink-gray-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3 active:text-ink-gray-9 motion-reduce:transition-none"
+							:aria-expanded="dashboardsUnfolded(workspace.id)"
+							:aria-controls="`workspace-dashboards-${workspace.id}`"
+							:aria-label="dashboardsUnfolded(workspace.id) ? `Hide dashboards of “${workspace.name}”` : `Show dashboards of “${workspace.name}”`"
+							data-slot="workspace-tree-toggle"
+							@click="unfoldDashboards(workspace.id, !dashboardsUnfolded(workspace.id))"
+						>
+							<span
+								class="lucide-chevron-right size-3.5 transition-transform duration-150 ease-out-strong motion-reduce:transition-none"
+								:class="{ 'rotate-90': dashboardsUnfolded(workspace.id) }"
+								aria-hidden="true"
+							/>
+						</button>
+						<Dropdown :options="menu(workspace)" align="end">
+							<template #trigger>
+								<button
+									type="button"
+									class="relative flex h-6 w-10 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-[color,opacity] duration-150 ease-out-strong after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:after:-inset-y-2.5 hover:text-ink-gray-8 focus-visible:opacity-100 active:text-ink-gray-9 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
+									:class="{ 'opacity-100': isOpen(workspace) }"
+									:aria-label="`Actions for “${workspace.name}”`"
+								>
+									<span class="lucide-ellipsis size-4" aria-hidden="true" />
+								</button>
+							</template>
+						</Dropdown>
+					</template>
+				</SidebarItem>
+				<!-- The Dashboards fold up and down in a grid row (0fr ↔ 1fr); folded, they take no focus. -->
+				<div
+					v-if="treeOf(workspace).length"
+					:id="`workspace-dashboards-${workspace.id}`"
+					class="grid transition-[grid-template-rows,opacity] duration-200 ease-out-strong motion-reduce:transition-none"
+					:class="dashboardsUnfolded(workspace.id) ? 'grid-rows-[1fr]' : 'grid-rows-[0fr] opacity-0'"
+					role="group"
+					:aria-label="`Dashboards of “${workspace.name}”`"
+					:inert="!dashboardsUnfolded(workspace.id) || undefined"
+					data-slot="workspace-tree"
+				>
+					<!-- Let the last row's shadow paint past the fold without adding space between workspaces. -->
+					<div class="-mx-1.5 -mb-1.5 min-h-0 overflow-hidden px-1.5 pb-1.5">
+						<div class="relative space-y-0.5 pt-0.5 before:absolute before:inset-y-1 before:start-4 before:border-s before:border-outline-gray-2">
+							<SidebarItem
+								v-for="dashboard in treeOf(workspace)"
+								:key="dashboard.id"
+								class="ms-6 !h-7 [@media(pointer:coarse)]:!h-11"
+								:label="dashboard.title"
+								:active="isOpenDashboard(workspace, dashboard)"
+								:title="dashboard.title"
+								data-slot="workspace-tree-dashboard"
+								@click="emit('selectDashboard', workspace.slug, dashboard.slug)"
 							>
-								<span class="lucide-ellipsis size-4" aria-hidden="true" />
-							</button>
-						</template>
-					</Dropdown>
-				</template>
-			</SidebarItem>
+								<template #prefix><WorkspaceIcon :name="dashboard.icon" fallback="lucide-layout-dashboard" class="size-3.5 text-ink-gray-5" /></template>
+							</SidebarItem>
+						</div>
+					</div>
+				</div>
+			</div>
 		</TransitionGroup>
 	</section>
 </template>

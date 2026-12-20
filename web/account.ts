@@ -1,4 +1,5 @@
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import type { DashboardsFeature } from "../shared/dashboards";
 import { client, type Answer } from "./api";
 import { fromBoot } from "./boot";
 import { appName } from "./brand";
@@ -17,9 +18,7 @@ export type Credits = Me["credits"];
  * Better Auth's client, for signing in and out. It loads when one of those starts, not with
  * the page: a signed-in page reads who is signed in from /api/me alone.
  */
-const auth = once(() =>
-	Promise.all([import("better-auth/vue"), import("better-auth/client/plugins")]).then(([vue, plugins]) => makeAuthClient(vue, plugins)),
-);
+const auth = once(() => Promise.all([import("better-auth/vue"), import("better-auth/client/plugins")]).then(([vue, plugins]) => makeAuthClient(vue, plugins)));
 
 function makeAuthClient({ createAuthClient }: typeof import("better-auth/vue"), { adminClient, emailOTPClient, magicLinkClient }: typeof import("better-auth/client/plugins")) {
 	return createAuthClient({ plugins: [magicLinkClient(), emailOTPClient(), adminClient()] });
@@ -27,6 +26,12 @@ function makeAuthClient({ createAuthClient }: typeof import("better-auth/vue"), 
 
 /** Undefined while loading, null when signed out. */
 export const me = ref<Me | null | undefined>(undefined);
+/**
+ * Whether this server shows Workspace Dashboards, and the origin of their frames (GET /api/me,
+ * the boot data). Off until who is signed in is known, and off without the embed host: then no
+ * Dashboard shows anywhere on the page.
+ */
+export const dashboardsFeature = computed<DashboardsFeature>(() => me.value?.dashboards ?? { enabled: false, embedOrigin: null });
 /** Why the last loadMe could not tell who is signed in (offline, or the server failed); empty when it could. */
 export const meError = ref("");
 

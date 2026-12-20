@@ -206,13 +206,15 @@ function workspaceOf(overrides: Partial<OrgWorkspace> = {}): OrgWorkspace {
 			documentOf({ id: "d3", name: "Big.pdf", status: "reading", progress: { fraction: 0.5, stage: null } }),
 		],
 		costUsd: 0.02,
+		dashboardCount: 0,
+		dashboards: [],
 		...overrides,
 	};
 }
 function reportOf(overrides: Partial<WorkspacesReport> = {}): WorkspacesReport {
 	return {
 		org: [workspaceOf(), workspaceOf({ id: "w2", slug: "empty", name: "Empty", owner: { id: "", name: "", email: "" }, memberCount: 0, documents: [] })],
-		private: { workspaces: 4, documents: { reading: 0, ready: 9, failed: 1 }, costUsd: 1.5, errors: [{ error: "Encrypted PDF", documents: 1 }, { error: "Too large", documents: 3 }] },
+		private: { workspaces: 4, documents: { reading: 0, ready: 9, failed: 1 }, costUsd: 1.5, errors: [{ error: "Encrypted PDF", documents: 1 }, { error: "Too large", documents: 3 }], dashboardCount: 0 },
 		...overrides,
 	};
 }
@@ -276,6 +278,19 @@ describe("Workspaces page", () => {
 		expect(attr("NumberCard", "value")).toBe(1.5);
 	});
 
+	it("names an open workspace's Dashboards by title, and counts them in its line", async () => {
+		const dashboards = [
+			{ id: "d1", title: "Sales" },
+			{ id: "d2", title: "Stock" },
+		];
+		api.list.mockResolvedValueOnce(reportOf({ org: [workspaceOf({ documents: [documentOf()], dashboardCount: 2, dashboards })] }));
+		const w = open();
+		await flushPromises();
+		const [first] = articles(w);
+		expect(first?.text()).toContain("Ada Lovelace · 1 document · 2 Dashboards · 2 people added");
+		expect(first?.find('[data-slot="org-workspace-dashboards"]').text()).toBe("Dashboards: Sales, Stock");
+	});
+
 	it("shows each document's status, size, cost and error, and opens its log", async () => {
 		vi.useFakeTimers();
 		api.list.mockResolvedValue(reportOf());
@@ -337,7 +352,7 @@ describe("Workspaces page", () => {
 	});
 
 	it("says no workspace is open to everyone, and shows no failure list without failures", async () => {
-		api.list.mockResolvedValueOnce(reportOf({ org: [], private: { workspaces: 0, documents: { reading: 0, ready: 0, failed: 0 }, costUsd: 0, errors: [] } }));
+		api.list.mockResolvedValueOnce(reportOf({ org: [], private: { workspaces: 0, documents: { reading: 0, ready: 0, failed: 0 }, costUsd: 0, errors: [], dashboardCount: 0 } }));
 		const w = open();
 		await flushPromises();
 		expect(w.text()).toContain("No workspaces open to everyone yet");

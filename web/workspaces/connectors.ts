@@ -67,10 +67,7 @@ export async function addWorkspaceConnector(workspaceId: string, input: NewWorks
 }
 
 export async function updateWorkspaceConnector(workspaceId: string, connectorId: string, change: WorkspaceConnectorPatch): Promise<WorkspaceConnector> {
-	const { connector } = await unwrap(
-		api().connectors[":connectorId"].$patch({ ...oneParam(workspaceId, connectorId), json: change }),
-		"The connector could not be saved.",
-	);
+	const { connector } = await unwrap(api().connectors[":connectorId"].$patch({ ...oneParam(workspaceId, connectorId), json: change }), "The connector could not be saved.");
 	upsertCached(workspaceId, connector);
 	return connector;
 }
@@ -78,55 +75,40 @@ export async function updateWorkspaceConnector(workspaceId: string, connectorId:
 export async function removeWorkspaceConnector(workspaceId: string, connectorId: string): Promise<void> {
 	await unwrap(api().connectors[":connectorId"].$delete(oneParam(workspaceId, connectorId)), "The connector could not be removed.");
 	const current = workspaceConnectors.get(workspaceId);
-	if (current) workspaceConnectors.set(workspaceId, current.filter((each) => each.id !== connectorId));
+	if (current)
+		workspaceConnectors.set(
+			workspaceId,
+			current.filter((each) => each.id !== connectorId),
+		);
 }
 
 export async function startWorkspaceOAuth(workspaceId: string, connectorId: string): Promise<{ authorizeUrl: string }> {
-	const result = await unwrap(
-		api().connectors[":connectorId"].authenticate.$post({ ...oneParam(workspaceId, connectorId), json: {} }),
-		"Authentication could not start.",
-	);
+	const result = await unwrap(api().connectors[":connectorId"].authenticate.$post({ ...oneParam(workspaceId, connectorId), json: {} }), "Authentication could not start.");
 	if (!("authorizeUrl" in result)) throw new Error("This connector does not use OAuth.");
 	return result;
 }
 
 export async function authenticateWorkspaceHeaders(workspaceId: string, connectorId: string, headers: Header[]): Promise<WorkspaceConnector> {
-	const result = await unwrap(
-		api().connectors[":connectorId"].authenticate.$post({ ...oneParam(workspaceId, connectorId), json: { headers } }),
-		"Authentication failed.",
-	);
+	const result = await unwrap(api().connectors[":connectorId"].authenticate.$post({ ...oneParam(workspaceId, connectorId), json: { headers } }), "Authentication failed.");
 	if (!("connector" in result)) throw new Error("Unexpected authentication response.");
 	upsertCached(workspaceId, result.connector);
 	return result.connector;
 }
 
 export async function refreshWorkspaceConnector(workspaceId: string, connectorId: string): Promise<WorkspaceConnector> {
-	const { connector } = await unwrap(
-		api().connectors[":connectorId"].refresh.$post(oneParam(workspaceId, connectorId)),
-		"Could not list the tools.",
-	);
+	const { connector } = await unwrap(api().connectors[":connectorId"].refresh.$post(oneParam(workspaceId, connectorId)), "Could not list the tools.");
 	upsertCached(workspaceId, connector);
 	return connector;
 }
 
-export async function changeWorkspaceConnectorSettings(
-	workspaceId: string,
-	connectorId: string,
-	change: MemberConnectionPatch,
-): Promise<WorkspaceConnector> {
-	const { connector } = await unwrap(
-		api().connectors[":connectorId"].connection.$patch({ ...oneParam(workspaceId, connectorId), json: change }),
-		"Not saved.",
-	);
+export async function changeWorkspaceConnectorSettings(workspaceId: string, connectorId: string, change: MemberConnectionPatch): Promise<WorkspaceConnector> {
+	const { connector } = await unwrap(api().connectors[":connectorId"].connection.$patch({ ...oneParam(workspaceId, connectorId), json: change }), "Not saved.");
 	upsertCached(workspaceId, connector);
 	return connector;
 }
 
 export async function disconnectWorkspaceConnector(workspaceId: string, connectorId: string): Promise<WorkspaceConnector> {
-	const { connector } = await unwrap(
-		api().connectors[":connectorId"].connection.$delete(oneParam(workspaceId, connectorId)),
-		"Could not disconnect.",
-	);
+	const { connector } = await unwrap(api().connectors[":connectorId"].connection.$delete(oneParam(workspaceId, connectorId)), "Could not disconnect.");
 	upsertCached(workspaceId, connector);
 	return connector;
 }
@@ -143,7 +125,7 @@ export function findWorkspaceTool(modelName: string, workspaceId: string | null 
 
 export function authenticateWorkspaceOAuth(
 	workspaceId: string,
-	connector: WorkspaceConnector,
+	connector: Pick<WorkspaceConnector, "id" | "name" | "connectionId">,
 	callbacks: { onUpdated: (connectors: WorkspaceConnector[]) => void },
 ): Promise<boolean> {
 	return runSharedOAuthSignIn({

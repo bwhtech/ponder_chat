@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import AddSharedConnectorDialog from "../connectors/AddSharedConnectorDialog.vue";
 import { workspaceConnectorAdapter } from "./connectors";
+import DashboardFormDialog from "./DashboardFormDialog.vue";
 import { workspaceDialog } from "./dialogs";
 import ShareDialog from "./ShareDialog.vue";
 import WorkspaceFormDialog from "./WorkspaceFormDialog.vue";
@@ -26,6 +27,7 @@ const connectorAdapter = computed(() => (connectorRequest.value ? workspaceConne
 			@saved="connectorRequest.onSaved($event)"
 			@authenticate-now="connectorRequest.onAuthenticateNow($event)"
 		/>
+		<DashboardFormDialog v-else-if="workspaceDialog.request.kind === 'dashboard'" :key="workspaceDialog.serial" :request="workspaceDialog.request" />
 		<WorkspaceFormDialog v-else-if="workspaceDialog.request.kind === 'new'" :key="workspaceDialog.serial" :request="workspaceDialog.request" />
 	</template>
 </template>

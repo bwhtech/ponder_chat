@@ -193,7 +193,7 @@ function makeRun(over: Partial<ScheduleRunView> = {}): ScheduleRunView {
 	};
 }
 function makeWorkspace(id: string, name: string): WorkspaceSummary {
-	return { id, slug: id, orgAccess: "none", name, description: "", icon: null, access: "owner", memberCount: 0, teamCount: 0, pinned: false, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" };
+	return { id, slug: id, orgAccess: "none", name, description: "", icon: null, access: "owner", memberCount: 0, teamCount: 0, pinned: false, dashboards: [], createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" };
 }
 
 /** The server as the mocks see it: an update answers the schedule changed, and the list has it. */

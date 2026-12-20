@@ -95,8 +95,18 @@ export type OrgWorkspace = {
 	updatedAt: string;
 	documents: OrgDocument[];
 	costUsd: number | null;
+	/** Its Dashboards, oldest first: titles only, never a path or a site. */
+	dashboardCount: number;
+	dashboards: { id: string; title: string }[];
 };
-export type PrivateWorkspaces = { workspaces: number; documents: Record<DocumentStatus, number>; costUsd: number; errors: { error: string; documents: number }[] };
+export type PrivateWorkspaces = {
+	workspaces: number;
+	documents: Record<DocumentStatus, number>;
+	costUsd: number;
+	errors: { error: string; documents: number }[];
+	/** How many Dashboards they have together. */
+	dashboardCount: number;
+};
 export type WorkspacesReport = { org: OrgWorkspace[]; private: PrivateWorkspaces };
 
 type Requests = Answer<typeof admin.requests.$get>;

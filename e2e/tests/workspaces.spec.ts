@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
+import { addConnector, addDashboard, FRAPPE } from "../dashboards.ts";
 import { textPdf } from "../pdfs.ts";
 import { addChats, createSkill, createWorkspace, newPerson, pdfFile, uploadReady, workspacePage } from "../workspaces.ts";
 
@@ -184,7 +185,7 @@ test("a private workspace: made, shared, asked in, hidden from others, and taken
 test("an admin opens a new workspace to everyone from its setup after a confirmation, and a screen reader hears it once Share closes", async ({ page, admin }) => {
 	const workspace = await createWorkspace(page, `Rota ${admin.id.slice(0, 6)}`);
 	await page.goto(`/?w=${workspace.slug}`);
-	await expect(setupSteps(page)).toHaveCount(4);
+	await expect(setupSteps(page)).toHaveCount(5);
 	await setup(page).getByRole("button", { name: "Share workspace" }).click();
 	const dialog = page.getByRole("dialog", { name: /Share/ });
 	await expect(dialog.getByText("Only the people above can open it.")).toBeVisible();
@@ -370,7 +371,7 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 	const other = await newPerson(browser, db, fake, "joins hr");
 	const field = workspacePage.field(page);
 
-	await test.step("A new private workspace shows a card for each of its four optional pieces, with no progress counter", async () => {
+	await test.step("A new private workspace shows a card for each of its five optional pieces, with no progress counter", async () => {
 		await page.goto("/");
 		await page.getByRole("button", { name: "New workspace", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "New workspace" });
@@ -380,7 +381,7 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await expect(setup(page).getByRole("heading", { name: "Set up this workspace" })).toBeVisible();
 		await expect(page.locator('[data-slot="workspace-setup-count"]')).toHaveCount(0);
 		await expect(page.locator('[data-slot="workspace-setup-progress"]')).toHaveCount(0);
-		await expect(setup(page).getByRole("heading", { level: 3 })).toHaveText(["Instructions", "Sources", "Connectors", "People"]);
+		await expect(setup(page).getByRole("heading", { level: 3 })).toHaveText(["Instructions", "Sources", "Connectors", "People", "Dashboards"]);
 		// Every toast from here on, to check that none covers the setup as a step is done.
 		await page.evaluate(() => {
 			const seen: string[] = [];
@@ -390,11 +391,12 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 				subtree: true,
 			});
 		});
-		await expect(setup(page).getByRole("button")).toHaveText(["Add instructions", "Upload files", "Add connector", "Share workspace"]);
+		await expect(setup(page).getByRole("button")).toHaveText(["Add instructions", "Upload files", "Add connector", "Share workspace", "Add dashboard"]);
 		// The cards add what the sections' empty areas would, so no empty section shows under them.
 		await expect(about(page).getByRole("button", { name: "Add instructions" })).toHaveCount(0);
 		await expect(about(page).locator('[data-slot="document-upload-area"]')).toHaveCount(0);
 		await expect(about(page).locator('[data-slot="workspace-add-connector"]')).toHaveCount(0);
+		await expect(about(page).locator('[data-slot="workspace-add-dashboard"]')).toHaveCount(0);
 		await expect(page.locator('[data-slot="workspace-chats"]')).toHaveCount(0);
 	});
 
@@ -406,7 +408,7 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await dialog.getByRole("button", { name: "Save" }).click();
 		await expect(dialog).toHaveCount(0);
 		await expect(step(page, "instructions")).toHaveCount(0);
-		await expect(setupSteps(page)).toHaveCount(3);
+		await expect(setupSteps(page)).toHaveCount(4);
 		await expect(instructionsSection(page)).toContainText(marker);
 		await expect(setup(page).getByRole("button", { name: "Upload files" })).toBeFocused();
 		await expect(setupStatus(page)).toHaveText("Instructions added.");
@@ -417,7 +419,7 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await setup(page).getByRole("button", { name: "Upload files" }).click();
 		await (await chooser).setFiles(pdfFile("Leave policy.pdf", `# Leave policy\n\nStaff get 27 days of paid leave a year, ${tag}.`));
 		await expect(step(page, "documents")).toHaveCount(0);
-		await expect(setupSteps(page)).toHaveCount(2);
+		await expect(setupSteps(page)).toHaveCount(3);
 		await expect(setupStatus(page)).toHaveText("Sources added.");
 		// Its button had focus: the next step takes it.
 		await expect(setup(page).getByRole("button", { name: "Add connector" })).toBeFocused();
@@ -434,23 +436,44 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await dialog.getByRole("button", { name: "Done" }).click();
 		await expect(dialog).toHaveCount(0);
 		await expect(step(page, "connectors")).toHaveCount(0);
-		await expect(setupSteps(page)).toHaveCount(1);
+		await expect(setupSteps(page)).toHaveCount(2);
 		await expect(setupStatus(page)).toHaveText("Connector added.");
 		await expect(about(page).locator('[data-slot="workspace-connectors"]')).toContainText("Test Shop");
 		await expect(setup(page).getByRole("button", { name: "Share workspace" })).toBeFocused();
 	});
 
-	await test.step("Share, from its card: the last card leaves with the setup, the workspace's sections are the page, and focus goes to the message box", async () => {
+	await test.step("Share, from its card: the card leaves, and focus moves to Dashboards", async () => {
 		await setup(page).getByRole("button", { name: "Share workspace" }).click();
 		const share = page.getByRole("dialog", { name: `Share “${name}”` });
 		await addPerson(share, other.person.email);
 		// Done under the dialog; said, and focus moved on, once it closes.
-		await expect(setup(page)).toHaveCount(0);
+		await expect(step(page, "people")).toHaveCount(0);
 		await share.getByRole("button", { name: "Done" }).click();
 		await expect(share).toHaveCount(0);
-		await expect(setupStatus(page)).toHaveText("People added. Workspace set up.");
+		await expect(setupStatus(page)).toHaveText("People added.");
+		await expect(setup(page).getByRole("button", { name: "Add dashboard" })).toBeFocused();
+	});
+
+	await test.step("Add a dashboard, from its card, connecting a Frappe site on the way: the last card leaves with the setup, the workspace's sections are the page, and focus goes to the message box", async () => {
+		await setup(page).getByRole("button", { name: "Add dashboard" }).click();
+		const dialog = page.getByRole("dialog", { name: "Add dashboard" });
+		// The open connector signs in with no account, so a Dashboard can't use it.
+		await expect(dialog.locator('[data-slot="dashboard-no-connector"]')).toBeVisible();
+		await dialog.locator('[data-slot="dashboard-connect-site"]').click();
+		const connect = page.getByRole("dialog", { name: "Connect a Frappe site" });
+		await connect.getByLabel("Server URL").fill(`${e2e.mcpOAuthUrl}/mcp`);
+		await connect.getByLabel("Name").fill("Insights");
+		await connect.getByRole("button", { name: "Add connector", exact: true }).click();
+		await page.getByRole("button", { name: "Done" }).click();
+		await expect(dialog.getByRole("combobox", { name: "Connector" })).toContainText("Insights");
+		await dialog.getByLabel("Title").fill("Leave balances");
+		await dialog.getByLabel("Page").fill("/desk/leave-balances");
+		await dialog.getByRole("button", { name: "Add dashboard" }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect(setup(page)).toHaveCount(0);
+		await expect(setupStatus(page)).toHaveText("Dashboard added. Workspace set up.");
 		await expect(field).toBeFocused();
-		await expect(about(page).getByRole("region")).toHaveText([/^Instructions/, /^Sources/, /^People/, /^Connectors/]);
+		await expect(about(page).getByRole("region")).toHaveText([/^Instructions/, /^Sources/, /^People/, /^Connectors/, /^Dashboards/]);
 		await expect(about(page).locator('[data-slot="workspace-member"]')).toContainText("Can ask");
 		// The instructions show once, in their own section.
 		await expect(page.getByText(marker)).toHaveCount(1);
@@ -542,7 +565,7 @@ test("saving instructions while a file still goes up moves focus to the next ste
 		},
 	);
 	await page.goto(`/?w=${slug}`);
-	await expect(setupSteps(page)).toHaveCount(4);
+	await expect(setupSteps(page)).toHaveCount(5);
 	const chooser = page.waitForEvent("filechooser");
 	await setup(page).getByRole("button", { name: "Upload files" }).click();
 	await (await chooser).setFiles(pdfFile("Rota.pdf", "# Rota\n\nNights rotate every four weeks."));
@@ -554,12 +577,12 @@ test("saving instructions while a file still goes up moves focus to the next ste
 	await dialog.getByRole("textbox", { name: "Instructions" }).fill("Answer from the rota only.");
 	await dialog.getByRole("button", { name: "Save" }).click();
 	await expect(dialog).toHaveCount(0);
-	await expect(setupSteps(page)).toHaveCount(3);
+	await expect(setupSteps(page)).toHaveCount(4);
 	// Not the Documents step, whose button waits for the upload: the next one that can take focus.
 	await expect(setup(page).getByRole("button", { name: "Add connector" })).toBeFocused();
 
 	release();
-	await expect(setupSteps(page)).toHaveCount(2);
+	await expect(setupSteps(page)).toHaveCount(3);
 });
 
 test("files dropped on a workspace page that is still loading are refused, not lost", async ({ page, person }) => {
@@ -591,7 +614,7 @@ test("files dropped on a workspace page that is still loading are refused, not l
 	expect(outcome).toEqual({ handled: true, effect: "none" });
 
 	release();
-	await expect(setupSteps(page)).toHaveCount(4);
+	await expect(setupSteps(page)).toHaveCount(5);
 	await expect(about(page).locator('[data-slot="workspace-document"]')).toHaveCount(0);
 });
 
@@ -621,14 +644,14 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 		const dialog = page.getByRole("dialog", { name: "New workspace" });
 		await dialog.getByLabel("Name").fill(name);
 		await dialog.getByRole("button", { name: "Create workspace" }).click();
-		await expect(setupSteps(page)).toHaveCount(4);
+		await expect(setupSteps(page)).toHaveCount(5);
 		await expect.poll(() => armed).toBe(false);
 
 		const chooser = page.waitForEvent("filechooser");
 		await setup(page).getByRole("button", { name: "Upload files" }).click();
 		await (await chooser).setFiles(pdfFile("Rota.pdf", `# Rota\n\nNights rotate every four weeks, ${tag}.`));
 		await expect(step(page, "documents")).toHaveCount(0);
-		await expect(setupSteps(page)).toHaveCount(3);
+		await expect(setupSteps(page)).toHaveCount(4);
 
 		release();
 		for (let elapsed = 0; elapsed < 2500; elapsed += 100) {
@@ -644,7 +667,7 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 		const made = page.getByRole("dialog", { name: "New workspace" });
 		await made.getByLabel("Name").fill(`${name} b`);
 		await made.getByRole("button", { name: "Create workspace" }).click();
-		await expect(setupSteps(page)).toHaveCount(4);
+		await expect(setupSteps(page)).toHaveCount(5);
 		await setup(page).getByRole("button", { name: "Add instructions" }).click();
 		const instructions = page.getByRole("dialog", { name: "Instructions" });
 		await instructions.getByRole("textbox", { name: "Instructions" }).fill("Answer from the rota only.");
@@ -663,6 +686,12 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 		await addPerson(share, other.person.email);
 		await share.getByRole("button", { name: "Done" }).click();
 		await expect(share).toHaveCount(0);
+		await expect(setupSteps(page)).toHaveCount(2);
+		// A Dashboard, through the API (workspace-dashboards.spec.ts has its card): Sources is the last step left.
+		const { workspace: madeWorkspace } = await jsonOf<{ workspace: { id: string } }>(await page.request.get(`/api/workspaces/${new URL(page.url()).searchParams.get("w")}`));
+		const insights = await addConnector(page, madeWorkspace.id, "Insights", FRAPPE);
+		await addDashboard(page, madeWorkspace.id, { title: "Rota board", sharedConnectorId: insights.id, path: "/desk/rota" });
+		await page.reload();
 		await expect(setupSteps(page)).toHaveCount(1);
 
 		// Dragged over the cards, the Documents card says it takes them. One file the server takes,
@@ -899,7 +928,7 @@ test("files dropped on the blank page under a new workspace's setup go up as its
 	const name = `Blank drop ${person.id.slice(0, 6)}`;
 	const { slug } = await createWorkspace(page, name);
 	await page.goto(`/?w=${slug}`);
-	await expect(setupSteps(page)).toHaveCount(4);
+	await expect(setupSteps(page)).toHaveCount(5);
 
 	// Dropped on the page itself, away from the cards, the sections and the message box.
 	const handled = await page.locator('[data-slot="workspace-view"]').evaluate(
@@ -915,7 +944,7 @@ test("files dropped on the blank page under a new workspace's setup go up as its
 	);
 	expect(handled).toEqual({ over: true, drop: true });
 	await expect(step(page, "documents")).toHaveCount(0);
-	await expect(setupSteps(page)).toHaveCount(3);
+	await expect(setupSteps(page)).toHaveCount(4);
 	await expect(about(page).locator('[data-slot="workspace-document"]')).toHaveCount(1);
 	await expect(page).toHaveURL(new RegExp(`[?&]w=${escape(slug)}$`));
 });
@@ -1367,7 +1396,8 @@ const setup = (page: Page) => page.locator('[data-slot="workspace-setup"]');
 const setupSteps = (page: Page) => page.locator('[data-slot="workspace-setup-step"]:not([inert])');
 const setupStatus = (page: Page) => page.locator('[data-slot="workspace-setup-status"]');
 // A step that is leaving is inert, for the moment it fades out.
-const step = (page: Page, key: "instructions" | "documents" | "connectors" | "people") => page.locator(`[data-slot="workspace-setup-step"][data-step="${key}"]:not([inert])`);
+const step = (page: Page, key: "instructions" | "documents" | "connectors" | "people" | "dashboards") =>
+	page.locator(`[data-slot="workspace-setup-step"][data-step="${key}"]:not([inert])`);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Drags files over an element (dragenter), or drops them on it. */

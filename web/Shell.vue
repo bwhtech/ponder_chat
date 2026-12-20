@@ -4,7 +4,7 @@ import { Button, Skeleton } from "frappe-ui";
 import { toast } from "./toasts";
 import { provideFileViewer } from "frappe-ui-ai-elements";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { me, refreshCredits, signOut } from "./account";
+import { dashboardsFeature, me, refreshCredits, signOut } from "./account";
 import BreadcrumbsStandIn from "./BreadcrumbsStandIn.vue";
 import { openSettings, SETTINGS_TABS, settings, type SettingsTab } from "./settings/state";
 import ChatView from "./ChatView.vue";
@@ -15,12 +15,24 @@ import { useKeyboardFrame } from "./keyboard";
 import { once } from "./once";
 import SidebarPlaceholder from "./SidebarPlaceholder.vue";
 import { afterLoad, prefetchChat } from "./preload";
-import { closePanel, panelItem, viewInPanel } from "./side-panel/panel";
+import { closePanel, panelInDrawer, panelItem, viewInPanel } from "./side-panel/panel";
 import { useThemeMenu } from "./theme-menu";
 import { useThreads } from "./threads";
 import { openWorkspaceDialog, workspaceDialogUsed } from "./workspaces/dialogs";
 import { handOver, type FirstMessage } from "./workspaces/first-message";
-import { openWorkspace, openWorkspaceKey, showWorkspace, workspaceById, workspaceHref, workspaceInUrl } from "./workspaces/store";
+import {
+	dashboardInUrl,
+	dropDashboardKey,
+	openDashboardKey,
+	openWorkspace,
+	openWorkspaceKey,
+	showDashboard,
+	showWorkspace,
+	workspaceById,
+	workspaceHref,
+	workspaceInUrl,
+} from "./workspaces/store";
+import DashboardPlaceholder from "./workspaces/DashboardPlaceholder.vue";
 import WorkspacePlaceholder from "./workspaces/WorkspacePlaceholder.vue";
 
 /**
@@ -48,10 +60,16 @@ const SidePanel = defineAsyncComponent({ loader: () => import("./side-panel/Side
 // The page's stand-in comes with the first code: a workspace link draws its header at once.
 const WorkspacePage = defineAsyncComponent({ loader: () => import("./workspaces/WorkspacePage.vue"), loadingComponent: WorkspacePlaceholder, delay: 0 });
 const WorkspaceDialogs = defineAsyncComponent({ loader: () => import("./workspaces/WorkspaceDialogs.vue"), loadingComponent: WorkspaceDialogPlaceholder, delay: 100 });
+// A Dashboard, full width (?w=<slug>&d=<slug>), its own chunk with its chat drawer; its header and body show at once meanwhile.
+const DashboardPage = defineAsyncComponent({ loader: () => import("./workspaces/DashboardPage.vue"), loadingComponent: DashboardPlaceholder, delay: 0 });
 // Each stays once it has opened, so it can play its closing transition.
 const settingsUsed = ref(false);
 const panelUsed = ref(false);
-watch(() => settings.open, (open) => open && (settingsUsed.value = true), { immediate: true });
+watch(
+	() => settings.open,
+	(open) => open && (settingsUsed.value = true),
+	{ immediate: true },
+);
 watch(panelItem, (item) => item && (panelUsed.value = true), { immediate: true });
 // Settings' own shortcut, Cmd+Shift+, (Ctrl+Shift+,), lives in its dialog. Until the dialog has loaded, this opens it.
 function settingsShortcut(event: KeyboardEvent) {
@@ -85,7 +103,8 @@ const panelBeside = ref(panelScreen.matches);
 const onPanelWidth = () => (panelBeside.value = panelScreen.matches);
 panelScreen.addEventListener("change", onPanelWidth);
 onBeforeUnmount(() => panelScreen.removeEventListener("change", onPanelWidth));
-const panelCovers = computed(() => Boolean(panelItem.value) && !panelBeside.value);
+// A Dashboard's chat drawer shows what its chat opens itself (panel.ts panelInDrawer): the side panel is not drawn then.
+const panelCovers = computed(() => Boolean(panelItem.value) && !panelInDrawer.value && !panelBeside.value);
 // The chats (ChatsPanel.vue), their own chunk. A wide screen fetches it beside the first code
 // (boot-page.ts). Until it is here, the sidebar or the sheet shows its layout with skeleton rows
 // (SidebarPlaceholder.vue), so nothing moves.
@@ -102,7 +121,11 @@ onMounted(() => afterLoad(() => !wide.value && void Promise.all([loadBottomSheet
 // loaded then). It stays once mounted, to say when the answer comes.
 const CreditRequestWatch = defineAsyncComponent(() => import("./CreditRequestWatch.vue"));
 const requestWaited = ref(false);
-watch(() => me.value?.credits.request?.status === "pending", (pending) => pending && (requestWaited.value = true), { immediate: true });
+watch(
+	() => me.value?.credits.request?.status === "pending",
+	(pending) => pending && (requestWaited.value = true),
+	{ immediate: true },
+);
 // Files in the chat (attachments, images from Python) open in the side panel.
 provideFileViewer(viewInPanel);
 // The main area shows the open chat, or a workspace (?w=<slug>, workspaces/store.ts).
@@ -113,8 +136,11 @@ addEventListener("popstate", () => {
 	if (tab) openSettings(tab, scheduleInUrl());
 	else settings.open = false;
 	openWorkspaceKey.value = workspaceInUrl();
+	openDashboardKey.value = dashboardsFeature.value.enabled ? dashboardInUrl() : "";
 	openOldMemoryLink();
 });
+// A Dashboard's address on a server without Dashboards opens its workspace's page.
+if (!dashboardsFeature.value.enabled && openDashboardKey.value) dropDashboardKey();
 // Open Settings puts its tab in the URL (?settings=usage), so a reload opens it there again.
 // A schedule's page too (?settings=schedules&schedule=<id>), so a link from an email opens it.
 watch(
@@ -128,9 +154,19 @@ watch(
 		history.replaceState(history.state, "", url);
 	},
 );
-const page = computed(() => (openWorkspaceKey.value ? "workspace" : "chat"));
+const page = computed(() => (!openWorkspaceKey.value ? "chat" : dashboardsFeature.value.enabled && openDashboardKey.value ? "dashboard" : "workspace"));
 // The side panel shows a file or an artifact of the open chat or workspace, so it closes when that changes.
-watch([current, page, openWorkspaceKey], closePanel);
+watch([current, page, openWorkspaceKey, openDashboardKey], closePanel);
+/**
+ * The open Dashboard's page mounts again for another Dashboard, so its chat starts anew. Its key
+ * is the Dashboard's id when the sidebar knows it, so a link by id that gets its slug stays mounted.
+ */
+const dashboardPageKey = computed(() => {
+	const workspace = openWorkspace.value;
+	const key = openDashboardKey.value;
+	const dashboard = workspace?.dashboards.find((each) => each.slug === key || each.id === key);
+	return workspace && dashboard ? `${workspace.id}:${dashboard.id}` : `${openWorkspaceKey.value}:${key}`;
+});
 // Back to the chat from a workspace, by a click or by Back: its chat mounts again,
 // with the messages it has now, not the ones it opened with. Before the render, so it never
 // draws the older ones.
@@ -172,6 +208,11 @@ function scheduleInUrl() {
 function pickWorkspace(slug: string) {
 	sheetOpen.value = false;
 	showWorkspace(slug);
+}
+
+function pickDashboard(workspaceSlug: string, dashboardSlug: string) {
+	sheetOpen.value = false;
+	showDashboard(workspaceSlug, dashboardSlug);
 }
 
 function newWorkspace() {
@@ -248,7 +289,7 @@ const menu = computed(() => [
 	{ label: "Sign out", icon: "lucide-log-out", onClick: () => void signOut() },
 ]);
 /** People have no name until they set one, so the start of the email stands in. */
-const name = computed(() => me.value ? displayName(me.value.user.name, me.value.user.email) : "");
+const name = computed(() => (me.value ? displayName(me.value.user.name, me.value.user.email) : ""));
 
 function newThread() {
 	sheetOpen.value = false;
@@ -264,7 +305,11 @@ function onSaved() {
 
 <template>
 	<div class="contents">
-		<div class="flex h-dvh bg-surface-base pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-ink-gray-8" :style="keyboardStyle" data-slot="shell">
+		<div
+			class="flex h-dvh bg-surface-base pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-ink-gray-8"
+			:style="keyboardStyle"
+			data-slot="shell"
+		>
 			<!-- Phones get the chats in the bottom sheet, so there the sidebar is not drawn at all, not only hidden. -->
 			<ChatsPanel
 				v-if="wide"
@@ -273,26 +318,67 @@ function onSaved() {
 				:menu="menu"
 				:highlight="page === 'chat'"
 				:highlight-workspace="page === 'workspace'"
+				:highlight-dashboard="page === 'dashboard'"
 				@select="pick"
 				@new-chat="newThread"
 				@select-workspace="pickWorkspace"
+				@select-dashboard="pickDashboard"
 				@new-workspace="newWorkspace"
 				@open-usage="showSettings('usage')"
 			/>
 
 			<!-- The page's main landmark, as on the sign-in page: the open chat or a workspace. -->
 			<main class="flex min-w-0 flex-1 flex-col" data-slot="chat-column" :inert="panelCovers">
+				<!-- A Dashboard draws its own header too, full width, and its chat beside it. -->
+				<DashboardPage v-if="page === 'dashboard'" :key="dashboardPageKey" :workspace-key="openWorkspaceKey" :dashboard-key="openDashboardKey" @new-chat="newThread">
+					<template #start
+						><Button
+							class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
+							variant="ghost"
+							icon="lucide-panel-left"
+							aria-label="Chats"
+							@click="sheetOpen = true"
+					/></template>
+				</DashboardPage>
 				<!-- A workspace draws its own header, wider, for its side panel. -->
-				<WorkspacePage v-if="page === 'workspace'" :slug-or-id="openWorkspaceKey" :key="openWorkspace?.id ?? openWorkspaceKey" @open-chat="pick" @ask="askInWorkspace" @deleted="newThread" @new-chat="newThread">
-					<template #start><Button class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-panel-left" aria-label="Chats" @click="sheetOpen = true" /></template>
-					<template #end><Button class="-mr-1.5 md:hidden relative after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']" variant="ghost" icon="lucide-square-pen" aria-label="New chat" @click="newThread" /></template>
+				<WorkspacePage
+					v-else-if="page === 'workspace'"
+					:slug-or-id="openWorkspaceKey"
+					:key="openWorkspace?.id ?? openWorkspaceKey"
+					@open-chat="pick"
+					@ask="askInWorkspace"
+					@deleted="newThread"
+					@new-chat="newThread"
+				>
+					<template #start
+						><Button
+							class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
+							variant="ghost"
+							icon="lucide-panel-left"
+							aria-label="Chats"
+							@click="sheetOpen = true"
+					/></template>
+					<template #end
+						><Button
+							class="-mr-1.5 md:hidden relative after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']"
+							variant="ghost"
+							icon="lucide-square-pen"
+							aria-label="New chat"
+							@click="newThread"
+					/></template>
 				</WorkspacePage>
 				<template v-else>
 					<!-- The title sits in the same 720px column as the chat, so it shares its leading edge.
 					     On phones the icon buttons pull out by their inner padding, so their glyphs sit on that edge too. -->
 					<header data-slot="chat-header" class="flex min-h-12 shrink-0 border-b border-outline-gray-1">
 						<div class="scroll-gutter-match flex items-center gap-2">
-							<Button class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-panel-left" aria-label="Chats" @click="sheetOpen = true" />
+							<Button
+								class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
+								variant="ghost"
+								icon="lucide-panel-left"
+								aria-label="Chats"
+								@click="sheetOpen = true"
+							/>
 							<div v-if="loading && !currentThread" class="flex h-[1lh] min-w-0 flex-1 items-center text-lg-semibold"><Skeleton class="h-4 w-48 max-w-full rounded-4" /></div>
 							<!-- frappe-ui's Breadcrumbs, as on /admin. Its parent crumb would keep its full width, so here it
 							     takes at most half the line and truncates; the chat's title takes the rest. The title is also
@@ -319,7 +405,13 @@ function onSaved() {
 								data-slot="chat-schedule"
 								@click="openSettings('schedules', currentThread.scheduleId)"
 							/>
-							<Button class="-mr-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']" variant="ghost" icon="lucide-square-pen" aria-label="New chat" @click="newThread" />
+							<Button
+								class="-mr-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
+								variant="ghost"
+								icon="lucide-square-pen"
+								aria-label="New chat"
+								@click="newThread"
+							/>
 						</div>
 					</header>
 					<ThreadSkeleton v-if="loading" />
@@ -338,19 +430,21 @@ function onSaved() {
 				</template>
 			</main>
 
-			<SidePanel v-if="panelUsed" />
+			<SidePanel v-if="panelUsed && !panelInDrawer" />
 		</div>
 
-		<BottomSheet v-if="sheetUsed" v-model:open="sheetOpen" title="Chats">
+		<BottomSheet v-if="sheetUsed" v-model:open="sheetOpen" title="Chats and workspaces">
 			<ChatsPanel
 				sheet
 				:name="name"
 				:menu="menu"
 				:highlight="page === 'chat'"
 				:highlight-workspace="page === 'workspace'"
+				:highlight-dashboard="page === 'dashboard'"
 				@select="pick"
 				@new-chat="newThread"
 				@select-workspace="pickWorkspace"
+				@select-dashboard="pickDashboard"
 				@new-workspace="newWorkspace"
 				@open-usage="showSettings('usage')"
 			/>

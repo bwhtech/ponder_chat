@@ -46,6 +46,9 @@ const PROBLEMS = {
 	"removed-during-sign-in": "The connector was removed during the sign-in.",
 	"no-token": "The server did not give Ponder a token.",
 	"metadata-unreachable": "Could not reach the server to check how it signs in. Try again.",
+	/** `detail`: how many Dashboards of the Workspace use the Connector. */
+	"in-use-by-dashboards": (count: string) =>
+		`${count === "1" ? "1 Dashboard uses" : `${count} Dashboards use`} this connector. Delete ${count === "1" ? "that Dashboard" : "those Dashboards"}, or move ${count === "1" ? "it" : "them"} to another connector, first.`,
 } as const;
 
 export type ProblemReason = keyof typeof PROBLEMS;
@@ -53,7 +56,7 @@ export type ProblemReason = keyof typeof PROBLEMS;
 /** Something the person can fix, with a message they can read. */
 export class ConnectorProblem extends Schema.TaggedError<ConnectorProblem>()("ConnectorProblem", {
 	reason: Schema.Literals(Object.keys(PROBLEMS) as [ProblemReason, ...ProblemReason[]]),
-	/** The header name the person typed, or the net guard's sentence about the address they typed. */
+	/** The header name the person typed, the net guard's sentence about the address they typed, or a count. */
 	detail: Schema.optional(Schema.String),
 }) {
 	override get message() {

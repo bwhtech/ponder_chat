@@ -1,3 +1,4 @@
+use ALL     /*  embedHostFirst
 use ALL     /*  [middleware]
 use ALL     /*  secureHeaders
 use ALL     /*  [middleware]
@@ -171,6 +172,18 @@ use POST    /api/workspaces/:id/connectors/:connectorId/refresh  [middleware]
 use PATCH   /api/workspaces/:id/connectors/:connectorId/connection  checkJson
     PATCH   /api/workspaces/:id/connectors/:connectorId/connection  [handler]
     DELETE  /api/workspaces/:id/connectors/:connectorId/connection  [handler]
+use ALL     /api/workspaces/:id/dashboards  dashboardsOn
+use ALL     /api/workspaces/:id/dashboards/*  dashboardsOn
+use POST    /api/workspaces/:id/dashboards  [middleware]
+use POST    /api/workspaces/:id/dashboards  checkJson
+    POST    /api/workspaces/:id/dashboards  [handler]
+    GET     /api/workspaces/:id/dashboards/:dashboardId  [handler]
+use PATCH   /api/workspaces/:id/dashboards/:dashboardId  [middleware]
+use PATCH   /api/workspaces/:id/dashboards/:dashboardId  checkJson
+    PATCH   /api/workspaces/:id/dashboards/:dashboardId  [handler]
+    DELETE  /api/workspaces/:id/dashboards/:dashboardId  [handler]
+use POST    /api/workspaces/:id/dashboards/:dashboardId/launch  [middleware]
+    POST    /api/workspaces/:id/dashboards/:dashboardId/launch  [handler]
 use GET     /api/people  [middleware]
     GET     /api/people  [handler]
 use GET     /api/teams  [middleware]

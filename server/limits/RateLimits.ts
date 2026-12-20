@@ -64,6 +64,11 @@ export const LIMITS = {
 		{ max: 30, ms: 10 * MINUTE },
 		{ max: 200, ms: 24 * HOUR },
 	],
+	/** Dashboard launches: each checks the person with the Frappe site, and a person opens and reloads Dashboards often. */
+	dashboardLaunch: [
+		{ max: 120, ms: 10 * MINUTE },
+		{ max: 1000, ms: 24 * HOUR },
+	],
 } satisfies Record<string, Window[]>;
 
 export type LimitName = keyof typeof LIMITS;

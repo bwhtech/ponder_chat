@@ -31,11 +31,13 @@ await newDatabase(e2e.databaseUrl).catch((error) => {
 const env = ponderEnv(e2e.port, e2e.databaseUrl);
 
 const fake = startFake(e2e.fakePort);
-const mcp = startMcp(e2e.mcpPort, e2e.mcpOAuthPort);
+const mcp = startMcp({ port: e2e.mcpPort, oauthPort: e2e.mcpOAuthPort, oauth2Port: e2e.mcpOAuth2Port, notFrappePort: e2e.mcpNotFrappePort });
 const microsoft = startMicrosoft(e2e.microsoftPort);
 const rag = await startFakeRagMax({ port: e2e.ragPort, auto: true });
 const ponder = spawn("node", [".output/server/index.mjs"], { env, stdio: "inherit" });
-console.log(`e2e: Ponder on ${e2e.baseUrl}, the fake OpenRouter on ${e2e.fakeUrl}, MCP servers on ${e2e.mcpUrl} and ${e2e.mcpOAuthUrl}, the fake Microsoft on ${e2e.microsoftUrl}, the fake RAG Max on ${e2e.ragUrl}, database ${database}`);
+console.log(
+	`e2e: Ponder on ${e2e.baseUrl}, the fake OpenRouter on ${e2e.fakeUrl}, MCP servers on ${e2e.mcpUrl}, ${e2e.mcpOAuthUrl}, ${e2e.mcpOAuth2Url} and ${e2e.mcpNotFrappeUrl}, the embed host on ${e2e.embedUrl}, the fake Microsoft on ${e2e.microsoftUrl}, the fake RAG Max on ${e2e.ragUrl}, database ${database}`,
+);
 
 let stopping = false;
 function stop() {

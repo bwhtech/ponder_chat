@@ -113,3 +113,51 @@ describe("PonderConfig", () => {
 		}),
 	);
 });
+
+describe("the embed host", () => {
+	it.effect("is off unless PONDER_EMBED_HOST is set, and on its own in development", () =>
+		Effect.gen(function* () {
+			assert.isTrue(Option.isNone((yield* read({})).embedHost));
+			assert.isTrue(Option.isNone((yield* read({ PONDER_EMBED_HOST: "" })).embedHost));
+			assert.strictEqual(Option.getOrThrow((yield* read({ PONDER_EMBED_HOST: " https://Embed.Example.org./ " })).embedHost), "embed.example.org");
+			assert.strictEqual(Option.getOrThrow((yield* read({ NODE_ENV: "development", PORT: "3600" })).embedHost), "embed.localhost:3600");
+		}),
+	);
+
+	it.effect("is off when it is also one of PONDER_HOSTS, so Ponder's own pages never answer as a frame's", () =>
+		Effect.gen(function* () {
+			const config = yield* read({ PONDER_HOSTS: "chat.example.org,Embed.example.org", PONDER_EMBED_HOST: "embed.example.org" });
+			assert.isTrue(Option.isNone(config.embedHost));
+		}),
+	);
+
+	it("matches a request's host without case, a trailing dot or the default port, but with any other port", () => {
+		assert.isTrue(PonderConfig.isSameHost("embed.example.org", "embed.example.org"));
+		assert.isTrue(PonderConfig.isSameHost("Embed.Example.org.", "embed.example.org"));
+		assert.isTrue(PonderConfig.isSameHost("embed.example.org:443", "embed.example.org"));
+		assert.isTrue(PonderConfig.isSameHost("embed.example.org.:80", "embed.example.org"));
+		assert.isTrue(PonderConfig.isSameHost("embed.localhost:3500", "embed.localhost:3500"));
+		assert.isFalse(PonderConfig.isSameHost("embed.example.org:8443", "embed.example.org"));
+		assert.isFalse(PonderConfig.isSameHost("embed.localhost:3501", "embed.localhost:3500"));
+		assert.isFalse(PonderConfig.isSameHost("chat.example.org", "embed.example.org"));
+	});
+
+	it("gives http on this machine and https everywhere else", () => {
+		assert.strictEqual(PonderConfig.embedOriginOf("embed.localhost:3500"), "http://embed.localhost:3500");
+		assert.strictEqual(PonderConfig.embedOriginOf("127.0.0.1:4000"), "http://127.0.0.1:4000");
+		assert.strictEqual(PonderConfig.embedOriginOf("embed.example.org"), "https://embed.example.org");
+	});
+
+	it("sets SameSite=Lax only for a page of the same site over https, and None for every other pair", () => {
+		assert.strictEqual(PonderConfig.embedSameSite("embed.example.org", "https://chat.example.org"), "Lax");
+		assert.strictEqual(PonderConfig.embedSameSite("embed.example.co.uk", "https://chat.example.co.uk"), "Lax");
+		// co.uk is a public suffix: two sites under it are not the same site.
+		assert.strictEqual(PonderConfig.embedSameSite("embed.one.co.uk", "https://chat.two.co.uk"), "None");
+		assert.strictEqual(PonderConfig.embedSameSite("embed.example.org", "https://chat.other.org"), "None");
+		assert.strictEqual(PonderConfig.embedSameSite("embed.example.org", "http://chat.example.org"), "None");
+		// Chromium counts localhost as a public suffix: localhost and embed.localhost are two sites.
+		assert.strictEqual(PonderConfig.embedSameSite("embed.localhost:3500", "http://localhost:3500"), "None");
+		assert.strictEqual(PonderConfig.embedSameSite("10.0.0.2", "https://10.0.0.1"), "None");
+		assert.strictEqual(PonderConfig.embedSameSite("embed.example.org", "not a url"), "None");
+	});
+});

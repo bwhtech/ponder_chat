@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { dashboardsFeature } from "../account";
 import type { WorkspaceConnector } from "./connectors";
+import type { WorkspaceDashboard } from "./dashboards";
 import type { WorkspaceDocument } from "./documents";
 import { useFileDrop } from "./file-drop";
 import type { AboutHandle, ConnectorsHandle, DocumentsHandle } from "./handles";
 import { canEdit, isShared, type WorkspaceDetail } from "./store";
 import WorkspaceConnectors from "./WorkspaceConnectors.vue";
+import WorkspaceDashboards from "./WorkspaceDashboards.vue";
 import WorkspaceDocuments from "./WorkspaceDocuments.vue";
 import WorkspaceInstructions from "./WorkspaceInstructions.vue";
 import WorkspacePeople from "./WorkspacePeople.vue";
@@ -23,11 +26,21 @@ import WorkspacePeople from "./WorkspacePeople.vue";
  * show (`setup`), they fill the empty sections, so only the sections that have something in
  * them show, as for people who can only ask.
  *
+ * Dashboards, where this server shows them, come last, across the column: a list of rows, or
+ * for an editor with none, the Add dashboard row (never a half-width card, so the grid above
+ * keeps its balance).
+ *
  * A section that shows once the page is open (a setup card added it) fades and rises 4px into
  * place; the sections the page opens with are just there.
  */
 const props = defineProps<{ workspace: WorkspaceDetail; setup: boolean }>();
-const emit = defineEmits<{ instructions: []; share: []; documents: [documents: WorkspaceDocument[]]; connectors: [connectors: WorkspaceConnector[]] }>();
+const emit = defineEmits<{
+	instructions: [];
+	share: [];
+	documents: [documents: WorkspaceDocument[]];
+	connectors: [connectors: WorkspaceConnector[]];
+	dashboards: [dashboards: WorkspaceDashboard[]];
+}>();
 
 const instructions = computed(() => props.workspace.instructions.trim());
 const editable = computed(() => canEdit(props.workspace));
@@ -40,17 +53,19 @@ const showEmpty = computed(() => editable.value && !props.setup);
 const showInstructions = computed(() => Boolean(instructions.value) || showEmpty.value);
 const showDocuments = computed(() => props.workspace.documents.length > 0 || showEmpty.value);
 const showConnectors = computed(() => connectors.value.length > 0 || showEmpty.value);
+const showDashboards = computed(() => dashboardsFeature.value.enabled && (props.workspace.dashboards.length > 0 || showEmpty.value));
+
+/** "Connect a Frappe site" in Add dashboard added a Connector: Connectors shows it too. */
+function connectorAdded(connector: WorkspaceConnector) {
+	const current = connectors.value;
+	emit("connectors", current.some((each) => each.id === connector.id) ? current.map((each) => (each.id === connector.id ? connector : each)) : [...current, connector]);
+}
 /**
  * Filled instructions are text, across the column. A list of sources is too, unless People or
  * the Instructions card sits beside it. Populated connectors span the column so row names stay
  * clear beside Authenticate; an empty Connectors card keeps one column like Instructions and Sources.
  */
-const emptyCount = computed(
-	() =>
-		showEmpty.value
-			? Number(!instructions.value) + Number(props.workspace.documents.length === 0) + Number(connectors.value.length === 0)
-			: 0,
-);
+const emptyCount = computed(() => (showEmpty.value ? Number(!instructions.value) + Number(props.workspace.documents.length === 0) + Number(connectors.value.length === 0) : 0));
 /** Three empty cards with no People beside them sit in one balanced three-column row instead of a 2+1 orphan grid. */
 const threeEmptyRow = computed(() => emptyCount.value === 3 && !shared.value);
 /** A lone empty section with no sibling card renders as a full-width compact row so it never leaves a half-width hole. */
@@ -60,14 +75,12 @@ const loneEmptyInstructions = computed(
 const loneEmptyDocuments = computed(() => showEmpty.value && props.workspace.documents.length === 0 && emptyCount.value === 1 && !shared.value);
 const instructionsCompact = computed(() => oneColumn.value || loneEmptyInstructions.value);
 const instructionsWide = computed(() => Boolean(instructions.value) || loneEmptyInstructions.value);
-const documentsCompact = computed(() => oneColumn.value || loneEmptyDocuments.value);
+const documentsCompact = computed(() => oneColumn.value || emptyCount.value === 1);
 const documentsWide = computed(() => (props.workspace.documents.length > 0 && !shared.value && instructionsWide.value) || loneEmptyDocuments.value);
 const singleColumnsBeforeConnectors = computed(
 	() => Number(showInstructions.value && !instructionsWide.value) + Number(showDocuments.value && !documentsWide.value) + Number(shared.value),
 );
-const loneEmptyConnectors = computed(
-	() => showEmpty.value && connectors.value.length === 0 && !threeEmptyRow.value && singleColumnsBeforeConnectors.value % 2 === 0,
-);
+const loneEmptyConnectors = computed(() => showEmpty.value && connectors.value.length === 0 && !threeEmptyRow.value && singleColumnsBeforeConnectors.value % 2 === 0);
 const connectorsCompact = computed(() => oneColumn.value || loneEmptyConnectors.value);
 const connectorsWide = computed(() => connectors.value.length > 0 || loneEmptyConnectors.value);
 /**
@@ -129,7 +142,7 @@ defineExpose<AboutHandle>({
 
 <template>
 	<section
-		v-if="showInstructions || showDocuments || shared || showConnectors"
+		v-if="showInstructions || showDocuments || shared || showConnectors || showDashboards"
 		ref="section"
 		class="[container-type:inline-size]"
 		aria-label="About this workspace"
@@ -138,7 +151,7 @@ defineExpose<AboutHandle>({
 	>
 		<!-- Two columns only when the column itself is wide enough, not the window: with the side panel open, the
 		     column is narrow on a wide screen, and two columns would cut every name short. -->
-		<div class="grid gap-y-8" :class="gridLayoutClass">
+		<div class="grid gap-y-6" :class="gridLayoutClass">
 			<Transition :appear="opened" v-bind="COME_IN">
 				<WorkspaceInstructions
 					v-if="showInstructions"
@@ -179,6 +192,17 @@ defineExpose<AboutHandle>({
 					:editable="editable"
 					:compact="connectorsCompact"
 					@changed="emit('connectors', $event)"
+				/>
+			</Transition>
+			<Transition :appear="opened" v-bind="COME_IN">
+				<WorkspaceDashboards
+					v-if="showDashboards"
+					class="col-span-full min-w-0"
+					:workspace="workspace"
+					:editable="editable"
+					compact
+					@changed="emit('dashboards', $event)"
+					@connector-added="connectorAdded"
 				/>
 			</Transition>
 		</div>

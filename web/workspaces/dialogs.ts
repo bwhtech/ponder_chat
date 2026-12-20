@@ -1,9 +1,10 @@
 import { nextTick, onMounted, reactive, ref } from "vue";
 import type { WorkspaceConnector } from "./connectors";
+import type { WorkspaceDashboard } from "./dashboards";
 import type { WorkspaceDetail } from "./store";
 
 /**
- * The workspace dialogs: New workspace, Instructions, Add connector and Share (WorkspaceDialogs.vue). Their
+ * The workspace dialogs: New workspace, Instructions, Add connector, Add or Edit dashboard and Share (WorkspaceDialogs.vue). Their
  * code loads the first time one opens; meanwhile the shell draws the dialog's frame and fields
  * (WorkspaceDialogPlaceholder.vue), as it does for Settings. `request` stays after closing, so
  * the dialog can play its closing transition. A document's Details open in the side panel
@@ -20,7 +21,18 @@ export type WorkspaceDialogRequest =
 	| { kind: "new"; onMade: (slug: string) => void }
 	| { kind: "instructions"; workspace: WorkspaceDetail; onSaved: (workspace: WorkspaceDetail) => void; quiet?: boolean }
 	| { kind: "connector"; workspaceId: string; onSaved: (connector: WorkspaceConnector) => void; onAuthenticateNow: (connector: WorkspaceConnector) => void }
-	| { kind: "share"; workspace: WorkspaceDetail; onSaved: (workspace: WorkspaceDetail) => void; onGone: () => void };
+	| { kind: "share"; workspace: WorkspaceDetail; onSaved: (workspace: WorkspaceDetail) => void; onGone: () => void }
+	/**
+	 * Add dashboard (`dashboard: null`) or Edit. Its "Connect a Frappe site" adds an OAuth
+	 * Connector to the workspace on the way: `onConnectorAdded` hands it to the page.
+	 */
+	| {
+			kind: "dashboard";
+			workspace: Pick<WorkspaceDetail, "id" | "connectors">;
+			dashboard: WorkspaceDashboard | null;
+			onSaved: (dashboard: WorkspaceDashboard) => void;
+			onConnectorAdded?: (connector: WorkspaceConnector) => void;
+	  };
 
 /** `serial` goes up with each request, so a dialog opened again starts from its workspace, not from what was typed before. */
 export const workspaceDialog = reactive({ open: false, serial: 0, request: null as WorkspaceDialogRequest | null });
@@ -71,7 +83,10 @@ export function generalAccessNote(orgAccess: "none" | "ask", canChange: boolean)
 
 /** The placeholders of New workspace and Instructions, in the dialogs and in their stand-in. */
 export const NAME_PLACEHOLDER = "e.g. HR policies";
-export const INSTRUCTIONS_PLACEHOLDER = "Additional instructions passed to the AI agent";
+export const INSTRUCTIONS_PLACEHOLDER = "Tell Ponder how to answer here.";
+/** Add dashboard's fields, in the dialog and in its stand-in. */
+export const DASHBOARD_TITLE_PLACEHOLDER = "e.g. Sales this month";
+export const DASHBOARD_PATH_PLACEHOLDER = "/app or /insights/dashboards/…";
 
 /** The Instructions dialog is wider than the others, for its Markdown editor: frappe-ui's Dialog size, and its width in the stand-in. */
 export const INSTRUCTIONS_DIALOG_SIZE = "2xl";
@@ -82,5 +97,6 @@ export function dialogTitle(request: WorkspaceDialogRequest) {
 	if (request.kind === "new") return "New workspace";
 	if (request.kind === "instructions") return "Instructions";
 	if (request.kind === "connector") return "Add workspace connector";
+	if (request.kind === "dashboard") return request.dashboard ? "Edit dashboard" : "Add dashboard";
 	return `Share “${request.workspace.name}”`;
 }

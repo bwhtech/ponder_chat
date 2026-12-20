@@ -8,7 +8,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import type { WorkspaceConnectorView } from "../../shared/connectors.ts";
+import type { WorkspaceDashboardSidebarItem, WorkspaceDashboardView } from "../../shared/dashboards.ts";
 import * as AdminEvents from "../admin/AdminEvents.ts";
+import * as PonderConfig from "../config.ts";
 import * as ObjectStore from "../files/ObjectStore.ts";
 import * as SharedConnectorStore from "../mcp/SharedConnectorStore.ts";
 import { sharedConnectorView, workspaceScope } from "../mcp/SharedConnectorStore.ts";
@@ -19,6 +21,8 @@ import { TeamNotFound } from "../teams/Teams.ts";
 import { type Access, accessFrom, atLeast, canChangeOrgAccess, canDelete, canShare, type MemberAccess, type OrgAccess } from "./access.ts";
 import { documentStore, type DocumentSummary } from "./documents/store.ts";
 import { migrateDocuments } from "./documents/tables.ts";
+import { dashboardStore } from "./dashboards/store.ts";
+import { migrateDashboards } from "./dashboards/tables.ts";
 import { type DetailRow, type Rows, rowsOf, type SummaryRow } from "./rows.ts";
 import { claimSlug, migrateSlugs } from "./slug.ts";
 
@@ -69,6 +73,8 @@ export type WorkspaceSummary = {
 	/** The active teams added. */
 	teamCount: number;
 	pinned: boolean;
+	/** Its Dashboards for the sidebar's tree, oldest first. Always empty without PONDER_EMBED_HOST. */
+	dashboards: WorkspaceDashboardSidebarItem[];
 	/** To the microsecond, in UTC ISO 8601: the list's order. */
 	createdAt: string;
 	updatedAt: string;
@@ -78,7 +84,7 @@ export type WorkspaceSummary = {
  * One workspace (GET /api/workspaces/:id), as the person who asks may use it. `members` and
  * `teams` only for a person who can change them (`canShare`), else null.
  */
-export type WorkspaceDetail = Omit<WorkspaceSummary, "pinned"> & {
+export type WorkspaceDetail = Omit<WorkspaceSummary, "pinned" | "dashboards"> & {
 	instructions: string;
 	owner: Person;
 	canShare: boolean;
@@ -92,6 +98,8 @@ export type WorkspaceDetail = Omit<WorkspaceSummary, "pinned"> & {
 	documents: DocumentSummary[];
 	/** Workspace-level MCP connectors, with this member's authentication status. */
 	connectors: WorkspaceConnectorView[];
+	/** Its Dashboards, oldest first, with this member's own status (dashboards/Dashboards.ts). Always empty without PONDER_EMBED_HOST. */
+	dashboards: WorkspaceDashboardView[];
 };
 
 /** Every workspace starts private: an admin opens it to everyone from Share. */
@@ -203,6 +211,8 @@ const make = Effect.gen(function* () {
 	const accounts = yield* Accounts.Accounts;
 	const events = yield* AdminEvents.AdminEvents;
 	const sharedConnectors = yield* SharedConnectorStore.SharedConnectorStore;
+	const dashboardsOn = Option.isSome((yield* PonderConfig.PonderConfig).embedHost);
+	const dashboards = dashboardStore(sql);
 	const rows: Rows = rowsOf(sql);
 	const documents = documentStore(sql, yield* ObjectStore.ObjectStore);
 
@@ -264,6 +274,7 @@ const make = Effect.gen(function* () {
 			}),
 		);
 		yield* migrateDocuments(sql);
+		yield* migrateDashboards(sql);
 	});
 
 	/**
@@ -319,7 +330,8 @@ const make = Effect.gen(function* () {
 		};
 		const people = rights.canShare ? { members: yield* rows.members(workspaceId), teams: yield* rows.teams(workspaceId) } : { members: null, teams: null };
 		const connectors = (yield* sharedConnectors.listForUser(workspaceScope(workspaceId), userId)).map(({ connector, connection }) => sharedConnectorView(connector, connection));
-		return detailFrom(row, access, rights, people, yield* documents.list(workspaceId), connectors);
+		const views = dashboardsOn ? yield* dashboards.views(workspaceId, userId) : [];
+		return detailFrom(row, access, rights, people, yield* documents.list(workspaceId), connectors, views);
 	});
 
 	/** A workspace open to everyone is organisation content, so its changes go to the activity log: open before or after. */
@@ -361,10 +373,12 @@ const make = Effect.gen(function* () {
 	const list = Effect.fn("Workspaces.list")(function* (userId: string) {
 		const admin = yield* accounts.isAdmin(userId);
 		const found = yield* rows.summaries(userId);
+		const tree = dashboardsOn ? yield* dashboards.sidebar(found.map((row) => row.id)) : new Map<string, WorkspaceDashboardSidebarItem[]>();
 		// In the order the query gives.
 		return found.map((row) => ({
 			...summaryFrom(row, accessFrom({ orgAccess: row.org_access, ownerId: row.owner_id, member: row.member, team: row.team }, userId, admin)),
 			pinned: row.pinned,
+			dashboards: tree.get(row.id) ?? [],
 		}));
 	});
 
@@ -546,6 +560,8 @@ const make = Effect.gen(function* () {
 				yield* sql`delete from workspace_members where workspace_id = ${workspaceId}`;
 				yield* sql`delete from workspace_teams where workspace_id = ${workspaceId}`;
 				yield* sql`delete from workspace_pins where workspace_id = ${workspaceId}`;
+				// Its Dashboards and their launches, before the connectors they hold (restrict). The chats stay.
+				yield* sql`delete from workspace_dashboards where workspace_id = ${workspaceId}`;
 				// Removes workspace connectors and cascades every member's connection and pending OAuth sign-in.
 				const connectionIds = yield* sharedConnectors.removeAllForWorkspace(workspaceId);
 				// The chats stay their writers', in no workspace.
@@ -571,7 +587,7 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(Workspaces, make);
 
-function summaryFrom(row: SummaryRow, access: Access): Omit<WorkspaceSummary, "pinned"> {
+function summaryFrom(row: SummaryRow, access: Access): Omit<WorkspaceSummary, "pinned" | "dashboards"> {
 	return {
 		id: row.id,
 		slug: row.slug,
@@ -596,6 +612,7 @@ function detailFrom(
 	people: Pick<WorkspaceDetail, "members" | "teams">,
 	documents: DocumentSummary[],
 	connectors: WorkspaceConnectorView[],
+	dashboards: WorkspaceDashboardView[],
 ): WorkspaceDetail {
 	return {
 		...summaryFrom(row, access),
@@ -605,6 +622,7 @@ function detailFrom(
 		...people,
 		documents,
 		connectors,
+		dashboards,
 	};
 }
 

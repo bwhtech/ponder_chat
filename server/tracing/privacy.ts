@@ -187,6 +187,8 @@ const KNOWN_NAMES = [
 	/^sql\.transaction$/,
 	// A source tool of a workspace chat (workspaces/documents/source-tools.ts).
 	/^workspace\.source-tool$/,
+	// The embed host of Workspace Dashboards (embed/app.ts): a launch, and one proxied request. No path, title or site.
+	/^embed\.(launch|proxy)$/,
 ];
 
 export function cleanName(name: string): string {

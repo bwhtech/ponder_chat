@@ -40,7 +40,7 @@ export type TurnContext = {
 	context: ThreadContext;
 	/** The reply's system prompt (reply-tools.ts). */
 	system: string;
-	/** The <connectors> note, which goes with the latest message (mcp/catalog-note.ts). */
+	/** The <connectors> note (mcp/catalog-note.ts) and the <dashboard> note (workspaces/prompt.ts), which go with the latest message. */
 	connectors: string;
 	/** What decides the reply's tools, for the steps that check and run its calls (planToolCallsStep). */
 	toolsTurn: ToolsTurn;
@@ -116,7 +116,9 @@ export async function turnContextStep(
 				})
 			: null,
 	]);
-	const connectors = connectorNote(catalog);
+	// The Dashboard the person writes from goes with the <connectors> note: with the latest message only, never summarized.
+	const { dashboardNote } = await import("../workspaces/prompt.ts");
+	const connectors = [connectorNote(catalog), dashboardNote(turn.dashboard)].filter(Boolean).join("\n\n");
 	const { loadThreadContext } = await import("./thread-messages.ts");
 	const context = await runStep(
 		loadThreadContext(threadId, {

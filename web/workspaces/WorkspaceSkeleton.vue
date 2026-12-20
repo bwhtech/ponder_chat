@@ -8,11 +8,11 @@ import { Skeleton } from "frappe-ui";
 		populated layout ("Your chats", full-width Instructions box, then Sources beside People)
 		so content resolves with minimal shift.
 	-->
-	<div class="flex flex-col gap-8" aria-hidden="true" data-slot="workspace-skeleton">
-		<div class="space-y-3">
+	<div class="flex flex-col gap-6" aria-hidden="true" data-slot="workspace-skeleton">
+		<div class="space-y-1.5">
 			<div class="flex h-7 items-center"><Skeleton class="h-4 w-24 rounded-4" /></div>
 			<div class="space-y-0.5">
-				<div v-for="width in ['w-56', 'w-40', 'w-48']" :key="width" class="flex h-10 items-center gap-2.5">
+				<div v-for="width in ['w-56', 'w-40', 'w-48']" :key="width" class="flex h-9 items-center gap-2.5">
 					<Skeleton class="size-5 shrink-0 rounded-full" />
 					<Skeleton :class="['h-3.5 max-w-[60%] rounded-4', width]" />
 					<Skeleton class="ml-auto h-3 w-16 shrink-0 rounded-4" />
@@ -20,7 +20,7 @@ import { Skeleton } from "frappe-ui";
 			</div>
 		</div>
 		<div class="[container-type:inline-size]">
-			<div class="grid gap-y-8 [@container(min-width:600px)]:grid-cols-[minmax(0,1.35fr)_minmax(0,0.65fr)] [@container(min-width:600px)]:gap-x-8">
+			<div class="grid gap-y-6 [@container(min-width:600px)]:grid-cols-[minmax(0,1.35fr)_minmax(0,0.65fr)] [@container(min-width:600px)]:gap-x-8">
 				<div class="col-span-full space-y-3">
 					<div class="flex h-7 items-center"><Skeleton class="h-4 w-24 rounded-4" /></div>
 					<div class="space-y-2.5 rounded-4 bg-surface-gray-1 px-3.5 py-3 ring-1 ring-inset ring-outline-gray-1">

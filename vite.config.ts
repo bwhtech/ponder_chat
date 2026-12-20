@@ -2,7 +2,7 @@ import vue from "@vitejs/plugin-vue";
 import frappeui from "frappe-ui/vite";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Plugin, type UserConfig } from "vite";
 import * as compiler from "vue/compiler-sfc";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -27,7 +27,7 @@ compiler.registerTS(() => {
  */
 const adminBuild = process.env.PONDER_PAGE === "admin";
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command }): UserConfig => ({
 	root: "web",
 	plugins: [
 		frappeui({ frappeProxy: false, jinjaBootData: false, buildConfig: false }),

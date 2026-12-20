@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Alert, Button, Dialog, LoadingIndicator, Password, TextInput } from "frappe-ui";
 import { computed, reactive, ref, watch } from "vue";
+import type { AuthKind } from "../../shared/connectors";
 import { toast } from "../toasts";
 import type { Header } from "./api";
 import ConnectorAvatar from "./ConnectorAvatar.vue";
@@ -18,6 +19,13 @@ const props = defineProps<{
 	adapter: SharedConnectorAdapter;
 	/** Present when editing an existing template; null when adding a new one. */
 	connector: SharedConnector | null;
+	/**
+	 * Only a server that signs in this way can be added, such as OAuth for a Dashboard's
+	 * Connector (DashboardFormDialog.vue). Another kind says why, and can't be saved.
+	 */
+	requireAuth?: AuthKind;
+	/** The dialog's title when adding, in place of the scope's own. */
+	addTitle?: string;
 }>();
 const emit = defineEmits<{
 	saved: [connector: SharedConnector];
@@ -37,7 +45,15 @@ const replaceSharedHeaders = ref(false);
 const advanced = ref(false);
 let nameTyped = false;
 
-const { probe, result, probeLine, checkUrl: runCheck, cancel: cancelProbe, reset: resetProbe, seed: seedProbe } = useConnectorProbe((url, answer) => {
+const {
+	probe,
+	result,
+	probeLine,
+	checkUrl: runCheck,
+	cancel: cancelProbe,
+	reset: resetProbe,
+	seed: seedProbe,
+} = useConnectorProbe((url, answer) => {
 	if (!nameTyped) form.name = answer.name?.trim() || nameFromUrl(url);
 	if (answer.auth === "headers" && !headerNames.value.some((name) => name.trim())) headerNames.value = ["Authorization"];
 });
@@ -75,9 +91,14 @@ watch(
 	(url, before) => !editing.value && url.trim() !== before?.trim() && checkUrl(),
 );
 
+/** The server signs in another way than `requireAuth` asks. */
+const wrongAuth = computed(() => Boolean(props.requireAuth && !editing.value && result.value && result.value.auth !== props.requireAuth));
+
 const probeMessage = computed(() => {
 	if (probe.value.kind === "failed") return probe.value.message;
 	if (probe.value.kind !== "ok") return "";
+	if (wrongAuth.value && props.requireAuth === "oauth")
+		return "This server doesn't sign in with OAuth. A dashboard needs a Frappe site's MCP server, where each person signs in as themselves.";
 	const host = safeHost(probe.value.url);
 	if (probe.value.found.auth === "oauth") return `Uses sign-in. Each member authenticates with their own account on ${host}.`;
 	if (probe.value.found.auth === "headers") return "Uses an API key. Each member enters their own key to authenticate.";
@@ -87,7 +108,7 @@ const probeMessage = computed(() => {
 const canSave = computed(() => {
 	if (step.value.kind !== "form" || !form.name.trim()) return false;
 	const answer = result.value;
-	if (!answer) return false;
+	if (!answer || wrongAuth.value) return false;
 	if (answer.auth === "headers") return headerNames.value.some((name) => name.trim());
 	return true;
 });
@@ -156,7 +177,7 @@ function copy(text: string, message: string) {
 
 const dialogTitle = computed(() => {
 	if (step.value.kind === "done") return "";
-	return editing.value ? `Edit ${props.connector?.name ?? "connector"}` : props.adapter.copy.addTitle;
+	return editing.value ? `Edit ${props.connector?.name ?? "connector"}` : (props.addTitle ?? props.adapter.copy.addTitle);
 });
 </script>
 
@@ -204,7 +225,12 @@ const dialogTitle = computed(() => {
 			</div>
 
 			<!-- Form -->
-			<form v-else key="form" class="space-y-4 [&_[data-slot=description]]:text-xs [&_[data-slot=label]]:font-medium [&_[data-slot=label]]:text-ink-gray-8" @submit.prevent="canSave && save()">
+			<form
+				v-else
+				key="form"
+				class="space-y-4 [&_[data-slot=description]]:text-xs [&_[data-slot=label]]:font-medium [&_[data-slot=label]]:text-ink-gray-8"
+				@submit.prevent="canSave && save()"
+			>
 				<Alert v-if="step.kind === 'form' && step.error" theme="red" :title="step.error" />
 
 				<div v-if="editing && connector" class="space-y-1">
@@ -217,11 +243,15 @@ const dialogTitle = computed(() => {
 
 				<div v-else class="space-y-1.5">
 					<TextInput v-model="form.url" label="Server URL" type="url" placeholder="https://mcp.example.com/mcp" required autocomplete="off" />
-					<p v-if="probe.kind === 'checking'" class="flex items-center gap-2 text-p-sm text-ink-gray-6">
-						<LoadingIndicator class="size-3.5" /> Checking the server…
-					</p>
-					<p v-else-if="probe.kind !== 'idle'" class="flex items-start gap-2 text-p-sm" :class="probeLine.tone" aria-live="polite">
-						<span :class="probeLine.icon" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+					<p v-if="probe.kind === 'checking'" class="flex items-center gap-2 text-p-sm text-ink-gray-6"><LoadingIndicator class="size-3.5" /> Checking the server…</p>
+					<p
+						v-else-if="probe.kind !== 'idle'"
+						class="flex items-start gap-2 text-p-sm"
+						:class="wrongAuth ? 'text-ink-red-6' : probeLine.tone"
+						aria-live="polite"
+						data-slot="connector-probe"
+					>
+						<span :class="wrongAuth ? 'lucide-circle-alert' : probeLine.icon" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
 						<span>{{ probeMessage }}</span>
 						<Button v-if="probe.kind === 'failed'" variant="ghost" size="sm" label="Check again" class="-my-1 ml-auto shrink-0" @click="checkUrl" />
 					</p>
@@ -251,14 +281,7 @@ const dialogTitle = computed(() => {
 				</div>
 
 				<div v-if="!result || result.auth !== 'headers'">
-					<Button
-						variant="ghost"
-						size="sm"
-						label="Advanced"
-						class="-ml-2"
-						:aria-expanded="advanced"
-						@click="advanced = !advanced"
-					>
+					<Button variant="ghost" size="sm" label="Advanced" class="-ml-2" :aria-expanded="advanced" @click="advanced = !advanced">
 						<template #prefix>
 							<span
 								class="lucide-chevron-right size-3.5 transition-transform duration-150 ease-out-strong motion-reduce:transition-none"
@@ -281,7 +304,14 @@ const dialogTitle = computed(() => {
 									<div class="flex items-center gap-2 rounded-4 bg-surface-gray-1 px-2.5 py-1.5 text-xs">
 										<span class="shrink-0 text-ink-gray-6">Redirect URL</span>
 										<code class="min-w-0 flex-1 truncate font-mono text-ink-gray-7">{{ redirectUrl }}</code>
-										<Button variant="ghost" size="sm" icon="lucide-copy" aria-label="Copy the redirect URL" class="touch-target" @click="copy(redirectUrl, 'Copied the redirect URL')" />
+										<Button
+											variant="ghost"
+											size="sm"
+											icon="lucide-copy"
+											aria-label="Copy the redirect URL"
+											class="touch-target"
+											@click="copy(redirectUrl, 'Copied the redirect URL')"
+										/>
 									</div>
 									<div class="grid gap-3 sm:grid-cols-2">
 										<TextInput v-model="form.clientId" label="Client ID" autocomplete="off" />
@@ -310,20 +340,11 @@ const dialogTitle = computed(() => {
 					</div>
 				</div>
 
-				<p class="text-xs text-ink-gray-6">
-					Only add servers your team trusts. Tool results are sent to the model.
-				</p>
+				<p class="text-xs text-ink-gray-6">Only add servers your team trusts. Tool results are sent to the model.</p>
 
 				<div class="flex justify-end gap-2 pt-2">
 					<Button variant="ghost" label="Cancel" @click="open = false" />
-					<Button
-						type="submit"
-						variant="solid"
-						theme="gray"
-						:label="editing ? 'Save' : 'Add connector'"
-						:loading="step.kind === 'saving'"
-						:disabled="!canSave"
-					/>
+					<Button type="submit" variant="solid" theme="gray" :label="editing ? 'Save' : 'Add connector'" :loading="step.kind === 'saving'" :disabled="!canSave" />
 				</div>
 			</form>
 		</Transition>
