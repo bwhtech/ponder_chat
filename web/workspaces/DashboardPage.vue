@@ -275,8 +275,8 @@ const covered = computed(() => chatOpen.value && !beside.value);
 // Reopen at the last desktop width on this dashboard. A full-screen chat never changes it.
 const split = computed(() => chatOpen.value && beside.value);
 const chatPanel = shallowRef<HTMLElement>();
-let chatWidth: number | undefined;
-const initialChatWidth = () => chatWidth ?? Math.min(600, Math.max(380, window.innerWidth * 0.38));
+const MIN_CHAT_WIDTH = 380;
+let chatWidth = MIN_CHAT_WIDTH;
 
 function rememberWidth(width: number) {
 	if (wide.matches) chatWidth = width;
@@ -440,8 +440,8 @@ onBeforeUnmount(() => {
 				id="dashboard-chat-panel"
 				:order="2"
 				size-unit="px"
-				:default-size="initialChatWidth()"
-				:min-size="380"
+				:default-size="chatWidth"
+				:min-size="MIN_CHAT_WIDTH"
 				:max-size="720"
 				class="min-w-[380px] max-w-[720px]"
 				@resize="rememberWidth"

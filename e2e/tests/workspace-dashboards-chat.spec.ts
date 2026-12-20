@@ -145,15 +145,16 @@ test("resizing chat leaves the dashboard open and keeps the draft across the mob
 	const draft = drawer(page).locator('[data-slot="prompt-input"] textarea');
 	await draft.fill("How is Q4 going?");
 	const width = () => drawer(page).evaluate((element) => element.clientWidth);
+	await expect.poll(width).toBe(380);
 
 	// Drag across the live iframe, then back past the minimum chat width.
 	const handle = await resize.boundingBox();
 	const y = handle!.y + handle!.height / 2;
 	await page.mouse.move(handle!.x, y);
 	await page.mouse.down();
-	await page.mouse.move(handle!.x - 250, y, { steps: 5 });
+	await page.mouse.move(handle!.x - 400, y, { steps: 5 });
 	await expect.poll(width).toBe(720);
-	await page.mouse.move(handle!.x + 400, y, { steps: 5 });
+	await page.mouse.move(handle!.x + 100, y, { steps: 5 });
 	await page.mouse.up();
 	await expect.poll(width).toBe(380);
 	await resize.press("ArrowLeft");
