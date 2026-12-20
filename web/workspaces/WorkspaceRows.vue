@@ -78,7 +78,7 @@ function prefetch(workspace: WorkspaceSummary) {
 							size="sm"
 							aria-label="New workspace"
 							title="New workspace"
-							class="touch-target !text-ink-gray-6 hover:!text-ink-gray-8"
+							class="workspace-actions touch-target !text-ink-gray-6 hover:!text-ink-gray-8"
 							@click="emit('create')"
 						/>
 					</div>
@@ -115,7 +115,8 @@ function prefetch(workspace: WorkspaceSummary) {
 		>
 			<div v-for="workspace in workspaces" :key="workspace.id" data-slot="workspace-tree-item">
 				<SidebarItem
-					class="menu-over-title !h-7 [@media(pointer:coarse)]:!h-11"
+					class="!h-7 [@media(pointer:coarse)]:!h-11"
+					:class="{ 'menu-over-title': !treeOf(workspace).length }"
 					:label="workspace.name"
 					:aria-label="workspace.pinned ? `${workspace.name}, pinned` : workspace.name"
 					:active="isOpen(workspace)"
@@ -136,7 +137,7 @@ function prefetch(workspace: WorkspaceSummary) {
 						<button
 							v-if="treeOf(workspace).length"
 							type="button"
-							class="relative flex size-6 items-center justify-center rounded-4 text-ink-gray-5 transition-colors duration-150 ease-out-strong after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 hover:text-ink-gray-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3 active:text-ink-gray-9 motion-reduce:transition-none [@media(pointer:coarse)]:me-2"
+							class="relative flex size-6 items-center justify-center rounded-4 text-ink-gray-5 transition-colors duration-150 ease-out-strong after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 hover:text-ink-gray-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3 active:text-ink-gray-9 motion-reduce:transition-none"
 							:aria-expanded="dashboardsUnfolded(workspace.id)"
 							:aria-controls="`workspace-dashboards-${workspace.id}`"
 							:aria-label="dashboardsUnfolded(workspace.id) ? `Hide dashboards of “${workspace.name}”` : `Show dashboards of “${workspace.name}”`"
@@ -153,7 +154,7 @@ function prefetch(workspace: WorkspaceSummary) {
 							<template #trigger>
 								<button
 									type="button"
-									class="relative flex size-6 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-[color,opacity] duration-150 ease-out-strong after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2.5 hover:text-ink-gray-8 focus-visible:opacity-100 active:text-ink-gray-9 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
+									class="relative flex h-6 w-10 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-[color,opacity] duration-150 ease-out-strong after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:after:-inset-y-2.5 hover:text-ink-gray-8 focus-visible:opacity-100 active:text-ink-gray-9 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
 									:class="{ 'opacity-100': isOpen(workspace) }"
 									:aria-label="`Actions for “${workspace.name}”`"
 								>
@@ -174,7 +175,8 @@ function prefetch(workspace: WorkspaceSummary) {
 					:inert="!dashboardsUnfolded(workspace.id) || undefined"
 					data-slot="workspace-tree"
 				>
-					<div class="min-h-0 overflow-hidden">
+					<!-- Let the last row's shadow paint past the fold without adding space between workspaces. -->
+					<div class="-mx-1.5 -mb-1.5 min-h-0 overflow-hidden px-1.5 pb-1.5">
 						<div class="relative space-y-0.5 pt-0.5 before:absolute before:inset-y-1 before:start-4 before:border-s before:border-outline-gray-2">
 							<SidebarItem
 								v-for="dashboard in treeOf(workspace)"

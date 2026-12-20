@@ -21,7 +21,7 @@ const treeOf = (workspace: WorkspaceSummary) => (dashboardsFeature.value.enabled
 	<div class="space-y-0.5" data-slot="workspace-rows-placeholder">
 		<div v-if="!workspacesLoaded || workspaces.length || introHidden" class="flex h-7 items-center justify-between">
 			<div class="flex h-7 items-center pl-2"><h3 class="text-xs-medium leading-tighter text-ink-gray-6">Workspaces</h3></div>
-			<span v-if="workspaces.length" class="flex h-7 items-center gap-1 px-2 text-sm text-ink-gray-6"><span class="lucide-plus size-3.5" aria-hidden="true" />New</span>
+			<span v-if="workspaces.length" class="workspace-actions h-7 items-center text-base text-ink-gray-6"><span class="lucide-plus size-4" aria-hidden="true" />New</span>
 		</div>
 		<WorkspaceRowsSkeleton v-if="!workspacesLoaded" />
 		<div v-else-if="!workspaces.length && !introHidden" class="pb-1" inert><WorkspaceIntro /></div>
@@ -35,12 +35,11 @@ const treeOf = (workspace: WorkspaceSummary) => (dashboardsFeature.value.enabled
 					<WorkspaceIcon :name="workspace.icon" :fallback="accessIcon(workspace)" class="size-4 shrink-0" />
 					<span class="ml-2 truncate text-sm leading-tighter">{{ workspace.name }}</span>
 					<span v-if="workspace.pinned" class="lucide-pin ml-1.5 size-3.5 shrink-0 text-ink-gray-5" aria-hidden="true" />
-					<template v-if="treeOf(workspace).length">
-						<span class="ml-auto flex size-6 shrink-0 items-center justify-center text-ink-gray-5 [@media(pointer:coarse)]:me-2">
+					<span v-if="treeOf(workspace).length" class="workspace-actions ml-auto shrink-0">
+						<span class="flex size-6 items-center justify-center text-ink-gray-5">
 							<span class="lucide-chevron-right size-3.5" :class="{ 'rotate-90': dashboardsUnfolded(workspace.id) }" aria-hidden="true" />
 						</span>
-						<span class="size-6 shrink-0" />
-					</template>
+					</span>
 				</div>
 				<template v-if="dashboardsUnfolded(workspace.id)">
 					<div v-for="dashboard in treeOf(workspace)" :key="dashboard.id" class="ms-6 flex h-7 items-center rounded-4 pl-2 pr-6 text-ink-gray-6 [@media(pointer:coarse)]:h-11">
