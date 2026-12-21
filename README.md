@@ -688,7 +688,9 @@ A chat can grow longer than its model can read. `server/compaction/` and `server
 
 ### Limits
 
-- Per person, in memory (`server/limits/RateLimits.ts`): 12 messages a minute and 200 an hour; 30 uploads in 10 minutes and 150 a day; 3 requests for credits an hour; 60 chat searches a minute. Over a limit, the answer is 429 with `Retry-After`. A restart clears the counts.
+- Each person can send 12 messages a minute and 200 an hour, request credits 3 times an hour, and search chats 60 times a minute.
+- Chat attachments and workspace documents share a per-person limit of 300 uploads in 10 minutes and 1,500 in 24 hours. Each file in a batch counts separately.
+- These limits use rolling windows held in memory (`server/limits/RateLimits.ts`). Over a limit, the server returns 429 with `Retry-After`. A restart clears the counts.
 - Sign-in (Better Auth, `server/auth/Auth.ts`), per address: 5 sign-in emails in 10 minutes, 10 code tries and 10 link opens in 10 minutes, 100 other requests a minute. The address comes from `cf-connecting-ip` (Cloudflare), else `x-forwarded-for`.
 
 ### Code

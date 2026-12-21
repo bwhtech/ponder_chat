@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { HoverCard } from "frappe-ui";
 import { computed, ref } from "vue";
-import { getToolName, Response, Tool, ToolContent, ToolHeader, ToolOutput, type ToolMessagePart } from "frappe-ui-ai-elements";
+import { getToolName, Response, Tool, ToolContent, ToolHeader, type ToolMessagePart } from "frappe-ui-ai-elements";
 import { viewCitedPage } from "../side-panel/panel";
 import { type Citation, type CitedPlace, citedDocuments, type KeyPage } from "./cited-places";
 
@@ -19,7 +19,15 @@ import { type Citation, type CitedPlace, citedDocuments, type KeyPage } from "./
  * answer and its citations show at once, with a line that says the read still runs. An answer
  * that Sources do not hold is one line, and the reply's own text follows it.
  */
-type Answer = { found: boolean; text: string; claims: { text: string; citations: Citation[] }[]; keyPages?: KeyPage[] | null; missing: string[]; correctedFrom: string | null; workspaceId: string };
+type Answer = {
+	found: boolean;
+	text: string;
+	claims: { text: string; citations: Citation[] }[];
+	keyPages?: KeyPage[] | null;
+	missing: string[];
+	correctedFrom: string | null;
+	workspaceId: string;
+};
 type Draft = { draft?: { text?: string; stage?: string; answer?: Answer } };
 
 const props = defineProps<{ part: ToolMessagePart; streaming?: boolean }>();
@@ -79,7 +87,11 @@ function open(place: CitedPlace) {
 								<button
 									type="button"
 									class="touch-target inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-sm tabular-nums transition-colors duration-150 ease-out-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3 motion-reduce:transition-none"
-									:class="place.main ? 'bg-surface-amber-2 text-ink-amber-7 can-hover:hover:bg-surface-amber-3' : 'bg-surface-gray-2 text-ink-gray-8 can-hover:hover:bg-surface-gray-3 active:bg-surface-gray-4'"
+									:class="
+										place.main
+											? 'bg-surface-amber-2 text-ink-amber-7 can-hover:hover:bg-surface-amber-3'
+											: 'bg-surface-gray-2 text-ink-gray-8 can-hover:hover:bg-surface-gray-3 active:bg-surface-gray-4'
+									"
 									:aria-label="`Page ${place.page} of ${place.sourceName}${place.main ? ', the main page' : ''}${place.quotes.length ? `, ${quoteCount(place)}` : ''}`"
 									:data-main="place.main || undefined"
 									data-slot="source-citation"
@@ -91,9 +103,16 @@ function open(place: CitedPlace) {
 							</template>
 							<div class="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3" data-slot="source-citation-card">
 								<p class="text-xs text-ink-gray-5">
-									Page {{ place.page }}<template v-if="place.quotes.length"> · {{ quoteCount(place) }}</template><template v-if="place.main"> · Main page</template>
+									Page {{ place.page }}<template v-if="place.quotes.length"> · {{ quoteCount(place) }}</template
+									><template v-if="place.main"> · Main page</template>
 								</p>
-								<blockquote v-for="(quote, index) in place.quotes.slice(0, CARD_QUOTES)" :key="index" class="line-clamp-3 border-l-2 border-outline-amber-3 pl-2 text-p-sm text-ink-gray-8">“{{ quote }}”</blockquote>
+								<blockquote
+									v-for="(quote, index) in place.quotes.slice(0, CARD_QUOTES)"
+									:key="index"
+									class="line-clamp-3 border-l-2 border-outline-amber-3 pl-2 text-p-sm text-ink-gray-8"
+								>
+									“{{ quote }}”
+								</blockquote>
 								<p v-if="!place.quotes.length && place.evidence === 'image'" class="text-p-sm text-ink-gray-7">Read from the page's picture.</p>
 								<p class="text-xs text-ink-gray-5">
 									<template v-if="place.quotes.length > CARD_QUOTES">{{ place.quotes.length - CARD_QUOTES }} more on the page. </template>Click to open the page.
@@ -109,22 +128,25 @@ function open(place: CitedPlace) {
 	<!-- The text so far, before its quotes are checked. -->
 	<section v-else-if="draft?.text" class="space-y-2" data-slot="source-answer" data-writing aria-busy="true" aria-label="Answer from Sources">
 		<Response :content="draft.text" parse-incomplete />
-		<p class="flex items-center gap-1.5 text-p-sm text-ink-gray-6"><span class="lucide-loader-circle size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />Checking the quotes…</p>
+		<p class="flex items-center gap-1.5 text-p-sm text-ink-gray-6">
+			<span class="lucide-loader-circle size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />Checking the quotes…
+		</p>
 	</section>
 
-	<!-- Before any text, an answer that Sources do not hold, or a failure: one line. -->
+	<p v-else-if="part.state === 'output-error'" class="text-p-sm text-ink-gray-6">Couldn’t get an answer from Sources.</p>
+
+	<!-- Before any text, or an answer that Sources do not hold. -->
 	<Tool v-else>
 		<ToolHeader
 			:state="writing ? 'input-available' : part.state"
 			:tool-name="getToolName(part)"
-			:title="answer ? 'Not in Sources' : part.state === 'output-error' ? 'Could not search Sources' : 'Searching Sources'"
+			:title="answer ? 'Not in Sources' : 'Searching Sources'"
 			icon="lucide-file-search"
 			:streaming="streaming"
 		/>
 		<ToolContent>
 			<p v-if="question" class="text-p-sm text-ink-gray-6">{{ question }}</p>
 			<p v-if="answer?.missing.length" class="text-p-sm text-ink-gray-6">Looked for: {{ answer.missing.join("; ") }}</p>
-			<ToolOutput v-if="part.state === 'output-error'" :output="undefined" :error-text="part.errorText" />
 		</ToolContent>
 	</Tool>
 </template>

@@ -15,6 +15,8 @@ test("a reply goes on after a deploy stops its server in the middle of a model c
 	await chat.send(page, `Tell the ${tag} story`);
 	await expect(chat.reply(page)).toContainText(`${tag}-3`);
 	await server.stop("SIGTERM");
+	// Only the interrupted call needs to outlast shutdown. Stream the same words at normal speed on recovery.
+	await fake.chat({ match: tag, steps: [{ text: words }] });
 	await server.start();
 
 	await expectWholeReply(page, tag);
