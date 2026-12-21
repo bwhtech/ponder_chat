@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { AUTO_FAIL, AUTO_FAIL_ERROR, AUTO_NOT_FOUND, AUTO_SLOW } from "../../server/rag/fake-rag-max.ts";
+import { AUTO_FAIL, AUTO_FAIL_ERROR, AUTO_NOT_FOUND, AUTO_RETRY_ASK, AUTO_SLOW } from "../../server/rag/fake-rag-max.ts";
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
 import { textPdf } from "../pdfs.ts";
@@ -115,6 +115,19 @@ test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question 
 		await expect(chat.reply(page)).toContainText(`The Sources do not say, ${tag}.`);
 		await expect(chat.reply(page).locator('[data-slot="source-answer"]')).toHaveCount(0);
 		await chat.idle(page);
+	});
+
+	await test.step("an ask_sources run that fails with a transient model_error retries on a fresh key and still shows citations", async () => {
+		const retried = `Is chewing tobacco allowed at work, ${AUTO_RETRY_ASK} ${tag}?`;
+		await fake.chat({ match: retried, steps: [{ toolCalls: [{ name: "ask_sources", input: { question: retried } }] }, { text: `Fallback prose without citations, ${tag}.` }] });
+		await chat.send(page, retried);
+		const answer = chat.reply(page).locator('[data-slot="source-answer"]');
+		await expect(answer).toContainText(`The answer to "${retried}" is on page 2.`);
+		await expect(answer.locator('[data-slot="source-document"]')).toHaveText([/^leave-policy\.pdf\s*p\. 2$/]);
+		await chat.idle(page);
+		await expect(chat.reply(page)).not.toContainText(`Fallback prose without citations, ${tag}.`);
+		const calls = (await fake.calls(retried)).filter((call) => call.tools.includes("ask_sources"));
+		expect(calls).toHaveLength(1);
 	});
 });
 

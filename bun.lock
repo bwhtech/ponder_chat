@@ -26,7 +26,7 @@
         "@opentelemetry/sdk-trace": "2.12.1",
         "@openuidev/lang-core": "^0.4.1",
         "@openuidev/vue-lang": "^0.4.2",
-        "@ragmax/client": "https://github.com/bwhtech/rag_max/releases/download/client-v0.1.0/ragmax-client-0.1.0.tgz",
+        "@ragmax/client": "https://github.com/bwhtech/rag_max/releases/download/client-v0.1.2/ragmax-client-0.1.2.tgz",
         "@workflow/world-postgres": "^5.1.1",
         "ai": "7.0.162",
         "ajv": "^8.20.0",
@@ -532,7 +532,7 @@
 
     "@playwright/test": ["@playwright/test@1.65.0", "", { "dependencies": { "playwright": "1.65.0" }, "bin": { "playwright": "cli.js" } }, "sha512-iGURLGuKDLakSEl7Pgfv8h7f+XLT+V861Wfhz0zlEl5nyFuKUopdkFBPKqTllTUp06aOwPuH8iuUEb3yp3MpbQ=="],
 
-    "@ragmax/client": ["@ragmax/client@https://github.com/bwhtech/rag_max/releases/download/client-v0.1.0/ragmax-client-0.1.0.tgz", {}, "sha512-1aM84adwYcnnaqjHg6I2rGicFn/UrTwINMmlLuX0BC2yY46Fa7E/wsqqlSygV9LqwTRwD9s9TfdUMaRu8pjoSQ=="],
+    "@ragmax/client": ["@ragmax/client@https://github.com/bwhtech/rag_max/releases/download/client-v0.1.2/ragmax-client-0.1.2.tgz", {}, "sha512-lgtda3ZcU2iWmc7qhzPcc1GvWYajfmZIaLPzcjGJyJAB61cztgdq+ZXVoBFbKEQIZ4gW3z7KzgvuodupxACuyg=="],
 
     "@redis/bloom": ["@redis/bloom@6.3.1", "", { "peerDependencies": { "@redis/client": "^6.3.1" } }, "sha512-dpF9j2yJDoPzSCaZn0MSB3xzmnXQVJeTSAWJcQVcgbmluwhpFeemmII0cF1t+WYfoVS+shEFq79+MmUItgzJLg=="],
 

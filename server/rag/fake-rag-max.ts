@@ -32,6 +32,8 @@ export const AUTO_FAIL = "RAGMAX-FAIL";
 export const AUTO_SLOW = "RAGMAX-SLOW";
 /** With `auto`: a question that holds this text is not found in the sources. */
 export const AUTO_NOT_FOUND = "RAGMAX-NOT-FOUND";
+/** With `auto`: a question that holds this text fails its first ask run with `model_error` and succeeds on retry. */
+export const AUTO_RETRY_ASK = "RAGMAX-RETRY-ASK";
 /** With `auto`: why the first reading of an AUTO_FAIL PDF failed. */
 export const AUTO_FAIL_ERROR = "The fake reader could not read page 2.";
 
@@ -309,7 +311,9 @@ export async function startFakeRagMax(options: FakeRagMaxOptions = {}): Promise<
 
 	function newRun(knowledgeBase: string, key: string, question: string, answerModel: string | null, only: string[] | null): FakeRun {
 		fake.asks.push({ knowledgeBase, question, key, answerModel, sources: only });
-		const failure = fake.failRun?.(question, key) ?? null;
+		const failure =
+			fake.failRun?.(question, key) ??
+			(options.auto && question.includes(AUTO_RETRY_ASK) && !key.includes(":retry-") ? { code: "model_error", message: "The model did not return JSON.", retryable: true } : null);
 		if (failure) {
 			const run: FakeRun = { id: crypto.randomUUID(), knowledgeBase, key, question, answerModel, sources: only, result: null, error: failure };
 			runs.set(run.id, run);
