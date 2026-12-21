@@ -93,7 +93,7 @@ test("a private workspace: made, shared, asked in, hidden from others, and taken
 		// B can only ask, so B shares and changes nothing: the people in the header show who has access, with no Share.
 		const access = await ws.openSharing(b.page);
 		await expect(access.getByText("Can ask", { exact: true })).toBeVisible();
-		await expect(access.locator('[data-slot="workspace-share-action"]')).toHaveCount(0);
+		await expect(ws.shareAction(b.page)).toHaveCount(0);
 		await ws.closeSharing(b.page);
 		await expect(ws.people(b.page).locator('[data-slot="workspace-people-add"]')).toHaveCount(0);
 		await expect(b.page.getByRole("button", { name: "Workspace actions" })).toHaveCount(0);
@@ -269,7 +269,7 @@ test("an admin opens a workspace to everyone and it keeps its editor: everyone e
 		await expect(reader.page).toHaveURL(workspaceUrl);
 		const access = await ws.openSharing(reader.page);
 		await expect(access.getByText("Everyone in the organisation", { exact: true })).toBeVisible();
-		await expect(access.locator('[data-slot="workspace-share-action"]')).toHaveCount(0);
+		await expect(ws.shareAction(reader.page)).toHaveCount(0);
 		await ws.closeSharing(reader.page);
 		await expect(reader.page.getByRole("button", { name: "Workspace actions" })).toHaveCount(0);
 		await expect(ws.instructions(reader.page)).toContainText("Answer from the handbook.");

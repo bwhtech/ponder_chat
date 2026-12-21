@@ -97,6 +97,8 @@ const sources = section("Sources");
 /** Who has access, in the header: their avatars, and a + for a person who can share. Its name says how many. */
 const people = (page: Page) => page.locator('[data-slot="workspace-people-trigger"]');
 const sharing = (page: Page) => page.locator('[data-slot="workspace-sharing"]');
+/** Share in who has access: there only for a person who can share. */
+const shareAction = (page: Page) => sharing(page).getByRole("button", { name: /^(Share workspace|Manage sharing)$/ });
 
 /** Opens who has access from the header's people: a popover, or a sheet on a phone. */
 async function openSharing(page: Page) {
@@ -147,8 +149,12 @@ export const workspacePage = {
 	sharing,
 	openSharing,
 	closeSharing,
+	shareAction,
 	/** Opens Share from the header's people. */
-	openShare: async (page: Page) => (await openSharing(page)).getByRole("button", { name: /^(Share workspace|Manage sharing)$/ }).click(),
+	openShare: async (page: Page) => {
+		await openSharing(page);
+		await shareAction(page).click();
+	},
 
 	/** Adds instructions from the empty Instructions section. */
 	addInstructions: async (page: Page, text: string) => {
