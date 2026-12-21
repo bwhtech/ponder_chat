@@ -21,15 +21,19 @@ const stubs = await vi.hoisted(async () => {
 				vue.h("button", { type: "button", "data-stub": "Button", disabled: props.disabled, onClick: () => emit("click"), onFocus: () => emit("focus") }, props.label),
 	});
 	type Option = { label: string; onClick: () => void };
+	// frappe-ui menus take options or groups of them ({ group, options }): the stand-in lists every option.
+	type Group = { group: string; options: Option[] };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
-		props: { options: { type: Array as () => Option[], default: () => [] } },
+		props: { options: { type: Array as () => (Option | Group)[], default: () => [] } },
 		setup:
 			(props, { slots }) =>
 			() =>
 				vue.h("div", { "data-stub": "Dropdown" }, [
 					slots.default?.(),
-					...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+					...props.options
+						.flatMap((item) => ("group" in item ? item.options : [item]))
+						.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
 				]),
 	});
 	const Popover = vue.defineComponent({

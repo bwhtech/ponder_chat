@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { phone } from "../phone";
 import type { WorkspaceConnector } from "./connectors";
 import type { WorkspaceDocument } from "./documents";
 import { useFileDrop } from "./file-drop";
@@ -13,7 +14,8 @@ import WorkspaceInstructions from "./WorkspaceInstructions.vue";
  * The workspace's context card (WorkspacePage.vue's right column): one unified surface
  * grouping Instructions, Sources, and Connectors separated by subtle hairlines. Editors see
  * compact monochromatic empty rows for anything not yet set up; viewers only see populated
- * sections. Files dropped anywhere on the card (or dragged over the page) upload to Sources.
+ * sections. On a phone, an editor's workspace with neither instructions nor sources shows the
+ * two as one "Set up" group of rows, not two headings over one row each. Files dropped anywhere on the card (or dragged over the page) upload to Sources.
  */
 const props = defineProps<{ workspace: WorkspaceDetail; dragging?: boolean }>();
 const emit = defineEmits<{
@@ -31,6 +33,9 @@ const showInstructions = computed(() => Boolean(instructions.value) || editable.
 const showDocuments = computed(() => props.workspace.documents.length > 0 || editable.value);
 const showConnectors = computed(() => connectors.value.length > 0 || editable.value);
 
+/** Both empty, for an editor: one group on a phone. */
+const folded = computed(() => phone.value && editable.value && !instructions.value && props.workspace.documents.length === 0);
+
 const documents = ref<DocumentsHandle>();
 const connectorsSection = ref<ConnectorsHandle>();
 const drop = useFileDrop(
@@ -47,15 +52,17 @@ defineExpose<AboutHandle>({
 <template>
 	<section
 		v-if="showInstructions || showDocuments || showConnectors"
-		class="divide-y divide-outline-gray-1 rounded-5 border border-outline-gray-1 bg-surface-gray-1/40"
+		class="flex flex-col gap-8 sm:gap-0 sm:divide-y sm:divide-outline-gray-1 sm:rounded-5 sm:border sm:border-outline-gray-1 sm:bg-surface-gray-1/40"
 		aria-label="About this workspace"
 		data-slot="workspace-about"
 		v-on="drop.listeners"
 	>
-		<div v-if="showInstructions" class="p-4">
-			<WorkspaceInstructions class="min-w-0" :instructions="instructions" :editable="editable" compact @edit="emit('instructions')" />
+		<!-- The two keep their own sections (and headings, for screen readers) either way, so neither remounts mid-upload. -->
+		<p v-if="folded" class="-mb-7 flex h-7 items-center text-sm font-medium text-ink-gray-6" aria-hidden="true" data-slot="workspace-setup-heading">Set up</p>
+		<div v-if="showInstructions" class="sm:p-4" :class="{ 'max-sm:-mb-8': folded }">
+			<WorkspaceInstructions class="min-w-0" :instructions="instructions" :editable="editable" compact :folded="folded" @edit="emit('instructions')" />
 		</div>
-		<div v-if="showDocuments" class="p-4">
+		<div v-if="showDocuments" class="sm:p-4">
 			<WorkspaceDocuments
 				ref="documents"
 				class="min-w-0"
@@ -65,11 +72,12 @@ defineExpose<AboutHandle>({
 				:dropping="drop.active.value || Boolean(dragging)"
 				compact
 				wide
+				:folded="folded"
 				@changed="emit('documents', $event)"
 				@browse="emit('browseSources', $event)"
 			/>
 		</div>
-		<div v-if="showConnectors" class="p-4">
+		<div v-if="showConnectors" class="sm:p-4">
 			<WorkspaceConnectors
 				ref="connectorsSection"
 				class="min-w-0"

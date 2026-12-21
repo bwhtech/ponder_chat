@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "frappe-ui";
+import { phone } from "../phone";
 import { computed, ref } from "vue";
 import { toast } from "../toasts";
 import AddSharedConnectorDialog from "./AddSharedConnectorDialog.vue";
@@ -80,11 +81,9 @@ function authenticate(connector: SharedConnector) {
 	}
 	if (connector.auth !== "oauth") return;
 	authenticatingIds.value = new Set([...authenticatingIds.value, connector.id]);
-	void props.adapter
-		.authenticateOAuth(connector, { onUpdated: (fresh) => emit("changed", fresh) })
-		.finally(() => {
-			authenticatingIds.value = new Set([...authenticatingIds.value].filter((id) => id !== connector.id));
-		});
+	void props.adapter.authenticateOAuth(connector, { onUpdated: (fresh) => emit("changed", fresh) }).finally(() => {
+		authenticatingIds.value = new Set([...authenticatingIds.value].filter((id) => id !== connector.id));
+	});
 }
 
 async function toggle(connector: SharedConnector, enabled: boolean) {
@@ -133,18 +132,24 @@ defineExpose({ openAdd, authenticate });
 </script>
 
 <template>
-	<section class="flex flex-col gap-3" :aria-labelledby="headingId">
+	<section class="flex flex-col gap-1 sm:gap-3" :aria-labelledby="headingId">
 		<div class="flex h-7 items-center justify-between gap-2">
-			<h2 :id="headingId" class="text-base-semibold text-ink-gray-9">Connectors</h2>
-			<Button v-if="editable && connectors.length" variant="ghost" icon-left="lucide-plus" label="Add connector" class="touch-target -mr-2" @click="openAdd" />
+			<h2 :id="headingId" class="text-base-semibold text-ink-gray-9 max-sm:text-sm max-sm:font-medium max-sm:text-ink-gray-6">Connectors</h2>
+			<Button
+				v-if="editable && connectors.length"
+				variant="ghost"
+				:icon-left="phone ? undefined : 'lucide-plus'"
+				:icon="phone ? 'lucide-plus' : undefined"
+				:label="phone ? undefined : 'Add connector'"
+				aria-label="Add connector"
+				class="touch-target -mr-2 max-sm:!text-ink-gray-7"
+				@click="openAdd"
+			/>
 		</div>
 
 		<template v-if="!connectors.length && editable">
 			<slot name="empty" :add="openAdd">
-				<div
-					class="flex flex-wrap items-center justify-between gap-3 rounded-5 border border-outline-gray-1 bg-surface-gray-1 px-3.5 py-3"
-					data-slot="shared-connectors-empty"
-				>
+				<div class="flex flex-wrap items-center justify-between gap-3 rounded-5 border border-outline-gray-1 bg-surface-gray-1 px-3.5 py-3" data-slot="shared-connectors-empty">
 					<div class="flex min-w-0 items-center gap-3">
 						<span class="flex size-8 shrink-0 items-center justify-center rounded-4 bg-surface-base text-ink-gray-5 ring-1 ring-outline-gray-1" aria-hidden="true">
 							<span class="lucide-plug size-4" />
@@ -190,20 +195,8 @@ defineExpose({ openAdd, authenticate });
 			/>
 		</TransitionGroup>
 
-		<AddSharedConnectorDialog
-			v-model:open="addOpen"
-			:adapter="adapter"
-			:connector="editing"
-			@saved="replaceOne"
-			@authenticate-now="authenticate"
-		/>
-		<AuthenticateConnectorDialog
-			v-model:open="authOpen"
-			:adapter="adapter"
-			:connector="authTarget"
-			:changing-key="authChangingKey"
-			@authenticated="replaceOne"
-		/>
+		<AddSharedConnectorDialog v-model:open="addOpen" :adapter="adapter" :connector="editing" @saved="replaceOne" @authenticate-now="authenticate" />
+		<AuthenticateConnectorDialog v-model:open="authOpen" :adapter="adapter" :connector="authTarget" :changing-key="authChangingKey" @authenticated="replaceOne" />
 		<SharedConnectorDialog
 			v-model:open="detailOpen"
 			:adapter="adapter"

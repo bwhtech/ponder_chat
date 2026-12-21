@@ -23,8 +23,8 @@ test("on a phone, a workspace's document opens from its page, and a question in 
 	await uploadReady(page, id, pdfFile("Night handover.pdf", "# Night handover\n\nCheck the exit sites at 22:00."));
 	await addChats(db, person.id, id, 12);
 	await page.goto(`/?w=${slug}`);
-	// The five newest chats; the rest open in the side panel.
-	await expect(ws.chatRows(page)).toHaveCount(5);
+	// A phone shows the three newest chats; the rest open in the side panel.
+	await expect(ws.chatRows(page)).toHaveCount(3);
 	await expect(ws.viewAllChats(page)).toHaveText("View all 12 chats");
 
 	await ws.sources(page).getByRole("button", { name: "Night handover.pdf", exact: true }).tap();

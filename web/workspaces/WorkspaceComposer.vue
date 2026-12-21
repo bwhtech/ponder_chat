@@ -7,10 +7,11 @@ import { OutOfCredits } from "../lazy-alert";
 import { acceptedFiles, defaultModel, ModelSelector, models } from "../models";
 import { preloadChat } from "../preload";
 import { SkillMenu, useSkillPicker } from "../skills/picker";
+import { phone } from "../phone";
 import { loadSkills, withSkillsHint } from "../skills/skills";
 import { SkillChip } from "../transcript-parts";
 import type { FirstMessage } from "./first-message";
-import type { ComposerHandle } from "./handles";
+import type { ComposerHandle, WorkspaceComposerHandle } from "./handles";
 import { useWebTools } from "../web-tools";
 import WebTools from "../WebTools.vue";
 
@@ -35,11 +36,26 @@ const outOfCredits = computed(() => (me.value?.credits.remaining ?? 1) <= 0);
 const unavailable = computed(() => outOfCredits.value || Boolean(props.disabled));
 const { web, research, take: takeWeb } = useWebTools(() => true);
 const label = computed(() => (props.name ? `Ask in ${props.name}` : "Ask a question"));
-const placeholder = computed(() => (props.disabled ? "Loading workspace…" : research.value ? "Ask a research question" : withSkillsHint(label.value)));
+const placeholder = computed(() =>
+	props.disabled && !props.name
+		? "Loading workspace…"
+		: props.disabled
+			? label.value
+			: research.value
+				? "Ask a research question"
+				: phone.value
+					? label.value
+					: withSkillsHint(label.value),
+);
 
 const composer = ref<HTMLElement | null>(null);
 const field = ref<ComposerHandle>();
-defineExpose<ComposerHandle>({ focus: () => field.value?.focus() });
+defineExpose<WorkspaceComposerHandle>({
+	focus: () => field.value?.focus(),
+	get draft() {
+		return input.value;
+	},
+});
 const skills = useSkillPicker(input, composer);
 const skillQuery = skills.typed;
 void loadSkills();

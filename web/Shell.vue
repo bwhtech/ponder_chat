@@ -35,6 +35,7 @@ import {
 	workspaceHref,
 	workspaceInUrl,
 } from "./workspaces/store";
+import { takeDashboardAfterSignIn } from "./workspaces/sign-in-return";
 import DashboardPlaceholder from "./workspaces/DashboardPlaceholder.vue";
 import WorkspacePlaceholder from "./workspaces/WorkspacePlaceholder.vue";
 
@@ -254,6 +255,9 @@ if (back.searchParams.get("settings") === "connectors") {
 	history.replaceState(history.state, "", back);
 	if (problem) toast.error(problem);
 	else if (connector) toast.success("Authenticated");
+	// Started from a Dashboard's row: it opens now, or, when the sign-in failed, shows how to try again.
+	const dashboard = takeDashboardAfterSignIn(back.searchParams.get("w"), problem ? null : connector);
+	if (dashboard) showDashboard(dashboard.workspace, dashboard.dashboard);
 } else {
 	const tab = settingsTabInUrl();
 	if (tab) openSettings(tab, scheduleInUrl());
