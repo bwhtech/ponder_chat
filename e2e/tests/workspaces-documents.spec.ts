@@ -246,9 +246,8 @@ test("9b. while RAG Max reads a PDF, its row and its Details show how far it is 
 	});
 });
 
-test("10. the page stops reading an Indexing document again once Details close, the document is gone or the person leaves", async ({ page, person }) => {
-	test.setTimeout(90_000);
-	const tag = person.id.slice(0, 6);
+/** Each polling scenario gets its own workspace so the quiet periods can run in parallel. */
+async function indexingDocument(page: Page, tag: string) {
 	const { id, slug } = await createWorkspace(page, `Polls ${tag}`);
 	const documentId = await uploadReady(page, id, pdfFile("notes.pdf", "Notes."));
 	// The page loads the workspace by its slug, then polls it by its id.
@@ -293,34 +292,38 @@ test("10. the page stops reading an Indexing document again once Details close, 
 	await page.goto(`/?w=${id}`);
 	await expect(notes).toHaveAttribute("data-status", "reading");
 
-	await test.step("closing Details stops reading the log", async () => {
-		const { details } = await openDetails(page, "notes.pdf");
-		await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
-		await details.getByRole("button", { name: "Close" }).click();
-		await expect(details).toHaveCount(0);
-		await quiet("log", 5000);
-	});
+	return { id, documentId, logPath, sent, quiet };
+}
 
-	await test.step("leaving the workspace while it is being read stops reading it", async () => {
-		const asked = sent.workspace;
-		await expect.poll(() => sent.workspace, { timeout: 15_000 }).toBeGreaterThan(asked);
-		// The poll's answer is still on its way.
-		await page.getByRole("button", { name: "New chat" }).first().click();
-		await expect(page).not.toHaveURL(/[?&]w=/);
-		// Longer than the longest wait between polls (10 s).
-		await quiet("workspace", 12_000);
-	});
+test("10. closing Details stops polling the document log", async ({ page, person }) => {
+	const { sent, quiet } = await indexingDocument(page, person.id.slice(0, 6));
+	const { details } = await openDetails(page, "notes.pdf");
+	await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+	await details.getByRole("button", { name: "Close" }).click();
+	await expect(details).toHaveCount(0);
+	await quiet("log", 5000);
+});
 
-	await test.step("a deleted document's log is not asked for again", async () => {
-		await page.goto(`/?w=${id}`);
-		const { details } = await openDetails(page, "notes.pdf");
-		await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-		await expect(details.locator('[data-slot="document-progress"]')).toHaveText("Indexing…");
-		const gone = page.waitForResponse((response) => new URL(response.url()).pathname === logPath && response.status() === 404, { timeout: 10_000 });
-		expect((await page.request.delete(`/api/workspaces/${id}/documents/${documentId}`, { headers: { Origin: e2e.baseUrl } })).ok()).toBe(true);
-		await gone;
-		await quiet("log", 5000);
-	});
+test("10. leaving a workspace during a poll stops further polls", async ({ page, person }) => {
+	const { sent, quiet } = await indexingDocument(page, person.id.slice(0, 6));
+	const asked = sent.workspace;
+	await expect.poll(() => sent.workspace, { timeout: 15_000 }).toBeGreaterThan(asked);
+	// The poll's answer is still on its way.
+	await page.getByRole("button", { name: "New chat" }).first().click();
+	await expect(page).not.toHaveURL(/[?&]w=/);
+	// Longer than the longest wait between polls (10 s).
+	await quiet("workspace", 12_000);
+});
+
+test("10. deleting a document stops polling its log", async ({ page, person }) => {
+	const { id, documentId, logPath, sent, quiet } = await indexingDocument(page, person.id.slice(0, 6));
+	const { details } = await openDetails(page, "notes.pdf");
+	await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+	await expect(details.locator('[data-slot="document-progress"]')).toHaveText("Indexing…");
+	const gone = page.waitForResponse((response) => new URL(response.url()).pathname === logPath && response.status() === 404, { timeout: 10_000 });
+	expect((await page.request.delete(`/api/workspaces/${id}/documents/${documentId}`, { headers: { Origin: e2e.baseUrl } })).ok()).toBe(true);
+	await gone;
+	await quiet("log", 5000);
 });
 
 test("10c. a person removed while a document is Indexing: the next read of the workspace says it is gone, and closes its Details", async ({ page, person, fake, db, browser }) => {
@@ -491,7 +494,10 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 		for (let tab = 0; tab < 4; tab++) {
 			await asker.page.keyboard.press("Tab");
 			// Past its last control focus leaves the page (the body), never for a control behind it.
-			expect(await asker.page.evaluate(() => document.activeElement === document.body || Boolean(document.activeElement?.closest('[data-slot="side-panel"]'))), "no control behind the viewer takes focus").toBe(true);
+			expect(
+				await asker.page.evaluate(() => document.activeElement === document.body || Boolean(document.activeElement?.closest('[data-slot="side-panel"]'))),
+				"no control behind the viewer takes focus",
+			).toBe(true);
 		}
 		await asker.page.keyboard.press("Escape");
 		await expect(panel).toHaveCount(0);
