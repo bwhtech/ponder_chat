@@ -3,6 +3,7 @@ import type { DashboardsFeature } from "../shared/dashboards";
 import { client, type Answer } from "./api";
 import { fromBoot } from "./boot";
 import { appName } from "./brand";
+import { newThreadInHistory } from "./new-thread";
 import { once } from "./once";
 
 /**
@@ -95,10 +96,13 @@ const MICROSOFT_FAILED = "/?sign-in=failed&with=microsoft";
 
 /**
  * Sends the person to Microsoft to sign in (server/auth/microsoft.ts). They come back signed in,
- * to the page they were on. It throws only when Ponder could not send them.
+ * to the page they were on. A new thread goes in the URL for it, as the history entry that holds
+ * it stays behind. It throws only when Ponder could not send them.
  */
 export async function signInWithMicrosoft() {
-	const { error } = await (await auth()).signIn.social({ provider: "microsoft", callbackURL: location.pathname + location.search, errorCallbackURL: MICROSOFT_FAILED });
+	const started = newThreadInHistory();
+	const search = started ? `?t=${started}` : location.search;
+	const { error } = await (await auth()).signIn.social({ provider: "microsoft", callbackURL: location.pathname + search, errorCallbackURL: MICROSOFT_FAILED });
 	if (error) throw new Error(error.status === 429 ? TOO_FAST : "Microsoft sign-in is not available now. Try again, or sign in by email.");
 }
 
