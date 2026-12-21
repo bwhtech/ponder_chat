@@ -28,7 +28,18 @@
 	@internal path /_internal/* /health/deep
 	respond @internal 404
 
-	request_body {
+	# Uploads take up to the largest size an admin may set (shared/file-size.ts), and a little
+	# for the form; the app checks the admin's own limit. Every other request stays small.
+	@chat_upload path /api/files
+	request_body @chat_upload {
+		max_size 31MB
+	}
+	@document_upload path /api/workspaces/*/documents
+	request_body @document_upload {
+		max_size 101MB
+	}
+	@other_request not path /api/files /api/workspaces/*/documents
+	request_body @other_request {
 		max_size 12MB
 	}
 
