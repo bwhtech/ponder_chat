@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { e2e } from "../env.ts";
 import { expect, jsonOf, test } from "../fixtures.ts";
-import { createWorkspace, newPerson } from "../workspaces.ts";
+import { createWorkspace, newPerson, workspacePage as ws } from "../workspaces.ts";
 
 /**
  * Team grants on workspaces (docs/teams-plan.md, ticket 3): Share finds teams and people, a
@@ -59,7 +59,7 @@ test("Share adds a team: its members get access at once; its role changes and it
 
 	await test.step("the picker finds the team with its member count, not the archived one; Share adds it", async () => {
 		await page.goto(`/?w=${workspace.slug}`);
-		await page.getByRole("button", { name: "Share", exact: true }).click();
+		await ws.openShare(page);
 		const share = page.getByRole("dialog", { name: `Share “Pay rules ${mark}”` });
 		await expect(teamRow(share, `${old} (archived)`)).toBeVisible();
 		await expect(teamRow(share, old).getByRole("button", { name: `Remove ${old} (archived)` })).toBeVisible();
@@ -75,29 +75,43 @@ test("Share adds a team: its members get access at once; its role changes and it
 		expect((await saved).ok()).toBe(true);
 
 		// The archived grant is removed; the dialog keeps the active team.
-		await teamRow(share, old).getByRole("button", { name: `Remove ${old} (archived)` }).click();
+		await teamRow(share, old)
+			.getByRole("button", { name: `Remove ${old} (archived)` })
+			.click();
 		await expect(teamRow(share, old)).toHaveCount(0);
 		await share.getByRole("button", { name: "Done" }).click();
 	});
 
 	await test.step("the team's member sees the workspace and asks in it, but can't share", async () => {
 		await member.page.reload();
-		await workspaceRows(member.page).getByRole("button", { name: `Pay rules ${mark}`, exact: true }).click();
+		await workspaceRows(member.page)
+			.getByRole("button", { name: `Pay rules ${mark}`, exact: true })
+			.click();
 		await expect(member.page.getByRole("heading", { name: `Pay rules ${mark}`, level: 1 })).toBeVisible();
-		await expect(member.page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+		await ws.openSharing(member.page);
+		await expect(ws.shareAction(member.page)).toHaveCount(0);
+		await ws.closeSharing(member.page);
 	});
 
 	await test.step("Can edit lets the member share; removing the team takes it away", async () => {
-		await page.getByRole("button", { name: "Share", exact: true }).click();
+		await ws.openShare(page);
 		const share = page.getByRole("dialog", { name: `Share “Pay rules ${mark}”` });
-		await teamRow(share, hr).getByRole("button", { name: /^What / }).click();
+		await teamRow(share, hr)
+			.getByRole("button", { name: /^What / })
+			.click();
 		await page.getByRole("menuitem", { name: /^Can edit/ }).click();
 		await expect(teamRow(share, hr).getByRole("button", { name: /^What / })).toHaveText("Can edit");
-		await expect.poll(async () => (await jsonOf<{ workspace: { access: string } }>(await member.page.request.get(`/api/workspaces/${workspace.id}`))).workspace.access).toBe("edit");
+		await expect
+			.poll(async () => (await jsonOf<{ workspace: { access: string } }>(await member.page.request.get(`/api/workspaces/${workspace.id}`))).workspace.access)
+			.toBe("edit");
 		await member.page.reload();
-		await expect(member.page.getByRole("button", { name: "Share", exact: true })).toBeVisible();
+		await ws.openSharing(member.page);
+		await expect(ws.shareAction(member.page)).toBeVisible();
+		await ws.closeSharing(member.page);
 
-		await teamRow(share, hr).getByRole("button", { name: /^What / }).click();
+		await teamRow(share, hr)
+			.getByRole("button", { name: /^What / })
+			.click();
 		await page.getByRole("menuitem", { name: "Remove" }).click();
 		await expect(teamRow(share, hr)).toHaveCount(0);
 		await expect.poll(async () => (await member.page.request.get(`/api/workspaces/${workspace.id}`)).status()).toBe(404);

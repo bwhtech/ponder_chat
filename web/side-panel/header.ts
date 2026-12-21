@@ -21,6 +21,7 @@ export function panelHeader(item: PanelItem | null, rows: number | null, sources
 	if (item?.type === "file") return fileHeader(item.file, rows);
 	if (item?.type === "details") return detailsHeader(item.details.document.name, item.details.document.mediaType);
 	if (item?.type === "sources") return sourcesHeader(item.sources.workspaceName, sourcesCount ?? item.sources.documents().length);
+	if (item?.type === "chats") return chatsHeader(item.chats.workspaceName, item.chats.chats().length);
 	if (item?.type === "page")
 		return {
 			title: item.page.sourceName,
@@ -40,6 +41,20 @@ function sourcesHeader(workspaceName: string, total: number): PanelHeader {
 		title: "Sources",
 		label: workspaceName ? `Sources in “${workspaceName}”` : "Sources",
 		icon: "lucide-files",
+		ink: "text-ink-gray-6",
+		meta: total > 0 ? total.toLocaleString() : "",
+		copyLabel: "",
+		download: null,
+		inset: false,
+	};
+}
+
+/** A workspace's Chats list in the side panel. */
+function chatsHeader(workspaceName: string, total: number): PanelHeader {
+	return {
+		title: "Your chats",
+		label: workspaceName ? `Chats in “${workspaceName}”` : "Your chats",
+		icon: "lucide-message-circle",
 		ink: "text-ink-gray-6",
 		meta: total > 0 ? total.toLocaleString() : "",
 		copyLabel: "",

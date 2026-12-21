@@ -16,6 +16,7 @@ import {
 	viewDocumentDetails,
 	viewFile,
 	viewInPanel,
+	viewWorkspaceChats,
 	viewWorkspaceSources,
 } from "./panel";
 
@@ -122,6 +123,9 @@ describe("web/side-panel/panel", () => {
 		expect(panelItem.value).toMatchObject({ type: "sources", key: "sources:w1" });
 		expect(panelBack.value).toBeNull();
 		returnToSources();
+		viewWorkspaceChats({ workspaceId: "w1", workspaceName: "HQ", shared: false, chats: () => [], onOpen: () => undefined });
+		expect(panelItem.value).toMatchObject({ type: "chats", key: "chats:w1" });
+		expect(panelBack.value).toBeNull();
 		closePanel();
 		expect(panelItem.value).toBeNull();
 	});

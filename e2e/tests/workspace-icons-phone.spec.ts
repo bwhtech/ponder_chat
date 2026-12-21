@@ -1,5 +1,5 @@
 import { addConnector, FRAPPE } from "../dashboards.ts";
-import { createWorkspace } from "../workspaces.ts";
+import { createWorkspace, workspacePage as ws } from "../workspaces.ts";
 import { expect, test } from "../fixtures.ts";
 
 test("choose an icon in the phone sheet without losing the workspace draft", async ({ page, person }) => {
@@ -23,7 +23,7 @@ test("choose an icon in the dashboard sheet without losing the title or page", a
 	const workspace = await createWorkspace(page, "Inventory");
 	await addConnector(page, workspace.id, "Warehouse", FRAPPE);
 	await page.goto(`/?w=${workspace.slug}`);
-	await page.locator('[data-slot="workspace-setup-step"][data-step="dashboards"]:not([inert])').getByRole("button").click();
+	await ws.dashboards(page).getByRole("button", { name: "Add dashboard", exact: true }).click();
 	const form = page.locator('[data-slot="dashboard-form"]');
 	await form.getByLabel("Title").fill("Reorder levels");
 	await form.getByLabel("Page").fill("/app/items");

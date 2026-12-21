@@ -1,23 +1,21 @@
 <script setup lang="ts">
 import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import IconPicker from "./icons/IconPicker.vue";
-import { Button, Dropdown } from "frappe-ui";
+import { Button, Dropdown, Skeleton } from "frappe-ui";
 import { computed, onBeforeUnmount, ref } from "vue";
-import { accessIcon, canDelete, canEdit, canShare, type WorkspaceSummary } from "./store";
+import { accessIcon, canDelete, canEdit, canShare, type WorkspaceDetail, type WorkspaceSummary } from "./store";
 import type { TitleHandle } from "./handles";
+import WorkspacePeopleMenu from "./WorkspacePeopleMenu.vue";
 import WorkspaceTitle from "./WorkspaceTitle.vue";
 
 /**
- * The workspace page's title row: its editable icon and name, and what the person
- * may change. People who can edit rename it by its name, or with Rename in the ⋯ menu, and
- * share it with Share; on a phone Share moves into the menu. Whoever can delete it (its owner;
- * admins while it is open to everyone) gets Delete. Everything here comes from the sidebar's
- * row, so it draws at once; the actions wait (`ready`) for the workspace itself.
+ * The workspace page's title row: its editable icon and name, the overlapping avatar group
+ * showing who has access (opening a Popover/BottomSheet to inspect or share), and the ⋯ menu
+ * for Rename, Share, and Delete.
  */
-const props = defineProps<{ workspace: Omit<WorkspaceSummary, "pinned">; ready: boolean }>();
+const props = defineProps<{ workspace: Omit<WorkspaceSummary, "pinned">; detail?: WorkspaceDetail; ready: boolean }>();
 const emit = defineEmits<{ rename: [name: string]; icon: [icon: string | null]; share: []; delete: [] }>();
 
-// Tailwind's sm: the Share button shows from here.
 const wideScreen = matchMedia("(min-width: 640px)");
 const wide = ref(wideScreen.matches);
 const onWidth = () => (wide.value = wideScreen.matches);
@@ -29,15 +27,11 @@ const shares = computed(() => canShare(props.workspace));
 const edits = computed(() => canEdit(props.workspace));
 const deletes = computed(() => canDelete(props.workspace));
 const menu = computed(() => [
-	...(shares.value && !wide.value ? [{ label: "Share", icon: "lucide-share-2", onClick: () => emit("share") }] : []),
+	...(shares.value ? [{ label: "Share", icon: "lucide-share-2", onClick: () => emit("share") }] : []),
 	...(edits.value ? [{ label: "Rename", icon: "lucide-pencil", onClick: renameAfterMenu }] : []),
 	...(deletes.value ? [{ label: "Delete", icon: "lucide-trash-2", theme: "red" as const, onClick: () => emit("delete") }] : []),
 ]);
 
-/**
- * The menu gives focus back to ⋯ once it has closed (in a timeout). The field opens after
- * that, or it would lose focus at once and end the rename.
- */
 let renameOnFocus = false;
 function renameAfterMenu() {
 	renameOnFocus = true;
@@ -57,9 +51,10 @@ function onMenuFocus() {
 		<WorkspaceIcon :name="workspace.icon" :fallback="accessIcon(workspace)" class="size-4" />
 	</span>
 	<WorkspaceTitle ref="title" :name="workspace.name" :editable="ready && edits" @rename="emit('rename', $event)" />
-	<div v-if="shares || edits || deletes" class="flex shrink-0 items-center gap-1">
-		<Button v-if="shares && wide" icon-left="lucide-share-2" label="Share" :disabled="!ready" @click="emit('share')" />
-		<Dropdown :options="menu" align="end">
+	<div class="flex shrink-0 items-center gap-1">
+		<WorkspacePeopleMenu v-if="detail" :detail="detail" :phone="!wide" :disabled="!ready" @share="emit('share')" />
+		<Skeleton v-else-if="shares && wide" class="h-7 w-14 rounded-full" />
+		<Dropdown v-if="menu.length" :options="menu" align="end">
 			<Button
 				variant="ghost"
 				icon="lucide-ellipsis"

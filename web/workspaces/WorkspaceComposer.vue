@@ -21,7 +21,7 @@ import WebTools from "../WebTools.vue";
  * chat's draft does. Web starts off, so the chat answers from the workspace's Sources (web-tools.ts). The box sits at the top of the workspace column, so
  * the $ menu opens below it.
  */
-const props = defineProps<{ workspaceId: string; name: string; disabled?: boolean }>();
+const props = defineProps<{ workspaceId: string; name: string; disabled?: boolean; elevated?: boolean }>();
 const emit = defineEmits<{ ask: [message: FirstMessage] }>();
 
 const input = ref("");
@@ -74,7 +74,14 @@ function ask({ text, files }: { text: string; files: File[] }) {
 				@choose="skills.choose"
 				@hover="(index) => (skills.active.value = index)"
 			/>
-			<PromptInput v-model="input" :disabled="unavailable" :accept="acceptedFiles" :ready="skills.chosen.value.length > 0" @submit="ask">
+			<PromptInput
+				v-model="input"
+				:disabled="unavailable"
+				:accept="acceptedFiles"
+				:ready="skills.chosen.value.length > 0"
+				:class="elevated ? 'shadow-md dark:border-outline-gray-3' : undefined"
+				@submit="ask"
+			>
 				<PromptInputHeader />
 				<div v-if="skills.chosen.value.length" data-slot="prompt-input-skills" class="flex flex-wrap gap-1.5 px-3 pt-3 [@media(pointer:coarse)]:gap-y-5">
 					<SkillChip v-for="skill in skills.chosen.value" :key="skill" :name="skill" removable @remove="skills.remove(skill)" />

@@ -17,26 +17,56 @@ const stubs = await vi.hoisted(async () => {
 		name: "Button",
 		props: { label: { type: String, default: "" } },
 		emits: ["click"],
-		setup: (props, { slots, emit }) => () => vue.h("button", { type: "button", "data-stub": "Button", onClick: () => emit("click") }, [props.label, slots.default?.()]),
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "Button", onClick: () => emit("click") }, [props.label, slots.default?.()]),
 	});
 	// A menu's options, flat or in groups, each as a button.
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
 		props: { options: { type: Array as () => (Option | Group)[], default: () => [] } },
-		setup: (props, { slots }) => () =>
-			vue.h("div", { "data-stub": "Dropdown" }, [
-				slots.default?.(),
-				...props.options
-					.flatMap((entry) => ("options" in entry ? entry.options : [entry]))
-					.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, [option.label, option.slots?.suffix?.()])),
-			]),
+		setup:
+			(props, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Dropdown" }, [
+					slots.default?.(),
+					...props.options
+						.flatMap((entry) => ("options" in entry ? entry.options : [entry]))
+						.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, [option.label, option.slots?.suffix?.()])),
+				]),
 	});
 	const Dialog = vue.defineComponent({
 		name: "Dialog",
 		props: { open: Boolean, title: { type: String, default: "" } },
-		setup: (props, { slots }) => () => (props.open ? vue.h("div", { "data-stub": "Dialog", role: "dialog" }, [vue.h("h3", props.title), slots.default?.()]) : null),
+		setup:
+			(props, { slots }) =>
+			() =>
+				props.open ? vue.h("div", { "data-stub": "Dialog", role: "dialog" }, [vue.h("h3", props.title), slots.default?.()]) : null,
 	});
-	const Avatar = vue.defineComponent({ name: "Avatar", props: { label: { type: String, default: "" } }, setup: (props) => () => vue.h("span", { "data-stub": "Avatar" }, props.label) });
+	const Avatar = vue.defineComponent({
+		name: "Avatar",
+		props: { label: { type: String, default: "" }, theme: { type: String, default: "" } },
+		setup: (props) => () => vue.h("span", { "data-stub": "Avatar", "data-theme": props.theme }, props.label),
+	});
+	const Popover = vue.defineComponent({
+		name: "Popover",
+		props: { open: Boolean },
+		emits: ["update:open"],
+		setup:
+			(_, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Popover" }, [slots.trigger?.(), slots.default?.()]),
+	});
+	const BottomSheet = vue.defineComponent({
+		name: "BottomSheet",
+		props: { open: Boolean, title: { type: String, default: "" } },
+		emits: ["update:open"],
+		setup:
+			(props, { slots }) =>
+			() =>
+				props.open ? vue.h("div", { "data-stub": "BottomSheet" }, [vue.h("h3", props.title), slots.default?.()]) : null,
+	});
 	type ComboOption = { label: string; value: string };
 	const Combobox = vue.defineComponent({
 		name: "Combobox",
@@ -48,18 +78,20 @@ const stubs = await vi.hoisted(async () => {
 			emptyText: { type: String, default: "" },
 		},
 		emits: ["update:modelValue", "update:query", "update:open"],
-		setup: (props, { emit }) => () =>
-			vue.h("div", { "data-stub": "Combobox", "data-loading": String(props.loading), "data-empty": props.emptyText, "data-query": props.query }, [
-				vue.h("input", { "data-query-input": "", value: props.query, onInput: (event: Event) => emit("update:query", (event.target as HTMLInputElement).value) }),
-				vue.h("button", { type: "button", "data-combo-open": "", onClick: () => emit("update:open", true) }),
-				vue.h("button", { type: "button", "data-combo-close": "", onClick: () => emit("update:open", false) }),
-				vue.h("button", { type: "button", "data-combo-stray": "", onClick: () => emit("update:modelValue", "nobody") }),
-				...props.options.flatMap((group) =>
-					group.options.map((option) => vue.h("button", { type: "button", "data-pick": option.value, onClick: () => emit("update:modelValue", option.value) }, option.label)),
-				),
-			]),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("div", { "data-stub": "Combobox", "data-loading": String(props.loading), "data-empty": props.emptyText, "data-query": props.query }, [
+					vue.h("input", { "data-query-input": "", value: props.query, onInput: (event: Event) => emit("update:query", (event.target as HTMLInputElement).value) }),
+					vue.h("button", { type: "button", "data-combo-open": "", onClick: () => emit("update:open", true) }),
+					vue.h("button", { type: "button", "data-combo-close": "", onClick: () => emit("update:open", false) }),
+					vue.h("button", { type: "button", "data-combo-stray": "", onClick: () => emit("update:modelValue", "nobody") }),
+					...props.options.flatMap((group) =>
+						group.options.map((option) => vue.h("button", { type: "button", "data-pick": option.value, onClick: () => emit("update:modelValue", option.value) }, option.label)),
+					),
+				]),
 	});
-	return { Button, Dropdown, Dialog, Avatar, Combobox };
+	return { Button, Dropdown, Dialog, Avatar, Popover, BottomSheet, Combobox };
 });
 
 const mocks = vi.hoisted(() => ({
@@ -98,7 +130,15 @@ const sharing = await vi.hoisted(async () => {
 	};
 });
 
-vi.mock("frappe-ui", () => ({ Button: stubs.Button, Dropdown: stubs.Dropdown, Dialog: stubs.Dialog, Avatar: stubs.Avatar, Combobox: stubs.Combobox }));
+vi.mock("frappe-ui", () => ({
+	Button: stubs.Button,
+	Dropdown: stubs.Dropdown,
+	Dialog: stubs.Dialog,
+	Avatar: stubs.Avatar,
+	Popover: stubs.Popover,
+	BottomSheet: stubs.BottomSheet,
+	Combobox: stubs.Combobox,
+}));
 vi.mock("../dialogs", () => ({ dialog: { confirm: mocks.confirm, danger: mocks.danger } }));
 vi.mock("../toasts", () => ({ toast: { info: mocks.toastInfo, error: mocks.toastError } }));
 vi.mock("./sharing", () => ({
@@ -137,7 +177,7 @@ import { me } from "../account";
 import { workspaceDialog } from "./dialogs";
 import PeoplePicker from "./PeoplePicker.vue";
 import ShareDialog from "./ShareDialog.vue";
-import WorkspacePeople from "./WorkspacePeople.vue";
+import WorkspacePeopleMenu from "./WorkspacePeopleMenu.vue";
 
 const ADA = { id: "u1", name: "Ada", email: "ada@example.com" };
 const BO = { id: "u2", name: "Bo", email: "bo@example.com" };
@@ -191,9 +231,15 @@ describe("ShareDialog", () => {
 		return { wrapper, request, option };
 	}
 
-
 	it("hands its changes to the queue, and the queue's calls to the server", async () => {
-		const { wrapper, request, option } = share(detail({ members: [{ ...ADA, access: "edit" }, { ...BO, id: "u9", access: "ask" }] }));
+		const { wrapper, request, option } = share(
+			detail({
+				members: [
+					{ ...ADA, access: "edit" },
+					{ ...BO, id: "u9", access: "ask" },
+				],
+			}),
+		);
 		expect(wrapper.get("h3").text()).toBe("Share “Research”");
 		expect(wrapper.findAll("[data-slot=workspace-member]")[0]?.text()).toContain("You");
 
@@ -410,24 +456,50 @@ describe("PeoplePicker", () => {
 	});
 });
 
-describe("WorkspacePeople", () => {
-	it("lists the owner, members and teams to whoever can share it", () => {
-		const wrapper = mount(WorkspacePeople, {
-			props: { detail: detail({ access: "owner", owner: ADA, members: [{ ...BO, access: "ask" }], teams: [team(), team({ id: "t9", name: "Old", archived: true })] }) },
+describe("WorkspacePeopleMenu", () => {
+	it("shows overlapping colored avatars, overflow count, and lists owner, members, and teams", async () => {
+		const wrapper = mount(WorkspacePeopleMenu, {
+			props: {
+				detail: detail({
+					access: "owner",
+					canShare: true,
+					owner: ADA,
+					members: [
+						{ ...BO, access: "ask" },
+						{ ...CY, access: "edit" },
+					],
+					teams: [team(), team({ id: "t9", name: "Old", archived: true })],
+				}),
+			},
 		});
+		expect(wrapper.find("[data-slot=workspace-people-add]").exists()).toBe(true);
+		expect(wrapper.get("[data-slot=workspace-people-trigger]").text()).toContain("+2");
+		expect(wrapper.findAll("[data-stub=Avatar]").some((avatar) => avatar.attributes("data-theme") === "blue")).toBe(true);
 		expect(wrapper.text()).toContain("Owner");
 		expect(wrapper.text()).toContain("Old (archived)");
 		expect(wrapper.text()).toContain("No access");
+
+		await wrapper.get("[data-slot=workspace-share-action]").trigger("click");
+		expect(wrapper.emitted("share")).toHaveLength(1);
 	});
 
-	it("counts the members someone who can only ask can't see by name", () => {
-		const asking = mount(WorkspacePeople, { props: { detail: detail({ members: undefined, access: "ask", memberCount: 3 }) } });
+	it("counts hidden members for non-sharers and opens a BottomSheet on phones", async () => {
+		const asking = mount(WorkspacePeopleMenu, { props: { detail: detail({ members: undefined, access: "ask", canShare: false, memberCount: 3 }) } });
+		expect(asking.find("[data-slot=workspace-people-add]").exists()).toBe(false);
 		expect(asking.text()).toContain("2 more people");
-		const open = mount(WorkspacePeople, { props: { detail: detail({ members: undefined, access: "ask", orgAccess: "ask", memberCount: 1 }) } });
+
+		const open = mount(WorkspacePeopleMenu, { props: { detail: detail({ members: undefined, access: "ask", canShare: false, orgAccess: "ask", memberCount: 1 }) } });
 		expect(open.text()).toContain("1 more person");
-		const none = mount(WorkspacePeople, { props: { detail: detail({ members: undefined, access: "none", memberCount: 0 }) } });
+
+		const none = mount(WorkspacePeopleMenu, { props: { detail: detail({ members: undefined, access: "none", canShare: false, memberCount: 0 }) } });
 		expect(none.text()).not.toContain("more");
+
 		me.value = null;
-		expect(mount(WorkspacePeople, { props: { detail: detail({ members: undefined, access: "owner" }) } }).text()).toContain("You");
+		const phone = mount(WorkspacePeopleMenu, { props: { detail: detail({ members: undefined, access: "owner", canShare: true }), phone: true } });
+		await phone.get("[data-slot=workspace-people-trigger]").trigger("click");
+		await nextTick();
+		expect(phone.get("[data-stub=BottomSheet]").text()).toContain("You");
+		await phone.get("[data-slot=workspace-share-action]").trigger("click");
+		expect(phone.emitted("share")).toHaveLength(1);
 	});
 });

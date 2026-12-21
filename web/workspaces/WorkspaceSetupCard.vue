@@ -18,21 +18,25 @@ import WorkspaceSetupArt from "./WorkspaceSetupArt.vue";
  * already names the step. A card has no title: the scene, the line and the button. A row puts
  * what it does ("Add instructions") where the title was, and is named for that alone.
  */
-const props = defineProps<{ step: SetupStep; busy?: boolean; dropping?: boolean; compact?: boolean; horizontal?: boolean; untitled?: boolean }>();
+const props = defineProps<{ step: SetupStep; busy?: boolean; dropping?: boolean; compact?: boolean; horizontal?: boolean; untitled?: boolean; artSize?: "sm" | "md" | "card" }>();
 const emit = defineEmits<{ act: [] }>();
 
 const label = computed(() => (props.busy ? "Uploading…" : props.dropping ? "Drop to upload" : props.step.action));
 const titleId = computed(() => `workspace-setup-${props.step.key}${props.compact ? "-row" : ""}`);
 const descriptionId = computed(() => `${titleId.value}-description`);
+const resolvedArtSize = computed<"sm" | "md" | "card">(() => props.artSize ?? (props.compact || props.horizontal ? "md" : "card"));
+const smallRow = computed(() => props.compact && resolvedArtSize.value === "sm");
 </script>
 
 <template>
 	<article
-		class="group relative flex rounded-6 border border-outline-gray-1 bg-surface-base p-2 shadow-sm dark:border-outline-gray-2"
+		class="group relative flex border border-outline-gray-1 bg-surface-base dark:border-outline-gray-2"
 		:class="
-			compact || horizontal
-				? 'items-center gap-3 pe-3 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 motion-reduce:transition-none'
-				: 'flex-col transition-[transform,border-color] duration-[120ms] ease-out-strong can-hover:hover:border-outline-gray-2 has-[button:active]:scale-[0.99] motion-reduce:transition-none'
+			smallRow
+				? 'items-center gap-2.5 rounded-4 p-1.5 pe-2.5 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 motion-reduce:transition-none'
+				: compact || horizontal
+					? 'items-center gap-3 rounded-5 p-2 pe-3 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 motion-reduce:transition-none'
+					: 'flex-col rounded-6 p-2 shadow-sm transition-[transform,border-color] duration-[120ms] ease-out-strong can-hover:hover:border-outline-gray-2 has-[button:active]:scale-[0.99] motion-reduce:transition-none'
 		"
 		:aria-labelledby="untitled ? undefined : titleId"
 		data-slot="workspace-setup-step"
@@ -40,7 +44,7 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 		:data-layout="compact ? 'row' : 'card'"
 	>
 		<div class="relative shrink-0">
-			<WorkspaceSetupArt :kind="step.key" :compact="compact || horizontal" />
+			<WorkspaceSetupArt :kind="step.key" :size="resolvedArtSize" />
 			<Transition
 				enter-from-class="opacity-0"
 				enter-active-class="transition-opacity duration-[120ms] ease-out-strong motion-reduce:transition-none"
@@ -60,9 +64,9 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 
 		<template v-if="compact || horizontal">
 			<div class="min-w-0 flex-1">
-				<h3 v-if="!untitled" :id="titleId" class="text-base font-medium text-ink-gray-9">{{ step.title }}</h3>
-				<p v-else class="text-base font-medium text-ink-gray-9">{{ step.action }}</p>
-				<p :id="descriptionId" class="mt-0.5 text-pretty text-p-sm text-ink-gray-6">{{ busy || dropping ? label : step.description }}</p>
+				<h3 v-if="!untitled" :id="titleId" :class="smallRow ? 'text-sm font-medium text-ink-gray-9' : 'text-base font-medium text-ink-gray-9'">{{ step.title }}</h3>
+				<p v-else :class="smallRow ? 'text-sm font-medium text-ink-gray-9' : 'text-base font-medium text-ink-gray-9'">{{ step.action }}</p>
+				<p :id="descriptionId" class="mt-0.5 text-pretty text-ink-gray-6" :class="smallRow ? 'text-xs' : 'text-p-sm'">{{ busy || dropping ? label : step.description }}</p>
 			</div>
 			<Button
 				v-if="!compact"
@@ -79,7 +83,8 @@ const descriptionId = computed(() => `${titleId.value}-description`);
 				<!-- Over the whole row: the row is the button. -->
 				<button
 					type="button"
-					class="absolute inset-0 cursor-pointer rounded-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+					class="absolute inset-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+					:class="smallRow ? 'rounded-4' : 'rounded-5'"
 					:aria-label="untitled ? step.action : `${step.title}: ${step.action}`"
 					:aria-describedby="descriptionId"
 					:disabled="busy"

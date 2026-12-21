@@ -32,11 +32,13 @@ const props = defineProps<{ embedded?: boolean }>();
 const PdfPages = defineAsyncComponent({ loader: () => import("./PdfPages.vue"), loadingComponent: PdfPagesPlaceholder, delay: 0 });
 const DocumentDetails = defineAsyncComponent({ loader: () => import("../workspaces/DocumentDetails.vue"), loadingComponent: DocumentDetailsPlaceholder, delay: 0 });
 const SourcesPanel = defineAsyncComponent(() => import("../workspaces/SourcesPanel.vue"));
+const WorkspaceChatsPanel = defineAsyncComponent(() => import("../workspaces/WorkspaceChatsPanel.vue"));
 const SourcePage = defineAsyncComponent(() => import("../workspaces/SourcePage.vue"));
 
 const item = panelItem;
 const details = computed(() => (item.value?.type === "details" ? item.value.details : null));
 const sources = computed(() => (item.value?.type === "sources" ? item.value.sources : null));
+const chats = computed(() => (item.value?.type === "chats" ? item.value.chats : null));
 const sourcesPanel = ref<{ pick: () => void }>();
 const sourcesUploads = workspaceUploadQueue(() => sources.value?.workspaceId ?? "");
 const sourcesTotal = computed(() => (sources.value ? sources.value.documents().length + sourcesUploads.activeCount.value : undefined));
@@ -115,7 +117,7 @@ onBeforeUnmount(() => {
 			:class="
 				embedded
 					? 'outline-none flex min-h-0 flex-1 flex-col bg-surface-base'
-					: 'outline-none fixed inset-0 z-30 flex flex-col bg-surface-base pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] pt-[env(safe-area-inset-top,0px)] lg:static lg:z-auto lg:w-[clamp(380px,46vw,880px)] lg:shrink-0 lg:border-l lg:border-outline-gray-1 lg:p-0'
+					: 'outline-none fixed inset-0 z-30 flex flex-col bg-surface-base pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] pt-[env(safe-area-inset-top,0px)] lg:static lg:z-auto lg:min-w-0 lg:flex-1 lg:p-0'
 			"
 		>
 			<header class="flex min-h-12 shrink-0 items-center gap-2 border-b border-outline-gray-1 pr-2" :class="embedded ? 'pl-2' : 'pl-4 sm:pl-5'">
@@ -194,6 +196,7 @@ onBeforeUnmount(() => {
 			<div :key="item.key" class="min-h-0 flex-1 overflow-auto overscroll-contain" :class="header.inset ? 'bg-surface-gray-1' : ''">
 				<DocumentDetails v-if="details" :request="details" :log-open="logOpen" />
 				<SourcesPanel v-else-if="sources" ref="sourcesPanel" :request="sources" />
+				<WorkspaceChatsPanel v-else-if="chats" :request="chats" />
 				<SourcePage v-else-if="citedPage" :page="citedPage" />
 				<DocumentView v-else-if="artifact?.kind === 'document'" :artifact="artifact" />
 				<SlidesView v-else-if="artifact?.kind === 'slides'" :artifact="artifact" class="p-4 sm:p-6" />

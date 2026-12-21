@@ -6,8 +6,8 @@ import { expect, jsonOf, randomIp, signIn, uniqueEmail, type Fake, type Person }
 
 /**
  * What the workspace tests share (workspaces.spec.ts, workspaces-documents.spec.ts,
- * exfiltration.spec.ts): another person in a browser of their own, and a workspace with
- * documents made through the API, for tests about what happens after.
+ * exfiltration.spec.ts and others): another person in a browser of their own, a workspace with
+ * documents made through the API, for tests about what happens after, and the workspace page.
  */
 export type Other = { page: Page; person: Person; context: BrowserContext };
 export type Upload = { name: string; mimeType: string; buffer: Buffer };
@@ -59,7 +59,10 @@ export async function documentOf(page: Page, workspaceId: string, idOrName: stri
 
 /** A PDF with each line of `text` on a page of its own: workspaces take PDFs only (RAG Max reads them). Headings lose their "#". */
 export function pdfFile(name: string, text: string): Upload {
-	const lines = text.split("\n").map((line) => line.replace(/^#+\s*/, "").trim()).filter(Boolean);
+	const lines = text
+		.split("\n")
+		.map((line) => line.replace(/^#+\s*/, "").trim())
+		.filter(Boolean);
 	return { name, mimeType: "application/pdf", buffer: textPdf(lines) };
 }
 
@@ -85,15 +88,86 @@ export async function createSkill(page: Page, name: string, description: string,
 	expect(response.ok(), await response.text()).toBe(true);
 }
 
-/** The workspace page's message box and its field, and the page's scroller. */
+const view = (page: Page) => page.locator('[data-slot="workspace-view"]');
+/** A section of the workspace page, by its heading. Scoped to the page, so the side panel's own lists don't match. */
+const section = (name: string) => (page: Page) => view(page).getByRole("region", { name, exact: true });
+const chats = section("Your chats");
+const instructions = section("Instructions");
+const sources = section("Sources");
+/** Who has access, in the header: their avatars, and a + for a person who can share. Its name says how many. */
+const people = (page: Page) => page.locator('[data-slot="workspace-people-trigger"]');
+const sharing = (page: Page) => page.locator('[data-slot="workspace-sharing"]');
+/** Share in who has access: there only for a person who can share. */
+const shareAction = (page: Page) => sharing(page).getByRole("button", { name: /^(Share workspace|Manage sharing)$/ });
+
+/** Opens who has access from the header's people: a popover, or a sheet on a phone. */
+async function openSharing(page: Page) {
+	await people(page).click();
+	await expect(sharing(page)).toBeVisible();
+	return sharing(page);
+}
+
+async function closeSharing(page: Page) {
+	await page.keyboard.press("Escape");
+	await expect(sharing(page)).toBeHidden();
+}
+
+/**
+ * The workspace page (`/?w=<slug>`), as a person finds its parts: by their headings and
+ * names, so a test says what it does and only this object knows where each part sits.
+ * Where things sit is for workspace-layout.spec.ts and workspace-layout-phone.spec.ts.
+ */
 export const workspacePage = {
+	view,
 	box: (page: Page) => page.locator('[data-slot="workspace-composer"] [data-slot="prompt-input"]'),
 	field: (page: Page) => page.locator('[data-slot="workspace-composer"] textarea'),
-	scrollToEnd: (page: Page) => page.locator('[data-slot="workspace-view"]').evaluate((view) => view.scrollTo({ top: view.scrollHeight })),
+	scrollToEnd: (page: Page) => view(page).evaluate((element) => element.scrollTo({ top: element.scrollHeight })),
 	/** Nothing covers the middle of the element where it is now: a click there reaches it without scrolling. */
 	reachable: (target: Locator) =>
 		target.evaluate((element) => {
 			const { left, top, width, height } = element.getBoundingClientRect();
 			return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
 		}),
+
+	chats,
+	/** Your chats' rows: the five newest. */
+	chatRows: (page: Page) => chats(page).getByRole("listitem"),
+	/** Opens every chat in the side panel; there only when there are more than five. */
+	viewAllChats: (page: Page) => chats(page).getByRole("button", { name: /^View all \d+ chats$/ }),
+	/** Your chats with none in it yet. */
+	noChats: (page: Page) => chats(page).getByText(/^No chats in /),
+	dashboards: section("Dashboards"),
+	/** The card of the workspace's Instructions, Sources and Connectors. */
+	about: section("About this workspace"),
+	instructions,
+	sources,
+	/** Sources with nothing in it yet: the row that uploads the first files, and takes files dropped on it. */
+	emptySources: (page: Page) => sources(page).locator('[data-slot="document-upload-area"]'),
+	connectors: section("Connectors"),
+
+	people,
+	sharing,
+	openSharing,
+	closeSharing,
+	shareAction,
+	/** Opens Share from the header's people. */
+	openShare: async (page: Page) => {
+		await openSharing(page);
+		await shareAction(page).click();
+	},
+
+	/** Adds instructions from the empty Instructions section. */
+	addInstructions: async (page: Page, text: string) => {
+		await instructions(page).getByRole("button", { name: "Add instructions", exact: true }).click();
+		const dialog = page.getByRole("dialog", { name: "Instructions" });
+		await dialog.getByRole("textbox", { name: "Instructions" }).fill(text);
+		await dialog.getByRole("button", { name: "Save" }).click();
+		await expect(dialog).toHaveCount(0);
+	},
+	/** Picks files with the empty Sources section's button. */
+	uploadFromEmpty: async (page: Page, ...files: Upload[]) => {
+		const chooser = page.waitForEvent("filechooser");
+		await sources(page).getByRole("button", { name: "Upload files", exact: true }).click();
+		await (await chooser).setFiles(files);
+	},
 };

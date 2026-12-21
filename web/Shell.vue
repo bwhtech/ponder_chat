@@ -18,6 +18,7 @@ import SidebarPlaceholder from "./SidebarPlaceholder.vue";
 import { useSidebarShortcut } from "./sidebar";
 import { afterLoad, prefetchChat } from "./preload";
 import { closePanel, panelInDrawer, panelItem, viewInPanel } from "./side-panel/panel";
+import ResizableSplitPanel from "./side-panel/ResizableSplitPanel.vue";
 import { useThemeMenu } from "./theme-menu";
 import { useThreads } from "./threads";
 import { openWorkspaceDialog, workspaceDialogUsed } from "./workspaces/dialogs";
@@ -99,15 +100,10 @@ const onWidth = () => (wide.value = wideScreen.matches);
 wideScreen.addEventListener("change", onWidth);
 onBeforeUnmount(() => wideScreen.removeEventListener("change", onWidth));
 useSidebarShortcut(() => wide.value);
-// Below Tailwind's lg the side panel covers the page (SidePanel.vue): what is behind it takes
+// Below Tailwind's lg the side panel covers the page (ResizableSplitPanel.vue): what is behind it takes
 // no focus and no clicks until it closes.
-const panelScreen = matchMedia("(min-width: 1024px)");
-const panelBeside = ref(panelScreen.matches);
-const onPanelWidth = () => (panelBeside.value = panelScreen.matches);
-panelScreen.addEventListener("change", onPanelWidth);
-onBeforeUnmount(() => panelScreen.removeEventListener("change", onPanelWidth));
-// A Dashboard's chat drawer shows what its chat opens itself (panel.ts panelInDrawer): the side panel is not drawn then.
-const panelCovers = computed(() => Boolean(panelItem.value) && !panelInDrawer.value && !panelBeside.value);
+const sidePanelOpen = computed(() => Boolean(panelItem.value) && !panelInDrawer.value);
+const panelCovers = ref(false);
 // The chats (ChatsPanel.vue), their own chunk. A wide screen fetches it beside the first code
 // (boot-page.ts). Until it is here, the sidebar or the sheet shows its layout with skeleton rows
 // (SidebarPlaceholder.vue), so nothing moves.
@@ -330,114 +326,133 @@ function onSaved() {
 				@open-usage="showSettings('usage')"
 			/>
 
-			<!-- The page's main landmark, as on the sign-in page: the open chat or a workspace. -->
-			<main class="flex min-w-0 flex-1 flex-col" data-slot="chat-column" :inert="panelCovers">
-				<!-- A Dashboard draws its own header too, full width, and its chat beside it. -->
-				<DashboardPage v-if="page === 'dashboard'" :key="dashboardPageKey" :workspace-key="openWorkspaceKey" :dashboard-key="openDashboardKey" @new-chat="newThread">
-					<template #start>
-						<SidebarHeaderControls flush @new-chat="newThread" />
-						<Button
-							class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
-							variant="ghost"
-							icon="lucide-panel-left"
-							aria-label="Chats"
-							@click="sheetOpen = true"
-						/>
-					</template>
-				</DashboardPage>
-				<!-- A workspace draws its own header, wider, for its side panel. -->
-				<WorkspacePage
-					v-else-if="page === 'workspace'"
-					:slug-or-id="openWorkspaceKey"
-					:key="openWorkspace?.id ?? openWorkspaceKey"
-					@open-chat="pick"
-					@ask="askInWorkspace"
-					@deleted="newThread"
-					@new-chat="newThread"
-				>
-					<template #rail><SidebarHeaderControls @new-chat="newThread" /></template>
-					<template #start
-						><Button
-							class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
-							variant="ghost"
-							icon="lucide-panel-left"
-							aria-label="Chats"
-							@click="sheetOpen = true"
-					/></template>
-					<template #end
-						><Button
-							class="-mr-1.5 md:hidden relative after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']"
-							variant="ghost"
-							icon="lucide-square-pen"
-							aria-label="New chat"
-							@click="newThread"
-					/></template>
-				</WorkspacePage>
-				<template v-else>
-					<!-- The title sits in the same 720px column as the chat, so it shares its leading edge.
+			<!-- The page's main landmark alongside the shared resizable side panel. -->
+			<ResizableSplitPanel
+				:open="sidePanelOpen"
+				main-id="shell-main"
+				panel-id="shell-side-panel"
+				:default-width="480"
+				:min-width="380"
+				:max-width="720"
+				resize-label="Resize side panel"
+				resize-title="Drag to resize side panel"
+				data-slot="shell-split"
+				@covered-change="panelCovers = $event"
+			>
+				<template #main>
+					<main class="flex min-h-0 min-w-0 flex-1 flex-col" data-slot="chat-column" :inert="panelCovers || undefined">
+						<!-- A Dashboard draws its own header too, full width, and its chat beside it. -->
+						<DashboardPage v-if="page === 'dashboard'" :key="dashboardPageKey" :workspace-key="openWorkspaceKey" :dashboard-key="openDashboardKey" @new-chat="newThread">
+							<template #start>
+								<SidebarHeaderControls flush @new-chat="newThread" />
+								<Button
+									class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
+									variant="ghost"
+									icon="lucide-panel-left"
+									aria-label="Chats"
+									@click="sheetOpen = true"
+								/>
+							</template>
+						</DashboardPage>
+						<!-- A workspace draws its own header, wider, for its side panel. -->
+						<WorkspacePage
+							v-else-if="page === 'workspace'"
+							:slug-or-id="openWorkspaceKey"
+							:key="openWorkspace?.id ?? openWorkspaceKey"
+							@open-chat="pick"
+							@ask="askInWorkspace"
+							@deleted="newThread"
+							@new-chat="newThread"
+						>
+							<template #rail><SidebarHeaderControls @new-chat="newThread" /></template>
+							<template #start
+								><Button
+									class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
+									variant="ghost"
+									icon="lucide-panel-left"
+									aria-label="Chats"
+									@click="sheetOpen = true"
+							/></template>
+							<template #end
+								><Button
+									class="-mr-1.5 md:hidden relative after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']"
+									variant="ghost"
+									icon="lucide-square-pen"
+									aria-label="New chat"
+									@click="newThread"
+							/></template>
+						</WorkspacePage>
+						<template v-else>
+							<!-- The title sits in the same 720px column as the chat, so it shares its leading edge.
 					     On phones the icon buttons pull out by their inner padding, so their glyphs sit on that edge too. -->
-					<header data-slot="chat-header" class="chat-header-grid flex min-h-12 shrink-0 border-b border-outline-gray-1">
-						<SidebarHeaderControls @new-chat="newThread" />
-						<div class="scroll-gutter-match flex items-center gap-2 md:col-start-2">
-							<Button
-								class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
-								variant="ghost"
-								icon="lucide-panel-left"
-								aria-label="Chats"
-								@click="sheetOpen = true"
-							/>
-							<div v-if="loading && !currentThread" class="flex h-[1lh] min-w-0 flex-1 items-center text-lg-semibold"><Skeleton class="h-4 w-48 max-w-full rounded-4" /></div>
-							<!-- frappe-ui's Breadcrumbs, as on /admin. Its parent crumb would keep its full width, so here it
+							<header data-slot="chat-header" class="chat-header-grid flex min-h-12 shrink-0 border-b border-outline-gray-1">
+								<SidebarHeaderControls @new-chat="newThread" />
+								<div class="scroll-gutter-match flex items-center gap-2 md:col-start-2">
+									<Button
+										class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
+										variant="ghost"
+										icon="lucide-panel-left"
+										aria-label="Chats"
+										@click="sheetOpen = true"
+									/>
+									<div v-if="loading && !currentThread" class="flex h-[1lh] min-w-0 flex-1 items-center text-lg-semibold"><Skeleton class="h-4 w-48 max-w-full rounded-4" /></div>
+									<!-- frappe-ui's Breadcrumbs, as on /admin. Its parent crumb would keep its full width, so here it
 							     takes at most half the line and truncates; the chat's title takes the rest. The title is also
 							     the page's heading for screen readers, as the h1 below is in a chat with no workspace. -->
-							<nav v-else-if="crumbs" class="flex min-w-0 flex-1" aria-label="Breadcrumb" data-slot="chat-breadcrumb">
-								<h1 class="sr-only">{{ crumbs.current }}</h1>
-								<component
-									:is="Breadcrumbs"
-									v-if="Breadcrumbs"
-									class="-ml-0.5 [&_a>span]:truncate [&_a]:min-w-0 [&_a]:max-w-[50%]"
-									:items="[crumbs.parent, { label: crumbs.current }]"
-								/>
-								<BreadcrumbsStandIn v-else class="-ml-0.5 [&_a>span]:truncate [&_a]:min-w-0 [&_a]:max-w-[50%]" :parent="crumbs.parent" :current="crumbs.current" />
-							</nav>
-							<h1 v-else class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9" :class="{ 'md:sr-only': !currentThread }">{{ currentThread?.title ?? "New chat" }}</h1>
-							<!-- A schedule's run: the way back to the schedule that made this chat. -->
-							<Button
-								v-if="currentThread?.scheduleId"
-								class="touch-target shrink-0 !text-ink-gray-6 md:-mr-1.5 max-md:[@media(pointer:coarse)]:mr-2"
-								variant="ghost"
-								icon="lucide-calendar-clock"
-								aria-label="Open this chat's schedule"
-								title="Open schedule"
-								data-slot="chat-schedule"
-								@click="openSettings('schedules', currentThread.scheduleId)"
+									<nav v-else-if="crumbs" class="flex min-w-0 flex-1" aria-label="Breadcrumb" data-slot="chat-breadcrumb">
+										<h1 class="sr-only">{{ crumbs.current }}</h1>
+										<component
+											:is="Breadcrumbs"
+											v-if="Breadcrumbs"
+											class="-ml-0.5 [&_a>span]:truncate [&_a]:min-w-0 [&_a]:max-w-[50%]"
+											:items="[crumbs.parent, { label: crumbs.current }]"
+										/>
+										<BreadcrumbsStandIn v-else class="-ml-0.5 [&_a>span]:truncate [&_a]:min-w-0 [&_a]:max-w-[50%]" :parent="crumbs.parent" :current="crumbs.current" />
+									</nav>
+									<h1 v-else class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9" :class="{ 'md:sr-only': !currentThread }">
+										{{ currentThread?.title ?? "New chat" }}
+									</h1>
+									<!-- A schedule's run: the way back to the schedule that made this chat. -->
+									<Button
+										v-if="currentThread?.scheduleId"
+										class="touch-target shrink-0 !text-ink-gray-6 md:-mr-1.5 max-md:[@media(pointer:coarse)]:mr-2"
+										variant="ghost"
+										icon="lucide-calendar-clock"
+										aria-label="Open this chat's schedule"
+										title="Open schedule"
+										data-slot="chat-schedule"
+										@click="openSettings('schedules', currentThread.scheduleId)"
+									/>
+									<Button
+										class="-mr-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
+										variant="ghost"
+										icon="lucide-square-pen"
+										aria-label="New chat"
+										@click="newThread"
+									/>
+								</div>
+							</header>
+							<ThreadSkeleton v-if="loading" />
+							<ChatView
+								v-else-if="current"
+								:key="`${current}:${revision}`"
+								:thread-id="current"
+								:initial-messages="messages"
+								:running="running"
+								:failed="failed"
+								:workspace-id="currentWorkspace"
+								@saved="onSaved"
+								@refused="refreshCredits"
+								@open-memory="showSettings('memory')"
 							/>
-							<Button
-								class="-mr-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
-								variant="ghost"
-								icon="lucide-square-pen"
-								aria-label="New chat"
-								@click="newThread"
-							/>
-						</div>
-					</header>
-					<ThreadSkeleton v-if="loading" />
-					<ChatView
-						v-else-if="current"
-						:key="`${current}:${revision}`"
-						:thread-id="current"
-						:initial-messages="messages"
-						:running="running"
-						:failed="failed"
-						:workspace-id="currentWorkspace"
-						@saved="onSaved"
-						@refused="refreshCredits"
-						@open-memory="showSettings('memory')"
-					/>
+						</template>
+					</main>
 				</template>
-			</main>
 
-			<SidePanel v-if="panelUsed && !panelInDrawer" />
+				<template #panel>
+					<SidePanel v-if="panelUsed && !panelInDrawer" />
+				</template>
+			</ResizableSplitPanel>
 		</div>
 
 		<BottomSheet v-if="sheetUsed" v-model:open="sheetOpen" title="Chats and workspaces">
