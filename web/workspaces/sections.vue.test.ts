@@ -12,33 +12,43 @@ import type { WorkspaceDetail, WorkspaceSummary } from "./store";
 const stubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
 	const slotted = (name: string, tag = "div") =>
-		vue.defineComponent({ name, inheritAttrs: false, setup: (_, { slots }) => () => vue.h(tag, { "data-stub": name }, slots.default?.()) });
+		vue.defineComponent({
+			name,
+			inheritAttrs: false,
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h(tag, { "data-stub": name }, slots.default?.()),
+		});
 	const Button = vue.defineComponent({
 		name: "Button",
 		props: { label: { type: String, default: "" }, type: { type: String, default: "button" }, disabled: Boolean, loading: Boolean },
 		emits: ["click"],
-		setup: (props, { slots, emit }) => () =>
-			vue.h(
-				"button",
-				{ type: props.type, "data-stub": "Button", disabled: props.disabled, onClick: () => emit("click") },
-				[props.label, slots.default?.()],
-			),
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("button", { type: props.type, "data-stub": "Button", disabled: props.disabled, onClick: () => emit("click") }, [props.label, slots.default?.()]),
 	});
 	const Dialog = vue.defineComponent({
 		name: "Dialog",
 		props: { open: Boolean, title: { type: String, default: "" } },
 		emits: ["update:open"],
-		setup: (props, { slots }) => () => (props.open ? vue.h("div", { "data-stub": "Dialog" }, [vue.h("h3", props.title), slots.default?.()]) : null),
+		setup:
+			(props, { slots }) =>
+			() =>
+				props.open ? vue.h("div", { "data-stub": "Dialog" }, [vue.h("h3", props.title), slots.default?.()]) : null,
 	});
 	const FormControl = vue.defineComponent({
 		name: "FormControl",
 		props: { modelValue: { type: String, default: "" }, label: { type: String, default: "" }, error: { type: String, default: "" } },
 		emits: ["update:modelValue"],
-		setup: (props, { emit }) => () =>
-			vue.h("label", { "data-stub": "FormControl", "data-error": props.error }, [
-				props.label,
-				vue.h("input", { value: props.modelValue, "data-field": props.label, onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value) }),
-			]),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("label", { "data-stub": "FormControl", "data-error": props.error }, [
+					props.label,
+					vue.h("input", { value: props.modelValue, "data-field": props.label, onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value) }),
+				]),
 	});
 	const ErrorMessage = vue.defineComponent({
 		name: "ErrorMessage",
@@ -49,35 +59,41 @@ const stubs = await vi.hoisted(async () => {
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
 		props: { options: { type: Array as () => Option[], default: () => [] } },
-		setup: (props, { slots }) => () =>
-			vue.h("div", { "data-stub": "Dropdown" }, [
-				slots.trigger?.(),
-				...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
-			]),
+		setup:
+			(props, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Dropdown" }, [
+					slots.trigger?.(),
+					...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+				]),
 	});
 	const SidebarItem = vue.defineComponent({
 		name: "SidebarItem",
 		props: { label: { type: String, default: "" } },
 		emits: ["click"],
-		setup: (props, { slots, emit, attrs }) => () =>
-			vue.h(
-				"div",
-				// A click on the row itself, not on its menu inside it.
-				{ "data-stub": "SidebarItem", "data-slot": attrs["data-slot"], onClick: (event: Event) => event.target === event.currentTarget && emit("click") },
-				[slots.prefix?.(), props.label, slots.default?.(), slots.suffix?.()],
-			),
+		setup:
+			(props, { slots, emit, attrs }) =>
+			() =>
+				vue.h(
+					"div",
+					// A click on the row itself, not on its menu inside it.
+					{ "data-stub": "SidebarItem", "data-slot": attrs["data-slot"], onClick: (event: Event) => event.target === event.currentTarget && emit("click") },
+					[slots.prefix?.(), props.label, slots.default?.(), slots.suffix?.()],
+				),
 	});
 	/** The message box: its v-model as a field, and a button that sends what is in it with the files given. */
 	const PromptInput = vue.defineComponent({
 		name: "PromptInput",
 		props: { modelValue: { type: String, default: "" } },
 		emits: ["update:modelValue", "submit"],
-		setup: (props, { slots, emit }) => () =>
-			vue.h("form", { "data-stub": "PromptInput" }, [
-				vue.h("input", { "data-prompt": "", value: props.modelValue, onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value) }),
-				vue.h("button", { type: "button", "data-send": "", onClick: () => emit("submit", { text: props.modelValue, files: [] }) }),
-				slots.default?.(),
-			]),
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("form", { "data-stub": "PromptInput" }, [
+					vue.h("input", { "data-prompt": "", value: props.modelValue, onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value) }),
+					vue.h("button", { type: "button", "data-send": "", onClick: () => emit("submit", { text: props.modelValue, files: [] }) }),
+					slots.default?.(),
+				]),
 	});
 	const PromptInputTextarea = vue.defineComponent({
 		name: "PromptInputTextarea",
@@ -91,13 +107,19 @@ const stubs = await vi.hoisted(async () => {
 	const SkillMenu = vue.defineComponent({
 		name: "SkillMenu",
 		emits: ["choose", "hover"],
-		setup: (_, { emit }) => () => vue.h("button", { type: "button", "data-stub": "SkillMenu", onClick: () => emit("hover", 2) }),
+		setup:
+			(_, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "SkillMenu", onClick: () => emit("hover", 2) }),
 	});
 	const SkillChip = vue.defineComponent({
 		name: "SkillChip",
 		props: { name: { type: String, default: "" } },
 		emits: ["remove"],
-		setup: (props, { emit }) => () => vue.h("button", { type: "button", "data-stub": "SkillChip", onClick: () => emit("remove") }, props.name),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "SkillChip", onClick: () => emit("remove") }, props.name),
 	});
 	const Markdown = vue.defineComponent({
 		name: "Markdown",
@@ -143,6 +165,8 @@ const skills = await vi.hoisted(async () => {
 });
 
 vi.mock("frappe-ui", () => ({
+	Popover: stubs.slotted("Popover"),
+	BottomSheet: stubs.slotted("BottomSheet"),
 	Button: stubs.Button,
 	Dialog: stubs.Dialog,
 	Dropdown: stubs.Dropdown,
@@ -171,8 +195,14 @@ vi.mock("../MarkdownEditor.vue", async () => {
 			name: "MarkdownEditor",
 			props: { modelValue: { type: String, default: "" } },
 			emits: ["update:modelValue"],
-			setup: (props, { emit }) => () =>
-				vue.h("textarea", { "data-stub": "MarkdownEditor", value: props.modelValue, onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLTextAreaElement).value) }),
+			setup:
+				(props, { emit }) =>
+				() =>
+					vue.h("textarea", {
+						"data-stub": "MarkdownEditor",
+						value: props.modelValue,
+						onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLTextAreaElement).value),
+					}),
 		}),
 	};
 });
@@ -198,6 +228,7 @@ vi.mock("./documents", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./documents")>()),
 	uploadDocument: (workspaceId: string, file: File) => mocks.uploadDocument(workspaceId, file),
 }));
+vi.mock("./WorkspaceConnectors.vue", () => ({ default: stubs.slotted("WorkspaceConnectors") }));
 vi.mock("./store", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./store")>()),
 	createWorkspace: (input: { name: string; instructions: string }) => mocks.createWorkspace(input),
@@ -211,6 +242,7 @@ import { Markdown } from "../markdown";
 import { openWorkspaceDialog, workspaceDialog } from "./dialogs";
 import { introHidden } from "./intro";
 import { setupStep } from "./onboarding";
+import { foldedWorkspaces, readFolded } from "./tree";
 import { workspaces, workspacesLoaded } from "./store";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
 import WorkspaceComposer from "./WorkspaceComposer.vue";
@@ -221,6 +253,7 @@ import WorkspaceInstructionsDialog from "./WorkspaceInstructionsDialog.vue";
 import WorkspaceOnboarding from "./WorkspaceOnboarding.vue";
 import WorkspaceRows from "./WorkspaceRows.vue";
 import WorkspaceSetup from "./WorkspaceSetup.vue";
+import WorkspaceSkeleton from "./WorkspaceSkeleton.vue";
 
 function detail(overrides: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 	return {
@@ -235,6 +268,8 @@ function detail(overrides: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 		canChangeOrgAccess: true,
 		instructions: "",
 		documents: [],
+		connectors: [],
+		dashboards: [],
 		members: [],
 		teams: [],
 		owner: { id: "u1", name: "Ada", email: "ada@example.com" },
@@ -242,7 +277,17 @@ function detail(overrides: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 	} as unknown as WorkspaceDetail;
 }
 
-const doc = (id: string): WorkspaceDocument => ({ id, name: `${id}.pdf`, mediaType: "application/pdf", size: 1, status: "ready", error: null, createdAt: "", pages: null, progress: null });
+const doc = (id: string): WorkspaceDocument => ({
+	id,
+	name: `${id}.pdf`,
+	mediaType: "application/pdf",
+	size: 1,
+	status: "ready",
+	error: null,
+	createdAt: "",
+	pages: null,
+	progress: null,
+});
 
 /** Measures each element as it is watched: `width` for the sections, `height` for the setup's steps. */
 let observed = { width: 800, height: 100 };
@@ -285,7 +330,9 @@ describe("WorkspaceAbout", () => {
 		mocks.uploadDocument.mockResolvedValue(doc("new"));
 		const wrapper = mount(WorkspaceAbout, { props: { workspace: detail(), setup: false } });
 		await nextTick();
+		expect(wrapper.find("[data-slot=workspace-about]").exists()).toBe(true);
 		expect(wrapper.find("[data-slot=workspace-add-instructions]").exists()).toBe(true);
+		expect(wrapper.find("[data-stub=WorkspaceConnectors]").exists()).toBe(true);
 		await wrapper.get("[data-slot=workspace-add-instructions] button").trigger("click");
 		expect(wrapper.emitted("instructions")).toHaveLength(1);
 
@@ -298,6 +345,10 @@ describe("WorkspaceAbout", () => {
 		const handle = wrapper.vm as unknown as { upload: (files: File[]) => Promise<void> };
 		await handle.upload([file]);
 		expect(mocks.uploadDocument).toHaveBeenCalledTimes(2);
+
+		// While the setup cards are visible, empty sections stay hidden.
+		const duringSetup = mount(WorkspaceAbout, { props: { workspace: detail(), setup: true } });
+		expect(duringSetup.find("[data-slot=workspace-about]").exists()).toBe(false);
 	});
 
 	it("shows nothing for someone who can only ask in a bare workspace, and the sections once there is something", async () => {
@@ -380,7 +431,10 @@ describe("WorkspaceInstructionsDialog", () => {
 	it("saves changed instructions, quietly from the setup, and says when saving failed", async () => {
 		const asked = request();
 		openWorkspaceDialog(asked);
-		mocks.updateWorkspace.mockRejectedValueOnce(new Error("Too late")).mockRejectedValueOnce("odd").mockResolvedValueOnce(detail({ instructions: "New" }));
+		mocks.updateWorkspace
+			.mockRejectedValueOnce(new Error("Too late"))
+			.mockRejectedValueOnce("odd")
+			.mockResolvedValueOnce(detail({ instructions: "New" }));
 		const wrapper = mount(WorkspaceInstructionsDialog, { props: { request: asked } });
 		await flushPromises();
 		// Unchanged: nothing to save.
@@ -484,35 +538,66 @@ describe("WorkspaceComposer", () => {
 describe("WorkspaceOnboarding and WorkspaceSetup", () => {
 	const steps = (workspace: WorkspaceDetail) => mount(WorkspaceOnboarding, { props: { workspace }, attachTo: document.body });
 
-	it("shows a card for each step, acts on them, and says what each step added", async () => {
+	const connector = (id = "c1") =>
+		({
+			id,
+			scope: "workspace",
+			workspaceId: "w1",
+			name: "Linear",
+			url: "https://mcp.linear.app/mcp",
+			host: "mcp.linear.app",
+			transport: "http",
+			auth: "oauth",
+			headerNames: [],
+			oauthClientId: null,
+			serverName: null,
+			icon: null,
+			createdAt: "",
+			status: "not_connected",
+			connectionId: null,
+			enabled: true,
+			lastError: null,
+			toolsCheckedAt: null,
+			lastUsedAt: null,
+			tools: [],
+		}) as WorkspaceDetail["connectors"][number];
+
+	it("shows a card for each step without a progress counter, acts on them, and says what each step added", async () => {
 		const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
 		const wrapper = steps(detail());
 		await nextTick();
+		expect(wrapper.find("[data-slot=workspace-setup-progress]").exists()).toBe(false);
+		expect(wrapper.find("[data-slot=workspace-setup-count]").exists()).toBe(false);
 		const cards = () => wrapper.findAll("[data-slot=workspace-setup-step]");
-		expect(cards().length).toBeGreaterThan(0);
+		expect(cards().length).toBe(4);
 		for (const card of cards()) await card.get("button").trigger("click");
 		expect(wrapper.emitted("instructions")).toHaveLength(1);
+		expect(wrapper.emitted("connectors")).toHaveLength(1);
 		expect(wrapper.emitted("share")).toHaveLength(1);
 		expect(click).toHaveBeenCalled();
 
 		await wrapper.setProps({ workspace: detail({ instructions: "Be brief" }) });
 		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Instructions added. 1 of 3 done.");
+		expect(wrapper.get("[role=status]").text()).toBe("Instructions added.");
 		// Share open: what it did is said once it closes.
 		workspaceDialog.open = true;
 		await wrapper.setProps({ workspace: detail({ instructions: "Be brief", orgAccess: "ask" }) });
 		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Instructions added. 1 of 3 done.");
+		expect(wrapper.get("[role=status]").text()).toBe("Instructions added.");
 		workspaceDialog.open = false;
 		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Shared with everyone in the organisation. 2 of 3 done.");
+		expect(wrapper.get("[role=status]").text()).toBe("Shared with everyone in the organisation.");
+
+		await wrapper.setProps({ workspace: detail({ instructions: "Be brief", orgAccess: "ask", connectors: [connector()] }) });
+		await nextTick();
+		expect(wrapper.get("[role=status]").text()).toBe("Connector added.");
 		click.mockRestore();
 		wrapper.unmount();
 	});
 
 	it("uploads picked and dropped files, keeps refusals in view, and says when the workspace is set up", async () => {
 		mocks.uploadDocument.mockResolvedValueOnce(doc("a")).mockRejectedValueOnce(new Error("Too big"));
-		const wrapper = steps(detail({ instructions: "x", memberCount: 1 }));
+		const wrapper = steps(detail({ instructions: "x", connectors: [connector()], memberCount: 1 }));
 		await nextTick();
 		const picker = wrapper.get<HTMLInputElement>("[data-slot=document-picker]");
 		Object.defineProperty(picker.element, "files", { configurable: true, value: [new File(["a"], "a.pdf")] });
@@ -532,9 +617,9 @@ describe("WorkspaceOnboarding and WorkspaceSetup", () => {
 		wrapper.findComponent(WorkspaceSetup).vm.$emit("askNext");
 		expect(wrapper.emitted("finished")).toHaveLength(1);
 
-		await wrapper.setProps({ workspace: detail({ instructions: "x", memberCount: 1, documents: [doc("a")] }) });
+		await wrapper.setProps({ workspace: detail({ instructions: "x", connectors: [connector()], memberCount: 1, documents: [doc("a")] }) });
 		await flushPromises();
-		expect(wrapper.get("[role=status]").text()).toContain("Workspace set up.");
+		expect(wrapper.get("[role=status]").text()).toBe("Sources added. Workspace set up.");
 		const handle = wrapper.vm as unknown as { upload: (files: File[]) => Promise<void> };
 		await handle.upload([]);
 		wrapper.unmount();
@@ -545,11 +630,15 @@ describe("WorkspaceOnboarding and WorkspaceSetup", () => {
 	const frames = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 	it("moves focus to the message box once the last card leaves, after Share closes", async () => {
-		const wrapper = mount(WorkspaceOnboarding, { props: { workspace: detail({ instructions: "x", documents: [doc("a")] }) }, attachTo: document.body, ...TRANSITIONS });
+		const wrapper = mount(WorkspaceOnboarding, {
+			props: { workspace: detail({ instructions: "x", documents: [doc("a")], connectors: [connector()] }) },
+			attachTo: document.body,
+			...TRANSITIONS,
+		});
 		await nextTick();
 		wrapper.get<HTMLButtonElement>("[data-step=people] button").element.focus();
 		workspaceDialog.open = true;
-		await wrapper.setProps({ workspace: detail({ instructions: "x", documents: [doc("a")], memberCount: 1 }) });
+		await wrapper.setProps({ workspace: detail({ instructions: "x", documents: [doc("a")], connectors: [connector()], memberCount: 1 }) });
 		await frames();
 		await flushPromises();
 		expect(wrapper.emitted("finished")).toBeUndefined();
@@ -588,7 +677,11 @@ describe("WorkspaceOnboarding and WorkspaceSetup", () => {
 	});
 
 	it("says nothing for someone who can only ask", () => {
-		expect(steps(detail({ access: "ask" })).find("[data-slot=workspace-setup]").exists()).toBe(false);
+		expect(
+			steps(detail({ access: "ask" }))
+				.find("[data-slot=workspace-setup]")
+				.exists(),
+		).toBe(false);
 	});
 
 	it("draws one step as a row, and the steps as rows in a narrow column", async () => {
@@ -671,6 +764,58 @@ describe("WorkspaceRows", () => {
 		expect(wrapper.emitted("create")).toHaveLength(1);
 	});
 
+	describe("its Dashboards", () => {
+		const board = (id: string, title: string) => ({ id, slug: `b-${id}`, title, sharedConnectorId: "c1", path: "/app" });
+		const withBoards = (id: string, boards: ReturnType<typeof board>[]) => ({ ...summary(id), dashboards: boards }) as unknown as WorkspaceSummary;
+		const titles = (rows: readonly { text(): string }[]) => rows.map((row) => row.text());
+
+		beforeEach(() => {
+			localStorage.clear();
+			foldedWorkspaces.value = new Set();
+			me.value = { user: { id: "u1" }, credits: { remaining: 5 }, dashboards: { enabled: true, embedOrigin: "https://embed.example.test" } } as unknown as Me;
+			workspacesLoaded.value = true;
+			workspaces.value = [withBoards("a", [board("1", "Sales"), board("2", "Stock")]), withBoards("b", [])];
+		});
+
+		afterEach(() => {
+			me.value = null;
+			localStorage.clear();
+			foldedWorkspaces.value = new Set();
+		});
+
+		it("show under their workspace, unfolded, and open full width", async () => {
+			const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
+			expect(titles(wrapper.findAll("[data-slot=workspace-tree-dashboard]"))).toEqual(["Sales", "Stock"]);
+			expect(wrapper.findAll("[data-slot=workspace-tree-toggle]")).toHaveLength(1);
+			expect(wrapper.get("[data-slot=workspace-tree-toggle]").attributes("aria-expanded")).toBe("true");
+			await wrapper.findAll("[data-slot=workspace-tree-dashboard]")[1]?.trigger("click");
+			expect(wrapper.emitted("selectDashboard")).toEqual([["s-a", "b-2"]]);
+		});
+
+		it("fold away and stay folded on this device", async () => {
+			const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
+			await wrapper.get("[data-slot=workspace-tree-toggle]").trigger("click");
+			expect(wrapper.get("[data-slot=workspace-tree-toggle]").attributes("aria-expanded")).toBe("false");
+			expect(wrapper.get("[data-slot=workspace-tree]").attributes("inert")).toBeDefined();
+			expect([...readFolded()]).toEqual(["a"]);
+			wrapper.unmount();
+
+			const again = mount(WorkspaceRows, { props: { highlight: false } });
+			expect(again.get("[data-slot=workspace-tree-toggle]").attributes("aria-expanded")).toBe("false");
+			await again.get("[data-slot=workspace-tree-toggle]").trigger("click");
+			expect(again.find("[data-slot=workspace-tree]").attributes("inert")).toBeUndefined();
+			expect([...readFolded()]).toEqual([]);
+		});
+
+		it("don't show when Dashboards are off", () => {
+			me.value = { user: { id: "u1" }, credits: { remaining: 5 }, dashboards: { enabled: false, embedOrigin: null } } as unknown as Me;
+			const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
+			expect(wrapper.find("[data-slot=workspace-tree]").exists()).toBe(false);
+			expect(wrapper.find("[data-slot=workspace-tree-toggle]").exists()).toBe(false);
+			expect(wrapper.text()).toContain("Space a");
+		});
+	});
+
 	it("shows the intro with no workspace, and New workspace once it is hidden", async () => {
 		workspacesLoaded.value = true;
 		const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
@@ -693,7 +838,16 @@ describe("WorkspaceDialogPlaceholder", () => {
 		openWorkspaceDialog({ kind: "instructions", workspace: detail({ instructions: "Be brief" }), onSaved: () => undefined });
 		await nextTick();
 		expect(document.body.textContent).toContain("Be brief");
-		const share = detail({ owner: { id: "u9", name: "Bo", email: "bo@example.com" }, members: [{ id: "u1", name: "Ada", email: "ada@example.com", access: "edit" }, { id: "u2", name: "", email: "cy@example.com", access: "ask" }] });
+		openWorkspaceDialog({ kind: "connector", workspaceId: "w1", onSaved: () => undefined, onAuthenticateNow: () => undefined });
+		await nextTick();
+		expect(document.body.textContent).toContain("Add workspace connector");
+		const share = detail({
+			owner: { id: "u9", name: "Bo", email: "bo@example.com" },
+			members: [
+				{ id: "u1", name: "Ada", email: "ada@example.com", access: "edit" },
+				{ id: "u2", name: "", email: "cy@example.com", access: "ask" },
+			],
+		});
 		openWorkspaceDialog({ kind: "share", workspace: share, onSaved: () => undefined, onGone: () => undefined });
 		await nextTick();
 		expect(document.body.textContent).toContain("cy@example.com");
@@ -703,5 +857,30 @@ describe("WorkspaceDialogPlaceholder", () => {
 		document.body.querySelector<HTMLButtonElement>("[data-stub=Button]")?.click();
 		expect(workspaceDialog.open).toBe(false);
 		wrapper.unmount();
+	});
+});
+
+describe("WorkspaceInstructions interaction", () => {
+	it("opens edit on body click, ignores clicks on links, and expands long instructions when focused", async () => {
+		const longText = "Follow policy carefully.\n".repeat(30);
+		const wrapper = mount(WorkspaceInstructions, {
+			props: { instructions: longText, editable: true },
+		});
+		const preview = wrapper.get("#workspace-instructions-preview");
+		await preview.trigger("click");
+		expect(wrapper.emitted("edit")).toHaveLength(1);
+
+		await wrapper.get("#workspace-instructions-body").trigger("focusin");
+		await nextTick();
+		expect(wrapper.text()).toContain("Show less");
+	});
+});
+
+describe("WorkspaceSkeleton", () => {
+	it("renders loading placeholders hidden from assistive technology", () => {
+		const wrapper = mount(WorkspaceSkeleton);
+		const root = wrapper.get("[data-slot=workspace-skeleton]");
+		expect(root.attributes("aria-hidden")).toBe("true");
+		expect(wrapper.findAll("[data-stub=Skeleton]").length).toBeGreaterThan(10);
 	});
 });

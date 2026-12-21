@@ -143,7 +143,7 @@ describe("runReply", () => {
 		expect(models.map((model) => [model.modelId, model.checkCredits])).toEqual([["openrouter/auto", false], ["anthropic/claude", true]]);
 		const asked = fakes.asked.map(([name]) => name);
 		for (const name of ["web_search", "web_fetch", "run_python", "connector_call", "list_schedules", "create_schedule", "sources"]) expect(asked).toContain(name);
-		expect(fakes.asked.find(([name]) => name === "connector_call")).toEqual(["connector_call", "k1", "x", {}, "o1", false]);
+		expect(fakes.asked.find(([name]) => name === "connector_call")).toEqual(["connector_call", "k1", "x", {}, "o1", false, undefined]);
 		expect(types(parts)).toEqual([...Array.from({ length: 8 }, () => "tool-result"), "finish-step", "start-step"]);
 		expect(fakes.spans).toHaveLength(8);
 		// The second model call reads every result.

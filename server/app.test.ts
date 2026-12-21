@@ -109,11 +109,11 @@ function install(stubs: Stubs = {}) {
 	const user = { id: "ana", email: "ana@example.invalid", name: "Ana" };
 	const layers = [
 		stub(Auth.Auth, {
-			session: () => Effect.succeed(signedIn ? Option.some(expected<Auth.Session>({ user })) : Option.none()),
+			session: () => Effect.succeed(signedIn ? Option.some(expected<Auth.Session>({ user, session: { id: "session-ana" } })) : Option.none()),
 			getSession: () => Effect.succeed(Option.none()),
 			handler: (request) => Effect.as(called("authHandler", request.method, new URL(request.url).pathname), Response.json({ session: null })),
 		}),
-		stub(PonderConfig.PonderConfig, { hosts: ["chat.example.org"] }),
+		stub(PonderConfig.PonderConfig, { hosts: ["chat.example.org"], embedHost: Option.none() }),
 		stub(RateLimits.RateLimits, { take: (limit) => Effect.succeed(limits[limit] ?? 0) }),
 		stub(Branding.Branding, {
 			appName: Effect.succeed("Ponder Chat"),
@@ -137,6 +137,8 @@ function install(stubs: Stubs = {}) {
 			list: (owner, workspace) => Effect.as(called("listThreads", owner, workspace), expected<Threads.ThreadSummary[]>([{ id: "t1", title: "Plans" }])),
 			rename: (id, owner, title) => Effect.as(called("rename", id, owner, title), id === "t1"),
 			markRead: (id) => Effect.succeed(id === "t1"),
+			restore: (id) => Effect.succeed(id === "t1"),
+			trashed: (owner) => Effect.as(called("trashed", owner), expected<Threads.TrashedThread[]>([{ id: "t1", title: "Plans" }])),
 			owner: (id) => Effect.succeed(id === "t1" ? Option.some("ana") : id === "t2" ? Option.some("bob") : Option.none()),
 			version: () => Effect.succeed(Option.none()),
 			...stubs.threads,
@@ -148,6 +150,8 @@ function install(stubs: Stubs = {}) {
 			follow: (id, owner, index) => Effect.as(called("follow", id, owner, index), id === "t1" ? Option.some({ runId: "run-1", stream: replyStream() }) : Option.none()),
 			stop: (id) => Effect.succeed(id === "t1"),
 			remove: (id) => Effect.succeed(id === "t1"),
+			trash: (id) => Effect.succeed(id === "t1"),
+			emptyTrash: (owner) => Effect.as(called("emptyTrash", owner), 2),
 			whenFinished: (id) => called("whenFinished", id),
 			...stubs.replies,
 		}),
@@ -290,6 +294,7 @@ describe("the app", () => {
 			assert.deepStrictEqual((await call("GET", "/api/me")).body, {
 				user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null },
 				credits: CREDITS,
+				dashboards: { enabled: false, embedOrigin: null },
 			});
 		});
 
@@ -371,10 +376,25 @@ describe("the app", () => {
 			]);
 		});
 
-		it("deletes a thread, and answers 404 for another's", async () => {
+		it("moves a thread to the trash, and answers 404 for another's", async () => {
 			install();
 			assert.deepStrictEqual((await call("DELETE", "/api/threads/t1")).body, { ok: true });
 			assert.deepStrictEqual(await call("DELETE", "/api/threads/t9").then(({ status, body }) => [status, body]), [404, { error: "Not found" }]);
+		});
+
+		it("restores a thread from the trash, and answers 404 for one not in it", async () => {
+			install();
+			assert.deepStrictEqual((await call("POST", "/api/threads/t1/restore")).body, { ok: true });
+			assert.strictEqual((await call("POST", "/api/threads/t9/restore")).status, 404);
+		});
+
+		it("lists the person's trash, deletes from it for good, and empties it", async () => {
+			install();
+			assert.deepStrictEqual((await call("GET", "/api/trash")).body, { threads: [{ id: "t1", title: "Plans" }] });
+			assert.deepStrictEqual((await call("DELETE", "/api/trash/t1")).body, { ok: true });
+			assert.strictEqual((await call("DELETE", "/api/trash/t9")).status, 404);
+			assert.deepStrictEqual((await call("DELETE", "/api/trash")).body, { deleted: 2 });
+			assert.deepStrictEqual([...callsTo("trashed"), ...callsTo("emptyTrash")], [["ana"], ["ana"]]);
 		});
 
 		it("answers a thread not saved yet with no messages, never cached", async () => {
@@ -634,7 +654,7 @@ describe.skipIf(!base)("the routes that read Postgres", () => {
 		await client.query(`create schema ${schema}`);
 		await client.query(`create table ${schema}.charged_runs ("user" text, created_at timestamptz, model text, function_id text, cost_usd numeric)`);
 		await client.query(`insert into ${schema}.charged_runs values ('ana', now(), 'm/one', null, 0.012), ('bob', now(), 'm/one', null, 5)`);
-		await client.query(`create table ${schema}.threads (id text, owner text, title text, updated_at timestamptz, messages jsonb, search tsvector)`);
+		await client.query(`create table ${schema}.threads (id text, owner text, title text, updated_at timestamptz, messages jsonb, search tsvector, deleted_at timestamptz)`);
 		await client.query(
 			`insert into ${schema}.threads values
 				('t1', 'ana', 'Garden plans', now(), '[{"role":"user","parts":[{"type":"text","text":"Which tomatoes grow best in shade?"}]}]', to_tsvector('simple', 'Garden plans tomatoes shade')),

@@ -23,14 +23,18 @@ export class NeedsSignIn extends Schema.TaggedError<NeedsSignIn>()("NeedsSignIn"
 const PROBLEMS = {
 	"not-found": "That connector was not found.",
 	duplicate: "You already have a connector for this server.",
+	"workspace-duplicate": "This workspace already has a connector for this server.",
 	"header-name": (header: string) => `“${header || "(empty)"}” is not a valid header name.`,
 	"header-reserved": (header: string) => `Ponder sets the ${header} header itself.`,
 	"header-value": (header: string) => `Enter a value for the ${header} header.`,
+	"no-header-names": "Enter at least one header name for members to fill in.",
 	/** The address is refused by the net guard; `detail` is its sentence (net/NetGuard.ts mcpUrlProblem). */
 	address: (problem: string) => problem,
 	"client-id": "Enter the client ID that goes with the secret.",
 	"no-key": "Enter the API key as a header.",
 	"no-sign-in": "This connector does not use a sign-in.",
+	"not-connected": "Authenticate this connector first.",
+	"no-workspace-access": "You no longer have access to this workspace.",
 	"app-secret-unreadable": "Ponder can't read this connector's app secret any more. Remove the connector and add it again.",
 	"key-refused": "The server refused the API key. Enter a new key.",
 	"asks-sign-in": "The server now asks for a sign-in or a key.",
@@ -42,6 +46,9 @@ const PROBLEMS = {
 	"removed-during-sign-in": "The connector was removed during the sign-in.",
 	"no-token": "The server did not give Ponder a token.",
 	"metadata-unreachable": "Could not reach the server to check how it signs in. Try again.",
+	/** `detail`: how many Dashboards of the Workspace use the Connector. */
+	"in-use-by-dashboards": (count: string) =>
+		`${count === "1" ? "1 Dashboard uses" : `${count} Dashboards use`} this connector. Delete ${count === "1" ? "that Dashboard" : "those Dashboards"}, or move ${count === "1" ? "it" : "them"} to another connector, first.`,
 } as const;
 
 export type ProblemReason = keyof typeof PROBLEMS;
@@ -49,7 +56,7 @@ export type ProblemReason = keyof typeof PROBLEMS;
 /** Something the person can fix, with a message they can read. */
 export class ConnectorProblem extends Schema.TaggedError<ConnectorProblem>()("ConnectorProblem", {
 	reason: Schema.Literals(Object.keys(PROBLEMS) as [ProblemReason, ...ProblemReason[]]),
-	/** The header name the person typed, or the net guard's sentence about the address they typed. */
+	/** The header name the person typed, the net guard's sentence about the address they typed, or a count. */
 	detail: Schema.optional(Schema.String),
 }) {
 	override get message() {

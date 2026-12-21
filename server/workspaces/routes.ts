@@ -5,12 +5,15 @@ import { z } from "zod";
 import { MAX_INSTRUCTIONS } from "../../shared/workspaces.ts";
 import type { SignedInEnv } from "../auth.ts";
 import { fileHeaders, MAX_FILE_BYTES } from "../files.ts";
+import * as McpClients from "../mcp/McpClients.ts";
 import * as Accounts from "../people/Accounts.ts";
 import type * as Rag from "../rag/Rag.ts";
 import { limitPerPerson } from "../rate-limit.ts";
 import { route } from "../runtime/route.ts";
 import { validate } from "../validate.ts";
 import * as Documents from "./documents/Documents.ts";
+import { workspaceConnectorsApi } from "./connector-routes.ts";
+import { workspaceDashboardsApi } from "./dashboards/routes.ts";
 import * as Workspaces from "./Workspaces.ts";
 
 /**
@@ -145,10 +148,18 @@ export const workspacesApi = new Hono<Env>()
 	)
 
 	.delete("/:id", (c) =>
-		route(c, Effect.map(workspaces((service) => service.remove(actorOf(c), c.req.param("id"))), () => c.json({ ok: true })), {
-			WorkspaceNotFound: notFound,
-			WorkspaceRefused: refused,
-		}),
+		route(
+			c,
+			Effect.gen(function* () {
+				const connectionIds = yield* workspaces((service) => service.remove(actorOf(c), c.req.param("id")));
+				yield* McpClients.McpClients.use((clients) => Effect.forEach(connectionIds, (id) => clients.forget(id), { discard: true }));
+				return c.json({ ok: true });
+			}),
+			{
+				WorkspaceNotFound: notFound,
+				WorkspaceRefused: refused,
+			},
+		),
 	)
 
 	// A document: the form's `file`, a PDF. RAG Max reads and indexes it in the background. Answers at once, with the document "reading".
@@ -219,7 +230,13 @@ export const workspacesApi = new Hono<Env>()
 			...documentErrors,
 			DocumentNotFailed: (error, c) => c.json({ error: error.message }, 409),
 		}),
-	);
+	)
+
+	// Workspace-level MCP connectors (connector-routes.ts).
+	.route("/", workspaceConnectorsApi)
+
+	// Workspace Dashboards (dashboards/routes.ts): 404 without PONDER_EMBED_HOST.
+	.route("/", workspaceDashboardsApi);
 
 /** /api/people?q=: the people picker of the Share dialog. Any signed-in person; at most 20, with id, name and email. */
 export const peopleApi = new Hono<Env>().get("/", validate("query", peopleQuery), (c) =>

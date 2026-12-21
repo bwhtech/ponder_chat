@@ -18,7 +18,7 @@ beforeEach(() => {
 
 describe("web/settings/state", () => {
 	it("exposes settings tabs and intro constants", () => {
-		expect(SETTINGS_TABS.map((t) => t.value)).toEqual(["account", "usage", "memory", "teams", "connectors", "schedules"]);
+		expect(SETTINGS_TABS.map((t) => t.value)).toEqual(["account", "usage", "memory", "teams", "connectors", "schedules", "trash"]);
 		expect(MEMORY_TABS.map((t) => t.value)).toEqual(["memories", "decisions", "prompt"]);
 		expect(USAGE_INTRO).toContain("credits");
 		expect(MEMORY_INTRO).toContain("Ponder remembers");

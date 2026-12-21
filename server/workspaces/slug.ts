@@ -18,8 +18,8 @@ const SUFFIX_LENGTH = 4;
 const ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
 const ATTEMPTS = 8;
 
-/** Lowercase ASCII letters and digits, with single hyphens between words. */
-export function slugify(name: string) {
+/** Lowercase ASCII letters and digits, with single hyphens between words. `fallback` when nothing is left. */
+export function slugify(name: string, fallback = "workspace") {
 	// "Café" is "cafe", and "Ana's" is "anas".
 	const ascii = name.normalize("NFKD").replace(/[̀-ͯ'’]/g, "");
 	const slug = ascii
@@ -27,22 +27,23 @@ export function slugify(name: string) {
 		.replace(/[^a-z0-9]+/g, "-")
 		.slice(0, MAX_LENGTH)
 		.replace(/^-+|-+$/g, "");
-	return slug || "workspace";
+	return slug || fallback;
 }
 
 /** The slugs to try for a name, in order: the plain one, then with suffixes. */
-export function slugCandidates(name: string, attempts = ATTEMPTS) {
-	const base = slugify(name);
+export function slugCandidates(name: string, attempts = ATTEMPTS, fallback?: string) {
+	const base = slugify(name, fallback);
 	return [base, ...Array.from({ length: attempts - 1 }, () => `${base}-${suffix()}`)];
 }
 
 /**
  * Gives the first free candidate to `claim`, which writes it and says whether it was free.
- * The unique index decides, so two workspaces made at once never share a slug.
+ * The unique index decides, so two workspaces made at once never share a slug. A
+ * Dashboard's slug (dashboards/Dashboards.ts) is claimed the same way, unique in its Workspace.
  */
-export function claimSlug<E>(name: string, claim: (slug: string) => Effect.Effect<boolean, E>): Effect.Effect<string, E> {
+export function claimSlug<E>(name: string, claim: (slug: string) => Effect.Effect<boolean, E>, fallback?: string): Effect.Effect<string, E> {
 	return Effect.gen(function* () {
-		for (const slug of slugCandidates(name)) {
+		for (const slug of slugCandidates(name, ATTEMPTS, fallback)) {
 			if (yield* claim(slug)) return slug;
 		}
 		return yield* Effect.die(new Error(`No free slug for “${name}” after ${ATTEMPTS} tries.`));

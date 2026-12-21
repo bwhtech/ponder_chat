@@ -123,6 +123,17 @@ describe("the guarded fetch", () => {
 		}).pipe(Effect.provide(local)),
 	);
 
+	it.effect("gives a GET its redirect as the answer when it asks for redirect: manual", () =>
+		Effect.gen(function* () {
+			hits.length = 0;
+			const guard = yield* NetGuard.NetGuard;
+			const response = yield* Effect.promise(() => guard.fetch(`${base}/hop/1`, { redirect: "manual" }));
+			assert.strictEqual(response.status, 302);
+			assert.strictEqual(response.headers.get("location"), "/hop/0");
+			assert.deepStrictEqual(hits, ["GET /hop/1"]);
+		}).pipe(Effect.provide(local)),
+	);
+
 	it.effect("gives a POST its redirect as the answer", () =>
 		Effect.gen(function* () {
 			hits.length = 0;

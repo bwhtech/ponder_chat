@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { Alert, Button, debounce, Dialog, LoadingIndicator, Password, TextInput } from "frappe-ui";
+import { Alert, Button, Dialog, LoadingIndicator, Password, TextInput } from "frappe-ui";
 import { toast } from "../toasts";
 import { computed, reactive, ref, watch } from "vue";
 import { settings } from "../settings/state";
-import { addConnector, connectors, loadConnectors, probeServer, type Connector, type Header, type Probe, type SignInMessage } from "./api";
+import { addConnector, connectors, loadConnectors, type Connector, type Header, type SignInMessage } from "./api";
 import ConnectorAvatar from "./ConnectorAvatar.vue";
 import HeadersInput from "./HeadersInput.vue";
+import { nameFromUrl, useConnectorProbe } from "./probe";
 import { goToSignIn, openSignInWindow, waitForSignIn } from "./sign-in";
 
 /**
@@ -15,96 +16,41 @@ import { goToSignIn, openSignInWindow, waitForSignIn } from "./sign-in";
  */
 const open = defineModel<boolean>("open", { default: false });
 
-type Found = Extract<Probe, { ok: true }>;
-/** What the server said about the URL. Each state names its URL, so an answer for an older URL is dropped. */
-type Check = { kind: "idle" } | { kind: "checking"; url: string } | { kind: "ok"; url: string; found: Found } | { kind: "failed"; url: string; message: string };
 /** Why the form shows again. One at a time. */
 type Notice = { kind: "cancelled" } | { kind: "closed" } | { kind: "error"; message: string };
 type Step = { kind: "form"; notice: Notice | null } | { kind: "adding" } | { kind: "waiting"; name: string } | { kind: "done"; connector: Connector };
 
 const step = ref<Step>({ kind: "form", notice: null });
-const probe = ref<Check>({ kind: "idle" });
 const form = reactive({ url: "", name: "", clientId: "", clientSecret: "" });
 const headers = ref<Header[]>([]);
 const advanced = ref(false);
 let nameTyped = false;
-// Only answers that found a server are kept: a failed check runs again.
-const found = new Map<string, Found>();
-let probes = 0;
 // The newest add. Closing the dialog, Cancel and a new add abort it, and an aborted add changes nothing here.
 let attempt: AbortController | undefined;
+
+const { probe, result, probeLine, checkUrl: runCheck, cancel: cancelProbe, reset: resetProbe } = useConnectorProbe((url, answer) => {
+	if (!nameTyped) form.name = answer.name?.trim() || nameFromUrl(url);
+	if (answer.auth === "headers" && !headers.value.length) headers.value = [{ name: "Authorization", value: "" }];
+});
+
+const checkUrl = () => runCheck(form.url);
 
 watch(open, (value) => {
 	attempt?.abort();
 	attempt = undefined;
-	check.cancel();
-	if (!value) return;
+	if (!value) return cancelProbe();
 	Object.assign(form, { url: "", name: "", clientId: "", clientSecret: "" });
 	headers.value = [];
 	advanced.value = false;
 	step.value = { kind: "form", notice: null };
-	probe.value = { kind: "idle" };
-	found.clear();
+	resetProbe();
 	nameTyped = false;
 });
-
-// The server asks the URL what it needs, a moment after the person stops typing.
-const check = debounce(async (url: string) => {
-	const mine = ++probes;
-	const current = () => mine === probes && probe.value.kind === "checking" && probe.value.url === url;
-	try {
-		const answer = await probeServer(url);
-		if (!current()) return;
-		if (!answer.ok) return void (probe.value = { kind: "failed", url, message: answer.message });
-		found.set(url, answer);
-		use(url, answer);
-	} catch (problem) {
-		if (current()) probe.value = { kind: "failed", url, message: problem instanceof Error ? problem.message : "Could not check the server." };
-	}
-}, 600);
-
-function use(url: string, answer: Found) {
-	probe.value = { kind: "ok", url, found: answer };
-	if (!nameTyped) form.name = answer.name?.trim() || nameFrom(url);
-	if (answer.auth === "headers" && !headers.value.length) headers.value = [{ name: "Authorization", value: "" }];
-}
-
-function checkUrl() {
-	const url = form.url.trim();
-	check.cancel();
-	probes++;
-	if (!url) return void (probe.value = { kind: "idle" });
-	const known = found.get(url);
-	if (known) return use(url, known);
-	probe.value = { kind: "checking", url };
-	check(url);
-}
 
 watch(
 	() => form.url,
 	(url, before) => url.trim() !== before?.trim() && checkUrl(),
 );
-
-/** "mcp.linear.app" gives "Linear". */
-function nameFrom(address: string) {
-	try {
-		const host = new URL(address).hostname;
-		// An IP address names nothing.
-		if (/^[\d.]+$|^\[|:/.test(host)) return "";
-		const word = host.replace(/^(mcp|api|www)\./, "").split(".")[0] ?? "";
-		return word ? word[0]!.toUpperCase() + word.slice(1) : "";
-	} catch {
-		return "";
-	}
-}
-
-const probeLine = computed(() => {
-	const answer = probe.value;
-	if (answer.kind !== "ok") return { icon: "lucide-circle-alert", tone: "text-ink-red-6" };
-	return { icon: { oauth: "lucide-log-in", headers: "lucide-key-round", none: "lucide-circle-check" }[answer.found.auth], tone: "text-ink-gray-7" };
-});
-/** The server's answer, when it found one. */
-const result = computed(() => (probe.value.kind === "ok" ? probe.value.found : null));
 
 const canAdd = computed(() => {
 	const answer = result.value;

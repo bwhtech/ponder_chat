@@ -3,7 +3,16 @@ import { selectTests } from "./select-tests.ts";
 
 describe("scripts/select-tests", () => {
 	it("triggers a full run when a global rerun-all input changes", () => {
-		for (const file of ["package.json", "bun.lock", ".github/workflows/ci.yml", "shared/genui.ts", "server/app.ts", "server/auth/microsoft.ts", "e2e/fixtures.ts"]) {
+		for (const file of [
+			"package.json",
+			"bun.lock",
+			".github/workflows/ci.yml",
+			"shared/genui.ts",
+			"scripts/coverage-shards.ts",
+			"server/app.ts",
+			"server/auth/microsoft.ts",
+			"e2e/fixtures.ts",
+		]) {
 			const plan = selectTests([file]);
 			expect(plan.mode, file).toBe("full");
 			expect(plan.unitMode, file).toBe("full");

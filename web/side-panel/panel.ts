@@ -1,5 +1,5 @@
 import type { ViewedFile } from "frappe-ui-ai-elements";
-import { computed, nextTick, shallowRef, type Ref } from "vue";
+import { computed, nextTick, ref, shallowRef, type Ref } from "vue";
 import type { WorkspaceDocument } from "../workspaces/documents";
 
 /**
@@ -39,6 +39,13 @@ export type PanelItem =
 	| { type: "details"; key: string; details: DocumentDetailsRequest };
 
 const current = shallowRef<PanelItem | null>(null);
+
+/**
+ * A Dashboard's chat drawer is open (DashboardChatDrawer.vue): what its chat opens (a file, an
+ * artifact, a cited page) shows inside the drawer, over its chat, so the Dashboard stays in view.
+ * The shell's side panel is not drawn meanwhile. Each item is the same as in the panel.
+ */
+export const panelInDrawer = ref(false);
 // What had focus when the panel opened. On a phone the panel covers the page and takes focus;
 // closing it gives focus back there.
 let opener: HTMLElement | null = null;

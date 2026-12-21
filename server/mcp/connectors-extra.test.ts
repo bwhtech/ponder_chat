@@ -30,6 +30,7 @@ const tool = (name: string, readOnly = true): ToolInfo => ({ name, inputSchema: 
 const connection = (overrides: Partial<Connection> = {}): Connection => ({
 	id: "c1",
 	userId: "u1",
+	sharedConnectorId: null,
 	name: "Linear",
 	slug: "linear",
 	url: "https://mcp.example.com/mcp",
@@ -92,6 +93,8 @@ function fakeStore(w: World) {
 		connectionsForReply: () => Effect.succeed(w.connections),
 		connectionsToRetry: () => Effect.succeed(w.retry),
 		getConnection: (id) => Effect.succeed(Option.fromNullishOr(find(id))),
+		getPersonalConnection: (id) => Effect.succeed(Option.fromNullishOr(find(id))),
+		getSharedConnection: () => Effect.succeed(Option.none()),
 		takenSlugs: () => Effect.succeed(new Set(["linear"])),
 		hasConnectionTo: () => Effect.succeed(w.duplicateUrl),
 		insertConnection: (input) =>
@@ -112,6 +115,7 @@ function fakeStore(w: World) {
 				return found && !w.updateFails ? Option.some({ ...found, ...(patch.name && { name: patch.name }), ...(patch.toolRules && { toolRules: patch.toolRules }) }) : Option.none();
 			}),
 		deleteConnection: () => unused,
+		deletePersonalConnection: () => unused,
 		saveSignIn: (state, userId, connectionId, secret) => record("saveSignIn", connectionId, secret.redirectUrl),
 		takeSignIn: () => Effect.succeed(w.signIn),
 	});
@@ -133,7 +137,7 @@ function fakeClients(w: World) {
 }
 
 function fakeOAuth(w: World) {
-	const draftSignIn: SignIn = { connectionId: null, secret: { redirectUrl: "r", credentials: {}, draft: { name: "Notion", url: "https://notion.example/mcp", transport: "http", oauthClientId: "cid" } } };
+	const draftSignIn: SignIn = { connectionId: null, sharedConnectorId: null, secret: { redirectUrl: "r", credentials: {}, draft: { name: "Notion", url: "https://notion.example/mcp", transport: "http", oauthClientId: "cid" } } };
 	return ConnectorOAuth.ConnectorOAuth.of({
 		startSignIn: (input) => Effect.sync(() => (w.log.push(["startSignIn", input.connectionId, input.credentials]), "https://auth.example/authorize")),
 		finishSignIn: (input) =>
@@ -141,13 +145,13 @@ function fakeOAuth(w: World) {
 				// The URL of each kind of sign-in: a draft's, a gone one's, and a connection's.
 				const urls = [
 					yield* input.url(draftSignIn),
-					yield* input.url({ connectionId: null, secret: { redirectUrl: "r", credentials: {} } }),
-					yield* input.url({ connectionId: "c1", secret: { redirectUrl: "r", credentials: {} } }),
-					yield* input.url({ connectionId: "gone", secret: { redirectUrl: "r", credentials: {} } }),
+					yield* input.url({ connectionId: null, sharedConnectorId: null, secret: { redirectUrl: "r", credentials: {} } }),
+					yield* input.url({ connectionId: "c1", sharedConnectorId: null, secret: { redirectUrl: "r", credentials: {} } }),
+					yield* input.url({ connectionId: "gone", sharedConnectorId: null, secret: { redirectUrl: "r", credentials: {} } }),
 				];
 				w.log.push(["urls", urls]);
 				const credentials: Credentials = { tokens: { access_token: "a", token_type: "bearer" } };
-				return input.state === "existing" ? { connectionId: "c1", draft: undefined, credentials } : { connectionId: null, draft: draftSignIn.secret.draft, credentials };
+				return input.state === "existing" ? { connectionId: "c1", draft: undefined, shared: undefined, credentials } : { connectionId: null, draft: draftSignIn.secret.draft, shared: undefined, credentials };
 			}),
 		background: () => {
 			throw new Error("unused");
@@ -353,10 +357,10 @@ describe("Connectors.callConnectorTool", () => {
 });
 
 describe("ConnectorOAuth", () => {
-	const oauthLayer = (w: World, fetcher: typeof fetch, privateNetworksAllowed = true) =>
+	const oauthLayer = (w: World, fetcher: typeof fetch, privateNetworksAllowed = true, env: Record<string, string> = {}) =>
 		ConnectorOAuth.layer.pipe(
 			Layer.provide(
-				Layer.mergeAll(Layer.succeed(ConnectorStore.ConnectorStore, fakeStore(w)), Layer.succeed(NetGuard.NetGuard, fakeGuard(fetcher, privateNetworksAllowed)), PonderConfig.layerFromEnv({})),
+				Layer.mergeAll(Layer.succeed(ConnectorStore.ConnectorStore, fakeStore(w)), Layer.succeed(NetGuard.NetGuard, fakeGuard(fetcher, privateNetworksAllowed)), PonderConfig.layerFromEnv(env)),
 			),
 			Layer.provideMerge(quiet),
 		);
@@ -425,7 +429,7 @@ describe("ConnectorOAuth", () => {
 			const finish = (url: string | undefined) =>
 				Effect.map(Effect.flip(oauth.finishSignIn({ userId: "u1", state: "s", code: "c", url: () => Effect.succeed(url) })), (error) => (error instanceof ConnectorProblem ? error.reason : String(error)));
 			assert.strictEqual(yield* finish("https://mcp.example"), "sign-in-expired");
-			w.signIn = Option.some({ connectionId: "c1", secret: { redirectUrl: "r", credentials: {} } });
+			w.signIn = Option.some({ connectionId: "c1", sharedConnectorId: null, secret: { redirectUrl: "r", credentials: {} } });
 			assert.strictEqual(yield* finish(undefined), "removed-during-sign-in");
 		}).pipe(Effect.provide(oauthLayer(w, () => Promise.reject(new Error("no fetch")))));
 	});
@@ -452,7 +456,7 @@ describe("ConnectorOAuth", () => {
 	};
 
 	it.effect("ends a sign-in whose server gave no token", () => {
-		const w = world({ signIn: Option.some({ connectionId: "c1", secret: { redirectUrl: "https://cb", verifier: "v".repeat(43), credentials: { client: { client_id: "cid" }, authServer: { issuer: "https://mcp.example.com", authorizationServerUrl: "https://mcp.example.com/", tokenEndpoint: "https://mcp.example.com/token" } } } }) });
+		const w = world({ signIn: Option.some({ connectionId: "c1", sharedConnectorId: null, secret: { redirectUrl: "https://cb", verifier: "v".repeat(43), credentials: { client: { client_id: "cid" }, authServer: { issuer: "https://mcp.example.com", authorizationServerUrl: "https://mcp.example.com/", tokenEndpoint: "https://mcp.example.com/token" } } } }) });
 		return Effect.gen(function* () {
 			const oauth = yield* ConnectorOAuth.ConnectorOAuth;
 			const error = yield* Effect.flip(oauth.finishSignIn({ userId: "u1", state: "s", code: "c", url: () => Effect.succeed("https://mcp.example.com/mcp") }));
@@ -476,5 +480,84 @@ describe("ConnectorOAuth", () => {
 			const error = yield* Effect.flip(oauth.freshCredentials(connection({ auth: "oauth" }), expiring));
 			assert.instanceOf(error, NeedsSignIn);
 		}).pipe(Effect.provide(oauthLayer(w, fetcher)));
+	});
+
+	it.effect("registers only the active origin's callback during DCR, and re-registers a dynamic client when the origin changes", () => {
+		const w = world();
+		const registered: Array<{ client_uri?: string; redirect_uris?: string[] }> = [];
+		const fetcher: typeof fetch = async (input, init) => {
+			const url = new URL(String(input));
+			if (url.pathname === "/.well-known/oauth-authorization-server") {
+				return json({
+					issuer: "https://mcp.example.com",
+					authorization_endpoint: "https://mcp.example.com/authorize",
+					token_endpoint: "https://mcp.example.com/token",
+					registration_endpoint: "https://mcp.example.com/register",
+					response_types_supported: ["code"],
+					code_challenge_methods_supported: ["S256"],
+				});
+			}
+			if (url.pathname === "/register") {
+				const body = JSON.parse(String(init?.body ?? "{}")) as { client_uri?: string; redirect_uris?: string[] };
+				registered.push(body);
+				return json({ client_id: `dyn-${registered.length}`, redirect_uris: body.redirect_uris });
+			}
+			return new Response("not found", { status: 404 });
+		};
+		return Effect.gen(function* () {
+			const oauth = yield* ConnectorOAuth.ConnectorOAuth;
+			// Multi-host deployment: only the active sign-in origin is registered.
+			const firstAuth = yield* oauth.startSignIn({
+				userId: "u1",
+				origin: "https://chat.example.com",
+				url: "https://mcp.example.com/mcp",
+				connectionId: null,
+				credentials: {},
+			});
+			assert.strictEqual(new URL(firstAuth).searchParams.get("client_id"), "dyn-1");
+			assert.deepStrictEqual(registered[0]?.redirect_uris, ["https://chat.example.com/oauth/mcp/callback"]);
+			assert.strictEqual(registered[0]?.client_uri, "https://chat.example.com");
+
+			// Same origin reuses the dynamically registered client without calling /register again.
+			const savedClient = {
+				client_id: "dyn-1",
+				redirect_uris: ["https://chat.example.com/oauth/mcp/callback"],
+				issuer: "https://mcp.example.com",
+				authorization_server: "https://mcp.example.com/mcp",
+				token_endpoint: "https://mcp.example.com/token",
+			} as Credentials["client"];
+			const sameOriginAuth = yield* oauth.startSignIn({
+				userId: "u1",
+				origin: "https://chat.example.com",
+				url: "https://mcp.example.com/mcp",
+				connectionId: "c1",
+				credentials: { client: savedClient, clientIsDynamic: true },
+			});
+			assert.strictEqual(new URL(sameOriginAuth).searchParams.get("client_id"), "dyn-1");
+			assert.strictEqual(registered.length, 1);
+
+			// Switching to another PONDER_HOSTS origin drops the stale dynamic client and registers the new callback.
+			const otherOriginAuth = yield* oauth.startSignIn({
+				userId: "u1",
+				origin: "http://localhost:3500",
+				url: "https://mcp.example.com/mcp",
+				connectionId: "c1",
+				credentials: { client: savedClient, clientIsDynamic: true },
+			});
+			assert.strictEqual(new URL(otherOriginAuth).searchParams.get("client_id"), "dyn-2");
+			assert.deepStrictEqual(registered[1]?.redirect_uris, ["http://localhost:3500/oauth/mcp/callback"]);
+			assert.strictEqual(registered[1]?.client_uri, "http://localhost:3500");
+
+			// A pre-registered (non-dynamic) client is preserved even if its redirect_uris differ.
+			const ownAuth = yield* oauth.startSignIn({
+				userId: "u1",
+				origin: "http://localhost:3500",
+				url: "https://mcp.example.com/mcp",
+				connectionId: "c1",
+				credentials: { client: { ...savedClient, client_id: "own-app" } as Credentials["client"] },
+			});
+			assert.strictEqual(new URL(ownAuth).searchParams.get("client_id"), "own-app");
+			assert.strictEqual(registered.length, 2);
+		}).pipe(Effect.provide(oauthLayer(w, fetcher, true, { PONDER_HOSTS: "chat.example.com,127.0.0.1:3500,localhost:3500" })));
 	});
 });

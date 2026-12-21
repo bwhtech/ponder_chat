@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { UIMessage } from "ai";
 import { provideToolLabels, provideToolRenderers } from "frappe-ui-ai-elements";
+import { watch } from "vue";
 import ArtifactPart from "./artifacts/ArtifactPart.vue";
 import { connectors, loadConnectors } from "./connectors/api";
 import { connectorLabel } from "./connectors/labels";
@@ -13,6 +14,7 @@ import CreateSchedulePart from "./schedules/CreateSchedulePart.vue";
 import UseSkillPart from "./skills/UseSkillPart.vue";
 import OfferWebSearchPart from "./OfferWebSearchPart.vue";
 import AskSourcesPart from "./workspaces/AskSourcesPart.vue";
+import { loadWorkspaceConnectors, workspaceConnectors } from "./workspaces/connectors";
 import SourceToolPart from "./workspaces/SourceToolPart.vue";
 import WebToolPart from "./WebToolPart.vue";
 
@@ -31,10 +33,17 @@ import WebToolPart from "./WebToolPart.vue";
  * search or a read of them is one line. A new schedule waits on a card of its own, which
  * says when it runs (schedules/CreateSchedulePart.vue); `answerApproval` takes its answer.
  */
-const props = defineProps<{ messages: UIMessage[]; send?: (text: string) => void; answerApproval?: AnswerApproval }>();
+const props = defineProps<{ messages: UIMessage[]; workspaceId?: string | null; send?: (text: string) => void; answerApproval?: AnswerApproval }>();
 
 // Only a chat with messages shows connector steps, and this mounts with the first message: the connectors load now.
 if (!connectors.value) void loadConnectors().catch(() => undefined);
+watch(
+	() => props.workspaceId,
+	(id) => {
+		if (id && !workspaceConnectors.has(id)) void loadWorkspaceConnectors(id).catch(() => undefined);
+	},
+	{ immediate: true },
+);
 
 provideToolRenderers(
 	{
@@ -57,7 +66,7 @@ provideCardSend((text) => props.send?.(text));
 provideAnswerApproval((id, approved) => props.answerApproval?.(id, approved));
 provideToolLabels((name, part) => {
 	if (name === "web_fetch") return { title: "Read a page", question: fetchApprovalQuestion(props.messages) };
-	return scheduleLabel(name, part) ?? connectorLabel(name, part);
+	return scheduleLabel(name, part) ?? connectorLabel(name, part, props.workspaceId);
 });
 </script>
 

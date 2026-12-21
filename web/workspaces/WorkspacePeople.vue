@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { Avatar } from "frappe-ui";
+import { Avatar, Button } from "frappe-ui";
 import { computed } from "vue";
 import { displayName } from "../../shared/display-name";
 import { me } from "../account";
 import { count } from "../numbers";
-import type { Member, WorkspaceDetail, WorkspaceTeam } from "./store";
+import { canShare, type Member, type WorkspaceDetail, type WorkspaceTeam } from "./store";
 
 /**
  * Who can use the workspace, on its page: everyone in the organisation first while it is open
@@ -14,6 +14,8 @@ import type { Member, WorkspaceDetail, WorkspaceTeam } from "./store";
  * change them. Share, in the page's header, changes them.
  */
 const props = defineProps<{ detail: WorkspaceDetail }>();
+const emit = defineEmits<{ share: [] }>();
+const shareable = computed(() => canShare(props.detail));
 
 type Row = { key: string; name: string; avatar: string; access: string; member?: boolean };
 const ACCESS_LABELS = { ask: "Can ask", edit: "Can edit", owner: "Owner" } as const;
@@ -56,17 +58,21 @@ function you(access: keyof typeof ACCESS_LABELS): Row {
 
 <template>
 	<section class="space-y-3" aria-labelledby="workspace-people-heading" data-slot="workspace-sharing">
-		<h2 id="workspace-people-heading" class="flex h-7 items-center text-base-semibold text-ink-gray-9">People</h2>
+		<div class="flex h-7 items-center justify-between gap-2">
+			<h2 id="workspace-people-heading" class="text-base-semibold text-ink-gray-9">People</h2>
+			<!-- On phones Share moves out of the header into ⋯, so surface it right on People. -->
+			<Button v-if="shareable" variant="ghost" icon-left="lucide-share-2" label="Share" class="touch-target -mr-2 sm:hidden" @click="emit('share')" />
+		</div>
 		<ul>
 			<li v-if="detail.orgAccess !== 'none'" class="flex h-8 items-center gap-2.5" data-slot="workspace-everyone">
 				<span class="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6" aria-hidden="true"><span class="lucide-building-2 size-3" /></span>
-				<span class="min-w-0 flex-1 truncate text-sm text-ink-gray-8">Everyone in the organisation</span>
-				<span class="shrink-0 text-sm text-ink-gray-6">Can ask</span>
+				<span class="min-w-0 flex-1 truncate text-sm font-medium text-ink-gray-8" title="Everyone in the organisation">Everyone in the organisation</span>
+				<span class="shrink-0 text-xs text-ink-gray-6">Can ask</span>
 			</li>
 			<li v-for="row in rows" :key="row.key" class="flex h-8 items-center gap-2.5" :data-slot="row.member ? 'workspace-member' : undefined">
 				<Avatar :label="row.avatar" size="sm" class="shrink-0" />
-				<span class="min-w-0 flex-1 truncate text-sm text-ink-gray-8">{{ row.name }}</span>
-				<span class="shrink-0 text-sm text-ink-gray-6">{{ row.access }}</span>
+				<span class="min-w-0 flex-1 truncate text-sm font-medium text-ink-gray-8" :title="row.name">{{ row.name }}</span>
+				<span class="shrink-0 text-xs text-ink-gray-6">{{ row.access }}</span>
 			</li>
 			<li v-for="team in teams" :key="`team:${team.key}`" class="flex h-8 items-center gap-2.5" data-slot="workspace-team">
 				<span
@@ -75,8 +81,8 @@ function you(access: keyof typeof ACCESS_LABELS): Row {
 					aria-hidden="true"
 					><span class="lucide-users size-3"
 				/></span>
-				<span class="min-w-0 flex-1 truncate text-sm" :class="team.archived ? 'text-ink-gray-6' : 'text-ink-gray-8'">{{ team.name }}</span>
-				<span class="shrink-0 text-sm text-ink-gray-6">{{ team.archived ? "No access" : team.access }}</span>
+				<span class="min-w-0 flex-1 truncate text-sm font-medium" :class="team.archived ? 'text-ink-gray-6' : 'text-ink-gray-8'" :title="team.name">{{ team.name }}</span>
+				<span class="shrink-0 text-xs text-ink-gray-6">{{ team.archived ? "No access" : team.access }}</span>
 			</li>
 			<li v-if="others" class="flex h-8 items-center gap-2.5">
 				<span class="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6" aria-hidden="true"><span class="lucide-users size-3" /></span>

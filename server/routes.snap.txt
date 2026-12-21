@@ -1,3 +1,4 @@
+use ALL     /*  embedHostFirst
 use ALL     /*  [middleware]
 use ALL     /*  secureHeaders
 use ALL     /*  [middleware]
@@ -156,6 +157,33 @@ use GET     /api/workspaces/:id/sources/:source/pages/:page/highlight  [middlewa
     GET     /api/workspaces/:id/documents/:doc/log  [handler]
     GET     /api/workspaces/:id/documents/:doc/file  [handler]
     POST    /api/workspaces/:id/documents/:doc/retry  [handler]
+    GET     /api/workspaces/:id/connectors  [handler]
+use POST    /api/workspaces/:id/connectors  [middleware]
+use POST    /api/workspaces/:id/connectors  checkJson
+    POST    /api/workspaces/:id/connectors  [handler]
+use PATCH   /api/workspaces/:id/connectors/:connectorId  checkJson
+    PATCH   /api/workspaces/:id/connectors/:connectorId  [handler]
+    DELETE  /api/workspaces/:id/connectors/:connectorId  [handler]
+use POST    /api/workspaces/:id/connectors/:connectorId/authenticate  [middleware]
+use POST    /api/workspaces/:id/connectors/:connectorId/authenticate  checkJson
+    POST    /api/workspaces/:id/connectors/:connectorId/authenticate  [handler]
+use POST    /api/workspaces/:id/connectors/:connectorId/refresh  [middleware]
+    POST    /api/workspaces/:id/connectors/:connectorId/refresh  [handler]
+use PATCH   /api/workspaces/:id/connectors/:connectorId/connection  checkJson
+    PATCH   /api/workspaces/:id/connectors/:connectorId/connection  [handler]
+    DELETE  /api/workspaces/:id/connectors/:connectorId/connection  [handler]
+use ALL     /api/workspaces/:id/dashboards  dashboardsOn
+use ALL     /api/workspaces/:id/dashboards/*  dashboardsOn
+use POST    /api/workspaces/:id/dashboards  [middleware]
+use POST    /api/workspaces/:id/dashboards  checkJson
+    POST    /api/workspaces/:id/dashboards  [handler]
+    GET     /api/workspaces/:id/dashboards/:dashboardId  [handler]
+use PATCH   /api/workspaces/:id/dashboards/:dashboardId  [middleware]
+use PATCH   /api/workspaces/:id/dashboards/:dashboardId  checkJson
+    PATCH   /api/workspaces/:id/dashboards/:dashboardId  [handler]
+    DELETE  /api/workspaces/:id/dashboards/:dashboardId  [handler]
+use POST    /api/workspaces/:id/dashboards/:dashboardId/launch  [middleware]
+    POST    /api/workspaces/:id/dashboards/:dashboardId/launch  [handler]
 use GET     /api/people  [middleware]
     GET     /api/people  [handler]
 use GET     /api/teams  [middleware]
@@ -178,6 +206,10 @@ use GET     /api/threads/search  [middleware]
 use PATCH   /api/threads/:id  checkJson
     PATCH   /api/threads/:id  [handler]
     DELETE  /api/threads/:id  [handler]
+    POST    /api/threads/:id/restore  [handler]
+    GET     /api/trash  [handler]
+    DELETE  /api/trash  [handler]
+    DELETE  /api/trash/:id  [handler]
     GET     /api/threads/:id  [handler]
     POST    /api/threads/:id/read  [handler]
     GET     /api/threads/:id/feedback  [handler]

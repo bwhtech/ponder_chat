@@ -6,7 +6,7 @@ import { fromBoot } from "./boot";
 import { isRecord } from "./json";
 import { forgetThread, peekThread, readThread, threadFrom, writeThread, type CachedThread } from "./thread-cache";
 import { forgetChat, peekWorkspaceChats, writeWorkspaceChats } from "./workspaces/cache";
-import { openWorkspaceKey } from "./workspaces/store";
+import { openDashboardKey, openWorkspaceKey } from "./workspaces/store";
 
 /**
  * The person's threads and the one open now. The open thread lives in the URL
@@ -75,7 +75,8 @@ export function useThreads() {
 		start,
 		added,
 		rename,
-		remove,
+		trash,
+		restore,
 		init,
 	};
 }
@@ -161,9 +162,9 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 }
 
 /**
- * Goes up each time this page deletes, renames or starts a chat. A workspace's list asked for
+ * Goes up each time this page trashes, restores, renames or starts a chat. A workspace's list asked for
  * before then may not have the change: it is neither shared with a later ask nor kept, and
- * the change asks again (useWorkspaceThreads). A deleted chat leaves every list at once.
+ * the change asks again (useWorkspaceThreads). A chat moved to the trash leaves every list at once.
  */
 const chatsChanged = ref(0);
 const deleted = shallowRef<ReadonlySet<string>>(new Set());
@@ -264,6 +265,17 @@ async function reload(id: string) {
 	revision.value++;
 }
 
+/**
+ * A saved chat's messages for a chat that opens beside a Dashboard (DashboardChatDrawer.vue),
+ * not as the open thread: the server's copy, or this device's when the server can't be reached.
+ * Undefined when neither has it.
+ */
+export async function threadForDrawer(id: string): Promise<CachedThread | undefined> {
+	const cached = peekThread(id) ?? (await readThread(id));
+	const fresh = await fetchThread(id, cached?.etag ?? null);
+	return fresh && fresh !== "same" ? fresh : cached;
+}
+
 /** Fetches a thread into the cache ahead of a click: on hover, focus or touch in the list. */
 function prefetch(id: string) {
 	if (id === current.value || peekThread(id) || inflight.has(id)) return;
@@ -359,8 +371,9 @@ async function rename(id: string, title: string) {
 	await refresh();
 }
 
-async function remove(id: string) {
-	await unwrap(client.api.threads[":id"].$delete({ param: { id: encodeURIComponent(id) } }), "The thread could not be deleted.");
+/** Moves the chat to the trash (Settings → Trash), where it stays for 30 days. */
+async function trash(id: string) {
+	await unwrap(client.api.threads[":id"].$delete({ param: { id: encodeURIComponent(id) } }), "The chat could not be moved to the trash.");
 	forgetThread(id);
 	forgetChat(id);
 	deleted.value = new Set([...deleted.value, id]);
@@ -372,6 +385,14 @@ async function remove(id: string) {
 		if (next) await open(next.id);
 		else start();
 	}
+}
+
+/** Brings the chat back from the trash, to its place in the lists. */
+async function restore(id: string) {
+	await unwrap(client.api.threads[":id"].restore.$post({ param: { id: encodeURIComponent(id) } }), "The chat could not be restored.");
+	deleted.value = new Set([...deleted.value].filter((each) => each !== id));
+	chatChanged();
+	await refresh();
 }
 
 /**
@@ -411,7 +432,9 @@ function isThreadSummary(value: unknown): value is ThreadSummary {
 function setUrl(id: string, push: boolean) {
 	const url = new URL(location.href);
 	url.searchParams.delete("w");
+	url.searchParams.delete("d");
 	openWorkspaceKey.value = "";
+	openDashboardKey.value = "";
 	url.searchParams.set("t", id);
 	if (push) history.pushState(null, "", url);
 	else history.replaceState(null, "", url);

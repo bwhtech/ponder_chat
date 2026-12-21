@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { SqlError } from "effect/sql/SqlError";
-import { SIGN_IN_AGAIN } from "../mcp/catalog.ts";
+import { SIGN_IN_AGAIN, SIGN_IN_AGAIN_WORKSPACE } from "../mcp/catalog.ts";
 import { problem } from "../runtime/Database.ts";
 import * as Threads from "../threads/Threads.ts";
 import * as Schedules from "./Schedules.ts";
@@ -70,7 +70,7 @@ export function signedOutConnector(messages: ReadonlyArray<UIMessage>): Option.O
 	for (const part of toolParts(messages)) {
 		if (part.state !== "output-available") continue;
 		const text = typeof part.output === "string" ? part.output : JSON.stringify(part.output ?? null);
-		const at = text.indexOf(SIGN_IN_AGAIN);
+		const at = [SIGN_IN_AGAIN, SIGN_IN_AGAIN_WORKSPACE].map((phrase) => text.indexOf(phrase)).find((pos) => pos !== -1) ?? -1;
 		if (at === -1) continue;
 		const name = /([^"\n]+) $/.exec(text.slice(Math.max(0, at - MAX_NAME - 1), at))?.[1]?.trim();
 		return Option.some(name ? name.slice(0, MAX_NAME) : null);

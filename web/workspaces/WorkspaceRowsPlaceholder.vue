@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { accessIcon, workspaces, workspacesLoaded } from "./store";
+import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
+import { dashboardsFeature } from "../account";
+import { accessIcon, workspaces, workspacesLoaded, type WorkspaceSummary } from "./store";
+import { dashboardsUnfolded } from "./tree";
 import { introHidden } from "./intro";
 import WorkspaceIntro from "./WorkspaceIntro.vue";
 import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
@@ -9,14 +12,16 @@ import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
  * + and rows, drawn without frappe-ui's sidebar code. The list comes with the page, so the
  * rows show their names at once; nothing moves when the panel takes their place. With no
  * workspace, the same card (WorkspaceIntro.vue) in place of the label, inert until the panel is there.
+ * A workspace's Dashboards too, with its chevron, unfolded or folded as the person left them.
  */
+const treeOf = (workspace: WorkspaceSummary) => (dashboardsFeature.value.enabled ? workspace.dashboards : []);
 </script>
 
 <template>
 	<div class="space-y-0.5" data-slot="workspace-rows-placeholder">
 		<div v-if="!workspacesLoaded || workspaces.length || introHidden" class="flex h-7 items-center justify-between">
 			<div class="flex h-7 items-center pl-2"><h3 class="text-xs-medium leading-tighter text-ink-gray-6">Workspaces</h3></div>
-			<span v-if="workspaces.length" class="flex size-7 items-center justify-center text-ink-gray-6"><span class="lucide-plus size-4" aria-hidden="true" /></span>
+			<span v-if="workspaces.length" class="workspace-actions h-7 items-center text-base text-ink-gray-6"><span class="lucide-plus size-4" aria-hidden="true" />New</span>
 		</div>
 		<WorkspaceRowsSkeleton v-if="!workspacesLoaded" />
 		<div v-else-if="!workspaces.length && !introHidden" class="pb-1" inert><WorkspaceIntro /></div>
@@ -25,11 +30,24 @@ import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
 			<span class="ml-2 truncate text-sm leading-tighter">New workspace</span>
 		</div>
 		<template v-else>
-			<div v-for="workspace in workspaces" :key="workspace.id" class="flex h-7 items-center rounded-4 pl-2 pr-6 text-ink-gray-6 [@media(pointer:coarse)]:h-11">
-				<span :class="[accessIcon(workspace), 'size-4 shrink-0']" aria-hidden="true" />
-				<span class="ml-2 truncate text-sm leading-tighter">{{ workspace.name }}</span>
-				<span v-if="workspace.pinned" class="lucide-pin ml-1.5 size-3.5 shrink-0 text-ink-gray-5" aria-hidden="true" />
-			</div>
+			<template v-for="workspace in workspaces" :key="workspace.id">
+				<div class="flex h-7 items-center rounded-4 pl-2 text-ink-gray-6 [@media(pointer:coarse)]:h-11" :class="treeOf(workspace).length ? 'pr-0' : 'pr-6'">
+					<WorkspaceIcon :name="workspace.icon" :fallback="accessIcon(workspace)" class="size-4 shrink-0" />
+					<span class="ml-2 truncate text-sm leading-tighter">{{ workspace.name }}</span>
+					<span v-if="workspace.pinned" class="lucide-pin ml-1.5 size-3.5 shrink-0 text-ink-gray-5" aria-hidden="true" />
+					<span v-if="treeOf(workspace).length" class="workspace-actions ml-auto shrink-0">
+						<span class="flex size-6 items-center justify-center text-ink-gray-5">
+							<span class="lucide-chevron-right size-3.5" :class="{ 'rotate-90': dashboardsUnfolded(workspace.id) }" aria-hidden="true" />
+						</span>
+					</span>
+				</div>
+				<template v-if="dashboardsUnfolded(workspace.id)">
+					<div v-for="dashboard in treeOf(workspace)" :key="dashboard.id" class="ms-6 flex h-7 items-center rounded-4 pl-2 pr-6 text-ink-gray-6 [@media(pointer:coarse)]:h-11">
+						<WorkspaceIcon :name="dashboard.icon" fallback="lucide-layout-dashboard" class="size-3.5 shrink-0" />
+						<span class="ml-2 truncate text-sm leading-tighter">{{ dashboard.title }}</span>
+					</div>
+				</template>
+			</template>
 		</template>
 	</div>
 </template>

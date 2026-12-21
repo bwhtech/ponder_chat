@@ -35,6 +35,7 @@ const answer = (status: number, body: unknown = {}): Answer => ({ status, ok: st
 const person = (id: string): Me => ({
 	user: { id, email: "ana@example.com", name: "Ana", role: "user", adminScope: null },
 	credits: { limit: 10, used: 1, remaining: 9, resetsAt: "2026-11-21T00:00:00.000Z", extra: 0, request: null },
+	dashboards: { enabled: false, embedOrigin: null },
 });
 const assign = vi.fn<(url: string) => void>();
 const deleteDatabase = vi.fn<(name: string) => void>();

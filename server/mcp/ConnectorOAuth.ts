@@ -23,7 +23,7 @@ import * as NetGuard from "../net/NetGuard.ts";
 import type { UnreadableSecret } from "../secrets/Secrets.ts";
 import { withPeer } from "../tracing/http.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
-import { tokenExpiry, type Connection, type Credentials, type SignIn, type SignInSecret } from "./ConnectorStore.ts";
+import { tokenExpiry, type Connection, type Credentials, type SharedSignInTarget, type SignIn, type SignInSecret } from "./ConnectorStore.ts";
 import { ConnectorFailed, ConnectorProblem, describeError, NeedsSignIn, sdkFailure } from "./errors.ts";
 
 /**
@@ -40,8 +40,33 @@ import { ConnectorFailed, ConnectorProblem, describeError, NeedsSignIn, sdkFailu
  */
 export const CALLBACK_PATH = "/oauth/mcp/callback";
 
-/** The callback on every host Ponder answers on, so one registration works on all of them. */
-const callbackUrls = (hosts: ReadonlyArray<string>) => hosts.map((host) => `${originOf(host)}${CALLBACK_PATH}`);
+/** The callback URL on a single host. */
+const callbackUrl = (host: string) => `${originOf(host)}${CALLBACK_PATH}`;
+
+/** Origin for client_uri: matches redirectUrl so web-client registration stays single-origin. */
+function clientOrigin(redirectUrl: string, fallbackHost: string) {
+	try {
+		return new URL(redirectUrl).origin;
+	} catch {
+		return originOf(fallbackHost);
+	}
+}
+
+/** True when a dynamic OAuth client was registered for a different callback host. */
+function staleDynamicClient(credentials: Credentials, redirectUrl: string) {
+	if (!credentials.clientIsDynamic || !credentials.client || !("redirect_uris" in credentials.client)) return false;
+	const uris = credentials.client.redirect_uris;
+	return Array.isArray(uris) && !uris.includes(redirectUrl);
+}
+
+/** Strips template-owned shared headers and pre-registered client so member rows hold only personal OAuth state. */
+export function memberOnlyCredentials(credentials: Credentials): Credentials {
+	return {
+		...(credentials.tokens && { tokens: credentials.tokens }),
+		...(credentials.authServer && { authServer: credentials.authServer }),
+		...(credentials.clientIsDynamic && credentials.client ? { client: credentials.client, clientIsDynamic: true } : {}),
+	};
+}
 
 const REFRESH_EARLY_MS = 60_000;
 const DISCOVERY_TIMEOUT = "10 seconds";
@@ -83,8 +108,10 @@ export class OAuthProvider implements OAuthClientProvider {
 	get clientMetadata(): OAuthClientMetadata {
 		return {
 			client_name: "Ponder Chat",
-			client_uri: originOf(this.edge.hosts[0]!),
-			redirect_uris: callbackUrls(this.edge.hosts),
+			client_uri: clientOrigin(this.options.redirectUrl, this.edge.hosts[0]!),
+			// Register only the active callback: multi-URI DCR breaks Frappe (frappe/frappe#47654)
+			// and mixes http loopback with https origins under application_type "web".
+			redirect_uris: [this.options.redirectUrl],
 			grant_types: ["authorization_code", "refresh_token"],
 			response_types: ["code"],
 			token_endpoint_auth_method: "none",
@@ -184,6 +211,7 @@ export type StartSignIn = {
 	connectionId: string | null;
 	credentials: Credentials;
 	draft?: SignInSecret["draft"];
+	shared?: SharedSignInTarget;
 };
 
 export type FinishSignIn = {
@@ -210,9 +238,9 @@ export class ConnectorOAuth extends Context.Service<
 		/** Ends a sign-in with the code from the callback. Gives the credentials with their tokens. */
 		readonly finishSignIn: (
 			input: FinishSignIn,
-		) => Effect.Effect<{ connectionId: string | null; draft: SignInSecret["draft"]; credentials: Credentials }, SignInError>;
+		) => Effect.Effect<{ connectionId: string | null; draft: SignInSecret["draft"]; shared: SignInSecret["shared"]; credentials: Credentials }, SignInError>;
 		/** The provider for calls outside a sign-in: it saves refreshed or refused tokens to the connection. */
-		readonly background: (connection: Pick<Connection, "id">, credentials: Credentials) => OAuthProvider;
+		readonly background: (connection: Pick<Connection, "id" | "sharedConnectorId">, credentials: Credentials) => OAuthProvider;
 		/** A provider that saves nothing, on these credentials: for the first listing of a new connection's tools. */
 		readonly unsaved: (credentials: Credentials, redirectUrl: string) => OAuthProvider;
 		/**
@@ -298,15 +326,26 @@ const make = Effect.gen(function* () {
 		const state = randomBytes(32).toString("base64url");
 		const redirectUrl = `${input.origin}${CALLBACK_PATH}`;
 		// A new sign-in starts without tokens, so the SDK asks for a new authorization instead of refreshing.
-		const provider = new OAuthProvider({ ...input.credentials, tokens: undefined }, { redirectUrl, state }, edge);
+		// If a dynamic client was registered on a different host, drop it so DCR registers this origin.
+		const base = staleDynamicClient(input.credentials, redirectUrl)
+			? { ...input.credentials, client: undefined, clientIsDynamic: undefined }
+			: input.credentials;
+		const provider = new OAuthProvider({ ...base, tokens: undefined }, { redirectUrl, state }, edge);
 		const result = yield* authorize("sign-in", provider, { serverUrl: input.url });
 		if (result !== "REDIRECT" || !provider.authorizationUrl) return yield* new ConnectorProblem({ reason: "no-redirect" });
-		yield* store.saveSignIn(state, input.userId, input.connectionId, {
-			verifier: provider.verifier,
-			redirectUrl,
-			credentials: provider.credentials,
-			draft: input.draft,
-		});
+		yield* store.saveSignIn(
+			state,
+			input.userId,
+			input.connectionId,
+			{
+				verifier: provider.verifier,
+				redirectUrl,
+				credentials: provider.credentials,
+				draft: input.draft,
+				shared: input.shared,
+			},
+			input.shared?.connectorId ?? null,
+		);
 		return provider.authorizationUrl.toString();
 	});
 
@@ -319,17 +358,18 @@ const make = Effect.gen(function* () {
 		const provider = new OAuthProvider(secret.credentials, { redirectUrl: secret.redirectUrl, state: input.state, verifier: secret.verifier }, edge);
 		yield* authorize("sign-in", provider, { serverUrl: url, authorizationCode: input.code, callbackState: input.state, callbackIssuer: input.issuer });
 		if (!provider.credentials.tokens?.access_token) return yield* new ConnectorProblem({ reason: "no-token" });
-		return { connectionId: signIn.value.connectionId, draft: secret.draft, credentials: provider.credentials };
+		return { connectionId: signIn.value.connectionId, draft: secret.draft, shared: secret.shared, credentials: provider.credentials };
 	});
 
-	const background = (connection: Pick<Connection, "id">, credentials: Credentials) =>
+	const background = (connection: Pick<Connection, "id" | "sharedConnectorId">, credentials: Credentials) =>
 		new OAuthProvider(
 			credentials,
 			{
-				redirectUrl: callbackUrls(config.hosts)[0]!,
+				redirectUrl: callbackUrl(config.hosts[0]!),
 				persist: (changed) => {
 					const signedOut = !changed.tokens?.access_token;
-					return run(store.saveCredentials(connection.id, changed, signedOut ? { status: "needs_sign_in", lastError: "The sign-in ended. Sign in again." } : undefined));
+					const toSave = connection.sharedConnectorId ? memberOnlyCredentials(changed) : changed;
+					return run(store.saveCredentials(connection.id, toSave, signedOut ? { status: "needs_sign_in", lastError: "The sign-in ended. Sign in again." } : undefined));
 				},
 			},
 			edge,

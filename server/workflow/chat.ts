@@ -1,6 +1,7 @@
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 import { getWorkflowMetadata, getWritable } from "workflow";
 import { RESEARCH_MODEL, type WebMode } from "../../shared/web-mode.ts";
+import type { DashboardNote } from "../workspaces/prompt.ts";
 import { ContextGuard, ContextOverLimitError } from "./context-guard.ts";
 import { runReply } from "./loop.ts";
 import { CreditsRanOutError } from "./model-call.ts";
@@ -26,6 +27,12 @@ export type ChatTurn = {
 	answeredBy?: string;
 	/** The chat's workspace, checked by the route (replies.ts). Its instructions go into the system prompt. */
 	workspaceId?: string;
+	/**
+	 * The Dashboard the person wrote this message from, as the server read it (replies.ts,
+	 * Dashboards.contextFor). Its <dashboard> note goes with this turn's message only (steps.ts).
+	 * Only ever added: a run started before it replays its steps with the same input.
+	 */
+	dashboard?: DashboardNote;
 	/** What the reply may reach on the web: the choice of the person's latest message (shared/web-mode.ts). */
 	web: WebMode;
 	/**

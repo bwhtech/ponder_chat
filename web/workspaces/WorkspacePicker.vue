@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
+
 import { Dropdown, type DropdownOptions } from "frappe-ui";
 import { computed, h } from "vue";
 import WorkspaceChip from "./WorkspaceChip.vue";
@@ -19,12 +21,22 @@ const options = computed<DropdownOptions>(() => [
 		group: "No workspace",
 		hideLabel: true,
 		// An empty icon slot, so its label starts on the workspaces' lane.
-		options: [{ label: "No workspace", onClick: () => (chosen.value = null), slots: { ...check(!chosen.value), prefix: () => h("span", { class: "size-4 shrink-0", "aria-hidden": "true" }) } }],
+		options: [
+			{
+				label: "No workspace",
+				onClick: () => (chosen.value = null),
+				slots: { ...check(!chosen.value), prefix: () => h("span", { class: "size-4 shrink-0", "aria-hidden": "true" }) },
+			},
+		],
 	},
 	{
 		group: "Workspaces",
 		hideLabel: true,
-		options: workspaces.value.map((each) => ({ label: each.name, icon: accessIcon(each), onClick: () => (chosen.value = each.id), slots: check(chosen.value === each.id) })),
+		options: workspaces.value.map((each) => ({
+			label: each.name,
+			onClick: () => (chosen.value = each.id),
+			slots: { ...check(chosen.value === each.id), prefix: () => h(WorkspaceIcon, { name: each.icon, fallback: accessIcon(each), class: "size-4 shrink-0" }) },
+		})),
 	},
 ]);
 </script>
