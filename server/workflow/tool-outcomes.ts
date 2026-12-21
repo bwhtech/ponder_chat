@@ -34,7 +34,6 @@ export type ToolOutcome = {
 /** An `execute_tool` span of a call the loop ran, sent by a step (tool-spans.ts): workflow code can't send spans. */
 export type ToolSpan = { name: string; callId: string; start: number; end: number; failed: boolean };
 
-
 /**
  * A call that runs in a durable step of its own, so a model call that runs again never
  * runs it again: the tool's `execute` (reply-tools.ts) checks the input and gives this,
@@ -46,6 +45,7 @@ export type StepCall =
 	| { tool: "run_python"; input: RunPythonInput }
 	| { tool: "sources"; name: ChatSourceTool; input: unknown; scope: SourceToolScope }
 	| { tool: "connector_call"; connectionId: string; toolName: string; input: unknown; approved: boolean }
+	| { tool: "connector_skill"; connectionId: string; uri: string; file?: string }
 	| { tool: "list_schedules" }
 	| { tool: "create_schedule"; input: CreateScheduleInput };
 
@@ -72,7 +72,9 @@ export function errorText(error: unknown) {
 
 /** The spans of the calls that ran: not an invalid call, nor an approved one that was refused. The name is the tool the model called, such as connector_call: never a connector's own tool. */
 export function toolSpans(outcomes: ToolOutcome[]): ToolSpan[] {
-	return outcomes.filter(({ invalid, refused }) => !invalid && !refused).map(({ call, start, end, failed }) => ({ name: call.toolName, callId: call.toolCallId, start, end, failed }));
+	return outcomes
+		.filter(({ invalid, refused }) => !invalid && !refused)
+		.map(({ call, start, end, failed }) => ({ name: call.toolName, callId: call.toolCallId, start, end, failed }));
 }
 
 /** The tool message that gives the model the outcomes. */
@@ -91,11 +93,14 @@ export function toolMessage(outcomes: ToolOutcome[], denied: ToolCallPart[] = []
 
 /** The outcomes as the page shows them, as WorkflowAgent wrote them. */
 export function outcomeParts(outcomes: ToolOutcome[]): ModelCallStreamPart[] {
-	return outcomes.filter(({ invalid }) => !invalid).map(({ call, output, failed }) =>
-		(failed
-			? { type: "tool-error", toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, error: output }
-			: { type: "tool-result", toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, output }) as ModelCallStreamPart,
-	);
+	return outcomes
+		.filter(({ invalid }) => !invalid)
+		.map(
+			({ call, output, failed }) =>
+				(failed
+					? { type: "tool-error", toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, error: output }
+					: { type: "tool-result", toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, output }) as ModelCallStreamPart,
+		);
 }
 
 function modelOutput(output: unknown): ToolResultPart["output"] {

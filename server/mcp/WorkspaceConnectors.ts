@@ -61,6 +61,7 @@ export class WorkspaceConnectors extends Context.Service<
 		readonly completeSignIn: (userId: string, params: { state: string; code: string; issuer?: string }) => Effect.Effect<CompletedSignIn, SharedConnectorError>;
 		readonly catalogFor: (userId: string, workspaceId?: string) => Effect.Effect<CatalogData, SqlError>;
 		readonly callTool: (connectionId: string, tool: string, input: unknown, userId: string, approved: boolean, workspaceId?: string) => Effect.Effect<string, SqlError>;
+		readonly readSkill: (connectionId: string, uri: string, file: string | undefined, userId: string, workspaceId?: string) => Effect.Effect<string, SqlError>;
 	}
 >()("ponder/mcp/WorkspaceConnectors") {}
 
@@ -218,14 +219,7 @@ const make = Effect.gen(function* () {
 		return catalog;
 	});
 
-	const callTool = Effect.fn("WorkspaceConnectors.callTool")(function* (
-		connectionId: string,
-		tool: string,
-		input: unknown,
-		userId: string,
-		approved: boolean,
-		workspaceId?: string,
-	) {
+	const checkConnectionAccess = Effect.fnUntraced(function* (connectionId: string, userId: string, workspaceId?: string) {
 		const found = yield* store.getConnection(connectionId, userId);
 		if (Option.isNone(found)) return "This connector was removed.";
 		const sharedId = found.value.sharedConnectorId;
@@ -238,7 +232,26 @@ const make = Effect.gen(function* () {
 				if (!atLeast(access, "ask")) return "You no longer have access to this connector's workspace.";
 			}
 		}
+		return null;
+	});
+
+	const callTool = Effect.fn("WorkspaceConnectors.callTool")(function* (
+		connectionId: string,
+		tool: string,
+		input: unknown,
+		userId: string,
+		approved: boolean,
+		workspaceId?: string,
+	) {
+		const refused = yield* checkConnectionAccess(connectionId, userId, workspaceId);
+		if (refused) return refused;
 		return yield* connectors.callConnectorTool(connectionId, tool, input, userId, approved);
+	});
+
+	const readSkill = Effect.fn("WorkspaceConnectors.readSkill")(function* (connectionId: string, uri: string, file: string | undefined, userId: string, workspaceId?: string) {
+		const refused = yield* checkConnectionAccess(connectionId, userId, workspaceId);
+		if (refused) return refused;
+		return yield* connectors.readConnectorSkill(connectionId, uri, file, userId);
 	});
 
 	return WorkspaceConnectors.of({
@@ -253,6 +266,7 @@ const make = Effect.gen(function* () {
 		completeSignIn,
 		catalogFor,
 		callTool,
+		readSkill,
 	});
 });
 

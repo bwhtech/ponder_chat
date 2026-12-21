@@ -9,8 +9,10 @@ import { changeConnector, refreshConnector, RULES, type Connector, type Header, 
 import { fullDate, when } from "../dates";
 import { confirmRemove, signInAgain } from "./actions";
 import ConnectorAvatar from "./ConnectorAvatar.vue";
+import ConnectorSkillRow from "./ConnectorSkillRow.vue";
 import HeadersInput from "./HeadersInput.vue";
 import ToolRuleRow from "./ToolRuleRow.vue";
+import { skillTitle } from "../skills/skills";
 
 /** One connector: on or off, its sign-in, a rule for each tool, and its details. */
 const props = defineProps<{ connector: Connector }>();
@@ -28,6 +30,20 @@ const shown = computed(() => {
 	const words = query.value.trim().toLowerCase();
 	if (!words) return c.value.tools;
 	return c.value.tools.filter((tool) => `${tool.title ?? ""} ${tool.name} ${tool.description ?? ""}`.toLowerCase().includes(words));
+});
+
+const skillQuery = ref("");
+const shownSkills = computed(() => {
+	const words = skillQuery.value.trim().toLowerCase();
+	if (!words) return c.value.skills;
+	return c.value.skills.filter((skill) => `${skillTitle(skill.name)} ${skill.name} ${skill.description} ${skill.files.join(" ")}`.toLowerCase().includes(words));
+});
+
+const skillsDimmed = computed(() => !c.value.enabled || c.value.status !== "connected");
+const skillsSubtitle = computed(() => {
+	if (c.value.status !== "connected") return "May be out of date until reconnected.";
+	if (!c.value.enabled) return "Paused while this connector is off.";
+	return "Guidance Ponder loads automatically when a chat needs it.";
 });
 
 const enabled = computed({
@@ -59,7 +75,8 @@ async function refresh() {
 	refreshing.value = true;
 	try {
 		const fresh = await refreshConnector(c.value.id);
-		toast.success(`${fresh.name}: ${fresh.tools.length} tools`);
+		const skills = fresh.skills.length ? `, ${fresh.skills.length} ${fresh.skills.length === 1 ? "skill" : "skills"}` : "";
+		toast.success(`${fresh.name}: ${fresh.tools.length} tools${skills}`);
 	} catch (error) {
 		toast.error(error instanceof Error ? error.message : "Could not list the tools.");
 	} finally {
@@ -180,8 +197,36 @@ function copyUrl() {
 				</p>
 			</section>
 
+			<section v-if="c.skills.length" class="space-y-3 pt-4" aria-labelledby="connector-skills-heading">
+				<div>
+					<div class="flex items-baseline gap-2">
+						<h3 id="connector-skills-heading" class="text-base-semibold text-ink-gray-9">Skills</h3>
+						<span class="text-sm tabular-nums text-ink-gray-5">
+							{{ skillQuery.trim() ? `${shownSkills.length} of ${c.skills.length}` : c.skills.length }}
+						</span>
+					</div>
+					<p class="text-p-sm text-ink-gray-6">{{ skillsSubtitle }}</p>
+				</div>
+				<TextInput v-if="c.skills.length > 8" v-model="skillQuery" type="search" placeholder="Search skills" aria-label="Search skills">
+					<template #prefix><span class="lucide-search size-4 text-ink-gray-5" aria-hidden="true" /></template>
+				</TextInput>
+				<span class="sr-only" role="status" aria-live="polite">{{ refreshing ? "Refreshing skills…" : "" }}</span>
+				<ul
+					v-if="shownSkills.length"
+					class="divide-y divide-outline-gray-1 transition-opacity duration-150 ease-out-strong motion-reduce:transition-none"
+					:class="{ 'opacity-60': refreshing }"
+					:aria-busy="refreshing || undefined"
+				>
+					<ConnectorSkillRow v-for="skill in shownSkills" :key="skill.uri" :skill="skill" :dimmed="skillsDimmed" />
+				</ul>
+				<div v-else class="flex flex-col items-center gap-2 py-6 text-center">
+					<p class="text-p-sm text-ink-gray-6">No skills match “{{ skillQuery }}”.</p>
+					<Button variant="subtle" size="sm" label="Clear search" @click="skillQuery = ''" />
+				</div>
+			</section>
+
 			<section class="space-y-2 pt-4">
-				<h3 class="text-base-semibold text-ink-gray-8">Details</h3>
+				<h3 class="text-base-semibold text-ink-gray-9">Details</h3>
 				<dl class="divide-y divide-outline-gray-1 text-sm">
 					<div class="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
 						<dt class="text-ink-gray-6">Server URL</dt>

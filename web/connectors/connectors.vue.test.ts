@@ -6,7 +6,20 @@ import { settings } from "../settings/state";
 import { toast } from "../toasts";
 import { confirmRemove, signInAgain } from "./actions";
 import AddConnectorDialog from "./AddConnectorDialog.vue";
-import { addConnector, changeConnector, connectors, connectorsError, loadConnectors, probeServer, refreshConnector, type Connector, type ConnectorTool, type Header, type Probe, type SignInMessage } from "./api";
+import {
+	addConnector,
+	changeConnector,
+	connectors,
+	connectorsError,
+	loadConnectors,
+	probeServer,
+	refreshConnector,
+	type Connector,
+	type ConnectorTool,
+	type Header,
+	type Probe,
+	type SignInMessage,
+} from "./api";
 import ConnectorPage from "./ConnectorPage.vue";
 import ConnectorRow from "./ConnectorRow.vue";
 import ConnectorsPanel from "./ConnectorsPanel.vue";
@@ -177,6 +190,7 @@ function makeConnector(over: Partial<Connector> = {}): Connector {
 		lastUsedAt: null,
 		createdAt: "2026-12-01T10:00:00.000Z",
 		tools: [makeTool(), makeTool({ name: "list_issues", title: "List issues", readOnly: true, rule: "allow", modelName: "linear__list_issues" })],
+		skills: [],
 		...over,
 	};
 }
@@ -357,7 +371,9 @@ describe("ConnectorPage", () => {
 	});
 
 	it("searches the tools of a server with many", async () => {
-		const tools = Array.from({ length: 9 }, (_, index) => makeTool({ name: `tool_${index}`, title: index === 3 ? "Find invoice" : null, description: index === 5 ? "Lists payments" : null }));
+		const tools = Array.from({ length: 9 }, (_, index) =>
+			makeTool({ name: `tool_${index}`, title: index === 3 ? "Find invoice" : null, description: index === 5 ? "Lists payments" : null }),
+		);
 		const wrapper = mountPage(makeConnector({ tools }));
 		expect(wrapper.findAllComponents(ToolRuleRow)).toHaveLength(9);
 		expect(wrapper.find('[data-stub="TextInput"][data-label="Search tools"] .lucide-search').exists()).toBe(true);
@@ -437,6 +453,90 @@ describe("ConnectorPage", () => {
 		await click(wrapper, '[data-stub="Button"][data-label="Copy the server URL"]');
 		expect(writeText).toHaveBeenCalledWith(connector.url);
 		expect(toast.success).toHaveBeenCalledWith("Copied the server URL");
+	});
+
+	it("shows a read-only skills list when the server exposes MCP skills", async () => {
+		const plain = mountPage(makeConnector({ skills: [] }));
+		expect(plain.text()).not.toContain("Skills");
+
+		const withSkills = mountPage(
+			makeConnector({
+				name: "Sketch",
+				skills: [
+					{ name: "brief", description: "Ask clarifying questions first.", uri: "skill://brief/SKILL.md", files: [], modelName: "sketch/brief" },
+					{
+						name: "design-tokens",
+						description: "frappe-ui design rules.",
+						uri: "skill://design-tokens/SKILL.md",
+						files: ["references/lists.md", "references/tokens.md"],
+						modelName: "sketch/design-tokens",
+					},
+				],
+			}),
+		);
+		expect(withSkills.text()).toContain("Skills");
+		expect(withSkills.text()).toContain("Guidance Ponder loads automatically when a chat needs it.");
+		expect(withSkills.text()).toContain("Brief");
+		expect(withSkills.text()).toContain("Ask clarifying questions first.");
+		expect(withSkills.text()).toContain("Design tokens");
+		expect(withSkills.find('[data-stub="Badge"][data-label="2 files"]').exists()).toBe(true);
+
+		// Only rows with supporting files (or clamped text) render an expandable disclosure button.
+		const disclosures = withSkills.findAll('[aria-labelledby="connector-skills-heading"] button[aria-expanded]');
+		expect(disclosures).toHaveLength(1);
+		expect(disclosures[0]!.attributes("aria-expanded")).toBe("false");
+		await disclosures[0]!.trigger("click");
+		expect(disclosures[0]!.attributes("aria-expanded")).toBe("true");
+		expect(withSkills.text()).toContain("design-tokens");
+		expect(withSkills.text()).toContain("references/lists.md");
+		expect(withSkills.text()).toContain("references/tokens.md");
+
+		vi.mocked(refreshConnector).mockResolvedValueOnce(
+			makeConnector({
+				name: "Sketch",
+				tools: [makeTool()],
+				skills: [{ name: "brief", description: "Ask clarifying questions first.", uri: "skill://brief/SKILL.md", files: [], modelName: "sketch/brief" }],
+			}),
+		);
+		await click(withSkills, '[data-stub="Button"][data-label="Refresh tools"]');
+		expect(toast.success).toHaveBeenCalledWith("Sketch: 1 tools, 1 skill");
+
+		// Inactive/disconnected state subtitles + search with > 8 skills.
+		const paused = mountPage(
+			makeConnector({
+				enabled: false,
+				skills: [{ name: "brief", description: "Ask clarifying questions first.", uri: "skill://brief/SKILL.md", files: [], modelName: "sketch/brief" }],
+			}),
+		);
+		expect(paused.text()).toContain("Paused while this connector is off.");
+
+		const disconnected = mountPage(
+			makeConnector({
+				status: "error",
+				skills: [{ name: "brief", description: "Ask clarifying questions first.", uri: "skill://brief/SKILL.md", files: [], modelName: "sketch/brief" }],
+			}),
+		);
+		expect(disconnected.text()).toContain("May be out of date until reconnected.");
+
+		const many = mountPage(
+			makeConnector({
+				skills: Array.from({ length: 9 }, (_, index) => ({
+					name: index === 4 ? "financial-reporting" : `skill-${index}`,
+					description: index === 4 ? "Build P&L reports." : `Skill ${index}.`,
+					uri: `skill://app/skill-${index}/SKILL.md`,
+					files: index === 4 ? ["references/gl.md"] : [],
+					modelName: `linear/skill-${index}`,
+				})),
+			}),
+		);
+		expect(fieldInput(many, "TextInput", "Search skills").exists()).toBe(true);
+		await setField(many, "TextInput", "Search skills", "financial");
+		expect(many.text()).toContain("1 of 9");
+		expect(many.text()).toContain("Financial reporting");
+		await setField(many, "TextInput", "Search skills", "zzz");
+		expect(many.text()).toContain("No skills match “zzz”.");
+		await click(many, '[data-stub="Button"][data-label="Clear search"]');
+		expect(many.text()).toContain("Financial reporting");
 	});
 });
 
