@@ -52,9 +52,10 @@ export const LIMITS = {
 		{ max: 12, ms: MINUTE },
 		{ max: 200, ms: HOUR },
 	],
+	/** Chat attachments and workspace documents share this limit. Each file in a batch counts once. */
 	upload: [
-		{ max: 30, ms: 10 * MINUTE },
-		{ max: 150, ms: 24 * HOUR },
+		{ max: 300, ms: 10 * MINUTE },
+		{ max: 1500, ms: 24 * HOUR },
 	],
 	/** Each request emails the admins. */
 	creditRequest: [{ max: 3, ms: HOUR }],
