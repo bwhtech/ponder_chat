@@ -1,0 +1,251 @@
+<script setup lang="ts">
+import { Button } from "frappe-ui";
+import { useFileViewer } from "frappe-ui-ai-elements";
+import { computed, ref } from "vue";
+import { dialog } from "../dialogs";
+import { closeDocumentDetails, closeFile, viewDocumentDetails, type WorkspaceSourcesRequest } from "../side-panel/panel";
+import { toast } from "../toasts";
+import DocumentRow from "./DocumentRow.vue";
+import { deleteDocument, documentFile, DOCUMENT_TYPES, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
+import { useFileDrop } from "./file-drop";
+import { pickedFiles, workspaceUploadQueue } from "./upload";
+
+/**
+ * All Sources of a workspace in the side panel (SidePanel.vue): shows live multi-file upload
+ * progress (Uploading… and Pending rows at the top as soon as files are chosen), failed uploads
+ * with their reason, search, status filters, drag-and-drop upload, and every document row.
+ */
+const props = defineProps<{ request: WorkspaceSourcesRequest }>();
+
+type FilterKind = "all" | "uploading" | "attention";
+const query = ref("");
+const filter = ref<FilterKind>("all");
+const picker = ref<HTMLInputElement>();
+const retrying = ref(new Set<string>());
+const viewFile = useFileViewer();
+
+const documents = computed(() => props.request.documents());
+const { items: queue, activeCount, dismiss } = workspaceUploadQueue(() => props.request.workspaceId);
+
+const uploadingCount = computed(() => queue.value.filter((item) => item.status === "uploading").length);
+const pendingCount = computed(() => queue.value.filter((item) => item.status === "pending").length);
+const failedUploadCount = computed(() => queue.value.filter((item) => item.status === "failed").length);
+const attentionDocsCount = computed(() => documents.value.filter((doc) => doc.status !== "ready").length);
+const attentionCount = computed(() => attentionDocsCount.value + failedUploadCount.value);
+const showFilterTabs = computed(() => activeCount.value > 0 || attentionCount.value > 0);
+
+const normalizedQuery = computed(() => query.value.trim().toLowerCase());
+const matchesQuery = (name: string) => !normalizedQuery.value || name.toLowerCase().includes(normalizedQuery.value);
+
+const visibleQueue = computed(() =>
+	queue.value.filter((item) => {
+		if (!matchesQuery(item.name)) return false;
+		if (filter.value === "uploading") return item.status === "uploading" || item.status === "pending";
+		if (filter.value === "attention") return item.status === "failed";
+		return true;
+	}),
+);
+
+const visibleDocuments = computed(() => {
+	if (filter.value === "uploading") return [];
+	return sortDocumentsForDisplay(documents.value).filter((doc) => {
+		if (!matchesQuery(doc.name)) return false;
+		if (filter.value === "attention") return doc.status !== "ready";
+		return true;
+	});
+});
+
+const totalCount = computed(() => documents.value.length + activeCount.value);
+const totalBytes = computed(() => documents.value.reduce((sum, doc) => sum + doc.size, 0));
+
+const drop = useFileDrop(
+	() => props.request.editable,
+	(files) => void props.request.onUpload(files),
+);
+
+const picked = (event: Event) => void props.request.onUpload(pickedFiles(event));
+defineExpose({ pick: () => picker.value?.click() });
+
+function open(document: WorkspaceDocument) {
+	const file = documentFile(props.request.workspaceId, document);
+	if (!viewFile(file)) window.open(file.url, "_blank", "noopener");
+}
+
+function details(document: WorkspaceDocument, menu: HTMLElement | null) {
+	const current = () => props.request.documents().find((other) => other.id === document.id);
+	viewDocumentDetails({ workspaceId: props.request.workspaceId, document, current, onChanged: replace }, menu);
+}
+
+function replace(document: WorkspaceDocument) {
+	props.request.onChanged(documents.value.map((other) => (other.id === document.id ? document : other)));
+}
+
+async function retry(document: WorkspaceDocument) {
+	retrying.value = new Set([...retrying.value, document.id]);
+	try {
+		replace(await retryDocument(props.request.workspaceId, document.id));
+	} catch (error) {
+		toast.error((error as Error).message);
+	} finally {
+		retrying.value = new Set([...retrying.value].filter((id) => id !== document.id));
+	}
+}
+
+function askDelete(document: WorkspaceDocument) {
+	dialog.danger({
+		title: "Delete this document?",
+		message: `“${document.name}” will be deleted.`,
+		onConfirm: async () => {
+			await deleteDocument(props.request.workspaceId, document.id);
+			closeFile(documentFile(props.request.workspaceId, document).url);
+			closeDocumentDetails(document.id);
+			props.request.onChanged(documents.value.filter((other) => other.id !== document.id));
+			toast.success(`Deleted “${document.name}”`);
+		},
+	});
+}
+</script>
+
+<template>
+	<div class="relative flex min-h-full flex-col" data-slot="sources-panel" v-on="drop.listeners">
+		<input
+			v-if="request.editable"
+			ref="picker"
+			type="file"
+			class="hidden"
+			multiple
+			:accept="DOCUMENT_TYPES"
+			aria-label="Upload files"
+			data-slot="sources-panel-picker"
+			@change="picked"
+		/>
+
+		<div class="sticky top-0 z-10 space-y-2.5 border-b border-outline-gray-1 bg-surface-base px-4 py-3 sm:px-5">
+			<div class="relative">
+				<span class="lucide-search pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-gray-5" aria-hidden="true" />
+				<input
+					v-model="query"
+					type="search"
+					class="h-8 w-full rounded-4 border border-outline-gray-2 bg-surface-gray-1 pl-8 pr-3 text-sm text-ink-gray-9 transition-colors focus:border-outline-gray-4 focus:bg-surface-base focus:outline-none"
+					:placeholder="`Search ${totalCount} ${totalCount === 1 ? 'source' : 'sources'}…`"
+					aria-label="Search sources"
+					data-slot="sources-search"
+				/>
+			</div>
+
+			<div v-if="showFilterTabs" class="flex flex-wrap items-center gap-1" role="group" aria-label="Filter sources">
+				<button
+					type="button"
+					class="rounded-4 px-2 py-1 text-xs font-medium transition-colors"
+					:class="filter === 'all' ? 'bg-surface-gray-3 text-ink-gray-9' : 'text-ink-gray-6 can-hover:hover:bg-surface-gray-2'"
+					:aria-pressed="filter === 'all'"
+					data-slot="sources-filter-all"
+					@click="filter = 'all'"
+				>
+					All ({{ totalCount }})
+				</button>
+				<button
+					v-if="activeCount > 0"
+					type="button"
+					class="rounded-4 px-2 py-1 text-xs font-medium transition-colors"
+					:class="filter === 'uploading' ? 'bg-surface-gray-3 text-ink-gray-9' : 'text-ink-gray-6 can-hover:hover:bg-surface-gray-2'"
+					:aria-pressed="filter === 'uploading'"
+					data-slot="sources-filter-uploading"
+					@click="filter = 'uploading'"
+				>
+					Uploading ({{ activeCount }})
+				</button>
+				<button
+					v-if="attentionCount > 0"
+					type="button"
+					class="rounded-4 px-2 py-1 text-xs font-medium transition-colors"
+					:class="filter === 'attention' ? 'bg-surface-gray-3 text-ink-gray-9' : 'text-ink-gray-6 can-hover:hover:bg-surface-gray-2'"
+					:aria-pressed="filter === 'attention'"
+					data-slot="sources-filter-attention"
+					@click="filter = 'attention'"
+				>
+					Needs attention ({{ attentionCount }})
+				</button>
+			</div>
+
+			<div
+				v-if="activeCount > 0"
+				class="flex items-center gap-2 rounded-4 bg-surface-gray-1 px-2.5 py-2 text-xs text-ink-gray-7 ring-1 ring-inset ring-outline-gray-1"
+				role="status"
+				data-slot="upload-queue-summary"
+			>
+				<span class="lucide-loader-circle size-3.5 shrink-0 animate-spin text-ink-gray-6 motion-reduce:animate-none" aria-hidden="true" />
+				<span class="min-w-0 flex-1 truncate tabular-nums">
+					{{ uploadingCount > 0 ? `Uploading ${uploadingCount}` : "Preparing upload" }}{{ pendingCount > 0 ? ` · ${pendingCount} pending` : "" }}
+				</span>
+			</div>
+		</div>
+
+		<div class="flex-1 px-4 py-3 sm:px-5">
+			<ul v-if="visibleQueue.length" class="-mx-2 mb-2 space-y-1" data-slot="upload-queue">
+				<li
+					v-for="item in visibleQueue"
+					:key="item.id"
+					class="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-4 px-2 py-1.5"
+					:class="item.status === 'pending' ? 'opacity-70' : ''"
+					data-slot="upload-queue-item"
+					:data-upload-status="item.status"
+					:aria-busy="item.status === 'uploading' || undefined"
+				>
+					<span class="flex w-5 items-center justify-center" aria-hidden="true">
+						<span v-if="item.status === 'uploading'" class="lucide-loader-circle size-4 animate-spin text-ink-gray-7 motion-reduce:animate-none" />
+						<span v-else-if="item.status === 'failed'" class="lucide-circle-alert size-4 text-ink-red-6" />
+						<span v-else class="lucide-clock size-4 text-ink-gray-4" />
+					</span>
+					<div class="min-w-0">
+						<p class="truncate text-sm font-medium text-ink-gray-8" :title="item.name">{{ item.name }}</p>
+						<p class="truncate text-xs tabular-nums" :class="item.status === 'failed' ? 'text-ink-red-6' : 'text-ink-gray-6'" data-slot="upload-queue-status">
+							<template v-if="item.status === 'uploading'">{{ fileSize(item.size) }} · Uploading…</template>
+							<template v-else-if="item.status === 'pending'">{{ fileSize(item.size) }} · Pending</template>
+							<template v-else>{{ item.error || "Upload failed" }}</template>
+						</p>
+					</div>
+					<Button
+						v-if="item.status === 'failed'"
+						variant="ghost"
+						icon="lucide-x"
+						:aria-label="`Dismiss “${item.name}”`"
+						class="touch-target -mr-1 shrink-0"
+						@click="dismiss(item.id)"
+					/>
+				</li>
+			</ul>
+
+			<ul v-if="visibleDocuments.length" class="-mx-2 space-y-1" data-slot="sources-panel-list">
+				<DocumentRow
+					v-for="document in visibleDocuments"
+					:key="document.id"
+					:document="document"
+					:editable="request.editable"
+					:retrying="retrying.has(document.id)"
+					@open="open(document)"
+					@details="details(document, $event)"
+					@retry="retry(document)"
+					@delete="askDelete(document)"
+				/>
+			</ul>
+
+			<p v-if="!visibleQueue.length && !visibleDocuments.length" class="py-8 text-center text-sm text-ink-gray-6" data-slot="sources-panel-empty">
+				{{ normalizedQuery ? `No sources match “${query.trim()}”.` : "No sources in this view." }}
+			</p>
+
+			<p v-if="request.editable && documents.length && !normalizedQuery && filter === 'all'" class="mt-4 text-xs tabular-nums text-ink-gray-5">
+				{{ documents.length }} {{ documents.length === 1 ? "source" : "sources" }} · {{ fileSize(totalBytes) }} total
+			</p>
+		</div>
+
+		<div
+			v-if="drop.active.value"
+			class="pointer-events-none absolute inset-3 z-20 flex items-center justify-center gap-2 rounded-6 border border-dashed border-outline-gray-4 bg-surface-gray-2/95 px-4 text-sm font-medium text-ink-gray-8"
+			data-slot="sources-panel-drop"
+			aria-hidden="true"
+		>
+			<span class="lucide-upload size-4 shrink-0" aria-hidden="true" />Drop PDFs to upload
+		</div>
+	</div>
+</template>

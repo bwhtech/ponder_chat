@@ -4,35 +4,53 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
 import type { WorkspaceDocument } from "../workspaces/documents";
 import { panelStandIn } from "./look";
-import { closePanel, panelItem, viewArtifact, viewCitedPage, viewDocumentDetails, viewFile, type Artifact } from "./panel";
+import { closePanel, panelItem, viewArtifact, viewCitedPage, viewDocumentDetails, viewFile, viewWorkspaceSources, type Artifact } from "./panel";
 
 // frappe-ui ships its TypeScript sources, which the test runner cannot load: stand-ins render their slots.
 const stubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
 	const named = (name: string) =>
-		vue.defineComponent({ name, inheritAttrs: false, setup: (_, { slots, attrs }) => () => vue.h("div", { "data-stub": name, "data-props": JSON.stringify(attrs) }, slots.default?.()) });
+		vue.defineComponent({
+			name,
+			inheritAttrs: false,
+			setup:
+				(_, { slots, attrs }) =>
+				() =>
+					vue.h("div", { "data-stub": name, "data-props": JSON.stringify(attrs) }, slots.default?.()),
+		});
 	const Button = vue.defineComponent({
 		name: "Button",
 		props: { label: { type: String, default: "" }, disabled: Boolean, tooltip: { type: String, default: "" } },
 		emits: ["click"],
-		setup: (props, { emit }) => () =>
-			vue.h("button", { type: "button", "data-stub": "Button", "data-tooltip": props.tooltip, disabled: props.disabled, onClick: () => emit("click") }, props.label),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "Button", "data-tooltip": props.tooltip, disabled: props.disabled, onClick: () => emit("click") }, props.label),
 	});
 	const TabButtons = vue.defineComponent({
 		name: "TabButtons",
 		props: { modelValue: { type: String, default: "" } },
 		emits: ["update:modelValue"],
-		setup: (_, { emit }) => () => vue.h("button", { type: "button", "data-stub": "TabButtons", onClick: () => emit("update:modelValue", "code") }),
+		setup:
+			(_, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "TabButtons", onClick: () => emit("update:modelValue", "code") }),
 	});
 	const TableView = vue.defineComponent({
 		name: "TableView",
 		emits: ["rows"],
-		setup: (_, { emit }) => () => vue.h("button", { type: "button", "data-stub": "TableView", onClick: () => emit("rows", 42) }),
+		setup:
+			(_, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "TableView", onClick: () => emit("rows", 42) }),
 	});
 	const PresentMode = vue.defineComponent({
 		name: "PresentMode",
 		emits: ["close"],
-		setup: (_, { emit }) => () => vue.h("button", { type: "button", "data-stub": "PresentMode", onClick: () => emit("close") }),
+		setup:
+			(_, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "PresentMode", onClick: () => emit("close") }),
 	});
 	return { named, Button, TabButtons, TableView, PresentMode };
 });
@@ -46,6 +64,7 @@ vi.mock("./PdfPages.vue", () => ({ __esModule: true, default: stubs.named("PdfPa
 vi.mock("./TableView.vue", () => ({ default: stubs.TableView }));
 vi.mock("./TextView.vue", () => ({ default: stubs.named("TextView") }));
 vi.mock("../workspaces/DocumentDetails.vue", () => ({ __esModule: true, default: stubs.named("DocumentDetails") }));
+vi.mock("../workspaces/SourcesPanel.vue", () => ({ __esModule: true, default: stubs.named("SourcesPanel") }));
 // Loaded with import(): the loader takes `default` from an ES module only.
 vi.mock("../workspaces/SourcePage.vue", () => ({ __esModule: true, default: stubs.named("SourcePage") }));
 
@@ -74,13 +93,26 @@ function details() {
 	viewDocumentDetails({ workspaceId: "w1", document: doc, current: () => doc, onChanged: () => undefined }, null);
 }
 
+function sources() {
+	viewWorkspaceSources({
+		workspaceId: "w1",
+		workspaceName: "Audit",
+		editable: true,
+		documents: () => [doc],
+		onChanged: () => undefined,
+		onUpload: async () => undefined,
+	});
+}
+
 let narrow = false;
 
 beforeEach(() => {
 	narrow = false;
-	vi.stubGlobal("matchMedia", () => ({ get matches() {
-		return narrow;
-	} }));
+	vi.stubGlobal("matchMedia", () => ({
+		get matches() {
+			return narrow;
+		},
+	}));
 });
 
 afterEach(() => {
@@ -132,6 +164,16 @@ describe("SidePanel", () => {
 		const log = wrapper.get("[data-slot=document-log-toggle]");
 		await log.trigger("click");
 		expect(wrapper.get("[data-stub=DocumentDetails]").attributes("data-props")).toContain('"log-open":true');
+
+		sources();
+		await flushPromises();
+		expect(wrapper.find("[data-stub=SourcesPanel]").exists()).toBe(true);
+		expect(wrapper.find("[data-slot=sources-panel-upload]").exists()).toBe(true);
+		viewFile({ url: "/from-sources.pdf", name: "spec.pdf", mediaType: "application/pdf" });
+		await flushPromises();
+		await wrapper.get("[data-slot=panel-back]").trigger("click");
+		await flushPromises();
+		expect(wrapper.find("[data-stub=SourcesPanel]").exists()).toBe(true);
 
 		await wrapper.findAll("[data-stub=Button]").at(-1)?.trigger("click");
 		expect(panelItem.value).toBeNull();
@@ -207,6 +249,7 @@ describe("PanelPlaceholder", () => {
 			[() => viewArtifact("a", artifact({ title: "" })), "Untitled"],
 			[() => viewArtifact("b", artifact({ kind: "document", title: "Notes" })), "Notes"],
 			[details, "Details"],
+			[sources, "Sources"],
 			[() => viewCitedPage({ workspaceId: "w", sourceId: "s", sourceName: "Report", page: 4, quotes: [] }), "Page 4"],
 			[() => viewFile({ url: "/t.csv", name: "t.csv", mediaType: "text/csv" }), "t.csv"],
 			[() => viewFile({ url: "/i.png", name: "i.png", mediaType: "image/png" }), "i.png"],

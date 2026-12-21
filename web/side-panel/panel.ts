@@ -32,13 +32,29 @@ export type DocumentDetailsRequest = {
 /** A cited page, and each quote the answer takes from it. */
 export type CitedPage = { workspaceId: string; sourceId: string; sourceName: string; page: number; quotes: string[] };
 
+/**
+ * A workspace's Sources list in the side panel (web/workspaces/SourcesPanel.vue): shows all
+ * documents with search, status filters, and the live upload queue (Pending / Uploading / Failed).
+ */
+export type WorkspaceSourcesRequest = {
+	workspaceId: string;
+	workspaceName: string;
+	editable: boolean;
+	documents: () => readonly WorkspaceDocument[];
+	onChanged: (documents: WorkspaceDocument[]) => void;
+	onUpload: (files: File[]) => Promise<void>;
+};
+
 export type PanelItem =
 	| { type: "file"; key: string; file: ViewedFile }
 	| { type: "page"; key: string; page: CitedPage }
 	| { type: "artifact"; key: string; artifact: Readonly<Ref<Artifact>> }
-	| { type: "details"; key: string; details: DocumentDetailsRequest };
+	| { type: "details"; key: string; details: DocumentDetailsRequest }
+	| { type: "sources"; key: string; sources: WorkspaceSourcesRequest };
 
 const current = shallowRef<PanelItem | null>(null);
+/** One-level return target when opening a file or Details from the Sources panel. */
+const backItem = shallowRef<Extract<PanelItem, { type: "sources" }> | null>(null);
 
 /**
  * A Dashboard's chat drawer is open (DashboardChatDrawer.vue): what its chat opens (a file, an
@@ -54,11 +70,31 @@ let opener: HTMLElement | null = null;
 function show(item: PanelItem, from?: HTMLElement | null) {
 	if (from) opener = from;
 	else if (!current.value) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+	if (current.value?.type === "sources" && (item.type === "file" || item.type === "details")) {
+		backItem.value = current.value;
+	} else if (item.type !== "file" && item.type !== "details") {
+		backItem.value = null;
+	}
 	current.value = item;
 }
 
 /** What the panel shows, or null when it is closed. A computed, not readonly(): a deep proxy breaks the artifact's own computed. */
 export const panelItem = computed(() => current.value);
+
+/** Present when the current file or Details was opened from the workspace Sources panel. */
+export const panelBack = computed(() => backItem.value);
+
+/** Returns from a file or Details back to the workspace Sources panel. */
+export function returnToSources() {
+	if (!backItem.value) return;
+	current.value = backItem.value;
+	backItem.value = null;
+}
+
+/** Opens the workspace's Sources browser and upload queue in the side panel. */
+export function viewWorkspaceSources(sources: WorkspaceSourcesRequest, from?: HTMLElement | null) {
+	show({ type: "sources", key: `sources:${sources.workspaceId}`, sources }, from);
+}
 
 export function viewFile(file: ViewedFile) {
 	show({ type: "file", key: `file:${file.url}`, file });
@@ -89,6 +125,7 @@ export function viewDocumentDetails(details: DocumentDetailsRequest, from: HTMLE
 export function closePanel() {
 	if (!current.value) return;
 	current.value = null;
+	backItem.value = null;
 	const back = opener;
 	opener = null;
 	void nextTick(() => {
@@ -98,14 +135,18 @@ export function closePanel() {
 	});
 }
 
-/** A file that is gone, such as a deleted document: the panel closes if it shows it. */
+/** A file that is gone, such as a deleted document: returns to Sources if opened from there, else closes. */
 export function closeFile(url: string) {
-	if (current.value?.type === "file" && current.value.file.url === url) closePanel();
+	if (current.value?.type !== "file" || current.value.file.url !== url) return;
+	if (backItem.value) returnToSources();
+	else closePanel();
 }
 
-/** A deleted document: the panel closes if it shows its Details. */
+/** A deleted document: returns to Sources if opened from there, else closes. */
 export function closeDocumentDetails(documentId: string) {
-	if (current.value?.type === "details" && current.value.details.document.id === documentId) closePanel();
+	if (current.value?.type !== "details" || current.value.details.document.id !== documentId) return;
+	if (backItem.value) returnToSources();
+	else closePanel();
 }
 
 /** PDFs, CSV and TSV files, text, Markdown and JSON, and the image types that browsers show. Other files open as a link. */

@@ -41,8 +41,7 @@
 	}
 }
 
-/* The workspace page fades only under its header. Its message box floats at the bottom of the same scroller, and a
-   fade there would fade the box too; the box's own backdrop fades the page out above it (workspaces/WorkspacePage.vue). */
+/* The workspace page fades only under its header, as the column scrolls under it. */
 @supports (animation-timeline: scroll()) {
 	[data-slot="chat-column"] [data-slot="workspace-view"] {
 		animation: ai-scroll-fade-t 1ms ease-in-out;

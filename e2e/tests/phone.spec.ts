@@ -17,7 +17,7 @@ test("chats on a phone, and finds the chat in the chat list", async ({ page, per
 	await expect(page.getByRole("dialog").getByText("Hello from a phone")).toBeVisible();
 });
 
-test("on a phone, a workspace's message box sits where the chat's does: the page scrolls clear of it, and asking does not move it", async ({ page, person, db }) => {
+test("on a phone, a workspace's message box sits at the top above chats and sections, and asking opens the chat", async ({ page, person, db }) => {
 	const tag = person.id.slice(0, 6);
 	const question = `When is the exit site cleaned, ${tag}?`;
 	const { id, slug } = await createWorkspace(page, `Renal ward ${tag}`);
@@ -28,12 +28,12 @@ test("on a phone, a workspace's message box sits where the chat's does: the page
 	const box = workspacePage.box(page);
 	await expect(page.locator('[data-slot="workspace-chats"] li')).toHaveCount(12);
 	await expect(about(page).locator('[data-slot="document-name"]')).toHaveCount(2);
-	const top = (await box.boundingBox())!.y;
+	const boxRect = (await box.boundingBox())!;
+	const chatsRect = (await page.locator('[data-slot="workspace-chats"]').boundingBox())!;
+	expect(boxRect.y + boxRect.height).toBeLessThan(chatsRect.y);
 
-	// Under the chats come the workspace's sections; at the end, the last document is clear of the box.
+	// Under the chats come the workspace's sections; at the end, the last document is reachable.
 	await workspacePage.scrollToEnd(page);
-	await expect(box).toBeInViewport({ ratio: 1 });
-	expect((await box.boundingBox())!.y).toBeCloseTo(top, 0);
 	const lastDocument = about(page).locator('[data-slot="document-name"]').last();
 	expect(await workspacePage.reachable(lastDocument)).toBe(true);
 	await lastDocument.click();
@@ -42,13 +42,12 @@ test("on a phone, a workspace's message box sits where the chat's does: the page
 	await page.keyboard.press("Escape");
 	await expect(page.locator('[data-slot="side-panel"]')).toHaveCount(0);
 
+	await page.locator('[data-slot="workspace-view"]').evaluate((view) => view.scrollTo({ top: 0 }));
 	await workspacePage.field(page).fill(question);
 	await workspacePage.field(page).press("Enter");
 	await expect(page).toHaveURL(/[?&]t=/);
 	await expect(chat.reply(page)).toContainText(`You said: ${question}`);
 	await chat.idle(page);
-	// The chat's empty box is where the page's empty box was.
-	expect(Math.abs((await page.locator('[data-slot="prompt-input"]').boundingBox())!.y - top)).toBeLessThanOrEqual(2);
 });
 
 test("on a phone, a new workspace's setup cards come first, over its sections, and the box covers none of it", async ({ page, person }) => {
@@ -71,7 +70,7 @@ test("on a phone, a new workspace's setup cards come first, over its sections, a
 	await expect(page.getByRole("dialog", { name: `Share “${name}”` })).toBeVisible();
 });
 
-test("on a phone, a new workspace's five setup pieces are rows, all in view above the message box, with nothing to scroll sideways", async ({ page, person }) => {
+test("on a phone, a new workspace's five setup pieces are rows under the message box, all in view, with nothing to scroll sideways", async ({ page, person }) => {
 	const name = `Clinic rota ${person.id.slice(0, 6)}`;
 	const { slug } = await createWorkspace(page, name);
 	await page.goto(`/?w=${slug}`);
@@ -79,12 +78,13 @@ test("on a phone, a new workspace's five setup pieces are rows, all in view abov
 	await expect(setup.locator('[data-slot="workspace-setup-count"]')).toHaveCount(0);
 	await expect(setup.getByRole("heading", { level: 3 })).toHaveText(["Instructions", "Sources", "Connectors", "People", "Dashboards"]);
 
-	const boxTop = (await workspacePage.box(page).boundingBox())!.y;
+	const boxRect = (await workspacePage.box(page).boundingBox())!;
+	const boxBottom = boxRect.y + boxRect.height;
 	for (const action of ["Add instructions", "Upload files", "Add connector", "Share workspace", "Add dashboard"]) {
 		const row = setup.getByRole("button", { name: action });
 		await expect(row).toBeInViewport({ ratio: 1 });
-		const { y, height } = (await row.boundingBox())!;
-		expect(y + height, `${action} is above the message box`).toBeLessThan(boxTop);
+		const { y } = (await row.boundingBox())!;
+		expect(y, `${action} is below the message box`).toBeGreaterThan(boxBottom);
 	}
 	const sideways = await page.locator('[data-slot="workspace-view"]').evaluate((view) => view.scrollWidth - view.clientWidth);
 	expect(sideways).toBe(0);
@@ -138,7 +138,11 @@ test("an admin on a phone reaches Workspaces, Activity and Settings under More",
 	void admin;
 	await page.goto("/admin");
 	const more = page.locator('[data-slot="mobile-nav"]').getByRole("button", { name: "More" });
-	for (const [name, path] of [["Workspaces", "/admin/workspaces"], ["Activity", "/admin/activity"], ["Settings", "/admin/settings"]]) {
+	for (const [name, path] of [
+		["Workspaces", "/admin/workspaces"],
+		["Activity", "/admin/activity"],
+		["Settings", "/admin/settings"],
+	]) {
 		await more.click();
 		await page.getByRole("menuitem", { name }).click();
 		await expect(page).toHaveURL(new RegExp(`${path}$`));
