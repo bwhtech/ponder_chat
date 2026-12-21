@@ -435,8 +435,9 @@ function askDelete() {
 </script>
 
 <template>
-	<header data-slot="chat-header" class="flex min-h-12 shrink-0 border-b border-outline-gray-1">
-		<div class="scroll-gutter-match flex min-w-0 items-center gap-2">
+	<header data-slot="chat-header" class="chat-header-grid flex min-h-12 shrink-0 border-b border-outline-gray-1">
+		<slot name="rail" />
+		<div class="scroll-gutter-match flex min-w-0 items-center gap-2 md:col-start-2">
 			<slot name="start" />
 			<h1 v-if="missing || loadError" class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9 md:sr-only">Workspace</h1>
 			<WorkspaceHeading

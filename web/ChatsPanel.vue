@@ -4,6 +4,7 @@ import { me } from "./account";
 import { appName } from "./brand";
 import BrandLogo from "./BrandLogo.vue";
 import CreditMeter from "./CreditMeter.vue";
+import { setSidebarCollapsed, sidebarCollapsed, sidebarShortcutLabel } from "./sidebar";
 import ThreadList from "./ThreadList.vue";
 import WorkspaceRows from "./workspaces/WorkspaceRows.vue";
 
@@ -24,40 +25,62 @@ const emit = defineEmits<{
 	newWorkspace: [];
 	openUsage: [];
 }>();
+
+const shortcut = sidebarShortcutLabel();
 </script>
 
 <template>
-	<Sidebar v-if="!sheet" class="hidden border-r border-outline-gray-1 md:flex" width="16rem" :collapsible="false" aria-label="Chats">
-		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" />
-		<div class="flex min-h-0 flex-1 flex-col px-2">
-			<ThreadList scroll :highlight="highlight" @select="emit('select', $event)">
-				<WorkspaceRows
-					:highlight="highlightWorkspace"
-					:highlight-dashboard="highlightDashboard"
-					@select="emit('selectWorkspace', $event)"
-					@select-dashboard="(workspace, dashboard) => emit('selectDashboard', workspace, dashboard)"
-					@create="emit('newWorkspace')"
+	<div v-if="!sheet" data-slot="sidebar-slot" :data-state="sidebarCollapsed ? 'collapsed' : 'expanded'" class="relative hidden h-full shrink-0 md:block">
+		<Sidebar
+			class="sidebar-panel absolute inset-y-0 left-0 border-r border-outline-gray-1"
+			width="16rem"
+			:collapsible="false"
+			:aria-hidden="sidebarCollapsed || undefined"
+			:inert="sidebarCollapsed || undefined"
+			aria-label="Chats"
+		>
+			<div class="sidebar-beat flex h-12 shrink-0 items-center" style="--beat-delay: 0ms">
+				<SidebarHeader class="min-w-0 flex-1 pr-0" :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" />
+				<Button
+					variant="ghost"
+					icon="lucide-panel-left-close"
+					aria-label="Collapse sidebar"
+					:title="`Collapse sidebar (${shortcut})`"
+					data-slot="sidebar-collapse"
+					class="mr-1.5 shrink-0 !text-ink-gray-6 transition-transform duration-150 ease-out-strong active:scale-[0.92] motion-reduce:transform-none"
+					@click="setSidebarCollapsed(true)"
 				/>
-			</ThreadList>
-		</div>
-		<!-- The main action, under the list: always in the same place, however long the list grows.
-		     Its content starts on the sidebar's edges, like the search field: icon at 16px, label at 40px. -->
-		<div class="px-2 pb-3 pt-3">
-			<Button
-				variant="outline"
-				size="md"
-				icon-left="lucide-square-pen"
-				class="w-full !justify-start !px-2 bg-surface-base transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out-strong active:scale-[0.98] motion-reduce:transform-none"
-				@click="emit('newChat')"
-				>New chat</Button
-			>
-		</div>
-		<div v-if="me" class="px-2 pb-2">
-			<button type="button" class="block w-full rounded-7 text-left hover:bg-surface-gray-2 active:bg-surface-gray-3" @click="emit('openUsage')">
-				<CreditMeter :credits="me.credits" />
-			</button>
-		</div>
-	</Sidebar>
+			</div>
+			<div class="sidebar-beat flex min-h-0 flex-1 flex-col px-2" style="--beat-delay: 32ms">
+				<ThreadList scroll :highlight="highlight" @select="emit('select', $event)">
+					<WorkspaceRows
+						:highlight="highlightWorkspace"
+						:highlight-dashboard="highlightDashboard"
+						@select="emit('selectWorkspace', $event)"
+						@select-dashboard="(workspace, dashboard) => emit('selectDashboard', workspace, dashboard)"
+						@create="emit('newWorkspace')"
+					/>
+				</ThreadList>
+			</div>
+			<!-- The main action, under the list: always in the same place, however long the list grows.
+			     Its content starts on the sidebar's edges, like the search field: icon at 16px, label at 40px. -->
+			<div class="sidebar-beat px-2 pb-3 pt-3" style="--beat-delay: 64ms">
+				<Button
+					variant="outline"
+					size="md"
+					icon-left="lucide-square-pen"
+					class="w-full !justify-start !px-2 bg-surface-base transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out-strong active:scale-[0.98] motion-reduce:transform-none"
+					@click="emit('newChat')"
+					>New chat</Button
+				>
+			</div>
+			<div v-if="me" class="sidebar-beat px-2 pb-2" style="--beat-delay: 88ms">
+				<button type="button" class="block w-full rounded-7 text-left hover:bg-surface-gray-2 active:bg-surface-gray-3" @click="emit('openUsage')">
+					<CreditMeter :credits="me.credits" />
+				</button>
+			</div>
+		</Sidebar>
+	</div>
 	<div v-else class="flex flex-col gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
 		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" class="-mx-1 -mt-2" />
 		<Button variant="outline" size="md" icon-left="lucide-square-pen" class="w-full !justify-start !px-2 bg-surface-base" @click="emit('newChat')">New chat</Button>

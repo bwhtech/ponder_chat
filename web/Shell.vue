@@ -13,7 +13,9 @@ import ThreadSkeleton from "./ThreadSkeleton.vue";
 import { modelMenuAsked } from "./models";
 import { useKeyboardFrame } from "./keyboard";
 import { once } from "./once";
+import SidebarHeaderControls from "./SidebarHeaderControls.vue";
 import SidebarPlaceholder from "./SidebarPlaceholder.vue";
+import { useSidebarShortcut } from "./sidebar";
 import { afterLoad, prefetchChat } from "./preload";
 import { closePanel, panelInDrawer, panelItem, viewInPanel } from "./side-panel/panel";
 import { useThemeMenu } from "./theme-menu";
@@ -96,6 +98,7 @@ const wide = ref(wideScreen.matches);
 const onWidth = () => (wide.value = wideScreen.matches);
 wideScreen.addEventListener("change", onWidth);
 onBeforeUnmount(() => wideScreen.removeEventListener("change", onWidth));
+useSidebarShortcut(() => wide.value);
 // Below Tailwind's lg the side panel covers the page (SidePanel.vue): what is behind it takes
 // no focus and no clicks until it closes.
 const panelScreen = matchMedia("(min-width: 1024px)");
@@ -331,14 +334,16 @@ function onSaved() {
 			<main class="flex min-w-0 flex-1 flex-col" data-slot="chat-column" :inert="panelCovers">
 				<!-- A Dashboard draws its own header too, full width, and its chat beside it. -->
 				<DashboardPage v-if="page === 'dashboard'" :key="dashboardPageKey" :workspace-key="openWorkspaceKey" :dashboard-key="openDashboardKey" @new-chat="newThread">
-					<template #start
-						><Button
+					<template #start>
+						<SidebarHeaderControls flush @new-chat="newThread" />
+						<Button
 							class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
 							variant="ghost"
 							icon="lucide-panel-left"
 							aria-label="Chats"
 							@click="sheetOpen = true"
-					/></template>
+						/>
+					</template>
 				</DashboardPage>
 				<!-- A workspace draws its own header, wider, for its side panel. -->
 				<WorkspacePage
@@ -350,6 +355,7 @@ function onSaved() {
 					@deleted="newThread"
 					@new-chat="newThread"
 				>
+					<template #rail><SidebarHeaderControls @new-chat="newThread" /></template>
 					<template #start
 						><Button
 							class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
@@ -370,8 +376,9 @@ function onSaved() {
 				<template v-else>
 					<!-- The title sits in the same 720px column as the chat, so it shares its leading edge.
 					     On phones the icon buttons pull out by their inner padding, so their glyphs sit on that edge too. -->
-					<header data-slot="chat-header" class="flex min-h-12 shrink-0 border-b border-outline-gray-1">
-						<div class="scroll-gutter-match flex items-center gap-2">
+					<header data-slot="chat-header" class="chat-header-grid flex min-h-12 shrink-0 border-b border-outline-gray-1">
+						<SidebarHeaderControls @new-chat="newThread" />
+						<div class="scroll-gutter-match flex items-center gap-2 md:col-start-2">
 							<Button
 								class="-ml-1.5 md:hidden relative after:absolute after:-inset-2 after:content-['']"
 								variant="ghost"
