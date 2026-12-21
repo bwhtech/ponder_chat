@@ -156,7 +156,7 @@ export class Dashboards extends Context.Service<
 
 const LAUNCH_SECONDS = 60;
 const PROBE_TIMEOUT = "5 seconds";
-const IDENTITY_TIMEOUT = "10 seconds";
+const IDENTITY_TIMEOUT = "30 seconds";
 
 const LaunchRow = Schema.Struct({
 	user_id: Schema.String,
