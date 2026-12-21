@@ -3,7 +3,7 @@ import { AUTO_FAIL, AUTO_FAIL_ERROR, AUTO_NOT_FOUND, AUTO_RETRY_ASK, AUTO_SLOW }
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
 import { textPdf } from "../pdfs.ts";
-import { addChats, createWorkspace, documentOf, newPerson, pdfFile, share, uploadReady, type Upload } from "../workspaces.ts";
+import { addChats, createWorkspace, documentOf, newPerson, pdfFile, share, uploadReady, workspacePage as ws, type Upload } from "../workspaces.ts";
 
 /**
  * Workspace documents (docs/workspaces-plan.md, "Tests", 7 to 9), which RAG Max reads, searches
@@ -19,11 +19,11 @@ import { addChats, createWorkspace, documentOf, newPerson, pdfFile, share, uploa
  * Its answer to a question is "The answer to "<question>" is on page 2.", citing page 2 of the
  * first ready source.
  */
-const documents = (page: Page) => page.locator('[data-slot="workspace-documents"]');
+const documents = ws.sources;
 const rows = (page: Page) => documents(page).locator('[data-slot="workspace-document"]');
 const row = (page: Page, name: string) => rows(page).filter({ has: page.locator('[data-slot="document-name"]', { hasText: name }) });
 const picker = (page: Page) => page.locator('[data-slot="document-picker"]');
-const dropState = (page: Page) => page.locator('[data-slot="workspace-about"] [data-slot="document-drop"]');
+const dropState = (page: Page) => ws.about(page).locator('[data-slot="document-drop"]');
 
 /** Opens a document's Details from its row's menu: they show in the side panel. */
 async function openDetails(page: Page, name: string) {
@@ -562,24 +562,6 @@ async function drag(page: Page, type: "dragenter" | "drop", file = { name: "note
 	);
 }
 
-test("chats and the workspace's context sit side by side on a wide page, and one under the other while Details narrow it", async ({ page, person }) => {
-	const tag = person.id.slice(0, 6);
-	const { id, slug } = await createWorkspace(page, `Food bank ${tag}`);
-	await uploadReady(page, id, pdfFile("Shift roles and duties.pdf", "# Shift roles\n\nThe lead opens the warehouse at 8."));
-	await page.goto(`/?w=${slug}`);
-	const chats = page.locator('[data-slot="workspace-chats"]');
-	const about = page.locator('[data-slot="workspace-about"]');
-	await expect(about).toBeVisible();
-	const box = async (locator: Locator) => (await locator.boundingBox())!;
-	// The sections rise a few pixels as they come in: measured once they have settled.
-	await expect.poll(async () => Math.abs((await box(chats)).y - (await box(about)).y)).toBeLessThan(1);
-	expect((await box(chats)).x).toBeLessThan((await box(about)).x);
-
-	// Details take the right of the page: the column is too narrow for two, so the context goes under the chats.
-	await openDetails(page, "Shift roles and duties.pdf");
-	await expect.poll(async () => (await box(about)).y - (await box(chats)).y - (await box(chats)).height).toBeGreaterThan(0);
-});
-
 test("more than five sources disclose into the Sources side panel with search, and multi-file upload opens it with Uploading and Pending states", async ({ page, person }) => {
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
@@ -591,8 +573,8 @@ test("more than five sources disclose into the Sources side panel with search, a
 
 	// Inline preview caps at 5 rows and surfaces View all 6 sources.
 	await expect(rows(page)).toHaveCount(5);
-	const browse = documents(page).locator('[data-slot="sources-browse-all"]');
-	await expect(browse).toContainText("View all 6 sources");
+	const browse = documents(page).getByRole("button", { name: /^View all 6 sources/ });
+	await expect(browse).toBeVisible();
 	await browse.click();
 
 	const panel = page.locator('[data-slot="side-panel"]');

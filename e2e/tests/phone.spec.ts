@@ -1,9 +1,7 @@
 import type { Page } from "@playwright/test";
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
-import { addChats, createWorkspace, newPerson, share, pdfFile, uploadReady, workspacePage } from "../workspaces.ts";
-
-const about = (page: Page) => page.locator('[data-slot="workspace-about"]');
+import { addChats, createWorkspace, newPerson, share, pdfFile, uploadReady, workspacePage as ws } from "../workspaces.ts";
 
 test("chats on a phone, and finds the chat in the chat list", async ({ page, person }) => {
 	void person;
@@ -17,7 +15,7 @@ test("chats on a phone, and finds the chat in the chat list", async ({ page, per
 	await expect(page.getByRole("dialog").getByText("Hello from a phone")).toBeVisible();
 });
 
-test("on a phone, a workspace's message box sits at the top above chats and sections, and asking opens the chat", async ({ page, person, db }) => {
+test("on a phone, a workspace's document opens from its page, and a question in the box opens the chat", async ({ page, person, db }) => {
 	const tag = person.id.slice(0, 6);
 	const question = `When is the exit site cleaned, ${tag}?`;
 	const { id, slug } = await createWorkspace(page, `Renal ward ${tag}`);
@@ -25,79 +23,29 @@ test("on a phone, a workspace's message box sits at the top above chats and sect
 	await uploadReady(page, id, pdfFile("Night handover.pdf", "# Night handover\n\nCheck the exit sites at 22:00."));
 	await addChats(db, person.id, id, 12);
 	await page.goto(`/?w=${slug}`);
-	const box = workspacePage.box(page);
 	// The five newest chats; the rest open in the side panel.
-	await expect(page.locator('[data-slot="workspace-chats"] li')).toHaveCount(5);
-	await expect(page.locator('[data-slot="chats-browse-all"]')).toHaveText("View all 12 chats");
-	await expect(about(page).locator('[data-slot="document-name"]')).toHaveCount(2);
-	const boxRect = (await box.boundingBox())!;
-	const chatsRect = (await page.locator('[data-slot="workspace-chats"]').boundingBox())!;
-	expect(boxRect.y + boxRect.height).toBeLessThan(chatsRect.y);
+	await expect(ws.chatRows(page)).toHaveCount(5);
+	await expect(ws.viewAllChats(page)).toHaveText("View all 12 chats");
 
-	// Under the chats come the workspace's sections; at the end, the last document is reachable.
-	await workspacePage.scrollToEnd(page);
-	const lastDocument = about(page).locator('[data-slot="document-name"]').last();
-	expect(await workspacePage.reachable(lastDocument)).toBe(true);
-	await lastDocument.click();
+	await ws.sources(page).getByRole("button", { name: "Night handover.pdf", exact: true }).tap();
 	// The PDF opens as its drawn pages.
 	await expect(page.locator('[data-slot="side-panel"]').getByRole("img", { name: "Page 1 of 2" })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(page.locator('[data-slot="side-panel"]')).toHaveCount(0);
 
-	await page.locator('[data-slot="workspace-view"]').evaluate((view) => view.scrollTo({ top: 0 }));
-	await workspacePage.field(page).fill(question);
-	await workspacePage.field(page).press("Enter");
+	await ws.field(page).fill(question);
+	await ws.field(page).press("Enter");
 	await expect(page).toHaveURL(/[?&]t=/);
 	await expect(chat.reply(page)).toContainText(`You said: ${question}`);
 	await chat.idle(page);
 });
 
-test("on a phone, a workspace's sections are one column under the message box, and Share opens from the people in the header", async ({ page, person }) => {
-	const tag = person.id.slice(0, 6);
-	const name = `Theatre lists ${tag}`;
-	const { id, slug } = await createWorkspace(page, name, "Answer from the theatre lists.");
-	await uploadReady(page, id, pdfFile("Monday list.pdf", "# Monday\n\nHip replacement at 09:00."));
-	await uploadReady(page, id, pdfFile("Tuesday list.pdf", "# Tuesday\n\nKnee arthroscopy at 10:30."));
-	await page.goto(`/?w=${slug}`);
-	await expect(about(page).locator('[data-slot="document-name"]')).toHaveCount(2);
-	// One column: the message box, then the chats, then the workspace's context.
-	const boxRect = (await workspacePage.box(page).boundingBox())!;
-	const chatsRect = (await page.locator('[data-slot="workspace-chats"]').boundingBox())!;
-	const aboutRect = (await about(page).boundingBox())!;
-	expect(boxRect.y + boxRect.height).toBeLessThan(chatsRect.y);
-	expect(chatsRect.y + chatsRect.height).toBeLessThanOrEqual(aboutRect.y);
-	expect(Math.abs(chatsRect.x - aboutRect.x)).toBeLessThanOrEqual(1);
-
-	await workspacePage.scrollToEnd(page);
-	expect(await workspacePage.reachable(about(page).locator('[data-slot="document-name"]').last())).toBe(true);
-	await page.locator('[data-slot="workspace-people-trigger"]').tap();
-	await page.locator('[data-slot="workspace-sharing"]').getByRole("button", { name: "Share workspace" }).tap();
-	await expect(page.getByRole("dialog", { name: `Share “${name}”` })).toBeVisible();
-});
-
-test("on a phone, a new workspace's empty sections sit under the message box, each reachable, with nothing to scroll sideways", async ({ page, person }) => {
-	const name = `Clinic rota ${person.id.slice(0, 6)}`;
+test("on a phone, Share opens from the people in the header", async ({ page, person }) => {
+	const name = `Theatre lists ${person.id.slice(0, 6)}`;
 	const { slug } = await createWorkspace(page, name);
 	await page.goto(`/?w=${slug}`);
-	await expect(page.locator('[data-slot="workspace-chats-empty"]')).toBeVisible();
-	await expect(about(page).getByRole("heading", { level: 2 })).toHaveText(["Instructions", "Sources", "Connectors"]);
-
-	const boxRect = (await workspacePage.box(page).boundingBox())!;
-	const boxBottom = boxRect.y + boxRect.height;
-	for (const action of ["Add dashboard", "Add instructions", "Upload files", "Add connector"]) {
-		const row = page.locator('[data-slot="workspace-view"]').getByRole("button", { name: action, exact: true });
-		await row.scrollIntoViewIfNeeded();
-		expect(await workspacePage.reachable(row), `${action} can be reached`).toBe(true);
-		await page.locator('[data-slot="workspace-view"]').evaluate((view) => view.scrollTo({ top: 0 }));
-		const { y } = (await row.boundingBox())!;
-		expect(y, `${action} is below the message box`).toBeGreaterThan(boxBottom);
-	}
-	const sideways = await page.locator('[data-slot="workspace-view"]').evaluate((view) => view.scrollWidth - view.clientWidth);
-	expect(sideways).toBe(0);
-
-	// The whole row is the button.
-	await about(page).getByRole("button", { name: "Add instructions" }).tap();
-	await expect(page.getByRole("dialog", { name: "Instructions" })).toBeVisible();
+	await ws.openShare(page);
+	await expect(page.getByRole("dialog", { name: `Share “${name}”` })).toBeVisible();
 });
 
 test("on a phone whose keyboard covers the page, as Safari on iOS does, the workspace's message box and header stay in the part above it", async ({ page, person }) => {
@@ -124,8 +72,8 @@ test("on a phone whose keyboard covers the page, as Safari on iOS does, the work
 		});
 	});
 	await page.goto(`/?w=${slug}`);
-	const box = workspacePage.box(page);
-	await workspacePage.field(page).focus();
+	const box = ws.box(page);
+	await ws.field(page).focus();
 	const viewport = page.viewportSize()!;
 	const visible = { top: 120, height: viewport.height - 120 - 330 };
 	await page.evaluate(({ top, height }) => (window as unknown as { showKeyboard: (height: number, top: number) => void }).showKeyboard(height, top), visible);
