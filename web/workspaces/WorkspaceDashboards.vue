@@ -2,7 +2,7 @@
 import { phone } from "../phone";
 import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown } from "frappe-ui";
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import type { DashboardStatus } from "../../shared/dashboards";
 import { dialog } from "../dialogs";
 import { toast } from "../toasts";
@@ -109,19 +109,31 @@ function open(event: MouseEvent, dashboard: WorkspaceDashboard) {
 	showDashboard(props.workspace.slug, dashboard.slug);
 }
 
-/** A phone signs in in this tab, and comes back to the overview: Shell.vue then opens the Dashboard (sign-in-return.ts). Else, a popup: this page opens it. */
+/** The Dashboard whose sign-in is on its way: its row turns, and another tap waits for it. */
+const signingIn = ref<string | null>(null);
+let left = false;
+onBeforeUnmount(() => (left = true));
+
+/**
+ * A phone signs in in this tab and comes back to the overview: Shell.vue then opens the Dashboard
+ * (sign-in-return.ts). Else, in a popup, this page opens it, unless the person has left it meanwhile.
+ */
 function signInThenOpen(dashboard: WorkspaceDashboard) {
+	if (signingIn.value) return;
+	signingIn.value = dashboard.id;
 	const connectorId = dashboard.sharedConnectorId;
 	const connector = props.workspace.connectors?.find((each) => each.id === connectorId) ?? { id: connectorId, name: dashboard.connectorName, connectionId: null };
 	if (signsInInThisTab()) rememberDashboardAfterSignIn(props.workspace.slug, dashboard.slug, connectorId);
-	void authenticateWorkspaceOAuth(props.workspace.id, connector, { onUpdated: (connectors) => emit("connectorsChanged", connectors) }).then((done) => {
-		if (!done) return;
-		emit(
-			"changed",
-			props.workspace.dashboards.map((each) => (each.sharedConnectorId === connectorId && wantsSignIn(each) ? { ...each, status: "connected" as const } : each)),
-		);
-		showDashboard(props.workspace.slug, dashboard.slug);
-	});
+	void authenticateWorkspaceOAuth(props.workspace.id, connector, { onUpdated: (connectors) => emit("connectorsChanged", connectors) })
+		.then((done) => {
+			if (!done || left) return;
+			emit(
+				"changed",
+				props.workspace.dashboards.map((each) => (each.sharedConnectorId === connectorId && wantsSignIn(each) ? { ...each, status: "connected" as const } : each)),
+			);
+			showDashboard(props.workspace.slug, dashboard.slug);
+		})
+		.finally(() => (signingIn.value = null));
 }
 
 defineExpose({ add });
@@ -163,7 +175,8 @@ defineExpose({ add });
 						class="flex size-8 shrink-0 self-start items-center justify-center rounded-4 bg-surface-gray-2 text-ink-gray-6 max-sm:mt-0.5 max-sm:size-5 max-sm:bg-transparent max-sm:text-ink-gray-5"
 						aria-hidden="true"
 					>
-						<WorkspaceIcon :name="dashboard.icon" fallback="lucide-layout-dashboard" class="size-4" />
+						<span v-if="signingIn === dashboard.id" class="lucide-loader-circle size-4 animate-spin motion-reduce:animate-none" />
+						<WorkspaceIcon v-else :name="dashboard.icon" fallback="lucide-layout-dashboard" class="size-4" />
 					</span>
 					<span class="min-w-0 flex-1">
 						<span class="flex min-w-0 items-baseline gap-2">

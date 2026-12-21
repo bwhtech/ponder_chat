@@ -94,7 +94,40 @@ describe("a dashboard row that needs the person's own sign-in", () => {
 		await flushPromises();
 
 		expect(mocks.showDashboard).not.toHaveBeenCalled();
-		expect(takeDashboardAfterSignIn("people", "c1")).toEqual({ workspace: "people", dashboard: "headcount" });
+		expect(takeDashboardAfterSignIn({ workspace: "people", connector: "c1", failed: false })).toEqual({ workspace: "people", dashboard: "headcount" });
+	});
+
+	it("on a phone, a second tap while a sign-in is on its way does not start another or change where it goes", async () => {
+		stubs.phone.value = true;
+		stubs.sameTab.value = true;
+		let finish: (done: boolean) => void = () => undefined;
+		mocks.signIn.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+		const wrapper = mountRows([dashboard(), dashboard({ id: "d2", slug: "attrition", title: "Attrition" })]);
+		const rows = wrapper.findAll('[data-slot="dashboard-open"]');
+
+		await rows[0]?.trigger("click", { button: 0 });
+		await rows[1]?.trigger("click", { button: 0 });
+
+		expect(mocks.signIn).toHaveBeenCalledTimes(1);
+		expect(rows[0]?.find(".lucide-loader-circle").exists()).toBe(true);
+		finish(false);
+		await flushPromises();
+		expect(rows[0]?.find(".lucide-loader-circle").exists()).toBe(false);
+		expect(takeDashboardAfterSignIn({ workspace: "people", connector: "c1", failed: false })).toEqual({ workspace: "people", dashboard: "headcount" });
+	});
+
+	it("does not open the dashboard when the page was left before the sign-in answered", async () => {
+		stubs.phone.value = true;
+		let finish: (done: boolean) => void = () => undefined;
+		mocks.signIn.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+		const wrapper = mountRows([dashboard()]);
+
+		await wrapper.get('[data-slot="dashboard-open"]').trigger("click", { button: 0 });
+		wrapper.unmount();
+		finish(true);
+		await flushPromises();
+
+		expect(mocks.showDashboard).not.toHaveBeenCalled();
 	});
 
 	it("on a phone, stays on the workspace when the sign-in is closed", async () => {

@@ -14,6 +14,8 @@ import DashboardChatDrawer from "./DashboardChatDrawer.vue";
 import { blockedCopy, deleteDashboard, embedTabs, frameMessage, getDashboard, launchDashboard, rememberDashboard, type WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import { peekWorkspace } from "./cache";
+import { signsInInThisTab } from "../connectors/sign-in";
+import { rememberDashboardAfterSignIn } from "./sign-in-return";
 import { canEdit, isGone, openingWorkspace, replaceDashboardKey, showWorkspace, workspaceByKey, workspaceHref, type WorkspaceDetail } from "./store";
 
 /**
@@ -147,6 +149,9 @@ function signIn() {
 	const id = summary.value?.id ?? detail.value?.id;
 	if (!shown || !id) return;
 	const connector = connectorOf(shown) ?? { id: shown.sharedConnectorId, name: shown.connectorName, connectionId: null };
+	// In this tab (a phone), the sign-in comes back to the workspace's overview: Shell.vue opens this Dashboard again.
+	const slug = workspace.value?.slug;
+	if (slug && signsInInThisTab()) rememberDashboardAfterSignIn(slug, shown.slug, shown.sharedConnectorId);
 	void authenticateWorkspaceOAuth(id, connector, { onUpdated: () => undefined }).then((done) => done && void load());
 }
 

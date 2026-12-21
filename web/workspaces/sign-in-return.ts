@@ -21,11 +21,16 @@ export function rememberDashboardAfterSignIn(workspace: string, dashboard: strin
 	}
 }
 
+/** How the sign-in came back: its workspace and connector, when the callback page named them, and whether it failed. */
+export type SignInReturn = { workspace: string | null; connector: string | null; failed: boolean };
+
 /**
- * The Dashboard to open, back from the sign-in of `connector` in this workspace, and forgets it.
- * Null when none was asked for, or it was for another connector, workspace or an older sign-in.
+ * The Dashboard to open, back from a sign-in, and forgets it. A sign-in that worked opens it only
+ * for that workspace and connector. One that failed (cancelled, or refused by the server, which
+ * may not name the workspace then) opens it too, so its own page offers the sign-in again.
+ * Null when none was asked for, it was for another workspace or connector, or an older sign-in.
  */
-export function takeDashboardAfterSignIn(workspace: string | null, connector: string | null): DashboardAfterSignIn | null {
+export function takeDashboardAfterSignIn(back: SignInReturn): DashboardAfterSignIn | null {
 	let raw: string | null = null;
 	try {
 		raw = sessionStorage.getItem(KEY);
@@ -34,8 +39,9 @@ export function takeDashboardAfterSignIn(workspace: string | null, connector: st
 		return null;
 	}
 	const kept = read(raw);
-	if (!kept || kept.workspace !== workspace || (connector !== null && kept.connector !== connector)) return null;
-	if (Date.now() - kept.at > LIFETIME_MS) return null;
+	if (!kept || Date.now() - kept.at > LIFETIME_MS) return null;
+	if (back.workspace !== null && kept.workspace !== back.workspace) return null;
+	if (!back.failed && (back.workspace === null || kept.connector !== back.connector)) return null;
 	return { workspace: kept.workspace, dashboard: kept.dashboard };
 }
 
