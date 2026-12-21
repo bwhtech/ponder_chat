@@ -15,7 +15,7 @@ import { blockedCopy, deleteDashboard, embedTabs, frameMessage, getDashboard, la
 import { openWorkspaceDialog } from "./dialogs";
 import { peekWorkspace } from "./cache";
 import { signsInInThisTab } from "../connectors/sign-in";
-import { rememberDashboardAfterSignIn } from "./sign-in-return";
+import { forgetDashboardAfterSignIn, rememberDashboardAfterSignIn } from "./sign-in-return";
 import { canEdit, isGone, openingWorkspace, replaceDashboardKey, showWorkspace, workspaceByKey, workspaceHref, type WorkspaceDetail } from "./store";
 
 /**
@@ -143,6 +143,14 @@ function connectorOf(shown: WorkspaceDashboard): WorkspaceConnector | undefined 
 	return detail.value?.connectors?.find((each) => each.id === shown.sharedConnectorId);
 }
 
+/** Leaving this page before the sign-in page's address comes stops it: this tab stays where the person went. */
+let signingIn: AbortController | undefined;
+onBeforeUnmount(() => {
+	if (!signingIn) return;
+	signingIn.abort();
+	forgetDashboardAfterSignIn();
+});
+
 /** Sign in with the Connector's own popup, opened in this click; the Dashboard opens once it is done. */
 function signIn() {
 	const shown = dashboard.value;
@@ -152,7 +160,11 @@ function signIn() {
 	// In this tab (a phone), the sign-in comes back to the workspace's overview: Shell.vue opens this Dashboard again.
 	const slug = workspace.value?.slug;
 	if (slug && signsInInThisTab()) rememberDashboardAfterSignIn(slug, shown.slug, shown.sharedConnectorId);
-	void authenticateWorkspaceOAuth(id, connector, { onUpdated: () => undefined }).then((done) => done && void load());
+	const mine = new AbortController();
+	signingIn = mine;
+	void authenticateWorkspaceOAuth(id, connector, { onUpdated: () => undefined, signal: mine.signal })
+		.then((done) => done && !mine.signal.aborted && void load())
+		.finally(() => signingIn === mine && (signingIn = undefined));
 }
 
 const turningOn = ref(false);

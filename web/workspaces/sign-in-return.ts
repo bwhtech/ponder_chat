@@ -21,6 +21,15 @@ export function rememberDashboardAfterSignIn(workspace: string, dashboard: strin
 	}
 }
 
+/** Forgets it: the sign-in it was kept for did not start. */
+export function forgetDashboardAfterSignIn() {
+	try {
+		sessionStorage.removeItem(KEY);
+	} catch {
+		// Nothing was kept.
+	}
+}
+
 /** How the sign-in came back: its workspace and connector, when the callback page named them, and whether it failed. */
 export type SignInReturn = { workspace: string | null; connector: string | null; failed: boolean };
 

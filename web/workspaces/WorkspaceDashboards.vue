@@ -11,7 +11,7 @@ import { deleteDashboard, withDashboard, withoutDashboard, type WorkspaceDashboa
 import { openWorkspaceDialog } from "./dialogs";
 import { setupStep } from "./onboarding";
 import { signsInInThisTab } from "../connectors/sign-in";
-import { rememberDashboardAfterSignIn } from "./sign-in-return";
+import { forgetDashboardAfterSignIn, rememberDashboardAfterSignIn } from "./sign-in-return";
 import { dashboardHref, showDashboard, type WorkspaceDetail } from "./store";
 import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
 
@@ -112,7 +112,15 @@ function open(event: MouseEvent, dashboard: WorkspaceDashboard) {
 /** The Dashboard whose sign-in is on its way: its row turns, and another tap waits for it. */
 const signingIn = ref<string | null>(null);
 let left = false;
-onBeforeUnmount(() => (left = true));
+/** Leaving the page before the sign-in page's address comes stops it: this tab stays where the person went. */
+let leaving: AbortController | undefined;
+onBeforeUnmount(() => {
+	left = true;
+	if (signingIn.value) {
+		leaving?.abort();
+		forgetDashboardAfterSignIn();
+	}
+});
 
 /**
  * A phone signs in in this tab and comes back to the overview: Shell.vue then opens the Dashboard
@@ -124,7 +132,8 @@ function signInThenOpen(dashboard: WorkspaceDashboard) {
 	const connectorId = dashboard.sharedConnectorId;
 	const connector = props.workspace.connectors?.find((each) => each.id === connectorId) ?? { id: connectorId, name: dashboard.connectorName, connectionId: null };
 	if (signsInInThisTab()) rememberDashboardAfterSignIn(props.workspace.slug, dashboard.slug, connectorId);
-	void authenticateWorkspaceOAuth(props.workspace.id, connector, { onUpdated: (connectors) => emit("connectorsChanged", connectors) })
+	leaving = new AbortController();
+	void authenticateWorkspaceOAuth(props.workspace.id, connector, { onUpdated: (connectors) => emit("connectorsChanged", connectors), signal: leaving.signal })
 		.then((done) => {
 			if (!done || left) return;
 			emit(

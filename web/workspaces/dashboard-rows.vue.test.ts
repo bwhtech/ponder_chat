@@ -19,14 +19,17 @@ const stubs = await vi.hoisted(async () => {
 });
 
 const mocks = vi.hoisted(() => ({
-	signIn: vi.fn<(workspaceId: string, connector: { id: string; name: string }) => Promise<boolean>>(),
+	signIn: vi.fn<(workspaceId: string, connector: { id: string; name: string }, signal?: AbortSignal) => Promise<boolean>>(),
 	showDashboard: vi.fn<(workspace: string, dashboard: string) => void>(),
 }));
 
 vi.mock("frappe-ui", () => ({ Button: stubs.slotted("Button"), Dropdown: stubs.slotted("Dropdown") }));
 vi.mock("../phone", () => ({ phone: stubs.phone }));
 vi.mock("../connectors/sign-in", () => ({ signsInInThisTab: () => stubs.sameTab.value }));
-vi.mock("./connectors", () => ({ authenticateWorkspaceOAuth: (workspaceId: string, connector: { id: string; name: string }) => mocks.signIn(workspaceId, connector) }));
+vi.mock("./connectors", () => ({
+	authenticateWorkspaceOAuth: (workspaceId: string, connector: { id: string; name: string }, callbacks: { signal?: AbortSignal }) =>
+		mocks.signIn(workspaceId, connector, callbacks.signal),
+}));
 vi.mock("./store", () => ({
 	dashboardHref: (workspace: string, dashboard: string) => `/w/${workspace}/d/${dashboard}`,
 	showDashboard: (workspace: string, dashboard: string) => mocks.showDashboard(workspace, dashboard),
@@ -78,7 +81,7 @@ describe("a dashboard row that needs the person's own sign-in", () => {
 		await row.trigger("click", { button: 0 });
 		await flushPromises();
 
-		expect(mocks.signIn).toHaveBeenCalledWith("w1", expect.objectContaining({ id: "c1", name: "Insights" }));
+		expect(mocks.signIn).toHaveBeenCalledWith("w1", expect.objectContaining({ id: "c1", name: "Insights" }), expect.any(AbortSignal));
 		expect(mocks.showDashboard).toHaveBeenCalledWith("people", "headcount");
 		expect(wrapper.emitted("changed")?.[0]?.[0]).toEqual([expect.objectContaining({ id: "d1", status: "connected" })]);
 	});
@@ -128,6 +131,21 @@ describe("a dashboard row that needs the person's own sign-in", () => {
 		await flushPromises();
 
 		expect(mocks.showDashboard).not.toHaveBeenCalled();
+	});
+
+	it("on a phone, leaving the page before the sign-in starts stops it, and forgets the dashboard", async () => {
+		stubs.phone.value = true;
+		stubs.sameTab.value = true;
+		mocks.signIn.mockReturnValue(new Promise(() => undefined));
+		const wrapper = mountRows([dashboard()]);
+
+		await wrapper.get('[data-slot="dashboard-open"]').trigger("click", { button: 0 });
+		const signal = mocks.signIn.mock.calls[0]?.[2];
+		expect(signal?.aborted).toBe(false);
+		wrapper.unmount();
+
+		expect(signal?.aborted).toBe(true);
+		expect(takeDashboardAfterSignIn({ workspace: "people", connector: "c1", failed: false })).toBeNull();
 	});
 
 	it("on a phone, stays on the workspace when the sign-in is closed", async () => {
