@@ -16,15 +16,10 @@ import type { AuthKind, Connection, Credentials, Rule, SharedSignInTarget, Trans
 import { headerRecord, validateHeaderNames } from "./Connectors.ts";
 import { ConnectorFailed, ConnectorProblem, describeError, isTransient, NeedsSignIn } from "./errors.ts";
 import { fetchIcon } from "./icon.ts";
+import { offersFrappeSiteSignIn } from "./probe.ts";
 import * as McpClients from "./McpClients.ts";
 import * as SharedConnectorStore from "./SharedConnectorStore.ts";
-import {
-	sharedConnectorView,
-	type NewSharedConnector,
-	type SharedConnector,
-	type SharedConnectorPatch,
-	type SharedScope,
-} from "./SharedConnectorStore.ts";
+import { sharedConnectorView, type NewSharedConnector, type SharedConnector, type SharedConnectorPatch, type SharedScope } from "./SharedConnectorStore.ts";
 import { slugFor } from "./tools.ts";
 
 /**
@@ -91,28 +86,18 @@ export class SharedConnectors extends Context.Service<
 	SharedConnectors,
 	{
 		/** Validates URL/headers/credentials and inspects `auth === "none"` servers before insert. */
-		readonly prepareNew: (
-			scope: SharedScope,
-			createdBy: string,
-			input: NewSharedConnectorInput,
-		) => Effect.Effect<NewSharedConnector, SharedConnectorError>;
+		readonly prepareNew: (scope: SharedScope, createdBy: string, input: NewSharedConnectorInput) => Effect.Effect<NewSharedConnector, SharedConnectorError>;
 		/** Validates an update and inspects `auth === "none"` if shared headers changed, returning a delta to merge inside the transaction. */
-		readonly prepareUpdate: (
-			existing: SharedConnector,
-			change: SharedConnectorUpdate,
-		) => Effect.Effect<PreparedSharedConnectorUpdate, SharedConnectorError>;
+		readonly prepareUpdate: (existing: SharedConnector, change: SharedConnectorUpdate) => Effect.Effect<PreparedSharedConnectorUpdate, SharedConnectorError>;
 		/** Merges a prepared update delta onto the locked latest template row inside the caller's transaction. */
-		readonly applyUpdate: (
-			latest: SharedConnector,
-			prepared: PreparedSharedConnectorUpdate,
-		) => Effect.Effect<SharedConnectorPatch, SharedConnectorError>;
+		readonly applyUpdate: (latest: SharedConnector, prepared: PreparedSharedConnectorUpdate) => Effect.Effect<SharedConnectorPatch, SharedConnectorError>;
 		/** Authenticates the signed-in member's own account on a shared connector template. */
 		readonly authenticate: <E>(
 			userId: string,
 			origin: string,
 			target: SharedSignInTarget,
 			template: SharedConnector,
-			input: { headers?: { name: string; value: string }[] },
+			input: { headers?: { name: string; value: string }[]; forDashboard?: boolean },
 			recheckAccess: Effect.Effect<void, E>,
 		) => Effect.Effect<{ authorizeUrl: string } | { connector: SharedConnectorView }, SharedConnectorError | E>;
 		/** Completes either a personal or a shared connector OAuth callback. */
@@ -366,7 +351,7 @@ const make = Effect.gen(function* () {
 		origin: string,
 		target: SharedSignInTarget,
 		template: SharedConnector,
-		input: { headers?: { name: string; value: string }[] },
+		input: { headers?: { name: string; value: string }[]; forDashboard?: boolean },
 		recheckAccess: Effect.Effect<void, E>,
 	): Effect.Effect<{ authorizeUrl: string } | { connector: SharedConnectorView }, SharedConnectorError | E> =>
 		Effect.gen(function* () {
@@ -377,11 +362,16 @@ const make = Effect.gen(function* () {
 				const saved = Option.isSome(existing)
 					? yield* store.readCredentials(existing.value).pipe(Effect.catchTags({ UnreadableSecret: () => Effect.succeed<Credentials>({}) }))
 					: ({} as Credentials);
+				const siteResource = target.scope === "workspace" && input.forDashboard === true && (yield* offersFrappeSiteSignIn(template.url, guard.fetch));
+				// Frappe fixes scopes at registration. A change of resource needs a fresh dynamic
+				// client on this sign-in. Always keep an editor's pre-registered client.
+				const reuse = Boolean(saved.frappeSiteResource) === siteResource;
 				const credentials: Credentials = {
+					...(siteResource && { frappeSiteResource: true }),
 					...(shared.headers && { headers: shared.headers }),
 					...(shared.client
 						? { client: shared.client, clientIsDynamic: false }
-						: saved.clientIsDynamic && saved.client
+						: reuse && saved.clientIsDynamic && saved.client
 							? { client: saved.client, clientIsDynamic: true, authServer: saved.authServer }
 							: {}),
 				};
@@ -391,9 +381,7 @@ const make = Effect.gen(function* () {
 					url: template.url,
 					connectionId: Option.isSome(existing) ? existing.value.id : null,
 					credentials,
-					draft: Option.isNone(existing)
-						? { name: template.name, url: template.url, transport: template.transport, oauthClientId: template.oauthClientId }
-						: undefined,
+					draft: Option.isNone(existing) ? { name: template.name, url: template.url, transport: template.transport, oauthClientId: template.oauthClientId } : undefined,
 					shared: target,
 				});
 				return { authorizeUrl };
@@ -458,9 +446,7 @@ const make = Effect.gen(function* () {
 				}
 				if (signIn.secret.draft) return Effect.succeed(signIn.secret.draft.url);
 				if (!signIn.connectionId) return Effect.succeed(undefined);
-				return Effect.map(store.getPersonalConnection(signIn.connectionId, userId), (found) =>
-					Option.getOrUndefined(Option.map(found, (connection) => connection.url)),
-				);
+				return Effect.map(store.getPersonalConnection(signIn.connectionId, userId), (found) => Option.getOrUndefined(Option.map(found, (connection) => connection.url)));
 			},
 		});
 
@@ -565,10 +551,7 @@ const make = Effect.gen(function* () {
 	});
 
 	const refresh = Effect.fn("SharedConnectors.refresh")(function* (userId: string, scope: SharedScope, template: SharedConnector) {
-		const connection =
-			template.auth === "none"
-				? yield* ensureNoAuthConnection(userId, template)
-				: Option.getOrUndefined(yield* store.getSharedConnection(userId, template.id));
+		const connection = template.auth === "none" ? yield* ensureNoAuthConnection(userId, template) : Option.getOrUndefined(yield* store.getSharedConnection(userId, template.id));
 		if (!connection) return yield* new ConnectorProblem({ reason: "not-connected" });
 		const { tools, serverInfo, icons } = yield* refreshConnectionTools(connection);
 		const icon = yield* fetchIcon(guard.fetch, template.url, icons);
@@ -586,10 +569,7 @@ const make = Effect.gen(function* () {
 		recheckAccess: Effect.Effect<void, E>,
 	): Effect.Effect<SharedConnectorView, SharedConnectorError | E> =>
 		Effect.gen(function* () {
-			const connection =
-				template.auth === "none"
-					? yield* ensureNoAuthConnection(userId, template)
-					: Option.getOrUndefined(yield* store.getSharedConnection(userId, template.id));
+			const connection = template.auth === "none" ? yield* ensureNoAuthConnection(userId, template) : Option.getOrUndefined(yield* store.getSharedConnection(userId, template.id));
 			if (!connection) return yield* new ConnectorProblem({ reason: "not-connected" });
 
 			if (change.headers) {

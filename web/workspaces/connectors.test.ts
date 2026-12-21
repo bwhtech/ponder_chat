@@ -23,14 +23,15 @@ const { apiMocks, toastMocks, dialogMocks, runSharedOAuthMock } = vi.hoisted(() 
 			danger: vi.fn<(args: ConfirmArgs) => void>(),
 			confirm: vi.fn<(args: ConfirmArgs) => void>(),
 		},
-		runSharedOAuthMock: vi.fn<
-			(options: {
-				key: string;
-				start: () => Promise<string>;
-				reload: () => Promise<WorkspaceConnectorView[]>;
-				onUpdated?: (items: WorkspaceConnectorView[]) => void;
-			}) => Promise<boolean>
-		>(),
+		runSharedOAuthMock:
+			vi.fn<
+				(options: {
+					key: string;
+					start: () => Promise<string>;
+					reload: () => Promise<WorkspaceConnectorView[]>;
+					onUpdated?: (items: WorkspaceConnectorView[]) => void;
+				}) => Promise<boolean>
+			>(),
 	};
 });
 
@@ -131,7 +132,9 @@ describe("web/workspaces/connectors", () => {
 
 		const added = makeConnector("wc-2", { name: "Shopify", auth: "headers", headerNames: ["X-API-Key"] });
 		apiMocks.add.mockResolvedValueOnce({ connector: added });
-		await expect(addWorkspaceConnector("w-1", { name: "Shopify", url: "https://mcp.example/wc-2", transport: "http", auth: "headers", headerNames: ["X-API-Key"] })).resolves.toEqual(added);
+		await expect(
+			addWorkspaceConnector("w-1", { name: "Shopify", url: "https://mcp.example/wc-2", transport: "http", auth: "headers", headerNames: ["X-API-Key"] }),
+		).resolves.toEqual(added);
 		expect(workspaceConnectors.get("w-1")?.map((c) => c.id)).toEqual(["wc-1", "wc-2"]);
 
 		const renamed = makeConnector("wc-2", { name: "Shopify Orders", auth: "headers", headerNames: ["X-API-Key"] });
@@ -189,6 +192,14 @@ describe("web/workspaces/connectors", () => {
 		rememberWorkspaceConnectors("w-2", [initial]);
 		expect(workspaceConnectors.get("w-2")).toEqual([initial]);
 		expect(WORKSPACE_CONNECTOR_COPY.addedDescription("Linear")).toContain("Linear");
+	});
+
+	it.each([undefined, "d-1"])("sends the Dashboard ID only for OAuth started from a Dashboard (%s)", async (dashboardId) => {
+		const item = makeConnector("wc-1");
+		apiMocks.authenticate.mockResolvedValueOnce({ authorizeUrl: "https://auth.example/authorize" });
+		runSharedOAuthMock.mockImplementationOnce(async ({ start }) => (await start()) === "https://auth.example/authorize");
+		await expect(authenticateWorkspaceOAuth("w-1", item, { dashboardId, onUpdated: vi.fn() })).resolves.toBe(true);
+		expect(apiMocks.authenticate).toHaveBeenCalledWith(expect.objectContaining({ json: dashboardId ? { dashboardId } : {} }));
 	});
 
 	it("delegates OAuth sign-in and settles confirm dialogs on confirm, cancel, and error", async () => {

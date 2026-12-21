@@ -49,6 +49,7 @@ const updateWorkspaceConnector = z.object({
 });
 
 const authenticateBody = z.object({
+	dashboardId: z.string().min(1).max(100).optional(),
 	headers: headerList.optional(),
 });
 
@@ -58,51 +59,85 @@ const memberSettingsBody = z.object({
 	headers: headerList.optional(),
 });
 
-const service = <A, E>(use: (s: WorkspaceConnectors.WorkspaceConnectors["Service"]) => Effect.Effect<A, E>) =>
-	WorkspaceConnectors.WorkspaceConnectors.use(use);
+const service = <A, E>(use: (s: WorkspaceConnectors.WorkspaceConnectors["Service"]) => Effect.Effect<A, E>) => WorkspaceConnectors.WorkspaceConnectors.use(use);
 
 export const workspaceConnectorsApi = new Hono<Env>()
 	.get("/:id/connectors", (c) =>
-		answer(c, Effect.map(service((s) => s.list(userOf(c), workspaceOf(c))), (connectors) => ({ connectors }))),
+		answer(
+			c,
+			Effect.map(
+				service((s) => s.list(userOf(c), workspaceOf(c))),
+				(connectors) => ({ connectors }),
+			),
+		),
 	)
 
 	.post("/:id/connectors", limited, validate("json", newWorkspaceConnector), (c) =>
-		answer(c, Effect.map(service((s) => s.add(actorOf(c), workspaceOf(c), c.req.valid("json"))), (connector) => ({ connector })), 201),
+		answer(
+			c,
+			Effect.map(
+				service((s) => s.add(actorOf(c), workspaceOf(c), c.req.valid("json"))),
+				(connector) => ({ connector }),
+			),
+			201,
+		),
 	)
 
 	.patch("/:id/connectors/:connectorId", validate("json", updateWorkspaceConnector), (c) =>
 		answer(
 			c,
-			Effect.map(service((s) => s.update(actorOf(c), workspaceOf(c), connectorOf(c), c.req.valid("json"))), (connector) => ({ connector })),
+			Effect.map(
+				service((s) => s.update(actorOf(c), workspaceOf(c), connectorOf(c), c.req.valid("json"))),
+				(connector) => ({ connector }),
+			),
 		),
 	)
 
 	.delete("/:id/connectors/:connectorId", (c) =>
-		answer(c, Effect.as(service((s) => s.remove(actorOf(c), workspaceOf(c), connectorOf(c))), { ok: true })),
+		answer(
+			c,
+			Effect.as(
+				service((s) => s.remove(actorOf(c), workspaceOf(c), connectorOf(c))),
+				{ ok: true },
+			),
+		),
 	)
 
 	.post("/:id/connectors/:connectorId/authenticate", limited, validate("json", authenticateBody), (c) =>
 		answer(
 			c,
-			Effect.flatMap(Auth.appOrigin(c.req.raw.headers), (origin) =>
-				service((s) => s.authenticate(userOf(c), origin, workspaceOf(c), connectorOf(c), c.req.valid("json"))),
-			),
+			Effect.flatMap(Auth.appOrigin(c.req.raw.headers), (origin) => service((s) => s.authenticate(userOf(c), origin, workspaceOf(c), connectorOf(c), c.req.valid("json")))),
 		),
 	)
 
 	.post("/:id/connectors/:connectorId/refresh", limited, (c) =>
-		answer(c, Effect.map(service((s) => s.refresh(userOf(c), workspaceOf(c), connectorOf(c))), (connector) => ({ connector }))),
+		answer(
+			c,
+			Effect.map(
+				service((s) => s.refresh(userOf(c), workspaceOf(c), connectorOf(c))),
+				(connector) => ({ connector }),
+			),
+		),
 	)
 
 	.patch("/:id/connectors/:connectorId/connection", validate("json", memberSettingsBody), (c) =>
 		answer(
 			c,
-			Effect.map(service((s) => s.changeMySettings(userOf(c), workspaceOf(c), connectorOf(c), c.req.valid("json"))), (connector) => ({ connector })),
+			Effect.map(
+				service((s) => s.changeMySettings(userOf(c), workspaceOf(c), connectorOf(c), c.req.valid("json"))),
+				(connector) => ({ connector }),
+			),
 		),
 	)
 
 	.delete("/:id/connectors/:connectorId/connection", (c) =>
-		answer(c, Effect.map(service((s) => s.disconnect(userOf(c), workspaceOf(c), connectorOf(c))), (connector) => ({ connector }))),
+		answer(
+			c,
+			Effect.map(
+				service((s) => s.disconnect(userOf(c), workspaceOf(c), connectorOf(c))),
+				(connector) => ({ connector }),
+			),
+		),
 	);
 
 function answer<T extends object, E, S extends 200 | 201 = 200>(c: Context<Env>, effect: Effect.Effect<T, E, Services>, status: S = 200 as S) {

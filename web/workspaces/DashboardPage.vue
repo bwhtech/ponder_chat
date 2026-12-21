@@ -147,7 +147,7 @@ function signIn() {
 	const id = summary.value?.id ?? detail.value?.id;
 	if (!shown || !id) return;
 	const connector = connectorOf(shown) ?? { id: shown.sharedConnectorId, name: shown.connectorName, connectionId: null };
-	void authenticateWorkspaceOAuth(id, connector, { onUpdated: () => undefined }).then((done) => done && void load());
+	void authenticateWorkspaceOAuth(id, connector, { dashboardId: shown.id, onUpdated: () => undefined }).then((done) => done && void load());
 }
 
 const turningOn = ref(false);

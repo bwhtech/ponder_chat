@@ -68,6 +68,7 @@ export const CredentialsSchema = Schema.Struct({
 	headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 	client: Schema.optional(sdkObject<OAuthClientInformation>()),
 	clientIsDynamic: Schema.optional(Schema.Boolean),
+	frappeSiteResource: Schema.optional(Schema.Boolean),
 	authServer: Schema.optional(sdkObject<OAuthAuthorizationServerInformation>()),
 	tokens: Schema.optional(sdkObject<OAuthTokens>()),
 });
@@ -78,6 +79,8 @@ export type Credentials = {
 	client?: OAuthClientInformation;
 	/** The client came from dynamic registration, so the SDK may register again when it is refused. */
 	clientIsDynamic?: boolean;
+	/** Keep the same Frappe resource for sign-in, code exchange and refresh. */
+	frappeSiteResource?: boolean;
 	authServer?: OAuthAuthorizationServerInformation;
 	tokens?: OAuthTokens;
 };
@@ -402,8 +405,10 @@ const make = Effect.gen(function* () {
 		SqlSchema.findAll({ Request: Schema.Struct({ userId: Schema.String }), Result: Row, execute });
 
 	const findAllOf = findMany(({ userId }) => sql`select * from mcp_connections where user_id = ${userId} and shared_connector_id is null order by created_at`);
-	const findForReply = findMany(({ userId }) => sql`
-		select * from mcp_connections where user_id = ${userId} and shared_connector_id is null and enabled order by slug`);
+	const findForReply = findMany(
+		({ userId }) => sql`
+		select * from mcp_connections where user_id = ${userId} and shared_connector_id is null and enabled order by slug`,
+	);
 	const findToRetry = SqlSchema.findAll({
 		Request: Schema.Struct({ userId: Schema.String, waitMs: Schema.Number }),
 		Result: Row,
@@ -424,8 +429,7 @@ const make = Effect.gen(function* () {
 	const findForSharedConnector = SqlSchema.findOneOption({
 		Request: Schema.Struct({ userId: Schema.String, sharedConnectorId: Schema.String }),
 		Result: Row,
-		execute: ({ userId, sharedConnectorId }) =>
-			sql`select * from mcp_connections where user_id = ${userId} and shared_connector_id = ${sharedConnectorId}`,
+		execute: ({ userId, sharedConnectorId }) => sql`select * from mcp_connections where user_id = ${userId} and shared_connector_id = ${sharedConnectorId}`,
 	});
 
 	const rows = <E>(found: Effect.Effect<Array<typeof Row.Type>, E | Schema.SchemaError>) =>
@@ -437,7 +441,9 @@ const make = Effect.gen(function* () {
 	/** The first row of a statement that returns the connection's row, decoded. */
 	const firstRow = (statement: Effect.Effect<ReadonlyArray<unknown>, SqlError>) =>
 		statement.pipe(
-			Effect.flatMap((found) => (found.length ? Effect.map(Schema.decodeUnknownEffect(Row)(found[0]), (row) => Option.some(fromRow(row))) : Effect.succeed(Option.none<Connection>()))),
+			Effect.flatMap((found) =>
+				found.length ? Effect.map(Schema.decodeUnknownEffect(Row)(found[0]), (row) => Option.some(fromRow(row))) : Effect.succeed(Option.none<Connection>()),
+			),
 			Effect.catchTags({ SchemaError: Effect.die }),
 		);
 
@@ -491,11 +497,7 @@ const make = Effect.gen(function* () {
 			returning *`);
 	});
 
-	const saveCredentials = Effect.fn("ConnectorStore.saveCredentials")(function* (
-		id: string,
-		credentials: Credentials,
-		status?: { status: Status; lastError?: string | null },
-	) {
+	const saveCredentials = Effect.fn("ConnectorStore.saveCredentials")(function* (id: string, credentials: Credentials, status?: { status: Status; lastError?: string | null }) {
 		const sealed = yield* sealCredentials(id, credentials);
 		yield* sql`
 			update mcp_connections set

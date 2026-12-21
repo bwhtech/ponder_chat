@@ -64,7 +64,7 @@ type Site = {
 	/** Subjects whose tokens last 30 seconds, so every use refreshes them (ConnectorOAuth refreshes a minute early). */
 	shortLived: Set<string>;
 	/** Subjects the site accepts only for MCP (Frappe's scope "mcp"). */
-	restricted: Set<string>;
+	restricted: Map<string, string>;
 	/** Subjects the site takes for Guest. */
 	guests: Set<string>;
 	/** Subjects that are Website Users. */
@@ -98,13 +98,13 @@ function rpc(message: { id?: number | string; method: string; params?: Record<st
 }
 
 /** A fake Frappe site. `frappe: false` makes /api/method/ping answer as another kind of server. */
-async function fakeSite({ frappe = true } = {}): Promise<Site> {
+async function fakeSite({ frappe = true, mcpOnly = false } = {}): Promise<Site> {
 	const site = {
 		tokens: new Map(),
 		refreshTokens: new Map(),
 		codes: new Map(),
 		shortLived: new Set(),
-		restricted: new Set(),
+		restricted: new Map(),
 		guests: new Set(),
 		websiteUsers: new Set(),
 		mcpScoped: new Set(),
@@ -114,9 +114,13 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		nextSubject: "nobody",
 	} as unknown as Site;
 
-	const issue = (subject: string) => {
+	const mcpClients = new Set<string>();
+	const siteClients = new Set<string>();
+	const mcpTokens = new Set<string>();
+	const issue = (subject: string, client: string) => {
 		const access = `at-${subject}-${randomBytes(4).toString("hex")}`;
 		const refresh = `rt-${subject}-${randomBytes(4).toString("hex")}`;
+		if (mcpClients.has(client)) mcpTokens.add(access);
 		site.tokens.set(access, subject);
 		site.refreshTokens.set(refresh, subject);
 		return {
@@ -125,6 +129,7 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 			token_type: "Bearer",
 			expires_in: site.shortLived.has(subject) ? 30 : 3600,
 			...(site.mcpScoped.has(subject) && { scope: "openid mcp" }),
+			...(mcpTokens.has(access) && { scope: "mcp" }),
 		};
 	};
 
@@ -132,8 +137,13 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		const url = new URL(request.url!, site.base);
 		const path = url.pathname;
 		const body = request.method === "POST" || request.method === "PUT" ? await bodyText(request) : "";
-		const subject = site.tokens.get((request.headers.authorization ?? "").replace(/^Bearer /, ""));
+		const token = (request.headers.authorization ?? "").replace(/^Bearer /, "");
+		const subject = site.tokens.get(token);
 
+		// Frappe always publishes MCP-only metadata at this path, even when its challenge points to the site root.
+		if (path === "/.well-known/oauth-protected-resource/api/v2/mcp")
+			return send(response, 200, { resource: `${site.base}/api/v2/mcp`, authorization_servers: [`${site.base}/as`], scopes_supported: ["mcp"] });
+		if (path === "/.well-known/oauth-protected-resource") return send(response, 200, { resource: site.base, authorization_servers: [`${site.base}/as`] });
 		if (path === "/.well-known/oauth-protected-resource/mcp") return send(response, 200, { resource: `${site.base}/mcp`, authorization_servers: [`${site.base}/as`] });
 		if (path === "/.well-known/oauth-authorization-server/as")
 			return send(response, 200, {
@@ -146,9 +156,17 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 				code_challenge_methods_supported: ["S256"],
 				token_endpoint_auth_methods_supported: ["none"],
 			});
-		if (path === "/as/register") return send(response, 201, { ...parseJson<Record<string, unknown>>(body), client_id: `dyn-${randomBytes(4).toString("hex")}` });
+		if (path === "/as/register") {
+			const client = parseJson<Record<string, unknown>>(body);
+			const id = `dyn-${randomBytes(4).toString("hex")}`;
+			if (client.scope === "mcp") mcpClients.add(id);
+			return send(response, 201, { ...client, client_id: id });
+		}
 		if (path === "/as/authorize") {
 			const q = url.searchParams;
+			const client = q.get("client_id")!;
+			if (q.get("scope") === "mcp") mcpClients.add(client);
+			if (q.get("resource") === site.base) siteClients.add(client);
 			const code = `code-${randomBytes(8).toString("hex")}`;
 			site.codes.set(code, { challenge: q.get("code_challenge")!, redirectUri: q.get("redirect_uri")!, subject: site.nextSubject });
 			const back = new URL(q.get("redirect_uri")!);
@@ -157,6 +175,8 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		}
 		if (path === "/as/token") {
 			const form = new URLSearchParams(body);
+			const client = form.get("client_id")!;
+			if (siteClients.has(client) && form.get("resource") !== site.base) return send(response, 400, { error: "invalid_target" });
 			if (form.get("grant_type") === "refresh_token") {
 				// Slow, so that requests at once overlap the refresh. A refresh token is good once (rotation).
 				await new Promise((resolve) => setTimeout(resolve, 300));
@@ -164,19 +184,24 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 				if (!owner) return send(response, 400, { error: "invalid_grant" });
 				site.refreshTokens.delete(form.get("refresh_token")!);
 				site.refreshes.push(owner);
-				return send(response, 200, issue(owner));
+				return send(response, 200, issue(owner, client));
 			}
 			const code = site.codes.get(form.get("code") ?? "");
 			site.codes.delete(form.get("code") ?? "");
 			if (!code || sha(form.get("code_verifier") ?? "") !== code.challenge || code.redirectUri !== form.get("redirect_uri")) return send(response, 400, { error: "invalid_grant" });
-			return send(response, 200, issue(code.subject));
+			return send(response, 200, issue(code.subject, client));
 		}
 		if (path === "/open") {
 			if (request.method !== "POST") return send(response, 405);
 			const message = parseJson<Parameters<typeof rpc>[0]>(body);
 			return message.id === undefined ? send(response, 202) : send(response, 200, rpc(message));
 		}
-		if (path === "/mcp") {
+		if (path === "/api/v2/mcp" && !subject) {
+			const resource = `${site.base}/.well-known/oauth-protected-resource`;
+			const challenge = mcpOnly ? `Bearer resource_metadata="${resource}/api/v2/mcp", scope="mcp"` : `Bearer resource_metadata="${resource}"`;
+			return send(response, 401, { error: "unauthorized" }, { "www-authenticate": challenge });
+		}
+		if (path === "/mcp" || path === "/api/v2/mcp") {
 			if (!subject)
 				return send(response, 401, { error: "unauthorized" }, { "www-authenticate": `Bearer resource_metadata="${site.base}/.well-known/oauth-protected-resource/mcp"` });
 			if (request.method !== "POST") return send(response, 405);
@@ -188,8 +213,8 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		site.seen.push({ method: request.method ?? "GET", path: `${path}${url.search}`, headers: request.headers, body });
 		if (!subject) return send(response, 401, { exc_type: "AuthenticationError" });
 		if (path === "/api/method/frappe.auth.get_logged_user") {
-			if (site.restricted.has(subject)) return send(response, 403, { exc_type: "PermissionError", exception: "frappe.exceptions.PermissionError: Not permitted with scope mcp" });
-			if (site.mcpScoped.has(subject)) return send(response, 401, { exc_type: "AuthenticationError" });
+			if (site.restricted.has(subject)) return send(response, 403, { exc_type: "PermissionError", exception: site.restricted.get(subject) });
+			if (mcpTokens.has(token) || site.mcpScoped.has(subject)) return send(response, 401, { exc_type: "AuthenticationError" });
 			return send(response, 200, { message: site.guests.has(subject) ? "Guest" : `${subject}@site.test` });
 		}
 		if (path === "/api/method/frappe.client.get_value" && site.cannotReadUser.has(subject)) return send(response, 403, { exc_type: "PermissionError" });
@@ -279,8 +304,11 @@ const connectors = <A, E>(work: (service: typeof WorkspaceConnectors.WorkspaceCo
 const dashboards = <A, E>(work: (service: typeof Dashboards.Dashboards.Service) => Effect.Effect<A, E>) => runPromise(Dashboards.Dashboards.use(work));
 
 /** Signs `person` in to the workspace Connector on the fake site, as `subject`. */
-async function signIn(person: Who, workspaceId: string, connectorId: string, subject: string, on: Site = site) {
-	const started = await connectors((s) => s.authenticate(who[person], CHAT, workspaceId, connectorId));
+async function signIn(person: Who, workspaceId: string, connectorId: string, subject: string, on: Site = site, dashboardId?: string) {
+	// Exercise the HTTP validator too. An older client sends {}, which must stay MCP-only.
+	const started = dashboardId
+		? (await call<{ authorizeUrl: string }>(person, "POST", `/api/workspaces/${workspaceId}/connectors/${connectorId}/authenticate`, { dashboardId })).body
+		: await connectors((s) => s.authenticate(who[person], CHAT, workspaceId, connectorId));
 	assert.isTrue("authorizeUrl" in started);
 	on.nextSubject = subject;
 	const redirect = await fetch((started as { authorizeUrl: string }).authorizeUrl, { redirect: "manual" });
@@ -345,7 +373,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 	beforeAll(async () => {
 		site = await fakeSite();
 		notFrappe = await fakeSite({ frappe: false });
-		otherSite = await fakeSite();
+		otherSite = await fakeSite({ mcpOnly: true });
 		await database((sql) =>
 			Effect.gen(function* () {
 				yield* sql.unsafe(`create schema if not exists ${schema}`);
@@ -550,6 +578,39 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 	});
 
 	describe("launching", () => {
+		it("uses Frappe's site resource for a Dashboard, including when a member already registered an MCP-only client", async () => {
+			const { workspaceId } = await setup("discovery");
+			const connector = await connectors((s) => s.add(actor("ana"), workspaceId, { name: "Frappe", url: `${site.base}/api/v2/mcp`, transport: "http", auth: "oauth" }));
+			await signIn("ana", workspaceId, connector.id, "discovery-member");
+			const dashboard = await dashboards((s) => s.create(actor("ana"), workspaceId, { title: "Desk", description: "", sharedConnectorId: connector.id, path: "/app" }));
+			const first = await launch("ana", workspaceId, dashboard.id);
+			assert.strictEqual(first.body.ok === false && first.body.reason, "needs_sign_in");
+			await signIn("ana", workspaceId, connector.id, "discovery-member", site, dashboard.id);
+			const cookie = await session("ana", workspaceId, dashboard.id);
+			assert.include(await (await embed("/app", cookie)).text(), "Hello discovery-member");
+			site.shortLived.add("new-member");
+			await signIn("bob", workspaceId, connector.id, "new-member", site, dashboard.id);
+			const bobCookie = await session("bob", workspaceId, dashboard.id);
+			assert.include(await (await embed("/app", bobCookie)).text(), "Hello new-member");
+		});
+
+		it("keeps the MCP grant limited to tools until the member signs in from the matching Dashboard", async () => {
+			const { workspaceId } = await setup("scoped-site");
+			const connector = await connectors((s) => s.add(actor("ana"), workspaceId, { name: "Scoped", url: `${otherSite.base}/api/v2/mcp`, transport: "http", auth: "oauth" }));
+			const dashboard = await dashboards((s) => s.create(actor("ana"), workspaceId, { title: "Desk", description: "", sharedConnectorId: connector.id, path: "/app" }));
+			await signIn("ana", workspaceId, connector.id, "scoped-member", otherSite, "unrelated-dashboard");
+			const result = await launch("ana", workspaceId, dashboard.id);
+			assert.strictEqual(result.body.ok === false && result.body.reason, "needs_sign_in");
+			await signIn("ana", workspaceId, connector.id, "scoped-member", otherSite, dashboard.id);
+			const cookie = await session("ana", workspaceId, dashboard.id);
+			assert.include(await (await embed("/app", cookie)).text(), "Hello scoped-member");
+			// A site can still refuse page access after a fresh consent. Don't loop.
+			otherSite.restricted.set("scoped-member", "Not permitted with scope mcp");
+			const refused = await launch("ana", workspaceId, dashboard.id);
+			assert.strictEqual(refused.body.ok === false && refused.body.reason, "scope_restricted");
+			assert.notInclude(JSON.stringify(refused.body), "additional_mcp_roles");
+		});
+
 		it("checks the person with the Frappe site and gives a launch URL on the embed host, good once", async () => {
 			const { workspaceId, dashboard } = await setup("launch");
 			const launched = await launch("ana", workspaceId, dashboard.id);
@@ -604,7 +665,10 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			});
 			site.guests.delete("blocked-bob");
 
-			site.restricted.add("blocked-bob");
+			site.restricted.set("blocked-bob", "No permission for this scope. Contact the MCP administrator.");
+			const unrelated = await launch("bob", workspaceId, dashboard.id);
+			assert.strictEqual(unrelated.body.ok === false && unrelated.body.reason, "needs_sign_in");
+			site.restricted.set("blocked-bob", "frappe.exceptions.PermissionError: Not permitted with scope mcp");
 			const scoped = await launch("bob", workspaceId, dashboard.id);
 			assert.strictEqual(scoped.body.ok === false && scoped.body.reason, "scope_restricted");
 			assert.match((scoped.body as { message: string }).message, /scope "mcp"/);

@@ -69,7 +69,7 @@ const mocks = vi.hoisted(() => ({
 	launchDashboard: vi.fn<(workspaceId: string, idOrSlug: string) => Promise<DashboardLaunchResult>>(),
 	deleteDashboard: vi.fn<(workspaceId: string, dashboardId: string) => Promise<void>>(),
 	openingWorkspace: vi.fn<(idOrSlug: string) => Promise<WorkspaceDetail>>(),
-	authenticate: vi.fn<(workspaceId: string, connector: { id: string }) => Promise<boolean>>(),
+	authenticate: vi.fn<(workspaceId: string, connector: { id: string }, options: { dashboardId?: string }) => Promise<boolean>>(),
 	changeSettings: vi.fn<(workspaceId: string, connectorId: string, changes: { enabled?: boolean }) => Promise<unknown>>(),
 	danger: vi.fn<(options: { title: string; onConfirm: () => Promise<void> }) => void>(),
 }));
@@ -80,7 +80,7 @@ vi.mock("../dialogs", () => ({ dialog: { danger: (options: { title: string; onCo
 vi.mock("../toasts", () => ({ toast: { success: vi.fn<(message: string) => void>(), error: vi.fn<(message: string) => void>() } }));
 vi.mock("./DashboardChatDrawer.vue", () => ({ default: stubs.Drawer }));
 vi.mock("./connectors", () => ({
-	authenticateWorkspaceOAuth: (workspaceId: string, connector: { id: string }) => mocks.authenticate(workspaceId, connector),
+	authenticateWorkspaceOAuth: mocks.authenticate,
 	changeWorkspaceConnectorSettings: (workspaceId: string, connectorId: string, changes: { enabled?: boolean }) => mocks.changeSettings(workspaceId, connectorId, changes),
 }));
 vi.mock("./dashboards", async (importOriginal) => ({
@@ -211,7 +211,7 @@ describe("a Dashboard, full width", () => {
 		mocks.authenticate.mockResolvedValue(true);
 		await page.get("[data-slot=dashboard-fix]").trigger("click");
 		await flushPromises();
-		expect(mocks.authenticate).toHaveBeenCalledWith("w1", expect.objectContaining({ id: "c1" }));
+		expect(mocks.authenticate).toHaveBeenCalledWith("w1", expect.objectContaining({ id: "c1" }), expect.objectContaining({ dashboardId: "d1" }));
 		expect(page.get("[data-slot=dashboard-frame]").attributes("src")).toBe(`${EMBED}/__ponder/launch?t=2`);
 	});
 });

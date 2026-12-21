@@ -1,12 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-	auth,
-	type OAuthAuthorizationServerInformation,
-	type OAuthClientInformation,
-	type OAuthClientMetadata,
-	type OAuthClientProvider,
-	type OAuthTokens,
-} from "@ai-sdk/mcp";
+import { auth, type OAuthAuthorizationServerInformation, type OAuthClientInformation, type OAuthClientMetadata, type OAuthClientProvider, type OAuthTokens } from "@ai-sdk/mcp";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -24,6 +17,7 @@ import type { UnreadableSecret } from "../secrets/Secrets.ts";
 import { withPeer } from "../tracing/http.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
 import { tokenExpiry, type Connection, type Credentials, type SharedSignInTarget, type SignIn, type SignInSecret } from "./ConnectorStore.ts";
+import { SITE_METADATA } from "./probe.ts";
 import { ConnectorFailed, ConnectorProblem, describeError, NeedsSignIn, sdkFailure } from "./errors.ts";
 
 /**
@@ -63,6 +57,7 @@ function staleDynamicClient(credentials: Credentials, redirectUrl: string) {
 export function memberOnlyCredentials(credentials: Credentials): Credentials {
 	return {
 		...(credentials.tokens && { tokens: credentials.tokens }),
+		...(credentials.frappeSiteResource && { frappeSiteResource: true }),
 		...(credentials.authServer && { authServer: credentials.authServer }),
 		...(credentials.clientIsDynamic && credentials.client ? { client: credentials.client, clientIsDynamic: true } : {}),
 	};
@@ -316,6 +311,7 @@ const make = Effect.gen(function* () {
 				withPeer("mcp", () =>
 					auth(provider, {
 						...options,
+						...(provider.credentials.frappeSiteResource && { resourceMetadataUrl: new URL(SITE_METADATA, options.serverUrl) }),
 						fetchFn: (input, init) => guard.fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }),
 					}),
 				),
@@ -327,9 +323,7 @@ const make = Effect.gen(function* () {
 		const redirectUrl = `${input.origin}${CALLBACK_PATH}`;
 		// A new sign-in starts without tokens, so the SDK asks for a new authorization instead of refreshing.
 		// If a dynamic client was registered on a different host, drop it so DCR registers this origin.
-		const base = staleDynamicClient(input.credentials, redirectUrl)
-			? { ...input.credentials, client: undefined, clientIsDynamic: undefined }
-			: input.credentials;
+		const base = staleDynamicClient(input.credentials, redirectUrl) ? { ...input.credentials, client: undefined, clientIsDynamic: undefined } : input.credentials;
 		const provider = new OAuthProvider({ ...base, tokens: undefined }, { redirectUrl, state }, edge);
 		const result = yield* authorize("sign-in", provider, { serverUrl: input.url });
 		if (result !== "REDIRECT" || !provider.authorizationUrl) return yield* new ConnectorProblem({ reason: "no-redirect" });
