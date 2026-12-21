@@ -53,9 +53,11 @@ import { cookieValue, launchCookies, openSession, SESSION_COOKIE, sealSession } 
  * reach another's: a Service Worker is refused on every address, and a launch for another
  * site than the last one clears the origin's storage (Clear-Site-Data, docs/adr/0002).
  */
-const UPSTREAM_TIMEOUT = "60 seconds";
-/** How long the proxy waits for a whole page to add the route script to. */
-const PAGE_READ_TIMEOUT = "30 seconds";
+const UPSTREAM_TIMEOUT = "3 minutes";
+/** How long the proxy waits for an incoming request body to buffer. */
+const REQUEST_BODY_TIMEOUT = "30 seconds";
+/** How long the proxy waits for a whole HTML page to add the route script to. */
+const PAGE_READ_TIMEOUT = "2 minutes";
 const NO_BODY = new Set([101, 204, 205, 304]);
 
 const policy = (origins: ReadonlyArray<string>) => ({ "Content-Security-Policy": frameAncestors(origins), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
@@ -136,7 +138,7 @@ export const embedApp = new Hono()
 				} else {
 					const incoming = c.req.raw.body;
 					const buffered = yield* Effect.tryPromise({ try: (signal) => readBounded(incoming, MAX_REQUEST_BODY_BYTES, signal), catch: (error) => error }).pipe(
-						Effect.timeout(PAGE_READ_TIMEOUT),
+						Effect.timeout(REQUEST_BODY_TIMEOUT),
 						Effect.result,
 					);
 					if (Result.isFailure(buffered)) {

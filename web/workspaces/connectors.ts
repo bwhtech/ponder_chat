@@ -82,8 +82,11 @@ export async function removeWorkspaceConnector(workspaceId: string, connectorId:
 		);
 }
 
-export async function startWorkspaceOAuth(workspaceId: string, connectorId: string): Promise<{ authorizeUrl: string }> {
-	const result = await unwrap(api().connectors[":connectorId"].authenticate.$post({ ...oneParam(workspaceId, connectorId), json: {} }), "Authentication could not start.");
+export async function startWorkspaceOAuth(workspaceId: string, connectorId: string, options?: { forDashboard?: boolean }): Promise<{ authorizeUrl: string }> {
+	const result = await unwrap(
+		api().connectors[":connectorId"].authenticate.$post({ ...oneParam(workspaceId, connectorId), json: options?.forDashboard ? { forDashboard: true } : {} }),
+		"Authentication could not start.",
+	);
 	if (!("authorizeUrl" in result)) throw new Error("This connector does not use OAuth.");
 	return result;
 }
@@ -126,12 +129,12 @@ export function findWorkspaceTool(modelName: string, workspaceId: string | null 
 export function authenticateWorkspaceOAuth(
 	workspaceId: string,
 	connector: Pick<WorkspaceConnector, "id" | "name" | "connectionId">,
-	callbacks: { onUpdated: (connectors: WorkspaceConnector[]) => void },
+	callbacks: { onUpdated: (connectors: WorkspaceConnector[]) => void; forDashboard?: boolean },
 ): Promise<boolean> {
 	return runSharedOAuthSignIn({
 		key: `workspace:${workspaceId}:${connector.id}`,
 		connector,
-		start: async () => (await startWorkspaceOAuth(workspaceId, connector.id)).authorizeUrl,
+		start: async () => (await startWorkspaceOAuth(workspaceId, connector.id, { forDashboard: callbacks.forDashboard })).authorizeUrl,
 		reload: () => loadWorkspaceConnectors(workspaceId),
 		onUpdated: callbacks.onUpdated,
 	});

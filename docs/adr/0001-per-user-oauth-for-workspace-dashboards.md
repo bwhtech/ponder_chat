@@ -21,9 +21,13 @@ A Workspace already has Connectors (PR #185). An editor adds a Connector to the 
 
 ## The Frappe `scope="mcp"` caveat
 
-A Frappe site can give MCP tokens a scope of their own. When the site sets `additional_mcp_roles`, Frappe issues OAuth tokens with `scope="mcp"`, and accepts them only for its MCP endpoint. Such a token works for the Connector's tools, but Frappe refuses it for pages and `/api/` calls.
+Frappe accepts a token with `scope="mcp"` only on its MCP endpoint. Its path-specific metadata at `/.well-known/oauth-protected-resource/api/v2/mcp` advertises that scope even when the site has no additional MCP roles. The token alone says nothing about the site's role settings.
 
-Ponder can't fix this for the site. When Frappe answers 401 or 403 to `get_logged_user` and the answer names the scope (`scope` or `mcp`), the launch says `scope_restricted`, and the message asks the person to ask the site's admin. Any other 401 or 403 is `needs_sign_in`. The match on the answer's text is a heuristic: it was not checked against every Frappe version.
+When a Workspace Connector has a Dashboard, when an editor authenticates it while creating a Dashboard, or when a member re-authenticates an existing site-resource connection, Ponder checks Frappe's root OAuth metadata for `/api/v2/mcp`. If the site advertises a same-origin site resource and authorization server without an MCP-only scope, Ponder uses that resource for the new authorization, code exchange and refresh. Frappe decides what the member may authorize. Connectors with no Dashboards keep MCP discovery.
+
+If Frappe refuses a member's MCP-only token and offers site sign-in, Ponder prompts the member to sign in again. Changing resources requires a fresh dynamic registration because Frappe fixes the client's scopes at registration. Ponder keeps any client supplied by the editor. If the restriction remains, the member can open the dashboard directly in Frappe.
+
+![Dashboard prompting a member to sign in again for site pages and tools](../images/dashboard-site-sign-in.webp)
 
 ## Consequences
 
@@ -36,4 +40,4 @@ Ponder can't fix this for the site. When Frappe answers 401 or 403 to `get_logge
 
 - **One service account for the site.** Everyone would see the records of one account. That leaks records past Frappe's own permissions.
 - **Sign in to Frappe with a password, and keep its `sid` cookie.** Ponder would keep passwords or sessions of another system, and Frappe's own session rules (expiry, sign-out) would not apply.
-- **A second OAuth client only for pages.** That works around `scope="mcp"`, but gives each person two sign-ins for one site. It stays possible later, if many sites set `additional_mcp_roles`.
+- **A second OAuth client only for pages.** That works around `scope="mcp"`, but gives each person two sign-ins for one site. It stays possible later for sites that require separate sign-ins.

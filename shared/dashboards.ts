@@ -4,7 +4,7 @@
  * OAuth Connectors, and every person sees it with their own sign-in to that Connector.
  *
  * The page shows in a frame on a host of its own (PONDER_EMBED_HOST), which the server
- * proxies to the Frappe site (server/embed/). Plain types and constants only: the web app
+ * proxies to the Frappe site (server/embed/). Keep this module free of dependencies: the web app
  * and the workflow load this file.
  */
 
@@ -16,10 +16,15 @@ export type DashboardStatus = "connected" | "not_connected" | "needs_sign_in" | 
 
 /**
  * Why a launch did not open the Dashboard. "scope_restricted": the Frappe site accepts the
- * person's token only on its MCP endpoint (Frappe's `scope="mcp"`, when the site sets
- * `additional_mcp_roles`), so it can't show its pages with it.
+ * person's token only on its MCP endpoint, so it can't show its pages with it.
  */
 export type DashboardLaunchBlockReason = DashboardStatus | "scope_restricted";
+
+export const DASHBOARD_SIGN_IN_MESSAGE = "Ponder needs your permission to open site pages and use tools with your Frappe account.";
+
+export function restrictedDashboardMessage(connectorName: string) {
+	return `Your ${connectorName} sign-in only allows MCP tools (scope "mcp"). Open the dashboard in Frappe or ask your administrator about page access.`;
+}
 
 /** A row of the sidebar's tree, under its Workspace. */
 export type WorkspaceDashboardSidebarItem = Pick<WorkspaceDashboardView, "id" | "slug" | "title" | "icon" | "sharedConnectorId" | "path">;
