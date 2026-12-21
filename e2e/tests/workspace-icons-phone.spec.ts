@@ -23,7 +23,7 @@ test("choose an icon in the dashboard sheet without losing the title or page", a
 	const workspace = await createWorkspace(page, "Inventory");
 	await addConnector(page, workspace.id, "Warehouse", FRAPPE);
 	await page.goto(`/?w=${workspace.slug}`);
-	await page.locator('[data-slot="workspace-setup-step"][data-step="dashboards"]:not([inert])').getByRole("button").click();
+	await page.locator('[data-slot="workspace-dashboards"] [data-slot="workspace-add-dashboard"]').getByRole("button", { name: "Add dashboard" }).click();
 	const form = page.locator('[data-slot="dashboard-form"]');
 	await form.getByLabel("Title").fill("Reorder levels");
 	await form.getByLabel("Page").fill("/app/items");

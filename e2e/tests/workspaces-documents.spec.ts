@@ -176,8 +176,8 @@ test("8. an editor sees a document's steps in Details; a person who can only ask
 		// No instructions, and nothing to add them with: no Instructions.
 		await expect(asker.page.getByRole("region", { name: "Instructions" })).toHaveCount(0);
 		await expect(asker.page.locator('[data-slot="document-picker"]')).toHaveCount(0);
-		// No chat of theirs here yet, and no setup cards: they can only ask.
-		await expect(asker.page.locator('[data-slot="workspace-setup"]')).toHaveCount(0);
+		// They can only ask: nothing to add with.
+		await expect(asker.page.locator('[data-slot="workspace-add-connector"]')).toHaveCount(0);
 
 		const document = (await documentOf(page, id, "manual.pdf"))!;
 		expect((await asker.page.request.get(`/api/workspaces/${id}/documents/${document.id}/log`)).status()).toBe(403);
@@ -562,42 +562,41 @@ async function drag(page: Page, type: "dragenter" | "drop", file = { name: "note
 	);
 }
 
-test("Sources and People sit side by side on a wide page, and one under the other while Details narrow it", async ({ page, person, fake, db, browser }) => {
+test("chats and the workspace's context sit side by side on a wide page, and one under the other while Details narrow it", async ({ page, person }) => {
 	const tag = person.id.slice(0, 6);
 	const { id, slug } = await createWorkspace(page, `Food bank ${tag}`);
 	await uploadReady(page, id, pdfFile("Shift roles and duties.pdf", "# Shift roles\n\nThe lead opens the warehouse at 8."));
-	const member = await newPerson(browser, db, fake, "Lena Fischer");
-	await share(page, id, [{ userId: member.person.id, access: "ask" }]);
 	await page.goto(`/?w=${slug}`);
-	const people = page.locator('[data-slot="workspace-sharing"]');
-	await expect(people).toBeVisible();
-	const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+	const chats = page.locator('[data-slot="workspace-chats"]');
+	const about = page.locator('[data-slot="workspace-about"]');
+	await expect(about).toBeVisible();
+	const box = async (locator: Locator) => (await locator.boundingBox())!;
 	// The sections rise a few pixels as they come in: measured once they have settled.
-	await expect.poll(async () => Math.abs((await top(people)) - (await top(documents(page))))).toBeLessThan(1);
+	await expect.poll(async () => Math.abs((await box(chats)).y - (await box(about)).y)).toBeLessThan(1);
+	expect((await box(chats)).x).toBeLessThan((await box(about)).x);
 
-	// Details take the right of the page: the column is too narrow for two, so People goes under Sources.
+	// Details take the right of the page: the column is too narrow for two, so the context goes under the chats.
 	await openDetails(page, "Shift roles and duties.pdf");
-	await expect.poll(async () => (await top(people)) - (await documents(page).boundingBox())!.y - (await documents(page).boundingBox())!.height).toBeGreaterThan(0);
-	await member.context.close();
+	await expect.poll(async () => (await box(about)).y - (await box(chats)).y - (await box(chats)).height).toBeGreaterThan(0);
 });
 
-test("more than four sources disclose into the Sources side panel with search, and multi-file upload opens it with Uploading and Pending states", async ({ page, person }) => {
+test("more than five sources disclose into the Sources side panel with search, and multi-file upload opens it with Uploading and Pending states", async ({ page, person }) => {
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
 	const { id, slug } = await createWorkspace(page, `Audit pack ${tag}`);
-	for (const name of ["01-summary.pdf", "02-controls.pdf", "03-taxes.pdf", "04-treasury.pdf", "05-vendor-review.pdf"]) {
+	for (const name of ["01-summary.pdf", "02-controls.pdf", "03-taxes.pdf", "04-treasury.pdf", "05-vendor-review.pdf", "06-payroll.pdf"]) {
 		await uploadReady(page, id, pdfFile(name, `# ${name}\n\nNotes for ${name}`));
 	}
 	await page.goto(`/?w=${slug}`);
 
-	// Inline preview caps at 4 rows and surfaces Browse all 5 sources.
-	await expect(rows(page)).toHaveCount(4);
+	// Inline preview caps at 5 rows and surfaces View all 6 sources.
+	await expect(rows(page)).toHaveCount(5);
 	const browse = documents(page).locator('[data-slot="sources-browse-all"]');
-	await expect(browse).toContainText("Browse all 5 sources");
+	await expect(browse).toContainText("View all 6 sources");
 	await browse.click();
 
 	const panel = page.locator('[data-slot="side-panel"]');
-	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(5);
+	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(6);
 
 	// Search narrows the side panel list and opening a file provides Back to Sources.
 	await panel.locator('[data-slot="sources-search"]').fill("vendor");
@@ -622,12 +621,12 @@ test("more than four sources disclose into the Sources side panel with search, a
 
 	await documents(page)
 		.locator('[data-slot="document-picker"]')
-		.setInputFiles([pdfFile("06-batch-one.pdf", "Batch one"), pdfFile("07-batch-two.pdf", "Batch two"), pdfFile("08-batch-three.pdf", "Batch three")]);
+		.setInputFiles([pdfFile("07-batch-one.pdf", "Batch one"), pdfFile("08-batch-two.pdf", "Batch two"), pdfFile("09-batch-three.pdf", "Batch three")]);
 
 	await expect(panel.locator('[data-slot="sources-panel"]')).toBeVisible();
-	await expect(panel.locator('[data-slot="upload-queue-item"][data-upload-status="uploading"]')).toContainText("06-batch-one.pdf");
+	await expect(panel.locator('[data-slot="upload-queue-item"][data-upload-status="uploading"]')).toContainText("07-batch-one.pdf");
 	await expect(panel.locator('[data-slot="upload-queue-item"][data-upload-status="pending"]')).toHaveCount(2);
 	releaseFirst();
 	await expect(panel.locator('[data-slot="upload-queue-item"]')).toHaveCount(0, { timeout: 30_000 });
-	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(8);
+	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(9);
 });

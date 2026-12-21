@@ -11,7 +11,8 @@ import { addChats, createWorkspace, newPerson, openToEveryone } from "../workspa
  * Dashboard, and as whom, is in workspace-dashboards-access.spec.ts; the frame itself is in
  * workspace-dashboards-frame.spec.ts.
  */
-const setupStep = (page: Page, key: string) => page.locator(`[data-slot="workspace-setup-step"][data-step="${key}"]:not([inert])`);
+/** The empty Dashboards section's card, which adds the first one. */
+const addFirst = (page: Page) => page.locator('[data-slot="workspace-dashboards"] [data-slot="workspace-add-dashboard"][data-layout]');
 const dashboardRows = (page: Page) => page.locator('[data-slot="workspace-dashboards"] [data-slot="workspace-dashboard"]');
 const formError = (page: Page) => page.locator('[data-slot="dashboard-form-error"]');
 /** The sidebar's row of a workspace: other tests' workspaces open to everyone show there too. */
@@ -24,14 +25,14 @@ test("an editor adds a Dashboard, connecting its Frappe site on the way, renames
 	await addConnector(page, workspace.id, "Shop Key", `${e2e.mcpUrl}/key/mcp`, "headers");
 	await addConnector(page, workspace.id, "Plain OAuth", NOT_FRAPPE);
 
-	// The setup's cards: Instructions, Sources, People and Dashboards; Connectors is done.
+	// The Dashboards section is empty, with one card that adds the first.
 	await page.goto(`/?w=${workspace.slug}`);
-	await expect(page.locator('[data-slot="workspace-setup-step"]:not([inert])')).toHaveCount(4);
-	await expect(setupStep(page, "dashboards")).toBeVisible();
+	await expect(addFirst(page)).toHaveCount(1);
+	await expect(dashboardRows(page)).toHaveCount(0);
 
 	const dialog = page.getByRole("dialog", { name: "Add dashboard" });
 	await test.step("Only OAuth Connectors are offered, and a site that is not Frappe is refused", async () => {
-		await setupStep(page, "dashboards").getByRole("button", { name: "Add dashboard" }).click();
+		await addFirst(page).getByRole("button", { name: "Add dashboard" }).click();
 		const connector = dialog.getByRole("combobox", { name: "Connector" });
 		await expect(connector).toHaveText(`Plain OAuth · ${new URL(e2e.mcpNotFrappeUrl).host}`);
 		await connector.click();
@@ -70,7 +71,8 @@ test("an editor adds a Dashboard, connecting its Frappe site on the way, renames
 		await dialog.getByRole("button", { name: "Add dashboard" }).click();
 		await expect(dialog).toHaveCount(0);
 
-		await expect(setupStep(page, "dashboards")).toHaveCount(0);
+		await expect(dashboardRows(page)).toHaveCount(1);
+		await expect(addFirst(page)).toHaveCount(0);
 		await expect(dashboardRows(page)).toHaveCount(1);
 		await expect(dashboardRows(page).first()).toContainText("Sales");
 		await expect(dashboardRows(page).first()).toHaveAttribute("data-status", "connected");
@@ -123,7 +125,7 @@ test("a dashboard icon follows the dashboard across the workspace, sidebar, head
 	const workspace = await createWorkspace(page, "Fulfilment");
 	await addConnector(page, workspace.id, "Orders", FRAPPE);
 	await page.goto(`/?w=${workspace.slug}`);
-	await setupStep(page, "dashboards").getByRole("button", { name: "Add dashboard" }).click();
+	await addFirst(page).getByRole("button", { name: "Add dashboard" }).click();
 	const form = page.locator('[data-slot="dashboard-form"]');
 	const choose = form.getByRole("button", { name: "Choose dashboard icon" });
 	await form.getByLabel("Title").fill("Shipments");

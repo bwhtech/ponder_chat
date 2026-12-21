@@ -410,7 +410,7 @@ function askDelete() {
 			class="mx-auto flex min-h-full w-full max-w-[1040px] flex-col gap-12 px-4 pb-[max(3.5rem,env(safe-area-inset-bottom))] pt-12 [container-type:inline-size] sm:gap-14 sm:px-6 sm:pt-14"
 		>
 			<!-- Centered hero stage: composer leads the workspace above the Bento Grid; z-20 so its $ skill menu opens over content below. -->
-			<div ref="dock" class="relative z-20 mx-auto flex w-full max-w-[660px] flex-col items-center gap-5" data-slot="workspace-dock">
+			<div ref="dock" class="relative z-20 mx-auto flex w-full max-w-[680px] flex-col items-center gap-5" data-slot="workspace-dock">
 				<p class="text-center text-2xl font-semibold tracking-tight text-ink-gray-9" data-slot="workspace-prompt-heading">How can I help you today?</p>
 				<WorkspaceComposer
 					ref="composer"
@@ -435,7 +435,7 @@ function askDelete() {
 						v-if="ready && detail"
 						:key="detail.id"
 						class="grid grid-cols-1 items-start gap-8"
-						:class="showAbout ? '[@container(min-width:740px)]:grid-cols-[minmax(0,1.3fr)_minmax(0,0.85fr)]' : 'mx-auto w-full max-w-[660px]'"
+						:class="showAbout ? '[@container(min-width:740px)]:grid-cols-[minmax(0,1.3fr)_minmax(0,0.85fr)]' : 'mx-auto w-full max-w-[680px]'"
 					>
 						<div class="flex min-w-0 flex-col gap-8">
 							<WorkspaceChats :chats="chats" :shared="isShared(detail)" :workspace-name="detail.name" @open="emit('openChat', $event)" @browse="browseChats($event)" />

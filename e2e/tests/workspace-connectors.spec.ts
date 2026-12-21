@@ -23,7 +23,6 @@ async function serverCalls(page: Page, order: string): Promise<McpCall[]> {
 	return jsonOf(await page.request.get(`${e2e.mcpUrl}/__mcp/calls?match=${order}`));
 }
 
-const setupSection = (page: Page) => page.locator('[data-slot="workspace-setup"]');
 const connectorsSection = (page: Page) => page.locator('[data-slot="workspace-connectors"]');
 
 test.beforeEach(async ({ person }) => {
@@ -36,13 +35,13 @@ test("editor adds OAuth and API-key connectors; member authenticates their own a
 		const workspace = await createWorkspace(page, "Store Ops", "Help with store orders.");
 		await share(page, workspace.id, [{ userId: member.person.id, access: "ask" }]);
 
-		// 1. Owner adds an OAuth connector from the Connectors setup card, then an API-key connector from the Connectors section.
+		// 1. Owner adds an OAuth connector from the empty Connectors section, then an API-key connector beside it.
 		await page.goto(`/?w=${workspace.slug}`);
-		await expect(setupSection(page).locator('[data-step="connectors"]')).toBeVisible();
-		await expect(connectorsSection(page)).toHaveCount(0);
+		await expect(connectorsSection(page).locator('[data-slot="workspace-add-connector"]')).toBeVisible();
+		await expect(connectorsSection(page).locator('[data-slot="shared-connector"]')).toHaveCount(0);
 
-		await test.step("Owner adds an OAuth workspace connector from the setup card", async () => {
-			await setupSection(page).getByRole("button", { name: "Add connector" }).click();
+		await test.step("Owner adds an OAuth workspace connector from the empty section", async () => {
+			await connectorsSection(page).getByRole("button", { name: "Add connector" }).click();
 			const dialog = page.getByRole("dialog");
 			await dialog.getByLabel("Server URL").fill(OAUTH);
 			await expect(dialog.getByText(/Uses sign-in\./)).toBeVisible();
@@ -50,7 +49,7 @@ test("editor adds OAuth and API-key connectors; member authenticates their own a
 			await dialog.getByRole("button", { name: "Add connector", exact: true }).click();
 			await expect(dialog.getByText("Shop OAuth added")).toBeVisible();
 			await dialog.getByRole("button", { name: "Done" }).click();
-			await expect(setupSection(page).locator('[data-step="connectors"]')).toHaveCount(0);
+			await expect(connectorsSection(page).locator('[data-slot="workspace-add-connector"]')).toHaveCount(0);
 			await expect(connectorsSection(page).locator('[data-slot="shared-connector"]')).toHaveCount(1);
 		});
 
@@ -157,7 +156,7 @@ test("no-auth workspace connector works immediately for members without authenti
 		await share(page, workspace.id, [{ userId: member.person.id, access: "ask" }]);
 
 		await page.goto(`/?w=${workspace.slug}`);
-		await setupSection(page).getByRole("button", { name: "Add connector" }).click();
+		await connectorsSection(page).getByRole("button", { name: "Add connector" }).click();
 		const dialog = page.getByRole("dialog");
 		await dialog.getByLabel("Server URL").fill(OPEN);
 		await expect(dialog.getByText(/No sign-in needed\./)).toBeVisible();

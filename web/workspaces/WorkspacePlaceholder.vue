@@ -30,7 +30,7 @@ const workspace = computed(() => workspaceByKey(props.slugOrId));
 	</header>
 	<div class="flex min-h-0 flex-1 flex-col overflow-hidden sm:[scrollbar-gutter:stable_both-edges]" aria-busy="true">
 		<div class="mx-auto flex w-full max-w-[1040px] flex-col items-center px-4 pt-12 sm:px-6 sm:pt-14">
-			<div class="flex w-full max-w-[660px] flex-col items-center gap-5">
+			<div class="flex w-full max-w-[680px] flex-col items-center gap-5">
 				<Skeleton class="h-8 w-64 rounded-4" />
 				<Skeleton class="h-[5.625rem] w-full rounded-7" />
 			</div>
