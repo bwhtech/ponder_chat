@@ -6,7 +6,7 @@ import type { ConnectorTool, ConnectorView, Rule } from "../../shared/connectors
  * The person's connectors (server/mcp/): the MCP servers they connected, as the server
  * describes them. Never their credentials: header names, not values.
  */
-export type { ConnectorTool, Rule, SignInMessage } from "../../shared/connectors";
+export type { ConnectorSkill, ConnectorTool, Rule, SignInMessage } from "../../shared/connectors";
 export type Connector = ConnectorView;
 export type Probe = { ok: true; transport: "http" | "sse"; auth: Connector["auth"]; name?: string; message: string } | { ok: false; message: string };
 export type Header = { name: string; value: string };
@@ -126,14 +126,22 @@ export async function removeConnector(id: string) {
 }
 
 /** "create_issue" as "Create issue", for a tool with no title. */
-export const toolTitle = (tool: Pick<ConnectorTool, "name" | "title">) =>
-	tool.title || tool.name.replace(/[_-]+/g, " ").replace(/^\w/, (first) => first.toUpperCase());
+export const toolTitle = (tool: Pick<ConnectorTool, "name" | "title">) => tool.title || tool.name.replace(/[_-]+/g, " ").replace(/^\w/, (first) => first.toUpperCase());
 
 /** A connector tool by the name the model calls it, such as linear__create_issue. */
 export function findTool(modelName: string) {
 	for (const connector of connectors.value ?? []) {
 		const tool = connector.tools.find((each) => each.modelName === modelName);
 		if (tool) return { connector, tool };
+	}
+	return undefined;
+}
+
+/** A connector skill by the id the model calls it with, such as sketch/design. */
+export function findSkill(modelName: string) {
+	for (const connector of connectors.value ?? []) {
+		const skill = connector.skills.find((each) => each.modelName === modelName);
+		if (skill) return { connector, skill };
 	}
 	return undefined;
 }

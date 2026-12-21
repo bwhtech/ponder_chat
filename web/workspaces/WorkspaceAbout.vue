@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { dashboardsFeature } from "../account";
+import type { WorkspaceConnector } from "./connectors";
+import type { WorkspaceDashboard } from "./dashboards";
 import type { WorkspaceDocument } from "./documents";
 import { useFileDrop } from "./file-drop";
-import type { DocumentsHandle, UploadHandle } from "./handles";
+import type { AboutHandle, ConnectorsHandle, DocumentsHandle } from "./handles";
 import { canEdit, isShared, type WorkspaceDetail } from "./store";
+import WorkspaceConnectors from "./WorkspaceConnectors.vue";
+import WorkspaceDashboards from "./WorkspaceDashboards.vue";
 import WorkspaceDocuments from "./WorkspaceDocuments.vue";
 import WorkspaceInstructions from "./WorkspaceInstructions.vue";
 import WorkspacePeople from "./WorkspacePeople.vue";
@@ -21,27 +26,67 @@ import WorkspacePeople from "./WorkspacePeople.vue";
  * show (`setup`), they fill the empty sections, so only the sections that have something in
  * them show, as for people who can only ask.
  *
+ * Dashboards, where this server shows them, come last, across the column: a list of rows, or
+ * for an editor with none, the Add dashboard row (never a half-width card, so the grid above
+ * keeps its balance).
+ *
  * A section that shows once the page is open (a setup card added it) fades and rises 4px into
  * place; the sections the page opens with are just there.
  */
 const props = defineProps<{ workspace: WorkspaceDetail; setup: boolean }>();
-const emit = defineEmits<{ instructions: []; documents: [documents: WorkspaceDocument[]] }>();
+const emit = defineEmits<{
+	instructions: [];
+	share: [];
+	documents: [documents: WorkspaceDocument[]];
+	browseSources: [from: HTMLElement | null];
+	connectors: [connectors: WorkspaceConnector[]];
+	dashboards: [dashboards: WorkspaceDashboard[]];
+}>();
 
 const instructions = computed(() => props.workspace.instructions.trim());
 const editable = computed(() => canEdit(props.workspace));
 /** A private workspace with only its owner has no People to show until someone is added. */
 const shared = computed(() => isShared(props.workspace));
+const connectors = computed(() => props.workspace.connectors ?? []);
 
 /** Empty sections show for editors, as the area that fills them, unless the setup cards show. */
 const showEmpty = computed(() => editable.value && !props.setup);
 const showInstructions = computed(() => Boolean(instructions.value) || showEmpty.value);
 const showDocuments = computed(() => props.workspace.documents.length > 0 || showEmpty.value);
+const showConnectors = computed(() => connectors.value.length > 0 || showEmpty.value);
+const showDashboards = computed(() => dashboardsFeature.value.enabled && (props.workspace.dashboards.length > 0 || showEmpty.value));
+
+/** "Connect a Frappe site" in Add dashboard added a Connector: Connectors shows it too. */
+function connectorAdded(connector: WorkspaceConnector) {
+	const current = connectors.value;
+	emit("connectors", current.some((each) => each.id === connector.id) ? current.map((each) => (each.id === connector.id ? connector : each)) : [...current, connector]);
+}
 /**
- * Filled instructions are text, across the column. A list of sources is too, unless People or
- * the Instructions card sits beside it.
+ * Section order: Instructions, Connectors, Dashboards, then Sources and People at the bottom.
+ * Three empty cards (Instructions, Connectors, Sources) in a private workspace sit in one balanced
+ * 3-column row with Dashboards below. Otherwise Instructions, Connectors, and Dashboards span full
+ * width (except empty Instructions beside empty Connectors), while Sources sits beside People when
+ * shared or spans full width when private.
  */
-const instructionsWide = computed(() => Boolean(instructions.value));
-const documentsWide = computed(() => props.workspace.documents.length > 0 && !shared.value && instructionsWide.value);
+const emptyCount = computed(() => (showEmpty.value ? Number(!instructions.value) + Number(props.workspace.documents.length === 0) + Number(connectors.value.length === 0) : 0));
+const threeEmptyRow = computed(() => emptyCount.value === 3 && !shared.value);
+const instructionsAndConnectorsEmpty = computed(() => showEmpty.value && !instructions.value && connectors.value.length === 0 && !threeEmptyRow.value);
+const instructionsWide = computed(() => !threeEmptyRow.value && !instructionsAndConnectorsEmpty.value);
+const connectorsWide = computed(() => !threeEmptyRow.value && !instructionsAndConnectorsEmpty.value);
+const documentsWide = computed(() => !threeEmptyRow.value && !shared.value);
+const instructionsCompact = computed(() => oneColumn.value || instructionsWide.value);
+const connectorsCompact = computed(() => oneColumn.value || connectorsWide.value);
+const documentsCompact = computed(() => oneColumn.value || documentsWide.value);
+/**
+ * When populated Sources sits directly beside People, give Sources extra breathing room so filenames
+ * keep their extensions beside Try again while compact People rows sit cleanly on the right.
+ */
+const sourcesBesidePeople = computed(() => !threeEmptyRow.value && props.workspace.documents.length > 0 && shared.value);
+const gridLayoutClass = computed(() => {
+	if (threeEmptyRow.value) return "[@container(min-width:600px)]:grid-cols-3 [@container(min-width:600px)]:gap-x-4";
+	if (sourcesBesidePeople.value) return "[@container(min-width:600px)]:grid-cols-[minmax(0,1.35fr)_minmax(0,0.65fr)] [@container(min-width:600px)]:gap-x-8";
+	return "[@container(min-width:600px)]:grid-cols-2 [@container(min-width:600px)]:gap-x-10";
+});
 
 /**
  * Each section's Transition plays on `appear` too, once the page is open: a section can come
@@ -74,17 +119,21 @@ const COME_IN = {
 };
 
 const documents = ref<DocumentsHandle>();
+const connectorsSection = ref<ConnectorsHandle>();
 const drop = useFileDrop(
 	() => editable.value && showDocuments.value,
 	(files) => documents.value?.upload(files),
 );
 /** Files dropped on the page outside the sections (WorkspacePage.vue), once the person has chats here. */
-defineExpose<UploadHandle>({ upload: async (files) => documents.value?.upload(files) });
+defineExpose<AboutHandle>({
+	upload: async (files) => documents.value?.upload(files),
+	authenticateConnector: (connector) => connectorsSection.value?.authenticate(connector),
+});
 </script>
 
 <template>
 	<section
-		v-if="showInstructions || showDocuments || shared"
+		v-if="showInstructions || showDocuments || shared || showConnectors || showDashboards"
 		ref="section"
 		class="[container-type:inline-size]"
 		aria-label="About this workspace"
@@ -93,7 +142,7 @@ defineExpose<UploadHandle>({ upload: async (files) => documents.value?.upload(fi
 	>
 		<!-- Two columns only when the column itself is wide enough, not the window: with the side panel open, the
 		     column is narrow on a wide screen, and two columns would cut every name short. -->
-		<div class="grid gap-8 [@container(min-width:600px)]:grid-cols-2">
+		<div class="grid gap-y-6" :class="gridLayoutClass">
 			<Transition :appear="opened" v-bind="COME_IN">
 				<WorkspaceInstructions
 					v-if="showInstructions"
@@ -101,8 +150,33 @@ defineExpose<UploadHandle>({ upload: async (files) => documents.value?.upload(fi
 					:class="{ 'col-span-full': instructionsWide }"
 					:instructions="instructions"
 					:editable="editable"
-					:compact="oneColumn"
+					:compact="instructionsCompact"
 					@edit="emit('instructions')"
+				/>
+			</Transition>
+			<Transition :appear="opened" v-bind="COME_IN">
+				<WorkspaceConnectors
+					v-if="showConnectors"
+					ref="connectorsSection"
+					class="min-w-0"
+					:class="{ 'col-span-full': connectorsWide }"
+					:workspace-id="workspace.id"
+					:connectors="connectors"
+					:editable="editable"
+					:compact="connectorsCompact"
+					@changed="emit('connectors', $event)"
+				/>
+			</Transition>
+			<Transition :appear="opened" v-bind="COME_IN">
+				<WorkspaceDashboards
+					v-if="showDashboards"
+					class="col-span-full min-w-0"
+					:class="{ 'order-last': threeEmptyRow }"
+					:workspace="workspace"
+					:editable="editable"
+					compact
+					@changed="emit('dashboards', $event)"
+					@connector-added="connectorAdded"
 				/>
 			</Transition>
 			<Transition :appear="opened" v-bind="COME_IN">
@@ -115,12 +189,14 @@ defineExpose<UploadHandle>({ upload: async (files) => documents.value?.upload(fi
 					:documents="workspace.documents"
 					:editable="editable"
 					:dropping="drop.active.value"
-					:compact="oneColumn"
+					:compact="documentsCompact"
+					:wide="documentsWide"
 					@changed="emit('documents', $event)"
+					@browse="emit('browseSources', $event)"
 				/>
 			</Transition>
 			<Transition :appear="opened" v-bind="COME_IN">
-				<WorkspacePeople v-if="shared" class="min-w-0" :detail="workspace" />
+				<WorkspacePeople v-if="shared" class="min-w-0" :detail="workspace" @share="emit('share')" />
 			</Transition>
 		</div>
 	</section>

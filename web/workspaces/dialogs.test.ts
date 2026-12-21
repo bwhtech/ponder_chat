@@ -56,12 +56,13 @@ describe("web/workspaces/dialogs", () => {
 		expect(GENERAL_ACCESS.ask.label).toBe("Everyone in the organisation");
 		expect(ADD_PEOPLE).toBe("Add people or teams");
 		expect(NAME_PLACEHOLDER).toBe("e.g. HR policies");
-		expect(INSTRUCTIONS_PLACEHOLDER).toContain("Additional instructions");
+		expect(INSTRUCTIONS_PLACEHOLDER).toContain("Ponder");
 		expect(INSTRUCTIONS_DIALOG_SIZE).toBe("2xl");
 		expect(INSTRUCTIONS_DIALOG_WIDTH).toBe("max-w-2xl");
 
 		expect(dialogTitle({ kind: "new", onMade: () => undefined })).toBe("New workspace");
 		expect(dialogTitle({ kind: "instructions", workspace: makeWorkspace(), onSaved: () => undefined })).toBe("Instructions");
+		expect(dialogTitle({ kind: "connector", workspaceId: "w1", onSaved: () => undefined, onAuthenticateNow: () => undefined })).toBe("Add workspace connector");
 		expect(dialogTitle({ kind: "share", workspace: makeWorkspace("Finance"), onSaved: () => undefined, onGone: () => undefined })).toBe("Share “Finance”");
 
 		expect(generalAccessNote("none", false)).toBe("Only an admin can open a workspace to everyone.");

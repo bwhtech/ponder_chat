@@ -17,6 +17,7 @@ import type { MicrosoftProvider } from "./auth/microsoft.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import { type BootData, bootPage, meOf, prefetchFor, skillOptions } from "./boot-page.ts";
 import * as Branding from "./branding/Branding.ts";
+import * as PonderConfig from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
 import * as Models from "./models/Models.ts";
 import * as Accounts from "./people/Accounts.ts";
@@ -71,6 +72,7 @@ function install({ build = true, person = { id: "ana", role: "user" }, microsoft
 		stub(Accounts.Accounts, { roleOf: () => Effect.succeed(person?.role ?? "user") }),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.fromNullishOr(person?.scope)) }),
 		stub(Credits.Credits, { status: () => Effect.succeed(CREDITS) }),
+		stub(PonderConfig.PonderConfig, { embedHost: Option.none() }),
 		stub(Threads.Threads, {
 			list: () =>
 				threadsFail ? Effect.die(new Error("the database is gone")) : Effect.succeed(expected<Threads.ThreadSummary[]>([{ id: "t1", title: threadTitle }])),
@@ -133,7 +135,7 @@ describe("the chat page", () => {
 		install();
 		const { data } = await page();
 		assert.deepStrictEqual(data, {
-			me: { user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null }, credits: CREDITS },
+			me: { user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null }, credits: CREDITS, dashboards: { enabled: false, embedOrigin: null } },
 			logos: LOGOS,
 			appName: "Ponder Chat",
 			threads: expected<Threads.ThreadSummary[]>([{ id: "t1", title: "Plans" }]),
@@ -174,7 +176,11 @@ describe("meOf and skillOptions", () => {
 	it("answers GET /api/me: the role from the database, the admin scope and the credits", async () => {
 		const runtime = install({ person: { id: "lead", role: "user", scope: "team" } });
 		const me = await runtime.runPromise(meOf({ id: "lead", email: "lead@example.invalid", name: "Lead" }));
-		assert.deepStrictEqual(me, { user: { id: "lead", email: "lead@example.invalid", name: "Lead", role: "user", adminScope: "team" }, credits: CREDITS });
+		assert.deepStrictEqual(me, {
+			user: { id: "lead", email: "lead@example.invalid", name: "Lead", role: "user", adminScope: "team" },
+			credits: CREDITS,
+			dashboards: { enabled: false, embedOrigin: null },
+		});
 	});
 
 	it("answers GET /api/skills with names and descriptions only, never the instructions", async () => {

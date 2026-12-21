@@ -5,6 +5,9 @@ import type { Context, Next } from "hono";
 import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
+import type { DashboardsFeature } from "../shared/dashboards.ts";
+import * as PonderConfig from "./config.ts";
+import { embedOriginOf } from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
 import * as Models from "./models/Models.ts";
 import * as Accounts from "./people/Accounts.ts";
@@ -79,8 +82,8 @@ export type BootData = {
 
 /**
  * GET /api/me: who is signed in, their role (read from the database, not the cookie), what
- * they reach in /admin (the chat's Admin item: org admins and team admins), and their
- * credits for today.
+ * they reach in /admin (the chat's Admin item: org admins and team admins), their
+ * credits for today, and whether this server shows Workspace Dashboards (PONDER_EMBED_HOST).
  */
 export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pick<Auth.SignedIn, "id" | "email" | "name">) {
 	const { role, scope, credits } = yield* Effect.all(
@@ -91,7 +94,9 @@ export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pic
 		},
 		{ concurrency: "unbounded" },
 	);
-	return { user: { id, email, name, role, adminScope: Option.getOrNull(scope) }, credits };
+	const embedHost = (yield* PonderConfig.PonderConfig).embedHost;
+	const dashboards: DashboardsFeature = { enabled: Option.isSome(embedHost), embedOrigin: Option.match(embedHost, { onNone: () => null, onSome: embedOriginOf }) };
+	return { user: { id, email, name, role, adminScope: Option.getOrNull(scope) }, credits, dashboards };
 });
 
 /** GET /api/skills: the skills that are on, for the $ menu. Names and descriptions, not the instructions. */

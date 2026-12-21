@@ -85,9 +85,10 @@ export class NetGuard extends Context.Service<
 		/**
 		 * fetch for MCP servers and their OAuth endpoints: public addresses only. A GET follows
 		 * at most 3 redirects, each checked; any other method gets the redirect as its answer.
-		 * A server that redirects a POST is not followed, as MCP transports expect.
+		 * A server that redirects a POST is not followed, as MCP transports expect. With
+		 * `redirect: "manual"`, no request follows one: the Dashboard proxy rewrites them (server/embed/).
 		 *
-		 * A plain fetch function, for the libraries that take one (@ai-sdk/mcp). Effect code
+		 * A plain fetch function, for the libraries that take one (@modelcontextprotocol/client). Effect code
 		 * that wants an HttpClient on it provides it as FetchHttpClient.Fetch.
 		 */
 		readonly fetch: typeof fetch;
@@ -108,6 +109,7 @@ const make = Effect.gen(function* () {
 	const guardedFetch: typeof fetch = async (input, init) => {
 		let url = new URL(input instanceof Request ? input.url : String(input));
 		const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+		const follows = init?.redirect !== "manual";
 		for (let redirects = 0; ; redirects++) {
 			if (!local) {
 				if (url.protocol !== "https:") throw new Error("Only https addresses can be used.");
@@ -120,7 +122,7 @@ const make = Effect.gen(function* () {
 				dispatcher: local ? undefined : publicAgent,
 			} as Parameters<typeof undiciFetch>[1]);
 			const location = response.headers.get("location");
-			const followable = (method === "GET" || method === "HEAD") && response.status >= 300 && response.status < 400 && location;
+			const followable = follows && (method === "GET" || method === "HEAD") && response.status >= 300 && response.status < 400 && location;
 			if (!followable) return response as unknown as Response;
 			await response.body?.cancel();
 			if (redirects >= MAX_REDIRECTS) throw new Error("The server redirects too many times.");

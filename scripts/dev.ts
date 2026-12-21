@@ -23,7 +23,12 @@ const bootstrap = spawnSync("node_modules/.bin/bootstrap", { env, stdio: "inheri
 if (bootstrap.status !== 0) process.exit(bootstrap.status ?? 1);
 
 const children = [
-	spawn("node_modules/.bin/nitro", ["dev", "--host", "127.0.0.1", "--port", env.PORT], { env, stdio: "inherit" }),
+	// The workflow's dev step bundle imports server/*.ts as they are; Node's own type stripping
+	// cannot read parameter properties (server/telemetry/run-recorder.ts), so each step fails without tsx.
+	spawn("node_modules/.bin/nitro", ["dev", "--host", "127.0.0.1", "--port", env.PORT], {
+		env: { ...env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") },
+		stdio: "inherit",
+	}),
 	spawn("node_modules/.bin/vite", ["--port", env.WEB_PORT, "--strictPort"], { env, stdio: "inherit" }),
 ];
 console.log(`dev: open http://localhost:${env.WEB_PORT} (the server is on ${env.PORT})`);

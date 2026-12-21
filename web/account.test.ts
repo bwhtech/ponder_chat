@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Me } from "./account";
 
 type AuthError = { message?: string; code?: string; status?: number } | null;
@@ -35,6 +35,7 @@ const answer = (status: number, body: unknown = {}): Answer => ({ status, ok: st
 const person = (id: string): Me => ({
 	user: { id, email: "ana@example.com", name: "Ana", role: "user", adminScope: null },
 	credits: { limit: 10, used: 1, remaining: 9, resetsAt: "2026-11-21T00:00:00.000Z", extra: 0, request: null },
+	dashboards: { enabled: false, embedOrigin: null },
 });
 const assign = vi.fn<(url: string) => void>();
 const deleteDatabase = vi.fn<(name: string) => void>();
@@ -190,6 +191,13 @@ describe("signInWithMicrosoft", () => {
 	it("goes to Microsoft, coming back to this page", async () => {
 		await account.signInWithMicrosoft();
 		expect(mocks.authClient.signIn.social).toHaveBeenCalledWith({ provider: "microsoft", callbackURL: "/chat?t=1", errorCallbackURL: "/?sign-in=failed&with=microsoft" });
+	});
+
+	it("comes back to the new thread the page was on", async () => {
+		history.replaceState({ newThread: "n1" }, "");
+		onTestFinished(() => history.replaceState(null, ""));
+		await account.signInWithMicrosoft();
+		expect(mocks.authClient.signIn.social).toHaveBeenCalledWith(expect.objectContaining({ callbackURL: "/chat?t=n1" }));
 	});
 
 	it("throws when it cannot send the person", async () => {

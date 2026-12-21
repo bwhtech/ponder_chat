@@ -2,7 +2,7 @@
  * One coverage figure for Ponder's own code, from the unit tests and the end-to-end tests together
  * (npm run coverage:merge). It reads, in .coverage/ (or PONDER_COVERAGE_DIR):
  *
- * - vitest/coverage-final.json (npm run test:coverage): Istanbul coverage of every file in
+ * - vitest/coverage-final.json or vitest-<shard>/coverage-final.json (npm run test:coverage): Istanbul coverage of every file in
  *   vitest.config.ts's `include`, run or not. Its statements, functions and branches are the
  *   list that every figure here counts, so the files that no test runs count too.
  * - e2e-browser/*.json (npm run e2e:coverage, e2e/fixtures.ts): the V8 coverage of the chat's and
@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { CoverageReport } from "monocart-coverage-reports";
 import { parseAst } from "vite";
 import { parse as parseSfc } from "vue/compiler-sfc";
+import { type CoverageMap, type FileCoverage, type Location, mergeIstanbul, type Position } from "./coverage-shards.ts";
 
 const SOURCES = ["server/**/*.ts", "shared/**/*.ts", "web/**/*.ts", "web/**/*.vue"];
 const NOT_SOURCES = /\.(test|check|d)\.ts$/;
@@ -37,21 +38,6 @@ const root = path.resolve(process.env.PONDER_COVERAGE_DIR ?? ".coverage");
 const out = path.join(root, "merged");
 
 // ---------------------------------------------------------------------------------------------
-// Istanbul's format, as Vitest writes it.
-
-type Position = { line?: number; column?: number | null };
-type Location = { start: Position; end: Position };
-type FileCoverage = {
-	path: string;
-	statementMap: Record<string, Location>;
-	fnMap: Record<string, { name: string; decl: Location; loc: Location; line: number }>;
-	branchMap: Record<string, { loc: Location; type: string; locations: Location[]; line: number }>;
-	s: Record<string, number>;
-	f: Record<string, number>;
-	b: Record<string, number[]>;
-};
-type CoverageMap = Record<string, FileCoverage>;
-
 // V8's format: Chromium's (page.coverage) and Node's (NODE_V8_COVERAGE).
 type V8Range = { startOffset: number; endOffset: number; count: number };
 type V8Script = { url: string; functions: { ranges: V8Range[] }[] };
@@ -63,41 +49,24 @@ type Metrics = { lines: Metric; statements: Metric; branches: Metric; functions:
 
 // ---------------------------------------------------------------------------------------------
 
-const vitestFiles = globSync("*vitest*/coverage-final.json", { cwd: root }).sort().map((rel) => path.join(root, rel));
+const vitestFiles = globSync("*vitest*/coverage-final.json", { cwd: root })
+	.sort()
+	.map((rel) => path.join(root, rel));
 if (vitestFiles.length === 0) {
 	console.error(`coverage-merge: no ${path.relative(cwd, path.join(root, "vitest", "coverage-final.json"))}. Run bun run test:coverage first.`);
 	process.exit(1);
 }
 const istanbul = mergeIstanbul(vitestFiles.map((file) => readJson<CoverageMap>(file)));
-const sources = globSync(SOURCES, { cwd }).filter((file) => !NOT_SOURCES.test(file)).sort();
+const sources = globSync(SOURCES, { cwd })
+	.filter((file) => !NOT_SOURCES.test(file))
+	.sort();
 const byFile = new Map<string, FileCoverage>();
 for (const coverage of Object.values(istanbul)) byFile.set(path.relative(cwd, coverage.path), coverage);
 const missing = sources.filter((file) => !byFile.has(file));
 if (missing.length > 0) console.warn(`coverage-merge: ${missing.length} source file(s) not in Vitest's coverage, so not counted: ${missing.join(", ")}`);
 
-function mergeIstanbul(maps: CoverageMap[]): CoverageMap {
-	const merged: CoverageMap = {};
-	for (const map of maps) {
-		for (const [key, entry] of Object.entries(map)) {
-			const existing = merged[key];
-			if (!existing) {
-				merged[key] = entry;
-				continue;
-			}
-			for (const [id, count] of Object.entries(entry.s)) existing.s[id] = (existing.s[id] ?? 0) + count;
-			for (const [id, count] of Object.entries(entry.f)) existing.f[id] = (existing.f[id] ?? 0) + count;
-			for (const [id, counts] of Object.entries(entry.b)) {
-				const target = existing.b[id];
-				if (!target) existing.b[id] = [...counts];
-				else for (let i = 0; i < counts.length; i++) target[i] = (target[i] ?? 0) + (counts[i] ?? 0);
-			}
-		}
-	}
-	return merged;
-}
-
 const probes = new Map<string, FileProbes>();
-const inputs = { vitest: 1, e2eBrowser: 0, e2eServer: 0, checks: 0 };
+const inputs = { vitest: vitestFiles.length, e2eBrowser: 0, e2eServer: 0, checks: 0 };
 /** For each file, which of the e2e inputs ran some of it. */
 const reached = new Map<string, Set<string>>();
 const skipped = new Map<string, number>();
@@ -112,7 +81,14 @@ function addBrowserScript(script: V8Script) {
 	if (!existsSync(built)) return skip("built script not in dist/: built again since the e2e run?");
 	// Vite's own helpers, such as preload-helper, have no map, and none of our code.
 	if (!existsSync(map)) return;
-	addScript(script, built, () => readFileSync(built, "utf8"), () => readJson<SourceMap>(map), path.dirname(map), "e2e-browser");
+	addScript(
+		script,
+		built,
+		() => readFileSync(built, "utf8"),
+		() => readJson<SourceMap>(map),
+		path.dirname(map),
+		"e2e-browser",
+	);
 }
 
 /** The scripts that Node ran: the server's build, or code that Node had a source map for. */
@@ -127,9 +103,23 @@ function addNodeCoverage(coverage: NodeCoverageFile, from: string) {
 			const { data, lineLengths } = cached;
 			const mapUrl = cached.url && !cached.url.startsWith("data:") ? cached.url : script.url;
 			const mapDir = mapUrl.startsWith("file:") ? path.dirname(fileURLToPath(mapUrl)) : path.dirname(file);
-			addScript(script, `${script.url}#${from}`, () => lineLengths.map((length) => "x".repeat(length)).join("\n"), () => data, mapDir, from);
+			addScript(
+				script,
+				`${script.url}#${from}`,
+				() => lineLengths.map((length) => "x".repeat(length)).join("\n"),
+				() => data,
+				mapDir,
+				from,
+			);
 		} else if (file.startsWith(path.join(cwd, ".output")) && existsSync(file) && existsSync(`${file}.map`)) {
-			addScript(script, file, () => readFileSync(file, "utf8"), () => readJson<SourceMap>(`${file}.map`), path.dirname(file), from);
+			addScript(
+				script,
+				file,
+				() => readFileSync(file, "utf8"),
+				() => readJson<SourceMap>(`${file}.map`),
+				path.dirname(file),
+				from,
+			);
 		}
 	}
 }
@@ -491,7 +481,8 @@ function summarise() {
 }
 
 function printTable() {
-	const cell = (value: { covered: number; total: number; pct: number } | undefined) => (value ? `${value.pct.toFixed(2).padStart(6)}% ${`${value.covered}/${value.total}`.padStart(13)}` : "");
+	const cell = (value: { covered: number; total: number; pct: number } | undefined) =>
+		value ? `${value.pct.toFixed(2).padStart(6)}% ${`${value.covered}/${value.total}`.padStart(13)}` : "";
 	const columns = ["lines", "statements", "branches", "functions"];
 	const header = `${"".padEnd(14)}${"files".padStart(6)}  ${columns.map((column) => column.padEnd(22)).join(" ")}`;
 	const row = (name: string, files: number, metrics: Record<string, { covered: number; total: number; pct: number }>) =>

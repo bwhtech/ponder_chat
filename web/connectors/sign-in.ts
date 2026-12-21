@@ -130,6 +130,6 @@ function isSignInMessage(value: unknown): value is SignInMessage {
 		isRecord(value) &&
 		value.type === "ponder:connector-sign-in" &&
 		typeof value.ok === "boolean" &&
-		[value.id, value.error, value.state].every((field) => field === undefined || typeof field === "string")
+		[value.id, value.error, value.state, value.scope, value.sharedConnectorId, value.workspaceId].every((field) => field === undefined || typeof field === "string")
 	);
 }

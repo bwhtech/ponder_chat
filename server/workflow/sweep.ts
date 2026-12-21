@@ -17,7 +17,7 @@ import * as Replies from "./replies.ts";
 
 /**
  * Work that waits for no reply, done by the one server that runs the workflow worker
- * (startup.ts), at start-up and then every PONDER_SWEEP_SECONDS. Eight jobs, each in a fiber
+ * (startup.ts), at start-up and then every PONDER_SWEEP_SECONDS. Nine jobs, each in a fiber
  * of its own, so a slow OpenRouter never keeps a thread looking busy:
  * - finish the runs that ended without saving their reply (replies.ts);
  * - get the cost of model calls that were cut short (telemetry/ModelCalls.ts);
@@ -26,7 +26,8 @@ import * as Replies from "./replies.ts";
  * - remove from RAG Max the knowledge bases of deleted workspaces (Documents.ts);
  * - start the schedules that are due (schedules/run.ts);
  * - record how their runs ended, and pause a schedule that keeps failing (schedules/report.ts);
- * - email the owners about their runs, as each schedule asks (schedules/notify.ts).
+ * - email the owners about their runs, as each schedule asks (schedules/notify.ts);
+ * - delete for good the chats in the trash for 30 days (replies.ts).
  * A job still running when its time comes again is not started twice: the next run waits
  * for it. A failure is logged, and the job runs again at its next time.
  *
@@ -44,6 +45,7 @@ export const sweeps = Effect.gen(function* () {
 		{ name: "start due schedules", run: startDueSchedules },
 		{ name: "report finished schedules", run: reportFinishedSchedules },
 		{ name: "email about schedule runs", run: notifySettledRuns },
+		{ name: "delete chats left in the trash", run: Replies.Replies.use((replies) => replies.removeExpired) },
 	];
 	yield* Effect.forEach(
 		jobs,

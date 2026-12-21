@@ -71,7 +71,9 @@ describe.skipIf(!base)("ConnectorStore", () => {
 				assert.deepStrictEqual(yield* store.readCredentials(open), {});
 
 				const keyed = Option.getOrThrow(
-					yield* store.insertConnection(draft({ slug: "key", url: `https://key-${run}.example/mcp`, auth: "headers", credentials: { headers: { "x-api-key": "k ✓" } }, serverInfo: null })),
+					yield* store.insertConnection(
+						draft({ slug: "key", url: `https://key-${run}.example/mcp`, auth: "headers", credentials: { headers: { "x-api-key": "k ✓" } }, serverInfo: null }),
+					),
 				);
 				assert.deepStrictEqual(keyed.headerNames, ["x-api-key"]);
 				assert.isNull(keyed.serverInfo);
@@ -82,8 +84,14 @@ describe.skipIf(!base)("ConnectorStore", () => {
 				assert.isTrue(Option.isNone(yield* store.insertConnection(draft())));
 				assert.isTrue(yield* store.hasConnectionTo(person, draft().url));
 				assert.deepStrictEqual(yield* store.takenSlugs(person), new Set(["shop", "key"]));
-				assert.deepStrictEqual((yield* store.listConnections(person)).map((each) => each.slug), ["shop", "key"]);
-				assert.deepStrictEqual((yield* store.connectionsForReply(person)).map((each) => each.slug), ["key", "shop"]);
+				assert.deepStrictEqual(
+					(yield* store.listConnections(person)).map((each) => each.slug),
+					["shop", "key"],
+				);
+				assert.deepStrictEqual(
+					(yield* store.connectionsForReply(person)).map((each) => each.slug),
+					["key", "shop"],
+				);
 			}),
 		);
 
@@ -126,6 +134,18 @@ describe.skipIf(!base)("ConnectorStore", () => {
 				yield* store.saveTools(mine!.id, [], null);
 				read = Option.getOrThrow(yield* store.getConnection(mine!.id, person));
 				assert.deepStrictEqual([read.tools, read.serverInfo, read.lastError], [[], null, null]);
+				const savedSkill = {
+					uri: "skill://demo/SKILL.md",
+					frontmatter: { name: "demo", description: "Demo skill" },
+					resources: [{ uri: "skill://demo/SKILL.md", digest: `sha256:${"a".repeat(64)}`, size: 10 }],
+				};
+				yield* store.saveSkill(mine!.id, savedSkill);
+				read = Option.getOrThrow(yield* store.getConnection(mine!.id, person));
+				assert.deepStrictEqual(read.skills, [savedSkill]);
+				const updatedSkill = { ...savedSkill, frontmatter: { name: "demo", description: "Updated skill" } };
+				yield* store.saveSkill(mine!.id, updatedSkill);
+				read = Option.getOrThrow(yield* store.getConnection(mine!.id, person));
+				assert.deepStrictEqual(read.skills, [updatedSkill]);
 			}),
 		);
 
@@ -137,17 +157,25 @@ describe.skipIf(!base)("ConnectorStore", () => {
 				assert.deepStrictEqual(yield* store.connectionsToRetry(person, 5 * 60_000), []);
 				const sql = yield* PgClient.PgClient;
 				yield* sql`update mcp_connections set updated_at = now() - interval '6 minutes' where id = ${mine!.id}`;
-				assert.deepStrictEqual((yield* store.connectionsToRetry(person, 5 * 60_000)).map((each) => each.id), [mine!.id]);
+				assert.deepStrictEqual(
+					(yield* store.connectionsToRetry(person, 5 * 60_000)).map((each) => each.id),
+					[mine!.id],
+				);
 			}),
 		);
 
 		it.effect("a sign-in's state works once, and only for the person who started it", () =>
 			Effect.gen(function* () {
 				const store = yield* ConnectorStore.ConnectorStore;
-				const secret = { verifier: "v", redirectUrl: "http://localhost/cb", credentials: { client: { client_id: "c" } }, draft: { name: "S", url: "https://s.example/mcp", transport: "http" as const, oauthClientId: null } };
+				const secret = {
+					verifier: "v",
+					redirectUrl: "http://localhost/cb",
+					credentials: { client: { client_id: "c" } },
+					draft: { name: "S", url: "https://s.example/mcp", transport: "http" as const, oauthClientId: null },
+				};
 				yield* store.saveSignIn(`state-${run}`, person, null, secret);
 				assert.isTrue(Option.isNone(yield* store.takeSignIn(`state-${run}`, other)));
-				assert.deepStrictEqual(yield* store.takeSignIn(`state-${run}`, person), Option.some({ connectionId: null, secret }));
+				assert.deepStrictEqual(yield* store.takeSignIn(`state-${run}`, person), Option.some({ connectionId: null, sharedConnectorId: null, secret }));
 				assert.isTrue(Option.isNone(yield* store.takeSignIn(`state-${run}`, person)));
 				// An expired one is none.
 				yield* store.saveSignIn(`old-${run}`, person, null, secret);

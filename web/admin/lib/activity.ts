@@ -154,6 +154,36 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	"update-workspace": (before, after) => ({ text: `Edited ${theWorkspace(after)}`, details: workspaceChanges(before, after) }),
 	"share-workspace": (before, after) => ({ text: sharingText(before, after), details: sharingChanges(before, after) }),
 	"delete-workspace": (before) => ({ text: `Deleted ${theWorkspace(before)}`, details: [] }),
+	"add-workspace-connector": (_, after) => ({
+		text: `Added ${connectorLabel(after)} to ${theWorkspace(after)}`,
+		details: typeof after.host === "string" ? [after.host] : [],
+	}),
+	"update-workspace-connector": (before, after) => ({
+		text: `Edited ${connectorLabel(after)} in ${theWorkspace(after)}`,
+		details: [changed("Name", before.connectorName, after.connectorName)].filter(Boolean),
+	}),
+	"remove-workspace-connector": (before) => ({
+		text: `Removed ${connectorLabel(before)} from ${theWorkspace(before)}`,
+		details: typeof before.host === "string" ? [before.host] : [],
+	}),
+	// Dashboards of workspaces open to everyone (server/workspaces/dashboards/Dashboards.ts): titles and connectors, never a path.
+	"add-workspace-dashboard": (_, after) => ({
+		text: `Added ${dashboardLabel(after)} to ${theWorkspace(after)}`,
+		details: typeof after.connectorName === "string" ? [`On ${connectorLabel(after)}`] : [],
+	}),
+	"update-workspace-dashboard": (before, after) => ({
+		text: `Edited ${dashboardLabel(after)} in ${theWorkspace(after)}`,
+		details: [
+			changed("Title", before.title, after.title),
+			changed("Connector", before.connectorName, after.connectorName),
+			after.pathChanged === true ? "New page" : "",
+			after.descriptionChanged === true ? "New description" : "",
+		].filter(Boolean),
+	}),
+	"remove-workspace-dashboard": (before) => ({
+		text: `Removed ${dashboardLabel(before)} from ${theWorkspace(before)}`,
+		details: [],
+	}),
 	// Teams (server/teams/Teams.ts). The person is the event's target: the first team admin, who was added, changed or removed, or the email invited.
 	"create-team": (_, after) => ({ text: `Made the team ${teamName(after)}, with them as team admin`, details: [] }),
 	"update-team": (before, after) => ({
@@ -191,6 +221,14 @@ function teamName(fields: Fields) {
 /** “the workspace “Handbook””, or “a workspace”: the server names a workspace only while it is open to everyone (server/admin/activity.ts). */
 function theWorkspace(fields: Fields) {
 	return typeof fields.name === "string" ? `the workspace “${fields.name}”` : "a workspace";
+}
+
+function dashboardLabel(fields: Fields) {
+	return typeof fields.title === "string" ? `the Dashboard “${fields.title}”` : "a Dashboard";
+}
+
+function connectorLabel(fields: Fields) {
+	return typeof fields.connectorName === "string" ? `the connector “${fields.connectorName}”` : "a connector";
 }
 
 function workspaceChanges(before: Fields, after: Fields) {

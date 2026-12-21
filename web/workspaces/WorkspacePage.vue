@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { Button, Skeleton } from "frappe-ui";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { dashboardsFeature } from "../account";
 import { dialog } from "../dialogs";
 import EmptyState from "../EmptyState.vue";
-import { closePanel } from "../side-panel/panel";
+import { closePanel, viewWorkspaceSources } from "../side-panel/panel";
 import { toast } from "../toasts";
 import { useThreads, useWorkspaceThreads } from "../threads";
 import { firstGreeting, forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
+import { rememberWorkspaceConnectors, type WorkspaceConnector } from "./connectors";
+import { withDashboard, type WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import type { WorkspaceDocument } from "./documents";
 import type { FirstMessage } from "./first-message";
-import type { ComposerHandle, UploadHandle } from "./handles";
+import type { AboutHandle, ComposerHandle, UploadHandle } from "./handles";
 import { setupSteps, type SetupStepKey } from "./onboarding";
 import { Poller } from "./poller";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
@@ -35,15 +38,15 @@ import {
 } from "./store";
 
 /**
- * A workspace (`?w=<slug>`), in one column, the chat's: its name, the person's own chats in
- * it, then what the workspace is (its instructions, documents and people, WorkspaceAbout.vue),
- * and the composer, whose new chat is in this workspace, at the bottom, where the chat's own
- * box will be. While the person has no chat here, the workspace's sections are the page, under
- * setup cards for an editor until each step is done (WorkspaceOnboarding.vue). The sidebar's
- * row draws the header at once; which of these the page shows depends on the workspace and on
- * the person's chats in it, so the column fades in once both are here, and nothing in it moves
- * then. A workspace just made in this tab shows at once. A workspace the person cannot use is
- * not found. An older link by the workspace's id opens it too, and the slug takes its place.
+ * A workspace (`?w=<slug>`), in one column, the chat's: its name, the composer at the top
+ * whose new chat is in this workspace, then the person's own chats in it and what the
+ * workspace is (its instructions, documents and people, WorkspaceAbout.vue). While the person
+ * has no chat here, the workspace's sections are the page, under setup cards for an editor
+ * until each step is done (WorkspaceOnboarding.vue). The sidebar's row draws the header at
+ * once; which of these the page shows depends on the workspace and on the person's chats in
+ * it, so the column fades in once both are here, and nothing in it moves then. A workspace
+ * just made in this tab shows at once. A workspace the person cannot use is not found. An
+ * older link by the workspace's id opens it too, and the slug takes its place.
  *
  * A workspace opened before on this page, or fetched as the person pointed at its row, shows at
  * once from memory (cache.ts), with no fade, as a chat does; the server is asked then, and its
@@ -103,7 +106,7 @@ watch(
 	ready,
 	(now) => {
 		const shown = detail.value;
-		if (!now || !shown || chats.value.length || !setupSteps(shown).some((step) => !step.done) || !firstGreeting(shown.id)) return;
+		if (!now || !shown || chats.value.length || !setupSteps(shown, dashboardsFeature.value.enabled).some((step) => !step.done) || !firstGreeting(shown.id)) return;
 		greeting.value = true;
 		greetTimer = setTimeout(() => (greeting.value = false), GREET_MS);
 	},
@@ -112,20 +115,8 @@ watch(
 );
 onBeforeUnmount(() => clearTimeout(greetTimer));
 
-/**
- * What Tab reaches scrolls clear of the message box: the page keeps scroll padding at the
- * bottom as tall as the box's row and its fade (40px). The box grows with its text, files and
- * the credits alert, so the padding follows its height.
- */
-const FADE_PX = 40;
+/** The message box container: drags over it attach to the question instead of uploading to Sources. */
 const dock = ref<HTMLElement | null>(null);
-const dockHeight = ref(0);
-const dockObserver = new ResizeObserver(([entry]) => (dockHeight.value = entry ? Math.ceil(entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height) : 0));
-watch(dock, (now, before) => {
-	if (before) dockObserver.unobserve(before);
-	if (now) dockObserver.observe(now);
-});
-onBeforeUnmount(() => dockObserver.disconnect());
 /** The setup is done, and focus was on it: asking is what is left to do. */
 const composer = ref<ComposerHandle>();
 
@@ -143,7 +134,7 @@ const composer = ref<ComposerHandle>();
  * them; a drop, or the drag leaving the page or being cancelled (Esc), brings it to zero.
  */
 const onboardingUpload = ref<UploadHandle>();
-const aboutUpload = ref<UploadHandle>();
+const aboutUpload = ref<AboutHandle>();
 const hasFiles = (event: DragEvent) => Boolean(event.dataTransfer?.types.includes("Files"));
 function dropTarget() {
 	if (!ready.value || !detail.value || !canEdit(detail.value)) return undefined;
@@ -177,7 +168,11 @@ function pageDrop(event: DragEvent) {
 let asked = 0;
 // Each change made on this page takes a number too: a load or poll asked for before it is older.
 let changes = 0;
-watch(() => props.slugOrId, (key) => (detail.value?.slug === key ? undefined : load()), { immediate: true });
+watch(
+	() => props.slugOrId,
+	(key) => (detail.value?.slug === key ? undefined : load()),
+	{ immediate: true },
+);
 
 async function load() {
 	const mine = ++asked;
@@ -258,7 +253,11 @@ onBeforeUnmount(() => {
 });
 
 /** Each version the page shows, for the next visit (cache.ts): a change made here is in it. */
-watch(detail, (now) => now && writeWorkspace(now));
+watch(detail, (now) => {
+	if (!now) return;
+	writeWorkspace(now);
+	rememberWorkspaceConnectors(now.id, now.connectors ?? []);
+});
 
 /**
  * While a document is Indexing, the workspace is read again, a little less often each time
@@ -304,26 +303,91 @@ function documentsChanged(documents: WorkspaceDocument[]) {
 	if (reading.value) startPolling();
 }
 
+/** Opens the workspace's Sources list and live upload queue in the right-hand side panel. */
+function browseSources(from: HTMLElement | null = null) {
+	const workspace = detail.value;
+	if (!workspace) return;
+	viewWorkspaceSources(
+		{
+			workspaceId: workspace.id,
+			workspaceName: workspace.name,
+			editable: canEdit(workspace),
+			documents: () => detail.value?.documents ?? [],
+			onChanged: documentsChanged,
+			onUpload: async (files) => {
+				await dropTarget()?.upload(files);
+			},
+		},
+		from,
+	);
+}
+
+/** A workspace connector added, edited, authenticated, toggled, disconnected or removed. */
+function connectorsChanged(connectors: WorkspaceConnector[]) {
+	if (!detail.value) return;
+	changes++;
+	detail.value = { ...detail.value, connectors };
+}
+
+/** A Dashboard added, edited or deleted here: the sidebar's tree follows too (dashboards.ts). */
+function dashboardsChanged(dashboards: WorkspaceDashboard[]) {
+	if (!detail.value) return;
+	changes++;
+	detail.value = { ...detail.value, dashboards };
+}
+
+/** The setup's Dashboards card: Add dashboard, with "Connect a Frappe site" in it. */
+function addDashboard() {
+	const workspace = detail.value;
+	if (!workspace) return;
+	openWorkspaceDialog({
+		kind: "dashboard",
+		workspace,
+		dashboard: null,
+		onSaved: (made) => detail.value && dashboardsChanged(withDashboard(detail.value.dashboards, made)),
+		onConnectorAdded: connectorAdded,
+	});
+}
+
 /**
- * A new name from the title shows at once; the sidebar and a chat's breadcrumb follow once it
- * is saved. If saving fails, the old name comes back.
+ * A new name or icon from the title shows at once; the sidebar and a chat's breadcrumb follow once it
+ * is saved. If saving fails, only the edited field rolls back.
  */
-async function rename(name: string) {
+async function updateHeading(change: { name: string } | { icon: string | null }) {
 	const before = detail.value;
 	if (!before) return;
 	changes++;
-	detail.value = { ...before, name };
+	const field = "name" in change ? "name" : "icon";
+	detail.value = { ...before, ...change };
+	const pending = detail.value[field];
 	try {
-		const saved = await updateWorkspace(before.id, { name });
-		if (detail.value?.id === saved.id) detail.value = saved;
+		const saved = await updateWorkspace(before.id, change);
+		if (detail.value?.id === saved.id && detail.value[field] === pending) detail.value = { ...detail.value, [field]: saved[field] };
 	} catch (error) {
-		if (detail.value?.id === before.id) detail.value = { ...detail.value, name: before.name };
+		if (detail.value?.id === before.id && detail.value[field] === pending) detail.value = { ...detail.value, [field]: before[field] };
 		toast.error((error as Error).message);
 	}
 }
 
 function editInstructions() {
 	if (detail.value) openWorkspaceDialog({ kind: "instructions", workspace: detail.value, onSaved: savedHere, quiet: stepToDo("instructions") });
+}
+
+function addConnector() {
+	if (!detail.value) return;
+	openWorkspaceDialog({
+		kind: "connector",
+		workspaceId: detail.value.id,
+		onSaved: connectorAdded,
+		onAuthenticateNow: (connector) => aboutUpload.value?.authenticateConnector(connector),
+	});
+}
+
+function connectorAdded(connector: WorkspaceConnector) {
+	if (!detail.value) return;
+	const current = detail.value.connectors ?? [];
+	const exists = current.some((each) => each.id === connector.id);
+	connectorsChanged(exists ? current.map((each) => (each.id === connector.id ? connector : each)) : [...current, connector]);
 }
 
 /**
@@ -345,7 +409,7 @@ function sharedHere(saved: WorkspaceDetail) {
 
 /** The setup shows this step still to do: saving it is confirmed there, with no toast over the setup. */
 function stepToDo(key: SetupStepKey) {
-	return Boolean(detail.value && onboarding.value && setupSteps(detail.value).some((step) => step.key === key && !step.done));
+	return Boolean(detail.value && onboarding.value && setupSteps(detail.value, dashboardsFeature.value.enabled).some((step) => step.key === key && !step.done));
 }
 
 /** A change saved on this page: a load or a poll asked for before it is older, and is dropped. */
@@ -371,31 +435,48 @@ function askDelete() {
 </script>
 
 <template>
-	<header data-slot="chat-header" class="flex min-h-12 shrink-0 border-b border-outline-gray-1">
-		<div class="scroll-gutter-match flex min-w-0 items-center gap-2">
+	<header data-slot="chat-header" class="chat-header-grid flex min-h-12 shrink-0 border-b border-outline-gray-1">
+		<slot name="rail" />
+		<div class="scroll-gutter-match flex min-w-0 items-center gap-2 md:col-start-2">
 			<slot name="start" />
-			<h1 v-if="missing || loadError" class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9">Workspace</h1>
-			<WorkspaceHeading v-else-if="summary" :workspace="summary" :ready="Boolean(detail)" @rename="rename" @share="share" @delete="askDelete" />
-			<div v-else class="flex h-[1lh] min-w-0 flex-1 items-center text-lg-semibold"><Skeleton class="h-4 w-48 max-w-full rounded-4" /></div>
+			<h1 v-if="missing || loadError" class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9 md:sr-only">Workspace</h1>
+			<WorkspaceHeading
+				v-else-if="summary"
+				:workspace="summary"
+				:ready="Boolean(detail)"
+				@rename="updateHeading({ name: $event })"
+				@icon="updateHeading({ icon: $event })"
+				@share="share"
+				@delete="askDelete"
+			/>
+			<div v-else class="flex min-w-0 flex-1 items-center justify-between gap-2">
+				<div class="flex min-w-0 items-center gap-2">
+					<Skeleton class="size-6 shrink-0 rounded-4" />
+					<Skeleton class="h-4 w-44 max-w-full rounded-4" />
+				</div>
+				<div class="hidden shrink-0 items-center gap-1 sm:flex">
+					<Skeleton class="h-7 w-[4.75rem] rounded-4" />
+					<Skeleton class="size-7 rounded-4" />
+				</div>
+			</div>
 			<slot name="end" />
 		</div>
 	</header>
 
 	<div v-if="missing || loadError" class="min-h-0 flex-1 overflow-y-auto sm:[scrollbar-gutter:stable_both-edges]">
-		<div class="mx-auto w-full max-w-[720px] px-4 sm:px-5">
+		<div class="mx-auto flex min-h-full w-full max-w-[720px] items-center justify-center px-4 pb-12 sm:px-5">
 			<EmptyState v-if="missing" icon="lucide-circle-alert" title="No workspace here" body="It was deleted, or it isn't shared with you.">
-				<Button label="New chat" @click="emit('newChat')" />
+				<Button variant="solid" theme="gray" label="New chat" @click="emit('newChat')" />
 			</EmptyState>
 			<EmptyState v-else icon="lucide-circle-alert" title="This workspace could not load" :body="loadError" alert>
-				<Button label="Try again" @click="load" />
+				<Button variant="solid" theme="gray" label="Try again" @click="load" />
 			</EmptyState>
 		</div>
 	</div>
 
-	<!-- The page scrolls under its message box, which floats at the bottom of the column, where a chat's box
-	     sits. The box comes first, for the keyboard and screen readers, and shows last (order-last, sticky). It
-	     sits in the same scroller, so the wheel scrolls the page over it, and its own row is the room the page
-	     needs to scroll clear of it. -->
+	<!-- The message box sits at the top of the workspace column, above the person's chats (or setup)
+	     and the workspace's sections. It scrolls with the page and sits at z-20 so its $ skill menu
+	     opens over the sections below. -->
 	<div
 		v-else
 		data-slot="workspace-view"
@@ -403,31 +484,54 @@ function askDelete() {
 		@dragleave="pageDragLeave"
 		@dragover="pageDragOver"
 		@drop="pageDrop"
-		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto [--scroll-fade-size:40px] sm:[scrollbar-gutter:stable_both-edges]"
-		:style="{ scrollPaddingBottom: `${dockHeight + FADE_PX}px` }"
+		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-y-contain [--scroll-fade-size:12px] sm:[scrollbar-gutter:stable_both-edges]"
 	>
-		<div class="flex min-h-full flex-col">
-			<div ref="dock" class="pointer-events-none sticky bottom-0 z-10 order-last" data-slot="workspace-dock">
-				<div class="mx-auto w-full max-w-[720px] px-4 sm:px-5">
-					<div class="pointer-events-auto relative min-w-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5">
-						<!-- The page's background behind the box, fading in over 40px above it, as a chat fades out above its box. -->
-						<div class="pointer-events-none absolute -inset-x-4 -top-10 bottom-0 -z-10 bg-surface-base [mask-image:linear-gradient(to_bottom,transparent,#000_40px)] sm:-inset-x-5" aria-hidden="true" />
-						<WorkspaceComposer ref="composer" :key="workspaceId" :workspace-id="workspaceId" :name="summary?.name ?? ''" @ask="emit('ask', $event)" />
-					</div>
-				</div>
+		<div class="mx-auto flex min-h-full w-full max-w-[720px] flex-col gap-6 px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-6 sm:px-5">
+			<div ref="dock" class="relative z-20" data-slot="workspace-dock">
+				<WorkspaceComposer
+					ref="composer"
+					:key="workspaceId"
+					:workspace-id="workspaceId"
+					:name="summary?.name ?? ''"
+					:disabled="!workspaceId || !ready"
+					@ask="emit('ask', $event)"
+				/>
 			</div>
-			<!-- The column fills the page while it waits, so the box stays at the bottom. -->
-			<div class="mx-auto w-full max-w-[720px] flex-1 px-4 pb-10 pt-6 sm:px-5" :aria-busy="!ready || undefined">
+			<!-- Isolated at z-0 so no row controls can paint over the composer's menus. -->
+			<div class="relative z-0 isolate flex-1" :aria-busy="!ready || undefined">
+				<p v-if="!ready" class="sr-only" role="status">Loading workspace…</p>
 				<Transition enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
 					<WorkspaceSkeleton v-if="slow && !ready" />
 				</Transition>
 				<!-- Fades in when the workspace and the person's chats in it are here, unless the setup greets; a workspace
 				     made here, or opened before, shows at once. -->
 				<Transition :css="!greeting" enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
-					<div v-if="ready && detail" :key="detail.id" class="flex flex-col gap-8" :data-greet="greeting || undefined">
+					<div v-if="ready && detail" :key="detail.id" class="flex flex-col gap-6" :data-greet="greeting || undefined">
 						<WorkspaceChats v-if="chats.length" :chats="chats" :shared="isShared(detail)" @open="emit('openChat', $event)" />
-						<WorkspaceOnboarding v-else ref="onboardingUpload" :workspace="detail" :dragging="pageDragging" @instructions="editInstructions" @share="share" @documents="documentsChanged" @finished="composer?.focus()" />
-						<WorkspaceAbout ref="aboutUpload" :workspace="detail" :setup="onboarding" @instructions="editInstructions" @documents="documentsChanged" />
+						<WorkspaceOnboarding
+							v-else
+							ref="onboardingUpload"
+							:workspace="detail"
+							:dragging="pageDragging"
+							@instructions="editInstructions"
+							@connectors="addConnector"
+							@share="share"
+							@dashboards="addDashboard"
+							@documents="documentsChanged"
+							@browse-sources="browseSources()"
+							@finished="composer?.focus()"
+						/>
+						<WorkspaceAbout
+							ref="aboutUpload"
+							:workspace="detail"
+							:setup="onboarding"
+							@instructions="editInstructions"
+							@share="share"
+							@documents="documentsChanged"
+							@browse-sources="browseSources($event)"
+							@connectors="connectorsChanged"
+							@dashboards="dashboardsChanged"
+						/>
 					</div>
 				</Transition>
 			</div>

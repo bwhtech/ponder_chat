@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { AUTO_FAIL, AUTO_FAIL_ERROR, AUTO_NOT_FOUND, AUTO_SLOW } from "../../server/rag/fake-rag-max.ts";
+import { AUTO_FAIL, AUTO_FAIL_ERROR, AUTO_NOT_FOUND, AUTO_RETRY_ASK, AUTO_SLOW } from "../../server/rag/fake-rag-max.ts";
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
 import { textPdf } from "../pdfs.ts";
@@ -115,6 +115,19 @@ test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question 
 		await expect(chat.reply(page)).toContainText(`The Sources do not say, ${tag}.`);
 		await expect(chat.reply(page).locator('[data-slot="source-answer"]')).toHaveCount(0);
 		await chat.idle(page);
+	});
+
+	await test.step("an ask_sources run that fails with a transient model_error retries on a fresh key and still shows citations", async () => {
+		const retried = `Is chewing tobacco allowed at work, ${AUTO_RETRY_ASK} ${tag}?`;
+		await fake.chat({ match: retried, steps: [{ toolCalls: [{ name: "ask_sources", input: { question: retried } }] }, { text: `Fallback prose without citations, ${tag}.` }] });
+		await chat.send(page, retried);
+		const answer = chat.reply(page).locator('[data-slot="source-answer"]');
+		await expect(answer).toContainText(`The answer to "${retried}" is on page 2.`);
+		await expect(answer.locator('[data-slot="source-document"]')).toHaveText([/^leave-policy\.pdf\s*p\. 2$/]);
+		await chat.idle(page);
+		await expect(chat.reply(page)).not.toContainText(`Fallback prose without citations, ${tag}.`);
+		const calls = (await fake.calls(retried)).filter((call) => call.tools.includes("ask_sources"));
+		expect(calls).toHaveLength(1);
 	});
 });
 
@@ -246,9 +259,8 @@ test("9b. while RAG Max reads a PDF, its row and its Details show how far it is 
 	});
 });
 
-test("10. the page stops reading an Indexing document again once Details close, the document is gone or the person leaves", async ({ page, person }) => {
-	test.setTimeout(90_000);
-	const tag = person.id.slice(0, 6);
+/** Each polling scenario gets its own workspace so the quiet periods can run in parallel. */
+async function indexingDocument(page: Page, tag: string) {
 	const { id, slug } = await createWorkspace(page, `Polls ${tag}`);
 	const documentId = await uploadReady(page, id, pdfFile("notes.pdf", "Notes."));
 	// The page loads the workspace by its slug, then polls it by its id.
@@ -293,34 +305,38 @@ test("10. the page stops reading an Indexing document again once Details close, 
 	await page.goto(`/?w=${id}`);
 	await expect(notes).toHaveAttribute("data-status", "reading");
 
-	await test.step("closing Details stops reading the log", async () => {
-		const { details } = await openDetails(page, "notes.pdf");
-		await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
-		await details.getByRole("button", { name: "Close" }).click();
-		await expect(details).toHaveCount(0);
-		await quiet("log", 5000);
-	});
+	return { id, documentId, logPath, sent, quiet };
+}
 
-	await test.step("leaving the workspace while it is being read stops reading it", async () => {
-		const asked = sent.workspace;
-		await expect.poll(() => sent.workspace, { timeout: 15_000 }).toBeGreaterThan(asked);
-		// The poll's answer is still on its way.
-		await page.getByRole("button", { name: "New chat" }).first().click();
-		await expect(page).not.toHaveURL(/[?&]w=/);
-		// Longer than the longest wait between polls (10 s).
-		await quiet("workspace", 12_000);
-	});
+test("10. closing Details stops polling the document log", async ({ page, person }) => {
+	const { sent, quiet } = await indexingDocument(page, person.id.slice(0, 6));
+	const { details } = await openDetails(page, "notes.pdf");
+	await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+	await details.getByRole("button", { name: "Close" }).click();
+	await expect(details).toHaveCount(0);
+	await quiet("log", 5000);
+});
 
-	await test.step("a deleted document's log is not asked for again", async () => {
-		await page.goto(`/?w=${id}`);
-		const { details } = await openDetails(page, "notes.pdf");
-		await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-		await expect(details.locator('[data-slot="document-progress"]')).toHaveText("Indexing…");
-		const gone = page.waitForResponse((response) => new URL(response.url()).pathname === logPath && response.status() === 404, { timeout: 10_000 });
-		expect((await page.request.delete(`/api/workspaces/${id}/documents/${documentId}`, { headers: { Origin: e2e.baseUrl } })).ok()).toBe(true);
-		await gone;
-		await quiet("log", 5000);
-	});
+test("10. leaving a workspace during a poll stops further polls", async ({ page, person }) => {
+	const { sent, quiet } = await indexingDocument(page, person.id.slice(0, 6));
+	const asked = sent.workspace;
+	await expect.poll(() => sent.workspace, { timeout: 15_000 }).toBeGreaterThan(asked);
+	// The poll's answer is still on its way.
+	await page.getByRole("button", { name: "New chat" }).first().click();
+	await expect(page).not.toHaveURL(/[?&]w=/);
+	// Longer than the longest wait between polls (10 s).
+	await quiet("workspace", 12_000);
+});
+
+test("10. deleting a document stops polling its log", async ({ page, person }) => {
+	const { id, documentId, logPath, sent, quiet } = await indexingDocument(page, person.id.slice(0, 6));
+	const { details } = await openDetails(page, "notes.pdf");
+	await expect.poll(() => sent.log, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+	await expect(details.locator('[data-slot="document-progress"]')).toHaveText("Indexing…");
+	const gone = page.waitForResponse((response) => new URL(response.url()).pathname === logPath && response.status() === 404, { timeout: 10_000 });
+	expect((await page.request.delete(`/api/workspaces/${id}/documents/${documentId}`, { headers: { Origin: e2e.baseUrl } })).ok()).toBe(true);
+	await gone;
+	await quiet("log", 5000);
 });
 
 test("10c. a person removed while a document is Indexing: the next read of the workspace says it is gone, and closes its Details", async ({ page, person, fake, db, browser }) => {
@@ -491,7 +507,10 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 		for (let tab = 0; tab < 4; tab++) {
 			await asker.page.keyboard.press("Tab");
 			// Past its last control focus leaves the page (the body), never for a control behind it.
-			expect(await asker.page.evaluate(() => document.activeElement === document.body || Boolean(document.activeElement?.closest('[data-slot="side-panel"]'))), "no control behind the viewer takes focus").toBe(true);
+			expect(
+				await asker.page.evaluate(() => document.activeElement === document.body || Boolean(document.activeElement?.closest('[data-slot="side-panel"]'))),
+				"no control behind the viewer takes focus",
+			).toBe(true);
 		}
 		await asker.page.keyboard.press("Escape");
 		await expect(panel).toHaveCount(0);
@@ -560,4 +579,55 @@ test("Sources and People sit side by side on a wide page, and one under the othe
 	await openDetails(page, "Shift roles and duties.pdf");
 	await expect.poll(async () => (await top(people)) - (await documents(page).boundingBox())!.y - (await documents(page).boundingBox())!.height).toBeGreaterThan(0);
 	await member.context.close();
+});
+
+test("more than four sources disclose into the Sources side panel with search, and multi-file upload opens it with Uploading and Pending states", async ({ page, person }) => {
+	test.setTimeout(90_000);
+	const tag = person.id.slice(0, 6);
+	const { id, slug } = await createWorkspace(page, `Audit pack ${tag}`);
+	for (const name of ["01-summary.pdf", "02-controls.pdf", "03-taxes.pdf", "04-treasury.pdf", "05-vendor-review.pdf"]) {
+		await uploadReady(page, id, pdfFile(name, `# ${name}\n\nNotes for ${name}`));
+	}
+	await page.goto(`/?w=${slug}`);
+
+	// Inline preview caps at 4 rows and surfaces Browse all 5 sources.
+	await expect(rows(page)).toHaveCount(4);
+	const browse = documents(page).locator('[data-slot="sources-browse-all"]');
+	await expect(browse).toContainText("Browse all 5 sources");
+	await browse.click();
+
+	const panel = page.locator('[data-slot="side-panel"]');
+	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(5);
+
+	// Search narrows the side panel list and opening a file provides Back to Sources.
+	await panel.locator('[data-slot="sources-search"]').fill("vendor");
+	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(1);
+	await panel.locator('[data-slot="sources-panel-list"] [data-slot="document-name"]').first().click();
+	await expect(panel.getByRole("heading", { name: "05-vendor-review.pdf" })).toBeVisible();
+	await panel.locator('[data-slot="panel-back"]').click();
+	await expect(panel.locator('[data-slot="sources-panel"]')).toBeVisible();
+	await panel.getByRole("button", { name: "Close" }).click();
+	await expect(panel).toHaveCount(0);
+
+	// Hold the first upload so Uploading and Pending rows are both observable in the Sources side panel.
+	let releaseFirst = () => {};
+	const firstHeld = new Promise<void>((resolve) => (releaseFirst = resolve));
+	let seen = 0;
+	await page.route(`/api/workspaces/${id}/documents`, async (route) => {
+		if (route.request().method() !== "POST") return route.fallback();
+		seen++;
+		if (seen === 1) await firstHeld;
+		await route.continue();
+	});
+
+	await documents(page)
+		.locator('[data-slot="document-picker"]')
+		.setInputFiles([pdfFile("06-batch-one.pdf", "Batch one"), pdfFile("07-batch-two.pdf", "Batch two"), pdfFile("08-batch-three.pdf", "Batch three")]);
+
+	await expect(panel.locator('[data-slot="sources-panel"]')).toBeVisible();
+	await expect(panel.locator('[data-slot="upload-queue-item"][data-upload-status="uploading"]')).toContainText("06-batch-one.pdf");
+	await expect(panel.locator('[data-slot="upload-queue-item"][data-upload-status="pending"]')).toHaveCount(2);
+	releaseFirst();
+	await expect(panel.locator('[data-slot="upload-queue-item"]')).toHaveCount(0, { timeout: 30_000 });
+	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(8);
 });

@@ -31,12 +31,14 @@ const chatContent = [
 ];
 
 /**
- * `pose:`, a decorative move while the pointer is on the `group` (the setup cards' scenes). As
- * frappe-ui's `hover:` and `group-hover:`, only where a fine pointer can hover, so a tap does not
- * leave it stuck; and only when motion is allowed, so it does not jump with reduced motion.
+ * `pose:` moves the illustration on hover (fine pointers only, so a tap cannot stick).
+ * Setup cards also respond to keyboard focus and presses. Both respect reduced motion.
  */
 const pose = plugin(({ addVariant }) =>
-	addVariant("pose", "@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) { .group:hover & }"),
+	addVariant("pose", [
+		"@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) { .group:hover & }",
+		"@media (prefers-reduced-motion: no-preference) { [data-slot=workspace-setup-step]:has(button:is(:focus-visible, :active)) & }",
+	]),
 );
 
 /**

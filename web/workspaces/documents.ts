@@ -79,7 +79,10 @@ export function sourcePageImage(workspaceId: string, sourceId: string, page: num
 export async function fetchQuoteMarks(workspaceId: string, sourceId: string, page: number, quote: string): Promise<{ x: number; y: number; w: number; h: number }[]> {
 	if (!quote.trim()) return [];
 	const answer = await unwrap(
-		client.api.workspaces[":id"].sources[":source"].pages[":page"].highlight.$get({ param: { id: encodeURIComponent(workspaceId), source: encodeURIComponent(sourceId), page: String(page) }, query: { quote } }),
+		client.api.workspaces[":id"].sources[":source"].pages[":page"].highlight.$get({
+			param: { id: encodeURIComponent(workspaceId), source: encodeURIComponent(sourceId), page: String(page) },
+			query: { quote },
+		}),
 		"The quote could not be found on the page.",
 	);
 	return "highlight" in answer ? answer.highlight : [];
@@ -93,6 +96,13 @@ export function fileSize(bytes: number) {
 }
 
 export const STATUS_LABELS: Record<DocumentStatus, string> = { reading: "Indexing…", ready: "Ready", failed: "Failed" };
+
+const STATUS_RANK: Record<DocumentStatus, number> = { failed: 0, reading: 1, ready: 2 };
+
+/** Keeps failed and indexing documents at the top so progressive disclosure never hides them. */
+export function sortDocumentsForDisplay(documents: readonly WorkspaceDocument[]) {
+	return [...documents].sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status]);
+}
 
 /** How far an Indexing document is, in a few words: "45%". None when there is nothing to count. */
 export function progressText(progress: DocumentProgress | null) {

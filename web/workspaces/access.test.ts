@@ -20,7 +20,7 @@ describe("web/workspaces/access", () => {
 		expect(accessIcon({ orgAccess: "ask", memberCount: 0, teamCount: 0 })).toBe("lucide-building-2");
 		expect(accessIcon({ orgAccess: "none", memberCount: 1, teamCount: 0 })).toBe("lucide-users");
 		expect(accessIcon({ orgAccess: "none", memberCount: 0, teamCount: 1 })).toBe("lucide-users");
-		expect(accessIcon({ orgAccess: "none", memberCount: 0, teamCount: 0 })).toBe("lucide-lock");
+		expect(accessIcon({ orgAccess: "none", memberCount: 0, teamCount: 0 })).toBe("lucide-folder");
 	});
 
 	it("formats sharedWith summaries and people plurals", () => {

@@ -175,7 +175,7 @@ A person's page shows their numbers for 30 days and the devices they are signed 
 
 Ponder needs Node, PostgreSQL with the `vector` extension, and an OpenRouter key. Python needs Deno and uv.
 
-Secrets are in `~/.config/ponder-chat/.env` (mode 600): `DATABASE_URL` (database `ponder_chat`), `OPENROUTER_API_KEY` (until an admin saves a key in `/admin`, Settings), `BETTER_AUTH_SECRET`, `PONDER_HOSTS`, and the credit settings. For workspace documents: `RAG_URL` and `RAG_API_KEY`, the RAG Max server and a key for it (see "Workspaces"). Optional: `PONDER_ENCRYPTION_KEY` for connector credentials (see "Connectors").
+Secrets are in `~/.config/ponder-chat/.env` (mode 600): `DATABASE_URL` (database `ponder_chat`), `OPENROUTER_API_KEY` (until an admin saves a key in `/admin`, Settings), `BETTER_AUTH_SECRET`, `PONDER_HOSTS`, and the credit settings. For workspace documents: `RAG_URL` and `RAG_API_KEY`, the RAG Max server and a key for it (see "Workspaces"). Optional: `PONDER_ENCRYPTION_KEY` for connector credentials (see "Connectors"). Optional: `PONDER_EMBED_HOST`, a host of its own that turns on workspace Dashboards (see [`docs/adr/0002-dedicated-embed-host-for-dashboard-proxy.md`](docs/adr/0002-dedicated-embed-host-for-dashboard-proxy.md) and the commented block at the end of `deploy/Caddyfile`). Put it on the same registrable domain as `PONDER_HOSTS`, such as `embed.example.org` for `chat.example.org`: the frame's cookies are then `SameSite=Lax`. On another domain they must be `SameSite=None`, which Safari, Brave and strict Firefox block as third-party cookies, so Dashboards do not open there. Ponder logs a warning at start-up in that case.
 
 ```bash
 npm install
@@ -228,7 +228,7 @@ To start:
 3. Run `npm run dev`, and open http://localhost:5173.
 4. Invite yourself: `set -a; . ./.env; set +a; npx tsx scripts/invite.ts add you@example.org`. The sign-in email is in the log of `npm run dev`.
 
-`scripts/dev.ts` sets the rest, as `start.sh` does. Workflow runs are in the development database, with the Postgres World. Each start runs `npx bootstrap`, which creates or updates the workflow's tables. The server listens on 127.0.0.1:3501, and Vite on 127.0.0.1:5173. To change the ports, set `PORT` and `WEB_PORT` in `.env`. Sign-in links use the Vite port. To open the pages through another host, such as a tunnel, set `PONDER_HOSTS` to all the hosts, such as `localhost:5173,dev.example.org`.
+`scripts/dev.ts` sets the rest, as `start.sh` does. Workflow runs are in the development database, with the Postgres World. Each start runs `npx bootstrap`, which creates or updates the workflow's tables. The server listens on 127.0.0.1:3501, and Vite on 127.0.0.1:5173. To change the ports, set `PORT` and `WEB_PORT` in `.env`. Sign-in links use the Vite port. To open the pages through another host, such as a tunnel, set `PONDER_HOSTS` to all the hosts, such as `localhost:5173,dev.example.org`. In development, Dashboards' frames load from `embed.localhost` on the server's port (`PONDER_EMBED_HOST` changes it).
 
 The operator console (`ops/`, `ponder-ops`) is **optional and only for production VMs**. Local development does not need Go, `ponder-ops`, S3, or `age`: `npm run dev` runs Ponder Chat on its own with `/_internal/*` disabled. If you edit the console, check it with `npm --prefix ops/web run typecheck` and `cd ops && CGO_ENABLED=0 go test ./...` (see [`deploy/README.md`](deploy/README.md)).
 
@@ -270,6 +270,39 @@ What these checks do not catch:
 - An `any` that a generic function's default type parameter hides, such as Hono's `c.req.json<T = any>()`: in `(await c.req.json()) as Thing`, TypeScript reads `T` from the assertion, so the value asserted is a `Thing`, not `any`. Use `jsonBody(c.req)`.
 - A callback's parameter that is typed over a library's `any`, such as `worker.once("message", (answer: Answer) => …)`. The unsafe rules read the parameter's type, not the library's.
 - An `any` that flows in from Deno globals or `npm:` imports in `sandbox/pyodide`. tsgolint cannot read Deno's types, so only a written `any` fails there. Plain `.js`, `.mjs` and `.cjs` files have no types, so the unsafe rules are off for them too.
+
+## Release Ponder Chat
+
+Feature and fix PRs land on `develop`. **Release from `main`.** Tagging `develop` directly can leave earlier release commits out of the tag's history and cause GitHub to include old changes in the release notes.
+
+1. Fetch branches and tags with `git fetch origin --tags`. Identify the previous Ponder Chat release (`vX.Y.Z`) and choose an unused version. The `ops/v*` tags release `ponder-ops` separately.
+2. Check that `origin/develop` contains the intended PRs and has passed CI. In a clean checkout, enter the new tag name with its leading `v` and merge the reviewed commit into `main`. Stop if any command fails.
+
+   ```bash
+   read -r -p "New Ponder Chat tag (vX.Y.Z) " version
+   git switch main &&
+     git merge --ff-only origin/main &&
+     test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" &&
+     git merge --no-ff origin/develop -m "Merge develop into main for $version" &&
+     git push origin main
+   ```
+
+3. Wait for CI to pass on the pushed `main` merge commit. Fetch again and confirm that `origin/main` still points to that commit. If the branch moved, stop and check the new commits before tagging.
+
+   ```bash
+   git fetch origin main
+   release_commit=$(git rev-parse origin/main)
+   git log -1 --format='%H %P %s' "$release_commit"
+   ```
+
+4. Create an annotated tag on the verified merge commit and push only that tag.
+
+   ```bash
+   git tag -a "$version" "$release_commit" -m "Ponder Chat $version" &&
+     git push origin "refs/tags/$version"
+   ```
+
+5. The [Release workflow](.github/workflows/release.yml) builds, tests and publishes the packages. Verify that `release-manifest.json` names the expected version and merge commit. Download the assets and run `sha256sum -c checksums.txt` in the download directory. Check the notes and changelog link against the previous Ponder Chat release. Correct any errors in the notes without moving the published tag.
 
 ## How it works
 
@@ -321,26 +354,26 @@ Documents (`server/workspaces/documents/`, `server/rag/Rag.ts`):
 - `RAG_ANSWER_MODEL` asks RAG Max for another answer model than its measured one. It must be on that server's list.
 - After the move to RAG Max, run `npx tsx scripts/rag-backfill.ts` once: it sends the documents that were uploaded before. Documents of other types than PDF are marked as failed, with the reason.
 
-| Route | Who | Answer |
-| --- | --- | --- |
-| `GET /api/workspaces` | Anyone | `{ workspaces }`: the workspaces the person can use, the ones they pinned first, then the newest made first. Each has `pinned` and `createdAt`. Also in the boot data. |
-| `POST /api/workspaces` | Anyone | `{ workspace }` (201), private |
-| `GET /api/workspaces/:id` | `ask` and above | `{ workspace }`, with `orgAccess`, `canShare`, `canDelete` and `canChangeOrgAccess`. `members` is null except for a person who can share it. `documents`: `{ id, name, mediaType, size, status, error, createdAt, pages, progress }`, oldest first; `status` is `reading`, `ready` or `failed`. `progress` is how far a `reading` document is, as RAG Max reports it: `{ fraction, stage }`, a share from 0 to 1 and what is done now. It is null for other statuses, and before the first report. |
-| `PATCH /api/workspaces/:id` | `edit` and above | `{ workspace }`: name, description, instructions, icon |
-| `PUT /api/workspaces/:id/members/:userId` | Who shares | `{ access: "ask" \| "edit" }`: adds the person, or changes their role. `{ workspace }`. 400 for a person with no account, 403 for the owner. |
-| `DELETE /api/workspaces/:id/members/:userId` | Who shares | Removes the person, themselves too. `{ workspace }`, as the person who asked sees it now. |
-| `PUT /api/workspaces/:id/access` | Admins: the owner, or any admin while it is open | `{ orgAccess: "none" \| "ask" }`: General access. `{ workspace }`. |
-| `DELETE /api/workspaces/:id` | The owner, admins while it is open | `{ ok: true }` |
-| `PUT /api/workspaces/:id/pin`, `DELETE /api/workspaces/:id/pin` | `ask` and above | `{ pinned }`. Pins the workspace at the top of the person's own list, or unpins it. Nobody else sees the pin. A deleted workspace takes its pins with it. |
-| `POST /api/workspaces/:id/documents` | `edit` and above | A form with `file`, a PDF. `{ document }` (201), `reading`. 400 with `{ error }` for a file that is not a PDF or is already in the workspace, 413 over the size limit, 503 when RAG Max is out of reach. |
-| `DELETE /api/workspaces/:id/documents/:doc` | `edit` and above | `{ ok: true }`. Its source in RAG Max and its log go with it. 503 when RAG Max is out of reach: nothing is deleted then. |
-| `GET /api/workspaces/:id/documents/:doc/log` | `edit` and above | `{ document, steps }`, with `progress` on `document`. Each step: `{ generation, step, at, detail, costUsd }`; `step` is `uploaded`, `reindexed`, `ready` or `failed`. |
-| `POST /api/workspaces/:id/documents/:doc/retry` | `edit` and above | "Try again": `{ document }`, `reading` again. 409 unless the document failed. |
-| `GET /api/workspaces/:id/documents/:doc/file` | `ask` and above | The uploaded file, inline, as `/api/files/:id` sends it, with `Cache-Control: private, no-cache`. A click on a document's name opens it in the side panel. |
-| `GET /api/workspaces/:id/sources/:source/pages/:page/image` | `ask` and above | A page of a document as a JPEG, for a citation. `:source` is the citation's `sourceId`. |
-| `GET /api/workspaces/:id/sources/:source/pages/:page/highlight?quote=` | `ask` and above | `{ highlight }`: where the quote stands on that page, as rectangles in shares of the page's width and height. |
-| `GET /api/people?q=` | Anyone | `{ people }`: at most 20, by name or email, with id, name and email |
-| `POST /api/chat` | `ask` and above | The body takes `workspaceId`, read on a new chat's first message only. |
+| Route                                                                  | Who                                              | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/workspaces`                                                  | Anyone                                           | `{ workspaces }`: the workspaces the person can use, the ones they pinned first, then the newest made first. Each has `pinned` and `createdAt`. Also in the boot data.                                                                                                                                                                                                                                                                                                                             |
+| `POST /api/workspaces`                                                 | Anyone                                           | `{ workspace }` (201), private                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `GET /api/workspaces/:id`                                              | `ask` and above                                  | `{ workspace }`, with `orgAccess`, `canShare`, `canDelete` and `canChangeOrgAccess`. `members` is null except for a person who can share it. `documents`: `{ id, name, mediaType, size, status, error, createdAt, pages, progress }`, oldest first; `status` is `reading`, `ready` or `failed`. `progress` is how far a `reading` document is, as RAG Max reports it: `{ fraction, stage }`, a share from 0 to 1 and what is done now. It is null for other statuses, and before the first report. |
+| `PATCH /api/workspaces/:id`                                            | `edit` and above                                 | `{ workspace }`: name, description, instructions, icon                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `PUT /api/workspaces/:id/members/:userId`                              | Who shares                                       | `{ access: "ask" \| "edit" }`: adds the person, or changes their role. `{ workspace }`. 400 for a person with no account, 403 for the owner.                                                                                                                                                                                                                                                                                                                                                       |
+| `DELETE /api/workspaces/:id/members/:userId`                           | Who shares                                       | Removes the person, themselves too. `{ workspace }`, as the person who asked sees it now.                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `PUT /api/workspaces/:id/access`                                       | Admins: the owner, or any admin while it is open | `{ orgAccess: "none" \| "ask" }`: General access. `{ workspace }`.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `DELETE /api/workspaces/:id`                                           | The owner, admins while it is open               | `{ ok: true }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `PUT /api/workspaces/:id/pin`, `DELETE /api/workspaces/:id/pin`        | `ask` and above                                  | `{ pinned }`. Pins the workspace at the top of the person's own list, or unpins it. Nobody else sees the pin. A deleted workspace takes its pins with it.                                                                                                                                                                                                                                                                                                                                          |
+| `POST /api/workspaces/:id/documents`                                   | `edit` and above                                 | A form with `file`, a PDF. `{ document }` (201), `reading`. 400 with `{ error }` for a file that is not a PDF or is already in the workspace, 413 over the size limit, 503 when RAG Max is out of reach.                                                                                                                                                                                                                                                                                           |
+| `DELETE /api/workspaces/:id/documents/:doc`                            | `edit` and above                                 | `{ ok: true }`. Its source in RAG Max and its log go with it. 503 when RAG Max is out of reach: nothing is deleted then.                                                                                                                                                                                                                                                                                                                                                                           |
+| `GET /api/workspaces/:id/documents/:doc/log`                           | `edit` and above                                 | `{ document, steps }`, with `progress` on `document`. Each step: `{ generation, step, at, detail, costUsd }`; `step` is `uploaded`, `reindexed`, `ready` or `failed`.                                                                                                                                                                                                                                                                                                                              |
+| `POST /api/workspaces/:id/documents/:doc/retry`                        | `edit` and above                                 | "Try again": `{ document }`, `reading` again. 409 unless the document failed.                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /api/workspaces/:id/documents/:doc/file`                          | `ask` and above                                  | The uploaded file, inline, as `/api/files/:id` sends it, with `Cache-Control: private, no-cache`. A click on a document's name opens it in the side panel.                                                                                                                                                                                                                                                                                                                                         |
+| `GET /api/workspaces/:id/sources/:source/pages/:page/image`            | `ask` and above                                  | A page of a document as a JPEG, for a citation. `:source` is the citation's `sourceId`.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `GET /api/workspaces/:id/sources/:source/pages/:page/highlight?quote=` | `ask` and above                                  | `{ highlight }`: where the quote stands on that page, as rectangles in shares of the page's width and height.                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /api/people?q=`                                                   | Anyone                                           | `{ people }`: at most 20, by name or email, with id, name and email                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `POST /api/chat`                                                       | `ask` and above                                  | The body takes `workspaceId`, read on a new chat's first message only.                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ### Teams
 
@@ -355,9 +388,9 @@ A team is a named group of people under the org, such as HR. The plan is in `doc
 
 ### Credits
 
-| Setting | Meaning |
-| --- | --- |
-| Default daily credits | Credits for each person each day. |
+| Setting               | Meaning                                                                    |
+| --------------------- | -------------------------------------------------------------------------- |
+| Default daily credits | Credits for each person each day.                                          |
 | Credits per US dollar | Credits per US dollar of OpenRouter cost. With 1000, one credit is $0.001. |
 
 - Both settings are in the `settings` table (one row), and admins change them on `/admin`, Settings. The first start fills the row from `CHAT_DAILY_CREDITS` (default 1000) and `CHAT_CREDITS_PER_USD` (default 1000). After that, the app does not read these two variables.
@@ -378,15 +411,15 @@ A team is a named group of people under the org, such as HR. The plan is in `doc
 
 `/admin` is a second Vite page (`web/admin.html`, `web/admin/`) with its own routes under `/admin/`. The server sends `dist/admin.html` for `/admin` and `/admin/*`. Its API is under `/api/admin/*` (`server/admin/routes.ts`), and every route there needs the admin role (`requireAdmin`, which reads the role from the database). A person who is signed out goes to `/` to sign in. A person without the role sees "This page is for admins".
 
-| Page | What it shows |
-| --- | --- |
-| Overview | Today's numbers, credits and active people per day over 7, 14 or 30 days, credits by model, and who uses Ponder. A notice when requests wait. The "System" line: what the app's own calls cost over the same days, for each system function id, in US dollars. |
-| Requests | Requests for more credits that wait, with Approve and Decline. Below: the answers of the last 30 days. |
-| People | Everyone with an account, and invites without one. Invite people. Set a daily limit, make or remove an admin, sign out everywhere, ban and unban, email the invite again, cancel an invite. |
-| Person | One person's numbers, 30 days of credits, models, details and sessions. Give extra credits for today. |
-| Settings | A dialog, from the account menu or Cmd+Shift+, (Ctrl+Shift+,). Its General tab has the default daily credits, credits per US dollar, the largest file people can upload (see "Files"), "Read PDF text on this server" (see "Files"), the summary model for long chats (see "Long chats"), the OpenRouter key and the list of admins. Its Branding tab sets the organisation's logo, for light and dark mode (see "Logo"). Its Sign-in tab has a switch for sign-in by email and one for Microsoft (see "Sign in with Microsoft"). On a phone, Settings is a page in the tab bar, with Branding and Sign-in under General. |
-| Workspaces | Workspaces open to everyone: owner, people added, documents, status, errors and what indexing cost. A click on a document opens its indexing log. Private workspaces as totals only (see below). On a phone, it is in the account menu. |
-| Activity | Each change an admin made, newest first: who did it, to whom, what changed and when. A click on a name shows that person's events only. Read only. On a phone, it is in the account menu. |
+| Page       | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview   | Today's numbers, credits and active people per day over 7, 14 or 30 days, credits by model, and who uses Ponder. A notice when requests wait. The "System" line: what the app's own calls cost over the same days, for each system function id, in US dollars.                                                                                                                                                                                                                                                                                                                                                        |
+| Requests   | Requests for more credits that wait, with Approve and Decline. Below: the answers of the last 30 days.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| People     | Everyone with an account, and invites without one. Invite people. Set a daily limit, make or remove an admin, sign out everywhere, ban and unban, email the invite again, cancel an invite.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Person     | One person's numbers, 30 days of credits, models, details and sessions. Give extra credits for today.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Settings   | A dialog, from the account menu or Cmd+Shift+, (Ctrl+Shift+,). Its General tab has the default daily credits, credits per US dollar, the largest file people can upload (see "Files"), "Read PDF text on this server" (see "Files"), the summary model for long chats (see "Long chats"), the OpenRouter key and the list of admins. Its Branding tab sets the organisation's logo, for light and dark mode (see "Logo"). Its Sign-in tab has a switch for sign-in by email and one for Microsoft (see "Sign in with Microsoft"). On a phone, Settings is a page in the tab bar, with Branding and Sign-in under General. |
+| Workspaces | Workspaces open to everyone: owner, people added, documents, status, errors and what indexing cost. A click on a document opens its indexing log. Private workspaces as totals only (see below). On a phone, it is in the account menu.                                                                                                                                                                                                                                                                                                                                                                               |
+| Activity   | Each change an admin made, newest first: who did it, to whom, what changed and when. A click on a name shows that person's events only. Read only. On a phone, it is in the account menu.                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 - Admins see usage only. The admin API reads `runs` (cost, model, time), `sessions` (device and time) and the number of threads. It never returns messages or thread titles.
 - Workspaces (`server/workspaces/admin.ts`): `GET /api/admin/workspaces` gives `{ org, private }`. `org` is each workspace open to everyone with its owner, `memberCount`, `costUsd` and documents (`{ id, name, mediaType, size, status, error, createdAt, progress, costUsd }`). `private` is `{ workspaces, documents: { reading, ready, failed }, costUsd, errors: [{ error, documents }] }`: no id, name, document or owner, and the names are cut out of each error. `GET /api/admin/workspaces/:id/documents/:doc/log` gives the `{ document, steps }` of a document in a workspace open to everyone, as the workspace's own log route does, and 404 for a document in a private workspace. An admin opens a private workspace only when its owner adds them.
@@ -438,15 +471,15 @@ An admin can replace it in Settings, Branding: an SVG, PNG, JPEG or WebP up to 1
 
 ### Durable replies
 
-| Part | Where |
-| --- | --- |
-| The workflow: one reply | `server/workflow/chat.ts` |
-| The agent loop: model calls, tool calls, approvals | `server/workflow/loop.ts`, `server/workflow/tool-calls.ts`, `server/workflow/approvals.ts` |
-| One model call as a step, and its retries | `server/workflow/model-call.ts`, `server/workflow/model-attempt.ts`, `server/workflow/model-errors.ts` |
-| The `runs` row of each model call | `server/telemetry/ModelCalls.ts` |
-| Streams, reconnects, saving the reply | `server/workflow/reply.ts`, `server/workflow/runs.ts` |
-| Start-up and shutdown of the worker | `server/startup.ts` |
-| Browser: reconnects with `WorkflowChatTransport` | `web/ChatView.vue` |
+| Part                                               | Where                                                                                                  |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| The workflow: one reply                            | `server/workflow/chat.ts`                                                                              |
+| The agent loop: model calls, tool calls, approvals | `server/workflow/loop.ts`, `server/workflow/tool-calls.ts`, `server/workflow/approvals.ts`             |
+| One model call as a step, and its retries          | `server/workflow/model-call.ts`, `server/workflow/model-attempt.ts`, `server/workflow/model-errors.ts` |
+| The `runs` row of each model call                  | `server/telemetry/ModelCalls.ts`                                                                       |
+| Streams, reconnects, saving the reply              | `server/workflow/reply.ts`, `server/workflow/runs.ts`                                                  |
+| Start-up and shutdown of the worker                | `server/startup.ts`                                                                                    |
+| Browser: reconnects with `WorkflowChatTransport`   | `web/ChatView.vue`                                                                                     |
 
 - Nitro builds the server (`nitro.config.ts`) and compiles `"use workflow"` and `"use step"`. Runs are stored in Postgres (schemas `workflow` and `graphile_worker`). `npx --no-install bootstrap` creates them. Run it again after an upgrade of `@workflow/world-postgres`.
 - Ponder runs its own agent loop, not `WorkflowAgent` from `@ai-sdk/workflow`. `WorkflowAgent` does not let a model call run again after its server stopped.
@@ -495,29 +528,29 @@ Workers:
 
 Each reply can be one OpenTelemetry trace. A trace shows where the reply's time went and where it failed. Tracing is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Then Ponder sends spans with OTLP over HTTP to `<endpoint>/v1/traces`. In production, that is Jaeger on the same VM (`deploy/README.md`, "Traces"). Without the setting, tracing is off and loads nothing.
 
-| Part | Where |
-| --- | --- |
-| The tracer provider, the batch and the exporter, started by a Nitro plugin | `server/tracing/setup.ts`, `server/plugins/tracing.ts` |
-| One trace per reply | `server/tracing/reply-trace.ts`, `server/tracing/flow-middleware.ts` |
-| What a span may carry | `server/tracing/privacy.ts` |
-| HTTP spans | `server/tracing/http.ts` |
-| Ponder's own spans | `Effect.fn("name")` in the services, on Effect's tracer (`server/tracing/Tracing.ts`); spans with given times in `server/tracing/reply-trace.ts` |
+| Part                                                                       | Where                                                                                                                                            |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The tracer provider, the batch and the exporter, started by a Nitro plugin | `server/tracing/setup.ts`, `server/plugins/tracing.ts`                                                                                           |
+| One trace per reply                                                        | `server/tracing/reply-trace.ts`, `server/tracing/flow-middleware.ts`                                                                             |
+| What a span may carry                                                      | `server/tracing/privacy.ts`                                                                                                                      |
+| HTTP spans                                                                 | `server/tracing/http.ts`                                                                                                                         |
+| Ponder's own spans                                                         | `Effect.fn("name")` in the services, on Effect's tracer (`server/tracing/Tracing.ts`); spans with given times in `server/tracing/reply-trace.ts` |
 
 A reply's trace has these spans:
 
-| Span | From | What it shows |
-| --- | --- | --- |
-| `invoke_agent ponder` | Ponder | The root: the whole reply, how it ended (`ponder.outcome`), the model, the thread and run ids |
-| `credits.check`, `chat.request` | Ponder | The route, before the run starts |
-| `queue.wait` | Ponder | Each step's time in the queue |
-| `workflow.execute chatTurn`, `step.execute <step>` | Workflow | Each delivery and each step, with replays |
-| `thread.load`, `file_context.resolve`, `pdf.extract_text`, `memory.recall`, `connectors.list` | Ponder | Context building |
-| `invoke_agent <model>`, `step 1`, `chat <model>` | AI SDK (`@ai-sdk/otel`) | Each attempt at a model call: one `streamText` call of one step (`server/workflow/model-attempt.ts`), with tokens and time to first token (`gen_ai.client.operation.time_to_first_chunk`) |
-| `execute_tool <tool>` | Ponder (`server/workflow/tool-spans.ts`) | Each tool call that ran. The reply loop runs tools in workflow code, which can't send spans, so the step that writes the results sends them, with the times the loop measured. A tool's own spans, such as `web_fetch.read`, are beside it, not under it |
-| `mcp.call_tool`, `search.query`, `web_fetch.read`, `python.run` | Ponder | The work inside a tool |
-| `compaction.run` | Ponder | A long chat's summary (see "Long chats"): how it ended (`ponder.outcome`) and the estimated tokens after it. The summarizer's model call is in it. |
-| `GET`, `POST` | Ponder (`http.ts`) | Each HTTP request: OpenRouter, MCP servers, pages |
-| `reply.save`, `memory.save` | Ponder | Saving the reply, and memory after it |
+| Span                                                                                          | From                                     | What it shows                                                                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invoke_agent ponder`                                                                         | Ponder                                   | The root: the whole reply, how it ended (`ponder.outcome`), the model, the thread and run ids                                                                                                                                                            |
+| `credits.check`, `chat.request`                                                               | Ponder                                   | The route, before the run starts                                                                                                                                                                                                                         |
+| `queue.wait`                                                                                  | Ponder                                   | Each step's time in the queue                                                                                                                                                                                                                            |
+| `workflow.execute chatTurn`, `step.execute <step>`                                            | Workflow                                 | Each delivery and each step, with replays                                                                                                                                                                                                                |
+| `thread.load`, `file_context.resolve`, `pdf.extract_text`, `memory.recall`, `connectors.list` | Ponder                                   | Context building                                                                                                                                                                                                                                         |
+| `invoke_agent <model>`, `step 1`, `chat <model>`                                              | AI SDK (`@ai-sdk/otel`)                  | Each attempt at a model call: one `streamText` call of one step (`server/workflow/model-attempt.ts`), with tokens and time to first token (`gen_ai.client.operation.time_to_first_chunk`)                                                                |
+| `execute_tool <tool>`                                                                         | Ponder (`server/workflow/tool-spans.ts`) | Each tool call that ran. The reply loop runs tools in workflow code, which can't send spans, so the step that writes the results sends them, with the times the loop measured. A tool's own spans, such as `web_fetch.read`, are beside it, not under it |
+| `mcp.call_tool`, `search.query`, `web_fetch.read`, `python.run`                               | Ponder                                   | The work inside a tool                                                                                                                                                                                                                                   |
+| `compaction.run`                                                                              | Ponder                                   | A long chat's summary (see "Long chats"): how it ended (`ponder.outcome`) and the estimated tokens after it. The summarizer's model call is in it.                                                                                                       |
+| `GET`, `POST`                                                                                 | Ponder (`http.ts`)                       | Each HTTP request: OpenRouter, MCP servers, pages                                                                                                                                                                                                        |
+| `reply.save`, `memory.save`                                                                   | Ponder                                   | Saving the reply, and memory after it                                                                                                                                                                                                                    |
 
 The title and memory's model calls are in the trace too. The names follow OpenTelemetry's GenAI conventions (`gen_ai.*`), so any OTel tool can read them.
 
@@ -542,11 +575,11 @@ Errors and warnings logged inside a trace end with ` trace_id=<id>`. Paste the i
 
 Settings:
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | not set: off | Where spans go, such as `http://127.0.0.1:4318`. It must start with `http://` or `https://`. Another value logs a warning, and Ponder starts with tracing off. |
-| `OTEL_SERVICE_NAME` | `ponder-chat` | The service name in Jaeger |
-| `OTEL_BSP_SCHEDULE_DELAY` | `2000` | Milliseconds spans wait to be sent in one batch |
+| Setting                       | Default       | What it does                                                                                                                                                   |
+| ----------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | not set: off  | Where spans go, such as `http://127.0.0.1:4318`. It must start with `http://` or `https://`. Another value logs a warning, and Ponder starts with tracing off. |
+| `OTEL_SERVICE_NAME`           | `ponder-chat` | The service name in Jaeger                                                                                                                                     |
+| `OTEL_BSP_SCHEDULE_DELAY`     | `2000`        | Milliseconds spans wait to be sent in one batch                                                                                                                |
 
 To see traces on your machine:
 
@@ -657,32 +690,34 @@ A chat can grow longer than its model can read. `server/compaction/` and `server
 
 ### Limits
 
-- Per person, in memory (`server/limits/RateLimits.ts`): 12 messages a minute and 200 an hour; 30 uploads in 10 minutes and 150 a day; 3 requests for credits an hour; 60 chat searches a minute. Over a limit, the answer is 429 with `Retry-After`. A restart clears the counts.
+- Each person can send 12 messages a minute and 200 an hour, request credits 3 times an hour, and search chats 60 times a minute.
+- Chat attachments and workspace documents share a per-person limit of 300 uploads in 10 minutes and 1,500 in 24 hours. Each file in a batch counts separately.
+- These limits use rolling windows held in memory (`server/limits/RateLimits.ts`). Over a limit, the server returns 429 with `Retry-After`. A restart clears the counts.
 - Sign-in (Better Auth, `server/auth/Auth.ts`), per address: 5 sign-in emails in 10 minutes, 10 code tries and 10 link opens in 10 minutes, 100 other requests a minute. The address comes from `cf-connecting-ip` (Cloudflare), else `x-forwarded-for`.
 
 ### Code
 
-| Part | Where |
-| --- | --- |
-| HTTP API | `server/app.ts` |
-| Sign-in, invites and admins | `server/auth/Auth.ts`, `server/auth/microsoft.ts`, `server/auth/SignInProviders.ts`, `server/people/Invites.ts`, `server/people/Accounts.ts`, `web/SignIn.vue` |
-| Admin pages | `server/admin/`, `web/admin.html`, `web/admin/` |
-| Chat workflow | `server/workflow/` |
-| Python tool and sandbox | `server/python/`, `sandbox/pyodide/` |
-| Files and what the model reads of them | `server/files.ts`, `server/file-context.ts`, `server/image-resize.ts`, `server/pdf-text.ts` |
-| Trimming, memory placement and prompt caching | `server/workflow/context.ts`, `server/workflow/cache.ts` |
-| Summaries of long chats | `server/compaction/`, `server/workflow/context-guard.ts`, `web/compaction.ts` |
-| Rate limits | `server/limits/RateLimits.ts`, `server/rate-limit.ts` |
-| Search in chats, Markdown export | `server/thread-search.ts`, `web/thread-search.ts`, `web/export-markdown.ts` |
-| Cards in a reply (OpenUI) | `shared/genui.ts`, `server/genui/`, `web/genui/`, [`docs/cards.md`](docs/cards.md) |
-| Citation chips | `inline-citation/collect.ts`, `CitationCard.vue` and `response/Response.vue` in [frappe-ui-ai-elements](https://github.com/bwhtech/frappe-ui-ai-elements) |
-| Models | `server/models/Models.ts`, `web/models.ts` |
-| OpenRouter key and other secrets | `server/openrouter/OpenRouterKey.ts`, `server/secrets/Secrets.ts` |
-| Credits | `server/credits/Credits.ts`, `server/settings/Settings.ts`, `server/credits/ExtraCredits.ts`, `web/CreditMeter.vue`, `web/credit-request.ts` |
-| Memory | `server/memory.ts`, `server/memory/`, `web/MemoryView.vue` |
-| Connectors (MCP) | `server/mcp/`, `server/workflow/connectors.ts`, `server/net/NetGuard.ts`, `web/connectors/`, `web/settings/` |
-| Tracing | `server/tracing/`, `server/plugins/tracing.ts`, `deploy/jaeger.*` |
-| Chat page | `web/ChatView.vue`, `web/Shell.vue` |
-| Components | The [frappe-ui-ai-elements](https://github.com/bwhtech/frappe-ui-ai-elements) package. `web/side-panel/panel.ts` is its file viewer (`provideFileViewer` in `web/Shell.vue`). |
-| End-to-end tests, the fake OpenRouter and the test MCP servers | `e2e/`, `playwright.config.ts` |
-| Ops console & VM deployment (optional, production only) | `ops/`, `ops/web/`, `deploy/`, [`deploy/README.md`](deploy/README.md) |
+| Part                                                           | Where                                                                                                                                                                         |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTP API                                                       | `server/app.ts`                                                                                                                                                               |
+| Sign-in, invites and admins                                    | `server/auth/Auth.ts`, `server/auth/microsoft.ts`, `server/auth/SignInProviders.ts`, `server/people/Invites.ts`, `server/people/Accounts.ts`, `web/SignIn.vue`                |
+| Admin pages                                                    | `server/admin/`, `web/admin.html`, `web/admin/`                                                                                                                               |
+| Chat workflow                                                  | `server/workflow/`                                                                                                                                                            |
+| Python tool and sandbox                                        | `server/python/`, `sandbox/pyodide/`                                                                                                                                          |
+| Files and what the model reads of them                         | `server/files.ts`, `server/file-context.ts`, `server/image-resize.ts`, `server/pdf-text.ts`                                                                                   |
+| Trimming, memory placement and prompt caching                  | `server/workflow/context.ts`, `server/workflow/cache.ts`                                                                                                                      |
+| Summaries of long chats                                        | `server/compaction/`, `server/workflow/context-guard.ts`, `web/compaction.ts`                                                                                                 |
+| Rate limits                                                    | `server/limits/RateLimits.ts`, `server/rate-limit.ts`                                                                                                                         |
+| Search in chats, Markdown export                               | `server/thread-search.ts`, `web/thread-search.ts`, `web/export-markdown.ts`                                                                                                   |
+| Cards in a reply (OpenUI)                                      | `shared/genui.ts`, `server/genui/`, `web/genui/`, [`docs/cards.md`](docs/cards.md)                                                                                            |
+| Citation chips                                                 | `inline-citation/collect.ts`, `CitationCard.vue` and `response/Response.vue` in [frappe-ui-ai-elements](https://github.com/bwhtech/frappe-ui-ai-elements)                     |
+| Models                                                         | `server/models/Models.ts`, `web/models.ts`                                                                                                                                    |
+| OpenRouter key and other secrets                               | `server/openrouter/OpenRouterKey.ts`, `server/secrets/Secrets.ts`                                                                                                             |
+| Credits                                                        | `server/credits/Credits.ts`, `server/settings/Settings.ts`, `server/credits/ExtraCredits.ts`, `web/CreditMeter.vue`, `web/credit-request.ts`                                  |
+| Memory                                                         | `server/memory.ts`, `server/memory/`, `web/MemoryView.vue`                                                                                                                    |
+| Connectors (MCP)                                               | `server/mcp/`, `server/workflow/connectors.ts`, `server/net/NetGuard.ts`, `web/connectors/`, `web/settings/`                                                                  |
+| Tracing                                                        | `server/tracing/`, `server/plugins/tracing.ts`, `deploy/jaeger.*`                                                                                                             |
+| Chat page                                                      | `web/ChatView.vue`, `web/Shell.vue`                                                                                                                                           |
+| Components                                                     | The [frappe-ui-ai-elements](https://github.com/bwhtech/frappe-ui-ai-elements) package. `web/side-panel/panel.ts` is its file viewer (`provideFileViewer` in `web/Shell.vue`). |
+| End-to-end tests, the fake OpenRouter and the test MCP servers | `e2e/`, `playwright.config.ts`                                                                                                                                                |
+| Ops console & VM deployment (optional, production only)        | `ops/`, `ops/web/`, `deploy/`, [`deploy/README.md`](deploy/README.md)                                                                                                         |

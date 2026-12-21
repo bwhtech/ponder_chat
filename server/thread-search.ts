@@ -39,7 +39,7 @@ export const searchThreads = Effect.fn("ThreadSearch.search")(function* (owner: 
 			with hits as (
 				select id, title, updated_at, messages, ts_rank(search, q) as rank, q
 				from threads, to_tsquery('simple', ${tsquery}) q
-				where owner = ${owner} and search @@ q
+				where owner = ${owner} and deleted_at is null and search @@ q
 				order by rank desc, updated_at desc
 				limit 20
 			)

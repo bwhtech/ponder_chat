@@ -16,12 +16,36 @@ export type PanelHeader = {
 	inset: boolean;
 };
 
-export function panelHeader(item: PanelItem | null, rows: number | null): PanelHeader {
+export function panelHeader(item: PanelItem | null, rows: number | null, sourcesCount?: number): PanelHeader {
 	if (item?.type === "artifact") return artifactHeader(item.artifact.value);
 	if (item?.type === "file") return fileHeader(item.file, rows);
 	if (item?.type === "details") return detailsHeader(item.details.document.name, item.details.document.mediaType);
-	if (item?.type === "page") return { title: item.page.sourceName, label: `Page ${item.page.page} of “${item.page.sourceName}”`, ...FILE_LOOK.pdf, meta: `Page ${item.page.page}`, copyLabel: "", download: null, inset: true };
+	if (item?.type === "sources") return sourcesHeader(item.sources.workspaceName, sourcesCount ?? item.sources.documents().length);
+	if (item?.type === "page")
+		return {
+			title: item.page.sourceName,
+			label: `Page ${item.page.page} of “${item.page.sourceName}”`,
+			...FILE_LOOK.pdf,
+			meta: `Page ${item.page.page}`,
+			copyLabel: "",
+			download: null,
+			inset: true,
+		};
 	return { title: "", label: "", icon: "", ink: "", meta: "", copyLabel: "", download: null, inset: false };
+}
+
+/** A workspace's Sources list in the side panel. */
+function sourcesHeader(workspaceName: string, total: number): PanelHeader {
+	return {
+		title: "Sources",
+		label: workspaceName ? `Sources in “${workspaceName}”` : "Sources",
+		icon: "lucide-files",
+		ink: "text-ink-gray-6",
+		meta: total > 0 ? total.toLocaleString() : "",
+		copyLabel: "",
+		download: null,
+		inset: false,
+	};
 }
 
 /** A workspace document's Details: its name and its file's icon, and "Details" beside them, so they are not taken for the file. */
@@ -83,7 +107,13 @@ function wordCount(text: string) {
 
 /** A name a file system accepts, from the artifact's title. */
 function fileName(title: string) {
-	return title.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "artifact";
+	return (
+		title
+			.replace(/[\\/:*?"<>|]+/g, " ")
+			.replace(/\s+/g, " ")
+			.trim()
+			.slice(0, 80) || "artifact"
+	);
 }
 
 function dataUrl(type: string, text: string) {

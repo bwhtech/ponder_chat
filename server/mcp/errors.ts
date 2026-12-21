@@ -1,4 +1,4 @@
-import { UnauthorizedError } from "@ai-sdk/mcp";
+import { SdkErrorCode, SdkHttpError, SseError, UnauthorizedError } from "@modelcontextprotocol/client";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 
@@ -23,14 +23,18 @@ export class NeedsSignIn extends Schema.TaggedError<NeedsSignIn>()("NeedsSignIn"
 const PROBLEMS = {
 	"not-found": "That connector was not found.",
 	duplicate: "You already have a connector for this server.",
+	"workspace-duplicate": "This workspace already has a connector for this server.",
 	"header-name": (header: string) => `“${header || "(empty)"}” is not a valid header name.`,
 	"header-reserved": (header: string) => `Ponder sets the ${header} header itself.`,
 	"header-value": (header: string) => `Enter a value for the ${header} header.`,
+	"no-header-names": "Enter at least one header name for members to fill in.",
 	/** The address is refused by the net guard; `detail` is its sentence (net/NetGuard.ts mcpUrlProblem). */
 	address: (problem: string) => problem,
 	"client-id": "Enter the client ID that goes with the secret.",
 	"no-key": "Enter the API key as a header.",
 	"no-sign-in": "This connector does not use a sign-in.",
+	"not-connected": "Authenticate this connector first.",
+	"no-workspace-access": "You no longer have access to this workspace.",
 	"app-secret-unreadable": "Ponder can't read this connector's app secret any more. Remove the connector and add it again.",
 	"key-refused": "The server refused the API key. Enter a new key.",
 	"asks-sign-in": "The server now asks for a sign-in or a key.",
@@ -42,6 +46,9 @@ const PROBLEMS = {
 	"removed-during-sign-in": "The connector was removed during the sign-in.",
 	"no-token": "The server did not give Ponder a token.",
 	"metadata-unreachable": "Could not reach the server to check how it signs in. Try again.",
+	/** `detail`: how many Dashboards of the Workspace use the Connector. */
+	"in-use-by-dashboards": (count: string) =>
+		`${count === "1" ? "1 Dashboard uses" : `${count} Dashboards use`} this connector. Delete ${count === "1" ? "that Dashboard" : "those Dashboards"}, or move ${count === "1" ? "it" : "them"} to another connector, first.`,
 } as const;
 
 export type ProblemReason = keyof typeof PROBLEMS;
@@ -49,7 +56,7 @@ export type ProblemReason = keyof typeof PROBLEMS;
 /** Something the person can fix, with a message they can read. */
 export class ConnectorProblem extends Schema.TaggedError<ConnectorProblem>()("ConnectorProblem", {
 	reason: Schema.Literals(Object.keys(PROBLEMS) as [ProblemReason, ...ProblemReason[]]),
-	/** The header name the person typed, or the net guard's sentence about the address they typed. */
+	/** The header name the person typed, the net guard's sentence about the address they typed, or a count. */
 	detail: Schema.optional(Schema.String),
 }) {
 	override get message() {
@@ -59,13 +66,13 @@ export class ConnectorProblem extends Schema.TaggedError<ConnectorProblem>()("Co
 }
 
 /**
- * An MCP server, its sign-in or the network failed, through @ai-sdk/mcp: connecting,
- * listing tools, calling one, signing in, or refreshing a token. A timeout of Ponder's own
- * is a TimeoutError in `cause`. The message is fixed: what the server said is in `cause`,
- * for describeError, and never in a field.
+ * An MCP server, its sign-in or the network failed, through @modelcontextprotocol/client:
+ * connecting, listing tools/skills, calling a tool, reading a skill, signing in, or
+ * refreshing a token. A timeout of Ponder's own is a TimeoutError in `cause`. The message
+ * is fixed: what the server said is in `cause`, for describeError, and never in a field.
  */
 export class ConnectorFailed extends Schema.TaggedError<ConnectorFailed>()("ConnectorFailed", {
-	operation: Schema.Literals(["connect", "list", "call", "sign-in", "refresh"]),
+	operation: Schema.Literals(["connect", "list", "call", "skill", "sign-in", "refresh"]),
 	cause: Schema.Defect(),
 }) {
 	override get message() {
@@ -74,8 +81,8 @@ export class ConnectorFailed extends Schema.TaggedError<ConnectorFailed>()("Conn
 }
 
 /**
- * The failure of a call into @ai-sdk/mcp, for Effect.tryPromise's `catch`. A problem or an
- * ended sign-in that Ponder's own OAuth provider threw (ConnectorOAuth.ts) stays itself.
+ * The failure of a call into @modelcontextprotocol/client, for Effect.tryPromise's `catch`.
+ * A problem or an ended sign-in that Ponder's own OAuth provider threw (ConnectorOAuth.ts) stays itself.
  */
 export const sdkFailure =
 	(operation: ConnectorFailed["operation"]) =>
@@ -84,6 +91,13 @@ export const sdkFailure =
 
 /** The error a ConnectorFailed wraps, or the error itself. */
 const inner = (error: unknown) => (error instanceof ConnectorFailed ? error.cause : error);
+
+/** The HTTP status from an MCP SDK transport error, if any. */
+function httpStatusOf(error: unknown): number | undefined {
+	if (error instanceof SdkHttpError) return error.status;
+	if (error instanceof SseError) return error.code;
+	return undefined;
+}
 
 /** The error's text and its cause's, as the old checks read them. */
 function textOf(error: unknown) {
@@ -97,6 +111,10 @@ export function describeError(error: unknown): string {
 	const cause = inner(error);
 	if (cause !== error) return describeError(cause);
 	if (Cause.isTimeoutError(error)) return "The server took too long to answer.";
+	const status = httpStatusOf(error);
+	if (status === 401 || UnauthorizedError.isInstance(error)) return "The server refused the sign-in or the key.";
+	if (status === 403) return "The server refused access.";
+	if (status === 404) return "There is no MCP server at that address.";
 	const text = textOf(error);
 	if (/private network/i.test(text)) return "The server is on a private network, and Ponder can't reach it.";
 	if (/abort|timed? ?out/i.test(text)) return "The server took too long to answer.";
@@ -113,7 +131,9 @@ export function describeError(error: unknown): string {
 /** The server refused the sign-in or the key (401): a header-key server has no OAuth to fall back on. */
 export function isUnauthorized(error: unknown) {
 	const cause = inner(error);
-	if (cause instanceof UnauthorizedError) return true;
+	if (UnauthorizedError.isInstance(cause)) return true;
+	if (cause instanceof SdkHttpError && (cause.status === 401 || cause.code === SdkErrorCode.ClientHttpAuthentication)) return true;
+	if (cause instanceof SseError && cause.code === 401) return true;
 	return cause instanceof Error && /\b401\b|Unauthorized/i.test(`${cause.message} ${cause.cause instanceof Error ? cause.cause.message : ""}`);
 }
 
@@ -121,6 +141,8 @@ export function isUnauthorized(error: unknown) {
 export function isTransient(error: unknown) {
 	const cause = inner(error);
 	if (Cause.isTimeoutError(cause)) return true;
+	const status = httpStatusOf(cause);
+	if (status !== undefined && status >= 500) return true;
 	const text = `${cause instanceof Error ? cause.message : String(cause)} ${cause instanceof Error && cause.cause instanceof Error ? cause.cause.message : ""}`;
 	return /abort|timed? ?out|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ETIMEDOUT|socket|fetch failed|HTTP 5\d\d|\b50[0-4]\b/i.test(text);
 }

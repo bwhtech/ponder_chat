@@ -29,7 +29,7 @@ export const RERUN_ALL_INPUTS: readonly RegExp[] = [
 	/^server\/(runtime|plugins|db|auth)\//,
 	/^e2e\/(fixtures|ponder|start|env|durability|shard)\.ts$/,
 	/^e2e\/(fake|mcp|microsoft)\//,
-	/^scripts\/(select-tests|coverage-merge)\.ts$/,
+	/^scripts\/(select-tests|coverage-merge|coverage-shards)\.ts$/,
 ];
 
 /**
@@ -38,7 +38,10 @@ export const RERUN_ALL_INPUTS: readonly RegExp[] = [
  * Any server/ or web/ source file not matched here falls back to full e2e.
  */
 const DOMAIN_TO_E2E: ReadonlyArray<{ match: RegExp; specs: readonly string[] }> = [
-	{ match: /^(server\/admin|web\/admin)\//, specs: ["admin.spec.ts", "admin-activity.spec.ts", "admin-first-screen.spec.ts", "admin-workspaces.spec.ts", "branding.spec.ts", "teams.spec.ts", "team-admins.spec.ts"] },
+	{
+		match: /^(server\/admin|web\/admin)\//,
+		specs: ["admin.spec.ts", "admin-activity.spec.ts", "admin-first-screen.spec.ts", "admin-workspaces.spec.ts", "branding.spec.ts", "teams.spec.ts", "team-admins.spec.ts"],
+	},
 	{ match: /^(server\/artifacts|web\/artifacts|web\/side-panel)\//, specs: ["chat.spec.ts", "tools.spec.ts", "attachments.spec.ts"] },
 	{ match: /^web\/brand\.ts$/, specs: ["branding.spec.ts"] },
 	{ match: /^web\/cite\//, specs: ["chat.spec.ts", "workspaces.spec.ts"] },
@@ -62,10 +65,33 @@ const DOMAIN_TO_E2E: ReadonlyArray<{ match: RegExp; specs: readonly string[] }> 
 	{ match: /^server\/teams\//, specs: ["teams.spec.ts", "team-admins.spec.ts", "workspace-teams.spec.ts"] },
 	{ match: /^server\/(telemetry|tracing)\//, specs: ["tracing.spec.ts", "admin-activity.spec.ts"] },
 	{ match: /^(server\/threads|web\/threads|web\/thread-)/, specs: ["chat.spec.ts", "reply-save.spec.ts", "reply-feedback.spec.ts"] },
-	{ match: /^server\/(workflow|reply-save)/, specs: ["chat.spec.ts", "reply-save.spec.ts", "reply-feedback.spec.ts", "compaction.spec.ts", "durability-crash.spec.ts", "durability-crash-connector.spec.ts", "durability-crash-attempts.spec.ts", "durability-deploy.spec.ts", "durability-stop-cost.spec.ts", "durability-retries.spec.ts", "durability-retries-tools.spec.ts", "durability-runs.spec.ts", "durability-runs-approval.spec.ts"] },
-	{ match: /^(server\/workspaces|web\/workspaces)\//, specs: ["workspaces.spec.ts", "workspaces-documents.spec.ts", "workspace-draft.spec.ts", "workspace-teams.spec.ts", "admin-workspaces.spec.ts"] },
+	{
+		match: /^server\/(workflow|reply-save)/,
+		specs: [
+			"chat.spec.ts",
+			"reply-save.spec.ts",
+			"reply-feedback.spec.ts",
+			"compaction.spec.ts",
+			"durability-crash.spec.ts",
+			"durability-crash-connector.spec.ts",
+			"durability-crash-attempts.spec.ts",
+			"durability-deploy.spec.ts",
+			"durability-stop-cost.spec.ts",
+			"durability-retries.spec.ts",
+			"durability-retries-tools.spec.ts",
+			"durability-runs.spec.ts",
+			"durability-runs-approval.spec.ts",
+		],
+	},
+	{
+		match: /^(server\/workspaces|web\/workspaces)\//,
+		specs: ["workspaces.spec.ts", "workspaces-documents.spec.ts", "workspace-draft.spec.ts", "workspace-teams.spec.ts", "admin-workspaces.spec.ts"],
+	},
 	{ match: /^web\/(SignIn\.vue|sign-in-providers\.ts)$/, specs: ["sign-in.spec.ts", "microsoft-sign-in.spec.ts"] },
-	{ match: /^web\/(ChatView\.vue|Shell\.vue|ThreadList\.vue|reply-feedback|message-queue|drafts|markdown|citations|thinking|transcript-parts|recovered-steps|export-markdown)/, specs: ["chat.spec.ts", "reply-feedback.spec.ts", "phone.spec.ts"] },
+	{
+		match: /^web\/(ChatView\.vue|Shell\.vue|ThreadList\.vue|reply-feedback|message-queue|drafts|markdown|citations|thinking|transcript-parts|recovered-steps|export-markdown)/,
+		specs: ["chat.spec.ts", "reply-feedback.spec.ts", "phone.spec.ts"],
+	},
 ];
 
 export type SelectionPlan = {
@@ -80,14 +106,30 @@ export type SelectionPlan = {
 	runTypecheckVue: boolean;
 };
 
-const SOURCE_GLOBS = ["server/**/*.{ts,tsx,mts,cts}", "shared/**/*.{ts,tsx,mts,cts}", "web/**/*.{ts,tsx,mts,cts,vue}", "scripts/**/*.{ts,tsx,mts,cts}", "e2e/**/*.{ts,tsx,mts,cts}"];
+const SOURCE_GLOBS = [
+	"server/**/*.{ts,tsx,mts,cts}",
+	"shared/**/*.{ts,tsx,mts,cts}",
+	"web/**/*.{ts,tsx,mts,cts,vue}",
+	"scripts/**/*.{ts,tsx,mts,cts}",
+	"e2e/**/*.{ts,tsx,mts,cts}",
+];
 const RUNTIME_IMPORT_RE = /(?:^|\n)\s*(?:import|export)\s+(?!type\b)(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
 const TYPE_IMPORT_RE = /(?:^|\n)\s*(?:import|export)\s+type\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
 
 export function selectTests(changedFiles: string[], cwd = process.cwd()): SelectionPlan {
 	const changed = [...new Set(changedFiles.map((f) => f.replaceAll("\\", "/")).filter(Boolean))].sort();
 	if (changed.length === 0) {
-		return { mode: "selected", reason: "no changed files", changedCount: 0, unitMode: "none", unitFiles: [], e2eMode: "none", e2eFiles: [], runLintVue: false, runTypecheckVue: false };
+		return {
+			mode: "selected",
+			reason: "no changed files",
+			changedCount: 0,
+			unitMode: "none",
+			unitFiles: [],
+			e2eMode: "none",
+			e2eFiles: [],
+			runLintVue: false,
+			runTypecheckVue: false,
+		};
 	}
 
 	const globalHits = changed.filter((file) => RERUN_ALL_INPUTS.some((pattern) => pattern.test(file)));
@@ -127,7 +169,16 @@ export function selectTests(changedFiles: string[], cwd = process.cwd()): Select
 
 	for (const file of changed) {
 		// Unit/check/doc/ops-only files do not require e2e unless directly inside e2e/tests/.
-		if (file.endsWith(".test.ts") || file.endsWith(".check.ts") || file.endsWith(".md") || file.startsWith("docs/") || file.startsWith("ops/") || file.startsWith("deploy/") || file.startsWith("scripts/") || file.startsWith("sandbox/")) {
+		if (
+			file.endsWith(".test.ts") ||
+			file.endsWith(".check.ts") ||
+			file.endsWith(".md") ||
+			file.startsWith("docs/") ||
+			file.startsWith("ops/") ||
+			file.startsWith("deploy/") ||
+			file.startsWith("scripts/") ||
+			file.startsWith("sandbox/")
+		) {
 			continue;
 		}
 		if (file.startsWith("e2e/tests/") && file.endsWith(".spec.ts")) {
@@ -262,7 +313,10 @@ function collectReachable(changed: string[], reverseGraph: Map<string, Set<strin
 
 function changedSince(baseRef: string): string[] {
 	const out = execFileSync("git", ["diff", "--name-only", `${baseRef}...HEAD`], { encoding: "utf8" });
-	return out.split("\n").map((line) => line.trim()).filter(Boolean);
+	return out
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean);
 }
 
 // CLI entrypoint

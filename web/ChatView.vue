@@ -14,6 +14,7 @@ import { useReplyFeedback } from "./reply-feedback";
 import { useReplySuggestions } from "./reply-suggestions";
 import { closeOpenCalls, useMessageQueue, waitingOnPerson, type Queued } from "./message-queue";
 import { isAuto } from "../shared/auto-model";
+import type { DashboardContextInput } from "../shared/dashboards";
 import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models, overUploadLimit } from "./models";
 import { chosenCitations, citationLabel, citationPart, withComment, type Citation } from "./cite/citations";
 import type { CiteAnchor, PendingCite } from "./cite/selection";
@@ -73,8 +74,18 @@ import {
 /**
  * One chat: the conversation and the message field. The shell mounts a new one per thread.
  * `workspaceId` is the saved chat's workspace; a new chat picks one in the composer.
+ * `dashboardContext`: the chat sits beside a Dashboard (DashboardChatDrawer.vue), and each
+ * message says which Dashboard and which page of it the person sees, for that turn only. The
+ * transcript does not show it.
  */
-const props = defineProps<{ threadId: string; initialMessages: UIMessage[]; running?: boolean; failed?: boolean; workspaceId?: string }>();
+const props = defineProps<{
+	threadId: string;
+	initialMessages: UIMessage[];
+	running?: boolean;
+	failed?: boolean;
+	workspaceId?: string;
+	dashboardContext?: DashboardContextInput | null;
+}>();
 const emit = defineEmits<{
 	/** A reply finished and the thread was saved: its place in the list and the credits left changed. */
 	saved: [];
@@ -117,42 +128,45 @@ let threadChanged = false;
 /** The text of a message the server did not take, because this page's thread was behind: it goes back in the field. */
 let unsent = "";
 // The AI SDK loads beside the page (lazy-chat.ts); the messages show without it.
-const { messages, sendMessage, addToolApprovalResponse, status, error, stop, regenerate, resumeStream } = useLazyChat(({ WorkflowChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses }) => ({
-	id: props.threadId,
-	// Each reply is a durable workflow run on the server. When the connection drops before
-	// the reply ends (a server restart, a flaky network), the transport reconnects to the
-	// run and picks up where it left off. The model goes with every request.
-	transport: new WorkflowChatTransport({
-		api: "/api/chat",
-		prepareSendMessagesRequest: ({ id, messages }) => ({
-			headers: { "Content-Type": "application/json" },
-			// The server reads the workspace on the chat's first message only.
-			body: { id, messages, model: threadModel.value, workspaceId: workspace.chosen.value ?? undefined },
+const { messages, sendMessage, addToolApprovalResponse, status, error, stop, regenerate, resumeStream } = useLazyChat(
+	({ WorkflowChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses }) => ({
+		id: props.threadId,
+		// Each reply is a durable workflow run on the server. When the connection drops before
+		// the reply ends (a server restart, a flaky network), the transport reconnects to the
+		// run and picks up where it left off. The model goes with every request.
+		transport: new WorkflowChatTransport({
+			api: "/api/chat",
+			prepareSendMessagesRequest: ({ id, messages }) => ({
+				headers: { "Content-Type": "application/json" },
+				// The server reads the workspace on the chat's first message only, and the Dashboard on each.
+				body: { id, messages, model: threadModel.value, workspaceId: workspace.chosen.value ?? undefined, dashboardContext: props.dashboardContext ?? undefined },
+			}),
+			fetch: patientFetch,
 		}),
-		fetch: patientFetch,
+		// A connector tool on "Ask first" waits for the person; their answer goes out at once.
+		sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
+		// The server answers an approval that was used already with this, and no run (server/workflow/replies.ts):
+		// the saved thread is ahead of this page, so the page loads it once the reply ends. So
+		// it answers a message sent from a page that is behind, such as a second tab: that
+		// message was not saved, and its text goes back in the field to send again.
+		onData: (part) => {
+			if (part.type !== THREAD_CHANGED) return;
+			threadChanged = true;
+			if (isRecord(part.data) && part.data.unsent) unsent = textOf(messages.value.findLast((message) => message.role === "user"));
+		},
+		onFinish: ({ isAbort, isDisconnect, isError }) => {
+			emit("saved");
+			void notes.load({ wait: true });
+			if (!isAbort && !isDisconnect && !isError) void nextPrompts.ask();
+		},
+		onError: () => {
+			emit("refused");
+			// Perhaps removed from the chat's workspace meanwhile: the list says so, and the composer closes.
+			workspace.recheck();
+		},
 	}),
-	// A connector tool on "Ask first" waits for the person; their answer goes out at once.
-	sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
-	// The server answers an approval that was used already with this, and no run (server/workflow/replies.ts):
-	// the saved thread is ahead of this page, so the page loads it once the reply ends. So
-	// it answers a message sent from a page that is behind, such as a second tab: that
-	// message was not saved, and its text goes back in the field to send again.
-	onData: (part) => {
-		if (part.type !== THREAD_CHANGED) return;
-		threadChanged = true;
-		if (isRecord(part.data) && part.data.unsent) unsent = textOf(messages.value.findLast((message) => message.role === "user"));
-	},
-	onFinish: ({ isAbort, isDisconnect, isError }) => {
-		emit("saved");
-		void notes.load({ wait: true });
-		if (!isAbort && !isDisconnect && !isError) void nextPrompts.ask();
-	},
-	onError: () => {
-		emit("refused");
-		// Perhaps removed from the chat's workspace meanwhile: the list says so, and the composer closes.
-		workspace.recheck();
-	},
-}), props.initialMessages);
+	props.initialMessages,
+);
 
 /**
  * fetch for the transport: reconnecting to a reply (a GET) waits and tries again for up
@@ -198,7 +212,6 @@ onMounted(() => {
 });
 
 const outOfCredits = computed(() => (me.value?.credits.remaining ?? 1) <= 0);
-
 
 const input = ref("");
 // What the person was writing in this chat comes back after a switch or a reload.
@@ -307,7 +320,9 @@ function settleFooter(dx: number, dy: number) {
 
 /** A tapped suggestion moves from where it sat under the reply into its place as your message. */
 function sendSuggestion(text: string) {
-	const from = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Ask next"] [data-slot="suggestion"]')).find((el) => el.textContent?.trim() === text)?.getBoundingClientRect();
+	const from = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Ask next"] [data-slot="suggestion"]'))
+		.find((el) => el.textContent?.trim() === text)
+		?.getBoundingClientRect();
 	const lastSent = () => messages.value.findLast((message) => message.role === "user")?.id;
 	const sentBefore = lastSent();
 	if (from && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -483,7 +498,10 @@ const startReplyHelpers = once(() =>
 		if (!scope?.active) return;
 		scope.run(() => {
 			replyState.value = useThinking(busy, messages);
-			useAttention(busy, computed(() => waitingOnPerson(messages.value)));
+			useAttention(
+				busy,
+				computed(() => waitingOnPerson(messages.value)),
+			);
 		});
 	}),
 );
@@ -539,7 +557,8 @@ function sendNow({ text, files, skills: chosen, citations: quoted, web }: Queued
 	const closed = closeOpenCalls(messages.value);
 	if (closed) messages.value = closed;
 	// The first message: the thread shows in the list now, not once the reply ends.
-	if (!messages.value.some((message) => message.role === "user")) added(props.threadId, text || chosen.map(skillTitle).join(", ") || citationLabel(quoted[0]!), workspace.chosen.value ?? undefined);
+	if (!messages.value.some((message) => message.role === "user"))
+		added(props.threadId, text || chosen.map(skillTitle).join(", ") || citationLabel(quoted[0]!), workspace.chosen.value ?? undefined);
 	// The web choice rides in the message's metadata, so it is saved with the thread (shared/web-mode.ts).
 	const metadata = { ...web, sentAt: new Date().toISOString() };
 	if (!chosen.length && !quoted.length) return sendMessage(files.length ? { text, files, metadata } : { text, metadata });
@@ -578,7 +597,9 @@ function offersWeb(message: UIMessage) {
 
 /** Retry under the newest reply: the same message again, for a new reply in its place. */
 function canRetry(message: UIMessage) {
-	return message.id === lastReplyId.value && message === lastMessage.value && !busy.value && !error.value && !failedBefore.value && !outOfCredits.value && !workspace.lostAccess.value;
+	return (
+		message.id === lastReplyId.value && message === lastMessage.value && !busy.value && !error.value && !failedBefore.value && !outOfCredits.value && !workspace.lostAccess.value
+	);
 }
 
 /** Edit under the person's newest message: new text in its place, and a new reply. */
@@ -680,7 +701,10 @@ function reasoningSeconds(part: ReasoningUIPart) {
 }
 
 function replyText(message: UIMessage) {
-	return message.parts.map((part) => (part.type === "text" ? part.text : "")).filter(Boolean).join("\n\n");
+	return message.parts
+		.map((part) => (part.type === "text" ? part.text : ""))
+		.filter(Boolean)
+		.join("\n\n");
 }
 
 /**
@@ -702,10 +726,7 @@ function replyModelId(message: UIMessage) {
 <template>
 	<div ref="area" class="relative min-h-0 flex-1">
 		<Transition leave-active-class="transition-opacity duration-150 ease-out-strong motion-reduce:transition-none" leave-to-class="opacity-0" @before-leave="pinInPlace">
-			<ConversationEmptyState
-				v-if="landing"
-				class="gap-4 !pb-8 sm:!justify-end sm:!pb-6"
-			>
+			<ConversationEmptyState v-if="landing" class="gap-4 !pb-8 sm:!justify-end sm:!pb-6">
 				<BrandLogo class="size-11" />
 				<div class="space-y-2">
 					<p class="text-4xl-semibold text-ink-gray-9">What's on your mind?</p>
@@ -715,13 +736,11 @@ function replyModelId(message: UIMessage) {
 		</Transition>
 		<!-- Opened before the transcript's code loaded: the skeleton, not an empty chat. A new chat preloads it as its first message is typed. -->
 		<ThreadSkeleton v-if="!landing && !transcriptReady && initialMessages.length" :composer="false" />
-		<ToolContext v-else-if="!landing" :messages="messages" :send="send" :answer-approval="answerApproval">
+		<ToolContext v-else-if="!landing" :messages="messages" :workspace-id="workspace.chosen.value" :send="send" :answer-approval="answerApproval">
 			<Conversation>
 				<ConversationContent class="mx-auto w-full max-w-[720px] px-4 pb-8 pt-8 sm:px-5">
 					<ConversationItem v-if="firstShown > 0" class="flex justify-center pb-4">
-						<Button variant="ghost" size="sm" icon-left="lucide-chevrons-up" @click="showEarlier">
-							Show earlier messages ({{ firstShown }})
-						</Button>
+						<Button variant="ghost" size="sm" icon-left="lucide-chevrons-up" @click="showEarlier"> Show earlier messages ({{ firstShown }}) </Button>
 					</ConversationItem>
 					<ConversationItem
 						v-for="message in shownMessages"
@@ -732,31 +751,37 @@ function replyModelId(message: UIMessage) {
 					>
 						<Message :from="message.role">
 							<MessageContent :bare="message.role === 'user'">
-								<div v-if="chosenSkills(message).length || chosenCitations(message).length" data-slot="message-skills" class="flex max-w-full flex-wrap justify-end gap-1.5 self-end">
+								<div
+									v-if="chosenSkills(message).length || chosenCitations(message).length"
+									data-slot="message-skills"
+									class="flex max-w-full flex-wrap justify-end gap-1.5 self-end"
+								>
 									<SkillChip v-for="name in chosenSkills(message)" :key="name" :name="name" />
 									<CitationChip v-for="(citation, index) in chosenCitations(message)" :key="`quote-${index}`" :citation="citation" @reveal="revealQuote(citation)" />
 								</div>
-								<p
-									v-for="name in askedSkills(message)"
-									:key="name"
-									data-slot="asked-skill"
-									class="flex items-center gap-1.5 text-p-sm text-ink-gray-6"
-								>
+								<p v-for="name in askedSkills(message)" :key="name" data-slot="asked-skill" class="flex items-center gap-1.5 text-p-sm text-ink-gray-6">
 									<span class="lucide-sparkles size-3.5 shrink-0" aria-hidden="true" />
-									<span>Used skill <span class="text-ink-gray-7">{{ skillTitle(name) }}</span> · You asked for it</span>
+									<span
+										>Used skill <span class="text-ink-gray-7">{{ skillTitle(name) }}</span> · You asked for it</span
+									>
 								</p>
 								<!-- The text a person can quote with Cite: a finished reply's parts (cite/selection.ts). -->
 								<div class="contents" :data-cite-source="message.role === 'assistant' && !isStreaming(message) ? message.id : undefined">
-								<MessageParts
-									v-if="editing?.id !== message.id"
-									:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1])))"
-									:streaming="isStreaming(message)"
-									:reasoning-duration="reasoningSeconds"
-									@approve="answerApproval($event, true)"
-									@deny="answerApproval($event, false)"
-								/>
+									<MessageParts
+										v-if="editing?.id !== message.id"
+										:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1], isStreaming(message))))"
+										:streaming="isStreaming(message)"
+										:reasoning-duration="reasoningSeconds"
+										@approve="answerApproval($event, true)"
+										@deny="answerApproval($event, false)"
+									/>
 								</div>
-								<form v-if="editing?.id === message.id" data-slot="prompt-edit" class="flex w-full flex-col gap-2 self-end rounded-7 border border-outline-gray-2 bg-surface-white p-3 sm:w-4/5" @submit.prevent="sendEdited">
+								<form
+									v-if="editing?.id === message.id"
+									data-slot="prompt-edit"
+									class="flex w-full flex-col gap-2 self-end rounded-7 border border-outline-gray-2 bg-surface-white p-3 sm:w-4/5"
+									@submit.prevent="sendEdited"
+								>
 									<textarea
 										v-model="editing.text"
 										aria-label="Edit message"
@@ -786,14 +811,25 @@ function replyModelId(message: UIMessage) {
 									data-slot="prompt-actions"
 									class="!mr-0 self-end opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
 								>
-									<time v-if="sentAt(message)" :datetime="sentAt(message)" :title="dayAndTime(sentAt(message)!)" class="pr-1 text-xs text-ink-gray-5" data-slot="prompt-time">{{ clockTime(sentAt(message)!) }}</time>
-									<MessageAction v-if="canEdit(message)" label="Edit" icon="lucide-pencil" data-slot="prompt-edit-button" @click="editing = { id: message.id, text: textOf(message) }" />
+									<time v-if="sentAt(message)" :datetime="sentAt(message)" :title="dayAndTime(sentAt(message)!)" class="pr-1 text-xs text-ink-gray-5" data-slot="prompt-time">{{
+										clockTime(sentAt(message)!)
+									}}</time>
+									<MessageAction
+										v-if="canEdit(message)"
+										label="Edit"
+										icon="lucide-pencil"
+										data-slot="prompt-edit-button"
+										@click="editing = { id: message.id, text: textOf(message) }"
+									/>
 									<MessageCopyAction :value="textOf(message)" />
 								</MessageActions>
 								<MessageActions
 									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
 									data-reply-actions
-									:class="{ 'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100': message.id !== lastReplyId }"
+									:class="{
+										'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100':
+											message.id !== lastReplyId,
+									}"
 								>
 									<!-- The newest reply keeps its row in view; older ones show it on hover or focus, and always on touch. -->
 									<span data-slot="reply-buttons" class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2">
@@ -802,7 +838,9 @@ function replyModelId(message: UIMessage) {
 										<MessageAction v-if="canRetry(message)" label="Retry" icon="lucide-refresh-cw" data-slot="reply-retry" @click="regenerate()" />
 									</span>
 									<span v-if="replyModel(message)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
-									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" :class="{ 'ml-1': !replyModel(message) }" data-slot="reply-web"><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span>
+									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" :class="{ 'ml-1': !replyModel(message) }" data-slot="reply-web"
+										><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span
+									>
 									<time
 										v-if="sentAt(message)"
 										:datetime="sentAt(message)"
@@ -832,7 +870,9 @@ function replyModelId(message: UIMessage) {
 											@click="emit('openMemory')"
 										>
 											<span class="lucide-bookmark mt-0.5 size-4 shrink-0" aria-hidden="true" />
-											<span class="min-w-0"><span class="text-ink-gray-7">{{ MEMORY_LABELS[op.op] }}:</span> {{ op.op === "forget" ? op.note : op.text }}</span>
+											<span class="min-w-0"
+												><span class="text-ink-gray-7">{{ MEMORY_LABELS[op.op] }}:</span> {{ op.op === "forget" ? op.note : op.text }}</span
+											>
 										</button>
 									</div>
 									<button
@@ -879,7 +919,12 @@ function replyModelId(message: UIMessage) {
 		     picked they go too, but keep their space under a centred composer, so it does not
 		     jump under the pointer. -->
 		<Transition leave-active-class="transition-opacity duration-150 ease-out-strong motion-reduce:transition-none" leave-to-class="opacity-0" @before-leave="pinInPlace">
-			<Suggestions v-if="landing && !outOfCredits" :class="{ 'max-sm:hidden sm:invisible': askIn }" :inert="!!askIn" class="-mx-4 w-[calc(100%+2rem)] px-4 sm:[@media(pointer:coarse)]:gap-y-4 [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:py-1.5 sm:w-full [--scroll-fade-size:40px] sm:order-last sm:mx-0 sm:px-0 sm:mt-1 sm:flex-wrap sm:justify-center sm:overflow-visible sm:[mask-image:none]">
+			<Suggestions
+				v-if="landing && !outOfCredits"
+				:class="{ 'max-sm:hidden sm:invisible': askIn }"
+				:inert="!!askIn"
+				class="-mx-4 w-[calc(100%+2rem)] px-4 sm:[@media(pointer:coarse)]:gap-y-4 [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:py-1.5 sm:w-full [--scroll-fade-size:40px] sm:order-last sm:mx-0 sm:px-0 sm:mt-1 sm:flex-wrap sm:justify-center sm:overflow-visible sm:[mask-image:none]"
+			>
 				<Suggestion v-for="suggestion in suggestions" :key="suggestion" :suggestion="suggestion" @select="send" />
 			</Suggestions>
 		</Transition>
@@ -939,7 +984,12 @@ function replyModelId(message: UIMessage) {
 				<PromptInputFooter>
 					<PromptInputTools class="shrink-0">
 						<PromptInputAttachButton />
-						<WebTools v-model:web="webTools.web.value" v-model:research="webTools.research.value" :in-workspace="Boolean(workspace.chosen.value)" :disabled="outOfCredits || workspace.lostAccess.value" />
+						<WebTools
+							v-model:web="webTools.web.value"
+							v-model:research="webTools.research.value"
+							:in-workspace="Boolean(workspace.chosen.value)"
+							:disabled="outOfCredits || workspace.lostAccess.value"
+						/>
 						<WorkspacePicker v-if="workspace.pickable.value" v-model="workspace.chosen.value" />
 						<span v-if="uploading" class="px-1.5 text-xs text-ink-gray-6">Uploading…</span>
 					</PromptInputTools>

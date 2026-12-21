@@ -31,6 +31,8 @@ function detail(members: Member[], orgAccess: OrgAccess = "none", changes: Parti
 		members,
 		teams: [],
 		documents: [],
+		connectors: [],
+		dashboards: [],
 		...changes,
 	};
 }

@@ -112,6 +112,7 @@ const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
 	const config = yield* PonderConfig.PonderConfig;
 	const cached = yield* Ref.make(Option.none<{ settings: AppSettings; at: number }>());
+	const saves = yield* Ref.make(0);
 
 	const migrate = Effect.gen(function* () {
 		yield* sql`
@@ -152,6 +153,7 @@ const make = Effect.gen(function* () {
 		const now = yield* Clock.currentTimeMillis;
 		const known = yield* Ref.get(cached);
 		if (Option.isSome(known) && now - known.value.at < CACHE_MS) return known.value.settings;
+		const savesBefore = yield* Ref.get(saves);
 		// The row is made by migrate, before the server answers. Without it, or with a value
 		// that does not decode, the database is not Ponder's: a defect.
 		const row = yield* findSettings(undefined).pipe(Effect.flatMap(Effect.fromOption), Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die }));
@@ -170,11 +172,12 @@ const make = Effect.gen(function* () {
 			maxFileMb: row.max_file_mb,
 			maxDocumentMb: row.max_document_mb,
 		};
-		yield* Ref.set(cached, Option.some({ settings, at: yield* Clock.currentTimeMillis }));
+		// A save made while this read ran may be newer than the row read, so it is not kept.
+		if ((yield* Ref.get(saves)) === savesBefore) yield* Ref.set(cached, Option.some({ settings, at: yield* Clock.currentTimeMillis }));
 		return settings;
 	});
 
-	const forget = Ref.set(cached, Option.none());
+	const forget = Effect.andThen(Ref.update(saves, (count) => count + 1), Ref.set(cached, Option.none()));
 
 	const update = Effect.fn("Settings.update")(function* (settings: CreditSettings, by: string) {
 		yield* sql`
@@ -239,7 +242,7 @@ const make = Effect.gen(function* () {
 		yield* forget;
 	});
 
-		return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setTitleModel, setSuggestionsModel, setSuggestionsUseChatModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser, setMaxFileMb, setMaxDocumentMb });
+	return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setTitleModel, setSuggestionsModel, setSuggestionsUseChatModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser, setMaxFileMb, setMaxDocumentMb });
 });
 
 export const layer = Layer.effect(Settings, make);

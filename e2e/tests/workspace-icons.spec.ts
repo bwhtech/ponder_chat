@@ -1,0 +1,38 @@
+import { expect, test } from "../fixtures.ts";
+
+test("pick a workspace icon by keyboard, change it from the heading and restore the default", async ({ page, person }) => {
+	const name = `Launch planning ${person.id.slice(0, 6)}`;
+	await page.goto("/");
+	const button = (label: string) => page.getByRole("button", { name: label, exact: true });
+	const search = page.getByRole("combobox", { name: "Search icons" });
+	await button("New workspace").click();
+	await expect(button("Create workspace")).toBeDisabled();
+	await page.getByLabel("Name", { exact: true }).fill(name);
+	await button("Choose workspace icon").click();
+	await expect(search).toBeFocused();
+	await search.fill("xxxxx");
+	await expect(page.getByText("No matching icons")).toBeVisible();
+	await search.press("Escape");
+	await expect(page.getByLabel("Name", { exact: true })).toHaveValue(name);
+	await button("Choose workspace icon").click();
+	await search.fill("rocket");
+	await expect(page.getByRole("option", { name: "rocket", exact: true })).toBeVisible();
+	await search.press("Enter");
+	await expect(button("Choose workspace icon").locator('[data-icon="rocket"]')).toBeVisible();
+	await button("Create workspace").click();
+	const heading = button("Change workspace icon");
+	const row = page.locator('[data-slot="workspace-tree-item"]').filter({ hasText: name });
+	await expect(row.locator('[data-icon="rocket"]')).toBeVisible();
+	await page.reload();
+	await expect(heading.locator('[data-icon="rocket"]')).toBeVisible();
+	await heading.click();
+	await expect(page.getByRole("option", { name: "rocket", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.getByRole("option", { name: "palette", exact: true }).click();
+	await expect(row.locator('[data-icon="palette"]')).toBeVisible();
+	await heading.click();
+	await button("Reset to default").click();
+	await expect(row.locator("[data-icon]")).toHaveCount(0);
+	await page.reload();
+	await expect(heading).toBeEnabled();
+	await expect(heading.locator("[data-icon]")).toHaveCount(0);
+});

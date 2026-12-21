@@ -18,10 +18,10 @@ export function isShared(workspace: Sharing) {
 	return workspace.orgAccess !== "none" || workspace.memberCount > 0 || workspace.teamCount > 0;
 }
 
-/** Who can use it, as an icon: a building while open to everyone, people once someone or a team is added, else a lock. */
+/** Default workspace glyph. Sharing changes the folder to people or a building. */
 export function accessIcon(workspace: Sharing) {
 	if (workspace.orgAccess !== "none") return "lucide-building-2";
-	return workspace.memberCount || workspace.teamCount ? "lucide-users" : "lucide-lock";
+	return workspace.memberCount || workspace.teamCount ? "lucide-users" : "lucide-folder";
 }
 
 /** Who can use it, in a few words: the sidebar row's hint. */

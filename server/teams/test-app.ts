@@ -32,6 +32,7 @@ const Invites = await import("../people/Invites.ts");
 const Runs = await import("../telemetry/Runs.ts");
 const { joinInvitedTeams } = await import("./joins.ts");
 export const Workspaces = await import("../workspaces/Workspaces.ts");
+const ConnectorStore = await import("../mcp/ConnectorStore.ts");
 export const Teams = await import("./Teams.ts");
 export const { adminApi } = await import("../admin/routes.ts");
 const { workspacesApi } = await import("../workspaces/routes.ts");
@@ -160,6 +161,7 @@ export async function setUp() {
 			yield* AdminEvents.AdminEvents.use((events) => events.migrate);
 			yield* Runs.Runs.use((runs) => runs.migrate);
 			yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
+			yield* ConnectorStore.ConnectorStore.use((store) => store.migrate);
 			yield* Invites.Invites.use((invites) => invites.migrate);
 			yield* Teams.Teams.use((teams) => teams.migrate);
 			// Twice, without a change.

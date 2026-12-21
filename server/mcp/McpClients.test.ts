@@ -3,11 +3,12 @@
  * idle minutes, after a failed call, when it is forgotten (once its calls end) and when the
  * service's scope closes. The timeouts are Effect's, so time is moved with TestClock.
  *
- * The MCP server is the outside system: a fake McpTransport stands in for @ai-sdk/mcp's
- * client. The database is a small in-memory store of connection statuses. The OAuth
+ * The MCP server is the outside system: a fake McpTransport stands in for @modelcontextprotocol/client.
+ * The database is a small in-memory store of connection statuses. The OAuth
  * service is the real one.
  */
-import { UnauthorizedError } from "@ai-sdk/mcp";
+import { UnauthorizedError } from "@modelcontextprotocol/client";
+import { SkillVerificationError, type SkillFile } from "@modelcontextprotocol/client/ext/skills";
 import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -20,7 +21,7 @@ import * as PonderConfig from "../config.ts";
 import * as NetGuard from "../net/NetGuard.ts";
 import * as ConnectorOAuth from "./ConnectorOAuth.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
-import type { Connection } from "./ConnectorStore.ts";
+import type { Connection, SkillInfo } from "./ConnectorStore.ts";
 import { ConnectorFailed, ConnectorProblem, describeError, NeedsSignIn } from "./errors.ts";
 import * as McpClients from "./McpClients.ts";
 
@@ -39,6 +40,16 @@ function fakeServer() {
 		/** Closing never answers, as a server that stalls the session's DELETE. */
 		hangOnClose: false,
 		answer: (async () => ({ content: [{ type: "text", text: "ok" }] })) as Call,
+		skillsList: (async () => []) as (signal: AbortSignal) => Promise<SkillInfo[]>,
+		skillGet: (async (uri: string) => ({ uri, frontmatter: { name: "demo", description: "Demo" }, resources: "dynamic" as const })) as (
+			uri: string,
+			signal: AbortSignal,
+		) => Promise<SkillInfo>,
+		skillRead: (async (skill: SkillInfo) => ({ uri: skill.uri, bytes: new Uint8Array(), text: "ok", verified: true, body: "ok" })) as (
+			skill: SkillInfo,
+			file: string | undefined,
+			signal: AbortSignal,
+		) => Promise<SkillFile>,
 	};
 	const hang = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
 	const transport = McpClients.McpTransport.of({
@@ -49,19 +60,25 @@ function fakeServer() {
 			let open = true;
 			return {
 				serverInfo: { name: "fake", version: "1.0.0" },
-				instructions: undefined,
-				listTools: async () => ({ tools: [] }),
-				callTool: async ({ options }) => {
+				icons: [],
+				listTools: async () => [],
+				listSkills: (listSignal) => server.skillsList(listSignal),
+				getSkill: (uri, getSignal) => server.skillGet(uri, getSignal),
+				readSkill: (skill, file, readSignal) => {
 					if (!open) throw new Error("closed client used");
-					server.callSignal = options?.signal;
-					return (await server.answer(options!.signal!)) as never;
+					return server.skillRead(skill, file, readSignal);
+				},
+				callTool: async (_name, _args, callSignal) => {
+					if (!open) throw new Error("closed client used");
+					server.callSignal = callSignal;
+					return (await server.answer(callSignal)) as never;
 				},
 				close: async () => {
 					open = false;
 					server.closed++;
 					if (server.hangOnClose) await new Promise<never>(() => {});
 				},
-			} as McpClients.McpSession;
+			};
 		},
 	});
 	return { server, transport: Layer.succeed(McpClients.McpTransport, transport) };
@@ -70,19 +87,21 @@ function fakeServer() {
 /** The statuses saved, by connection id. Only what the clients use of the store. */
 function fakeStore() {
 	const statuses = new Map<string, { status: string; lastError: string | null }>();
+	const savedSkills: { id: string; skill: SkillInfo }[] = [];
 	const service = {
-		readCredentials: (connection: Pick<Connection, "sealed">) =>
-			Effect.succeed(connection.sealed ? { tokens: { access_token: "token", token_type: "Bearer" } } : {}),
+		readCredentials: (connection: Pick<Connection, "sealed">) => Effect.succeed(connection.sealed ? { tokens: { access_token: "token", token_type: "Bearer" } } : {}),
 		setStatus: (id: string, status: string, lastError: string | null = null) => Effect.sync(() => void statuses.set(id, { status, lastError })),
 		saveCredentials: () => Effect.void,
+		saveSkill: (id: string, skill: SkillInfo) => Effect.sync(() => void savedSkills.push({ id, skill })),
 	} as unknown as ConnectorStore.ConnectorStore["Service"];
-	return { statuses, layer: Layer.succeed(ConnectorStore.ConnectorStore, ConnectorStore.ConnectorStore.of(service)) };
+	return { statuses, savedSkills, layer: Layer.succeed(ConnectorStore.ConnectorStore, ConnectorStore.ConnectorStore.of(service)) };
 }
 
 function connection(id: string, auth: Connection["auth"] = "none"): Connection {
 	return {
 		id,
 		userId: "someone",
+		sharedConnectorId: null,
 		name: "Fake",
 		slug: "fake",
 		url: "https://mcp.example.com/mcp",
@@ -95,6 +114,7 @@ function connection(id: string, auth: Connection["auth"] = "none"): Connection {
 		expiresAt: null,
 		serverInfo: null,
 		tools: [],
+		skills: [],
 		toolsCheckedAt: null,
 		toolRules: {},
 		lastError: null,
@@ -117,7 +137,7 @@ function setup() {
 		Layer.provide(NetGuard.layer),
 		Layer.provide(PonderConfig.layerFromEnv({})),
 	);
-	return { server, statuses: store.statuses, layer };
+	return { server, statuses: store.statuses, savedSkills: store.savedSkills, layer };
 }
 
 /** A promise that settles when the fake server gets a call: the test waits for it, with no polling. */
@@ -293,6 +313,45 @@ describe("McpClients", () => {
 			const failed = yield* Effect.flip(call(connection("oauth", "oauth")));
 			assert.instanceOf(failed, NeedsSignIn);
 			assert.deepStrictEqual(statuses.get("oauth"), { status: "needs_sign_in", lastError: "The server refused the sign-in. Sign in again." });
+		}).pipe(Effect.provide(layer));
+	});
+
+	it.effect("refreshes a stale skill manifest via skills/get once when verification fails", () => {
+		const { server, savedSkills, layer } = setup();
+		const stale: SkillInfo = {
+			uri: "skill://demo/SKILL.md",
+			frontmatter: { name: "demo", description: "Old" },
+			resources: [{ uri: "skill://demo/SKILL.md", digest: `sha256:${"0".repeat(64)}`, size: 10 }],
+		};
+		const fresh: SkillInfo = {
+			uri: "skill://demo/SKILL.md",
+			frontmatter: { name: "demo", description: "Updated" },
+			resources: [{ uri: "skill://demo/SKILL.md", digest: `sha256:${"a".repeat(64)}`, size: 12 }],
+		};
+		let reads = 0;
+		server.skillRead = async (skill) => {
+			reads++;
+			if (skill.frontmatter.description === "Old") throw new SkillVerificationError("digest", skill.uri, "digest mismatch");
+			return { uri: skill.uri, bytes: new Uint8Array(), text: "---\nname: demo\ndescription: Updated\n---\nNew body", verified: true, body: "New body" };
+		};
+		server.skillGet = async () => fresh;
+		return Effect.gen(function* () {
+			const loaded = yield* McpClients.McpClients.use((clients) => clients.readSkill(connection("s1"), stale));
+			assert.strictEqual(reads, 2);
+			assert.strictEqual(loaded.skill.frontmatter.description, "Updated");
+			assert.strictEqual(loaded.file.body, "New body");
+			assert.deepStrictEqual(savedSkills, [{ id: "s1", skill: fresh }]);
+		}).pipe(Effect.provide(layer));
+	});
+
+	it.effect("still inspects tools when skills/list fails with a non-auth error", () => {
+		const { server, layer } = setup();
+		server.skillsList = async () => {
+			throw new Error("internal skills error");
+		};
+		return Effect.gen(function* () {
+			const listed = yield* McpClients.McpClients.use((clients) => clients.inspect({ url: "https://mcp.example.com/mcp", transport: "http" }));
+			assert.deepStrictEqual(listed.skills, []);
 		}).pipe(Effect.provide(layer));
 	});
 });

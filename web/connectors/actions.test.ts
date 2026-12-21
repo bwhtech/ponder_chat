@@ -44,6 +44,7 @@ function makeConnector(overrides: Partial<Connector> = {}): Connector {
 		lastUsedAt: null,
 		createdAt: "2026-01-01T00:00:00Z",
 		tools: [],
+		skills: [],
 		...overrides,
 	};
 }

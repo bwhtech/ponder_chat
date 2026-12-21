@@ -5,7 +5,17 @@ import { answeredApprovals, signApprovalStep, verifyApprovalStep, withoutApprova
 import { CreditsRanOutError, modelCallStep, type ModelCall, type ModelToolCall } from "./model-call.ts";
 import { STEP_BOUNDARY } from "./stream-parts.ts";
 import type { ToolSetup, ToolsTurn } from "./reply-tools.ts";
-import { callConnectorToolStep, createScheduleStep, listSchedulesStep, planToolCallsStep, runPythonStep, sourceToolStep, webFetchStep, webSearchStep } from "./steps.ts";
+import {
+	callConnectorToolStep,
+	createScheduleStep,
+	listSchedulesStep,
+	planToolCallsStep,
+	readConnectorSkillStep,
+	runPythonStep,
+	sourceToolStep,
+	webFetchStep,
+	webSearchStep,
+} from "./steps.ts";
 import { errorText, outcomeParts, toolMessage, toolSpans, type PlannedCall, type StepCall, type ToolOutcome, type ToolSpan } from "./tool-outcomes.ts";
 
 export type Reply = {
@@ -152,7 +162,7 @@ class ReplyLoop {
 			}
 		}
 		try {
-			return { call: plan.call, output: await runToolStep(plan.step, this.reply.call), failed: false, start, end: Date.now() };
+			return { call: plan.call, output: await runToolStep(plan.step, this.reply.call, this.reply.tools.turn.workspaceId), failed: false, start, end: Date.now() };
 		} catch (error) {
 			return { call: plan.call, output: errorText(error), failed: true, start, end: Date.now() };
 		}
@@ -191,7 +201,7 @@ async function writePartsStep(writable: WritableStream<ModelCallStreamPart>, par
 }
 
 /** Runs a call in its own durable step (reply-tools.ts says which). */
-function runToolStep(step: Exclude<StepCall, { tool: "sources" }>, { threadId, owner }: { threadId: string; owner: string }): Promise<unknown> {
+function runToolStep(step: Exclude<StepCall, { tool: "sources" }>, { threadId, owner }: { threadId: string; owner: string }, workspaceId?: string): Promise<unknown> {
 	switch (step.tool) {
 		case "web_search":
 			return webSearchStep(step.input, threadId, owner);
@@ -200,7 +210,9 @@ function runToolStep(step: Exclude<StepCall, { tool: "sources" }>, { threadId, o
 		case "run_python":
 			return runPythonStep(step.input, threadId, owner);
 		case "connector_call":
-			return callConnectorToolStep(step.connectionId, step.toolName, step.input, owner, step.approved).catch(interruptedOrThrow);
+			return callConnectorToolStep(step.connectionId, step.toolName, step.input, owner, step.approved, workspaceId).catch(interruptedOrThrow);
+		case "connector_skill":
+			return readConnectorSkillStep(step.connectionId, step.uri, step.file, owner, workspaceId);
 		case "list_schedules":
 			return listSchedulesStep(owner);
 		case "create_schedule":
