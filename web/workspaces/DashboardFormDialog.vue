@@ -109,6 +109,7 @@ function connectorAdded(connector: SharedConnector) {
 /** "Authenticate now" on the Connector's dialog: its popup opens in this click, and this dialog comes back meanwhile. */
 function authenticateNow(connector: SharedConnector) {
 	void authenticateWorkspaceOAuth(props.request.workspace.id, connector, {
+		forDashboard: true,
 		onUpdated: (connectors) => {
 			const fresh = connectors.find((each) => each.id === connector.id);
 			if (fresh) connectorAdded(fresh);

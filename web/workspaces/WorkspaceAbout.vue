@@ -38,6 +38,7 @@ const emit = defineEmits<{
 	instructions: [];
 	share: [];
 	documents: [documents: WorkspaceDocument[]];
+	browseSources: [from: HTMLElement | null];
 	connectors: [connectors: WorkspaceConnector[]];
 	dashboards: [dashboards: WorkspaceDashboard[]];
 }>();
@@ -61,36 +62,26 @@ function connectorAdded(connector: WorkspaceConnector) {
 	emit("connectors", current.some((each) => each.id === connector.id) ? current.map((each) => (each.id === connector.id ? connector : each)) : [...current, connector]);
 }
 /**
- * Filled instructions are text, across the column. A list of sources is too, unless People or
- * the Instructions card sits beside it. Populated connectors span the column so row names stay
- * clear beside Authenticate; an empty Connectors card keeps one column like Instructions and Sources.
+ * Section order: Instructions, Connectors, Dashboards, then Sources and People at the bottom.
+ * Three empty cards (Instructions, Connectors, Sources) in a private workspace sit in one balanced
+ * 3-column row with Dashboards below. Otherwise Instructions, Connectors, and Dashboards span full
+ * width (except empty Instructions beside empty Connectors), while Sources sits beside People when
+ * shared or spans full width when private.
  */
 const emptyCount = computed(() => (showEmpty.value ? Number(!instructions.value) + Number(props.workspace.documents.length === 0) + Number(connectors.value.length === 0) : 0));
-/** Three empty cards with no People beside them sit in one balanced three-column row instead of a 2+1 orphan grid. */
 const threeEmptyRow = computed(() => emptyCount.value === 3 && !shared.value);
-/** A lone empty section with no sibling card renders as a full-width compact row so it never leaves a half-width hole. */
-const loneEmptyInstructions = computed(
-	() => showEmpty.value && !instructions.value && ((emptyCount.value === 1 && !shared.value) || (shared.value && props.workspace.documents.length > 0)),
-);
-const loneEmptyDocuments = computed(() => showEmpty.value && props.workspace.documents.length === 0 && emptyCount.value === 1 && !shared.value);
-const instructionsCompact = computed(() => oneColumn.value || loneEmptyInstructions.value);
-const instructionsWide = computed(() => Boolean(instructions.value) || loneEmptyInstructions.value);
-const documentsCompact = computed(() => oneColumn.value || emptyCount.value === 1);
-const documentsWide = computed(() => (props.workspace.documents.length > 0 && !shared.value && instructionsWide.value) || loneEmptyDocuments.value);
-const singleColumnsBeforeConnectors = computed(
-	() => Number(showInstructions.value && !instructionsWide.value) + Number(showDocuments.value && !documentsWide.value) + Number(shared.value),
-);
-const loneEmptyConnectors = computed(() => showEmpty.value && connectors.value.length === 0 && !threeEmptyRow.value && singleColumnsBeforeConnectors.value % 2 === 0);
-const connectorsCompact = computed(() => oneColumn.value || loneEmptyConnectors.value);
-const connectorsWide = computed(() => connectors.value.length > 0 || loneEmptyConnectors.value);
+const instructionsAndConnectorsEmpty = computed(() => showEmpty.value && !instructions.value && connectors.value.length === 0 && !threeEmptyRow.value);
+const instructionsWide = computed(() => !threeEmptyRow.value && !instructionsAndConnectorsEmpty.value);
+const connectorsWide = computed(() => !threeEmptyRow.value && !instructionsAndConnectorsEmpty.value);
+const documentsWide = computed(() => !threeEmptyRow.value && !shared.value);
+const instructionsCompact = computed(() => oneColumn.value || instructionsWide.value);
+const connectorsCompact = computed(() => oneColumn.value || connectorsWide.value);
+const documentsCompact = computed(() => oneColumn.value || documentsWide.value);
 /**
- * When populated Sources sits directly beside People (with Instructions either absent or spanning
- * full width above them), give Sources extra breathing room so filenames keep their extensions
- * beside Try again while compact People rows sit cleanly on the right.
+ * When populated Sources sits directly beside People, give Sources extra breathing room so filenames
+ * keep their extensions beside Try again while compact People rows sit cleanly on the right.
  */
-const sourcesBesidePeople = computed(
-	() => !threeEmptyRow.value && props.workspace.documents.length > 0 && shared.value && !documentsWide.value && (!showInstructions.value || instructionsWide.value),
-);
+const sourcesBesidePeople = computed(() => !threeEmptyRow.value && props.workspace.documents.length > 0 && shared.value);
 const gridLayoutClass = computed(() => {
 	if (threeEmptyRow.value) return "[@container(min-width:600px)]:grid-cols-3 [@container(min-width:600px)]:gap-x-4";
 	if (sourcesBesidePeople.value) return "[@container(min-width:600px)]:grid-cols-[minmax(0,1.35fr)_minmax(0,0.65fr)] [@container(min-width:600px)]:gap-x-8";
@@ -164,24 +155,6 @@ defineExpose<AboutHandle>({
 				/>
 			</Transition>
 			<Transition :appear="opened" v-bind="COME_IN">
-				<WorkspaceDocuments
-					v-if="showDocuments"
-					ref="documents"
-					class="min-w-0"
-					:class="{ 'col-span-full': documentsWide }"
-					:workspace-id="workspace.id"
-					:documents="workspace.documents"
-					:editable="editable"
-					:dropping="drop.active.value"
-					:compact="documentsCompact"
-					:wide="documentsWide"
-					@changed="emit('documents', $event)"
-				/>
-			</Transition>
-			<Transition :appear="opened" v-bind="COME_IN">
-				<WorkspacePeople v-if="shared" class="min-w-0" :detail="workspace" @share="emit('share')" />
-			</Transition>
-			<Transition :appear="opened" v-bind="COME_IN">
 				<WorkspaceConnectors
 					v-if="showConnectors"
 					ref="connectorsSection"
@@ -198,12 +171,32 @@ defineExpose<AboutHandle>({
 				<WorkspaceDashboards
 					v-if="showDashboards"
 					class="col-span-full min-w-0"
+					:class="{ 'order-last': threeEmptyRow }"
 					:workspace="workspace"
 					:editable="editable"
 					compact
 					@changed="emit('dashboards', $event)"
 					@connector-added="connectorAdded"
 				/>
+			</Transition>
+			<Transition :appear="opened" v-bind="COME_IN">
+				<WorkspaceDocuments
+					v-if="showDocuments"
+					ref="documents"
+					class="min-w-0"
+					:class="{ 'col-span-full': documentsWide }"
+					:workspace-id="workspace.id"
+					:documents="workspace.documents"
+					:editable="editable"
+					:dropping="drop.active.value"
+					:compact="documentsCompact"
+					:wide="documentsWide"
+					@changed="emit('documents', $event)"
+					@browse="emit('browseSources', $event)"
+				/>
+			</Transition>
+			<Transition :appear="opened" v-bind="COME_IN">
+				<WorkspacePeople v-if="shared" class="min-w-0" :detail="workspace" @share="emit('share')" />
 			</Transition>
 		</div>
 	</section>

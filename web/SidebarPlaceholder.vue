@@ -3,6 +3,7 @@ import { Button, Skeleton } from "frappe-ui";
 import { me } from "./account";
 import { appName } from "./brand";
 import BrandLogo from "./BrandLogo.vue";
+import { sidebarCollapsed } from "./sidebar";
 import ThreadRowsSkeleton from "./ThreadRowsSkeleton.vue";
 import WorkspaceRowsPlaceholder from "./workspaces/WorkspaceRowsPlaceholder.vue";
 
@@ -16,16 +17,27 @@ defineProps<{ sheet?: boolean; name: string }>();
 </script>
 
 <template>
-	<nav v-if="!sheet" class="hidden h-full flex-shrink-0 flex-col overflow-x-hidden border-r border-outline-gray-1 bg-surface-sidebar md:flex" style="width: 16rem" aria-label="Chats" aria-busy="true">
-		<!-- frappe-ui's SidebarHeader, drawn without its menu. -->
-		<div class="flex h-12 shrink-0 items-center px-1">
-			<div class="flex h-10 w-full items-center rounded-4 px-1.5">
-				<div class="size-7 shrink-0 overflow-hidden rounded-[6px]"><BrandLogo class="size-full" /></div>
-				<div class="ml-2 flex flex-1 flex-col truncate text-left">
-					<div class="truncate text-base-medium leading-tighter text-ink-gray-8">{{ appName }}</div>
-					<div class="mt-0.5 truncate text-sm leading-tighter text-ink-gray-6">{{ name }}</div>
+	<nav
+		v-if="!sheet && !sidebarCollapsed"
+		class="hidden h-full flex-shrink-0 flex-col overflow-x-hidden border-r border-outline-gray-1 bg-surface-sidebar md:flex"
+		style="width: 16rem"
+		aria-label="Chats"
+		aria-busy="true"
+	>
+		<!-- frappe-ui's SidebarHeader, drawn without its menu, beside the collapse icon slot. -->
+		<div class="flex h-12 shrink-0 items-center">
+			<div class="flex h-12 min-w-0 flex-1 items-center pl-1">
+				<div class="flex h-10 w-full items-center rounded-4 px-1.5">
+					<div class="size-7 shrink-0 overflow-hidden rounded-[6px]"><BrandLogo class="size-full" /></div>
+					<div class="ml-2 flex flex-1 flex-col truncate text-left">
+						<div class="truncate text-base-medium leading-tighter text-ink-gray-8">{{ appName }}</div>
+						<div class="mt-0.5 truncate text-sm leading-tighter text-ink-gray-6">{{ name }}</div>
+					</div>
+					<div class="ml-2"><span class="lucide-chevron-down size-4 text-ink-gray-7" aria-hidden="true" /></div>
 				</div>
-				<div class="ml-2"><span class="lucide-chevron-down size-4 text-ink-gray-7" aria-hidden="true" /></div>
+			</div>
+			<div class="mr-1.5 flex size-7 shrink-0 items-center justify-center text-ink-gray-4" aria-hidden="true">
+				<span class="lucide-panel-left-close size-4" />
 			</div>
 		</div>
 		<div class="flex min-h-0 flex-1 flex-col px-2">
@@ -55,7 +67,7 @@ defineProps<{ sheet?: boolean; name: string }>();
 			</div>
 		</div>
 	</nav>
-	<div v-else class="flex flex-col gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))]" aria-busy="true">
+	<div v-else-if="sheet" class="flex flex-col gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))]" aria-busy="true">
 		<div class="-mx-1 -mt-2 flex h-12 shrink-0 items-center px-1">
 			<div class="flex h-10 w-full items-center rounded-4 px-1.5">
 				<div class="size-7 shrink-0 overflow-hidden rounded-[6px]"><BrandLogo class="size-full" /></div>

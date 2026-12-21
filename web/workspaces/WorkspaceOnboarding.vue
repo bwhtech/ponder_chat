@@ -25,13 +25,22 @@ import WorkspaceSetup from "./WorkspaceSetup.vue";
  */
 /** `dragging`: files are dragged over the page, and a drop anywhere on it comes here (WorkspacePage.vue). */
 const props = defineProps<{ workspace: WorkspaceDetail; dragging?: boolean }>();
-const emit = defineEmits<{ instructions: []; connectors: []; share: []; dashboards: []; documents: [documents: WorkspaceDocument[]]; finished: [] }>();
+const emit = defineEmits<{
+	instructions: [];
+	connectors: [];
+	share: [];
+	dashboards: [];
+	documents: [documents: WorkspaceDocument[]];
+	browseSources: [];
+	finished: [];
+}>();
 
 const steps = computed(() => setupSteps(props.workspace, dashboardsFeature.value.enabled));
 const { uploading, errors, upload } = useDocumentUpload(
 	() => props.workspace.id,
 	() => props.workspace.documents,
 	(documents) => emit("documents", documents),
+	{ onMultiUpload: () => emit("browseSources") },
 );
 const toDo = computed(() => steps.value.some((step) => !step.done) || uploading.value > 0);
 

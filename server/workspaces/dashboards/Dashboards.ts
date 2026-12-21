@@ -8,13 +8,23 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { isSqlError, type SqlError } from "effect/sql/SqlError";
-import type { DashboardContextInput, DashboardLaunchBlockReason, DashboardLaunchResult, WorkspaceDashboardView } from "../../../shared/dashboards.ts";
+import {
+	DASHBOARD_SIGN_IN_MESSAGE,
+	dashboardSignInMessage,
+	restrictedDashboardMessage,
+	type DashboardContextInput,
+	type DashboardLaunchBlockReason,
+	type DashboardLaunchResult,
+	type WorkspaceDashboardView,
+} from "../../../shared/dashboards.ts";
 import * as AdminEvents from "../../admin/AdminEvents.ts";
+import * as Branding from "../../branding/Branding.ts";
 import * as PonderConfig from "../../config.ts";
 import { embedOriginOf } from "../../config.ts";
 import * as ConnectorStore from "../../mcp/ConnectorStore.ts";
 import { describeError } from "../../mcp/errors.ts";
 import * as McpClients from "../../mcp/McpClients.ts";
+import { offersFrappeSiteSignIn } from "../../mcp/probe.ts";
 import * as SharedConnectorStore from "../../mcp/SharedConnectorStore.ts";
 import { type SharedConnector, workspaceScope } from "../../mcp/SharedConnectorStore.ts";
 import * as NetGuard from "../../net/NetGuard.ts";
@@ -148,7 +158,7 @@ export class Dashboards extends Context.Service<
 
 const LAUNCH_SECONDS = 60;
 const PROBE_TIMEOUT = "5 seconds";
-const IDENTITY_TIMEOUT = "10 seconds";
+const IDENTITY_TIMEOUT = "30 seconds";
 
 const LaunchRow = Schema.Struct({
 	user_id: Schema.String,
@@ -164,21 +174,22 @@ const LaunchRow = Schema.Struct({
 /** What the Frappe site says of the person's token: who they are, or why it refused. */
 type Identity = { kind: "user"; user: string; systemUser: boolean } | { kind: "blocked"; reason: DashboardLaunchBlockReason };
 /** `scope`: the scope the OAuth server gave the token, when it said one. */
-type Token = { kind: "ok"; accessToken: string; scope?: string } | { kind: "blocked"; reason: DashboardLaunchBlockReason };
+type DashboardToken = { accessToken: string; scope?: string; siteResource?: boolean };
+type Token = ({ kind: "ok" } & DashboardToken) | { kind: "blocked"; reason: DashboardLaunchBlockReason };
 
 export const hashLaunchToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** The sentence a blocked launch says, with the Connector's name. */
-export function blockedMessage(reason: DashboardLaunchBlockReason, connectorName: string) {
+export function blockedMessage(reason: DashboardLaunchBlockReason, connectorName: string, brandName = Branding.DEFAULT_BRAND_NAME) {
 	switch (reason) {
 		case "not_connected":
 			return `Connect ${connectorName} first, from this workspace's connectors, to see this Dashboard.`;
 		case "disabled":
 			return `You turned ${connectorName} off. Turn it on in this workspace's connectors to see this Dashboard.`;
 		case "needs_sign_in":
-			return `Sign in to ${connectorName} again to see this Dashboard.`;
+			return brandName === Branding.DEFAULT_BRAND_NAME ? DASHBOARD_SIGN_IN_MESSAGE : dashboardSignInMessage(brandName);
 		case "scope_restricted":
-			return `The Frappe site accepts your ${connectorName} sign-in only for its MCP tools, so it can't show its pages with it. This happens when the site sets additional_mcp_roles (Frappe's scope "mcp"). Ask the site's admin to allow it.`;
+			return restrictedDashboardMessage(connectorName);
 		case "error":
 		case "connected":
 			return `${connectorName} could not be reached. Try again.`;
@@ -252,19 +263,21 @@ const make = Effect.gen(function* () {
 	 * A 401 or 403 is "scope_restricted" when the token's scope is the reason (`scope="mcp"`):
 	 * the OAuth server gave the token the scope "mcp", or Frappe's answer names it. Stock Frappe
 	 * refuses such a token with a bare 401 (`{"exc_type":"AuthenticationError"}`), so the token's
-	 * own scope is the surer sign. Signing in again would not help. Otherwise the token was refused.
+	 * own scope is the surer sign. An older MCP-only registration can be replaced on sign-in
+	 * when Frappe offers a site-wide resource for this Dashboard.
 	 *
 	 * Anyone but a Website User is a System User here, as Frappe's own desk.py checks: a System
 	 * User without the role to read User gets a 403 from `get_value`, and still uses Desk.
 	 * Nothing the site says is kept or logged.
 	 */
-	const identity = Effect.fn("Dashboards.identity")(function* (origin: string, accessToken: string, scope?: string) {
+	const identity = Effect.fn("Dashboards.identity")(function* (connector: SharedConnector, { accessToken, scope, siteResource }: DashboardToken) {
+		const origin = frappeOriginOf(connector.url);
 		const answer = yield* Effect.tryPromise({
 			try: async (signal): Promise<Identity> => {
 				const response = await frappeGet(origin, "/api/method/frappe.auth.get_logged_user", accessToken, signal);
 				if (response.status === 401 || response.status === 403) {
 					const text = (await response.text().catch(() => "")).slice(0, 4_000);
-					const scoped = (scope?.split(/\s+/) ?? []).includes("mcp") || /\bscope\b|\bmcp\b/i.test(text);
+					const scoped = (scope?.split(/\s+/) ?? []).includes("mcp") || /\bscope\b[\s:="'“]+mcp\b/i.test(text);
 					return { kind: "blocked", reason: scoped ? "scope_restricted" : "needs_sign_in" };
 				}
 				if (response.status !== 200) {
@@ -287,7 +300,11 @@ const make = Effect.gen(function* () {
 			yield* Effect.logWarning("dashboards: the Frappe site did not answer who the person is:", describeError(answer.failure));
 			return { kind: "blocked", reason: "error" } satisfies Identity;
 		}
-		return answer.success;
+		const result = answer.success;
+		if (result.kind === "blocked" && result.reason === "scope_restricted" && !siteResource && (yield* offersFrappeSiteSignIn(connector.url, guard.fetch))) {
+			return { kind: "blocked", reason: "needs_sign_in" } satisfies Identity;
+		}
+		return result;
 	});
 
 	/**
@@ -304,10 +321,11 @@ const make = Effect.gen(function* () {
 		const target = yield* clients.targetFor(connection.value).pipe(
 			Effect.map((target) => {
 				const tokens = target.oauth?.tokens();
-				return Option.fromNullishOr(tokens?.access_token ? { accessToken: tokens.access_token, scope: tokens.scope } : undefined);
+				if (!tokens?.access_token) return Option.none<DashboardToken>();
+				return Option.some<DashboardToken>({ accessToken: tokens.access_token, scope: tokens.scope, siteResource: target.oauth?.credentials.frappeSiteResource });
 			}),
 			Effect.catchTags({
-				NeedsSignIn: () => Effect.succeed(Option.none<{ accessToken: string; scope: string | undefined }>()),
+				NeedsSignIn: () => Effect.succeed(Option.none<DashboardToken>()),
 				ConnectorProblem: () => Effect.fail("error" as const),
 				ConnectorFailed: () => Effect.fail("error" as const),
 			}),
@@ -315,8 +333,7 @@ const make = Effect.gen(function* () {
 		);
 		if (Result.isFailure(target)) return { kind: "blocked", reason: "error" } satisfies Token;
 		if (Option.isNone(target.success)) return { kind: "blocked", reason: "needs_sign_in" } satisfies Token;
-		const { accessToken, scope } = target.success.value;
-		return { kind: "ok", accessToken, ...(scope && { scope }) } satisfies Token;
+		return { kind: "ok", ...target.success.value } satisfies Token;
 	});
 
 	/** A Workspace open to everyone is organisation content: its Dashboards' changes go to the activity log. */
@@ -460,11 +477,12 @@ const make = Effect.gen(function* () {
 		const row = yield* found(workspaceId, idOrSlug);
 		const connector = yield* sharedStore.get(workspaceScope(workspaceId), row.shared_connector_id);
 		if (Option.isNone(connector)) return yield* new DashboardNotFound();
-		const blocked = (reason: DashboardLaunchBlockReason): DashboardLaunchResult => ({ ok: false, reason, message: blockedMessage(reason, connector.value.name) });
+		const brand = Branding.shortAppName(yield* Branding.currentAppName);
+		const blocked = (reason: DashboardLaunchBlockReason): DashboardLaunchResult => ({ ok: false, reason, message: blockedMessage(reason, connector.value.name, brand) });
 		const token = yield* tokenFor(userId, connector.value);
 		if (token.kind === "blocked") return blocked(token.reason);
 		const frappeOrigin = frappeOriginOf(connector.value.url);
-		const who = yield* identity(frappeOrigin, token.accessToken, token.scope);
+		const who = yield* identity(connector.value, token);
 		if (who.kind === "blocked") return blocked(who.reason);
 		const raw = randomBytes(32).toString("base64url");
 		yield* sql.withTransaction(
@@ -546,7 +564,7 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(connector)) return { kind: "invalid" } satisfies OpenedLaunch;
 		const fresh = yield* tokenFor(session.userId, connector.value);
 		if (fresh.kind === "blocked") return { kind: "blocked", reason: fresh.reason, parentOrigin: session.parentOrigin } satisfies OpenedLaunch;
-		const who = yield* identity(session.frappeOrigin, fresh.accessToken, fresh.scope);
+		const who = yield* identity(connector.value, fresh);
 		if (who.kind === "blocked") return { kind: "blocked", reason: who.reason, parentOrigin: session.parentOrigin } satisfies OpenedLaunch;
 		return { kind: "ok", session, path: launched.path, user: who.user, systemUser: who.systemUser } satisfies OpenedLaunch;
 	});

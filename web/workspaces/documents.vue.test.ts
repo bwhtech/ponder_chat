@@ -12,24 +12,34 @@ const stubs = await vi.hoisted(async () => {
 		name: "Button",
 		props: { label: { type: String, default: "" }, loading: Boolean, disabled: Boolean },
 		emits: ["click"],
-		setup: (props, { slots, emit }) => () =>
-			vue.h(
-				"button",
-				{ type: "button", "data-stub": "Button", "data-loading": String(props.loading), disabled: props.disabled, onClick: () => emit("click") },
-				[props.label, slots.default?.()],
-			),
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "Button", "data-loading": String(props.loading), disabled: props.disabled, onClick: () => emit("click") }, [
+					props.label,
+					slots.default?.(),
+				]),
 	});
 	type Option = { label: string; onClick: () => void };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
 		props: { options: { type: Array as () => Option[], default: () => [] } },
-		setup: (props, { slots }) => () =>
-			vue.h("div", { "data-stub": "Dropdown" }, [
-				slots.default?.(),
-				...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
-			]),
+		setup:
+			(props, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Dropdown" }, [
+					slots.default?.(),
+					...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+				]),
 	});
-	const slotted = (name: string) => vue.defineComponent({ name, setup: (_, { slots }) => () => vue.h("div", { "data-stub": name }, slots.default?.()) });
+	const slotted = (name: string) =>
+		vue.defineComponent({
+			name,
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h("div", { "data-stub": name }, slots.default?.()),
+		});
 	return { Button, Dropdown, slotted };
 });
 
@@ -66,6 +76,8 @@ import { ApiError } from "../api";
 import DocumentDetails from "./DocumentDetails.vue";
 import DocumentRow from "./DocumentRow.vue";
 import DocumentSummary from "./DocumentSummary.vue";
+import SourcesPanel from "./SourcesPanel.vue";
+import { clearWorkspaceUploads, useDocumentUpload } from "./upload";
 import WorkspaceDocuments from "./WorkspaceDocuments.vue";
 
 function doc(overrides: Partial<WorkspaceDocument> = {}): WorkspaceDocument {
@@ -102,6 +114,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	closePanel();
+	clearWorkspaceUploads("w1");
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	document.body.innerHTML = "";
@@ -125,7 +138,11 @@ describe("DocumentSummary", () => {
 		await open?.trigger("click");
 		expect(failed.emitted("retry")).toHaveLength(1);
 		expect(failed.emitted("open")).toHaveLength(1);
-		expect(mount(DocumentSummary, { props: { document: doc({ status: "failed" }), log: null } }).find("[data-slot=document-cause]").exists()).toBe(false);
+		expect(
+			mount(DocumentSummary, { props: { document: doc({ status: "failed" }), log: null } })
+				.find("[data-slot=document-cause]")
+				.exists(),
+		).toBe(false);
 	});
 });
 
@@ -136,7 +153,10 @@ describe("DocumentRow", () => {
 		await wrapper.get("[data-slot=document-name]").trigger("click");
 		await wrapper.get("[data-option=Details]").trigger("click");
 		await wrapper.get("[data-option=Delete]").trigger("click");
-		await wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "Try again")?.trigger("click");
+		await wrapper
+			.findAll("[data-stub=Button]")
+			.find((button) => button.text() === "Try again")
+			?.trigger("click");
 		expect(wrapper.emitted("open")).toHaveLength(1);
 		expect(wrapper.emitted("details")?.[0]?.[0]).toBeInstanceOf(HTMLElement);
 		expect(wrapper.emitted("delete")).toHaveLength(1);
@@ -148,8 +168,16 @@ describe("DocumentRow", () => {
 		expect(asking.find("[data-slot=document-status]").exists()).toBe(false);
 		const reading = mount(DocumentRow, { props: { document: doc({ status: "reading" }), editable: false, retrying: false } });
 		expect(reading.get("[data-slot=document-status]").text()).toBe("Indexing…");
-		expect(mount(DocumentRow, { props: { document: doc({ status: "reading" }), editable: true, retrying: false } }).get("[data-slot=document-status]").text()).toBe("2 KB · Indexing…");
-		expect(mount(DocumentRow, { props: { document: doc(), editable: true, retrying: false } }).get("[data-slot=document-status]").text()).toBe("2 KB");
+		expect(
+			mount(DocumentRow, { props: { document: doc({ status: "reading" }), editable: true, retrying: false } })
+				.get("[data-slot=document-status]")
+				.text(),
+		).toBe("2 KB · Indexing…");
+		expect(
+			mount(DocumentRow, { props: { document: doc(), editable: true, retrying: false } })
+				.get("[data-slot=document-status]")
+				.text(),
+		).toBe("2 KB");
 	});
 });
 
@@ -195,7 +223,10 @@ describe("DocumentDetails", () => {
 		const wrapper = mount(DocumentDetails, { props: { request, logOpen: false } });
 		await vi.advanceTimersByTimeAsync(0);
 		expect(wrapper.text()).toContain("Log down");
-		await wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "Try again")?.trigger("click");
+		await wrapper
+			.findAll("[data-stub=Button]")
+			.find((button) => button.text() === "Try again")
+			?.trigger("click");
 		await vi.advanceTimersByTimeAsync(0);
 		expect(wrapper.text()).not.toContain("Log down");
 		// The poll goes on while it is Indexing; a failed poll keeps the steps.
@@ -268,13 +299,19 @@ describe("DocumentDetails", () => {
 
 		const opened = vi.fn<(url?: string | URL, target?: string, features?: string) => Window | null>().mockReturnValue(null);
 		vi.stubGlobal("open", opened);
-		await wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "Open file")?.trigger("click");
+		await wrapper
+			.findAll("[data-stub=Button]")
+			.find((button) => button.text() === "Open file")
+			?.trigger("click");
 		expect(panelItem.value?.type).toBe("file");
 		wrapper.unmount();
 
 		const unknown = open(doc({ mediaType: "application/zip", name: "a.zip" }));
 		const other = mount(DocumentDetails, { props: { request: unknown.request, logOpen: false } });
-		await other.findAll("[data-stub=Button]").find((button) => button.text() === "Open file")?.trigger("click");
+		await other
+			.findAll("[data-stub=Button]")
+			.find((button) => button.text() === "Open file")
+			?.trigger("click");
 		expect(opened).toHaveBeenCalledWith(expect.stringContaining("/api/"), "_blank", "noopener");
 
 		// Closed meanwhile: a retry still tells the row, but reads nothing.
@@ -296,7 +333,10 @@ describe("DocumentDetails", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		closePanel();
 		await nextTick();
-		await wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "Try again")?.trigger("click");
+		await wrapper
+			.findAll("[data-stub=Button]")
+			.find((button) => button.text() === "Try again")
+			?.trigger("click");
 		await vi.advanceTimersByTimeAsync(0);
 		expect(mocks.fetchDocumentLog).toHaveBeenCalledTimes(1);
 	});
@@ -330,7 +370,10 @@ describe("WorkspaceDocuments", () => {
 		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(1);
 		expect(wrapper.get("[data-slot=document-upload-errors]").text()).toBe("Too big");
 
-		await wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "Upload")?.trigger("click");
+		await wrapper
+			.findAll("[data-stub=Button]")
+			.find((button) => button.text() === "Upload")
+			?.trigger("click");
 		expect(click).toHaveBeenCalledTimes(2);
 		await wrapper.setProps({ dropping: true });
 		expect(wrapper.find("[data-slot=document-drop]").exists()).toBe(true);
@@ -388,5 +431,89 @@ describe("WorkspaceDocuments", () => {
 	it("shows no upload to someone who can only ask", () => {
 		const wrapper = list([doc()], false);
 		expect(wrapper.find("[data-slot=document-picker]").exists()).toBe(false);
+	});
+
+	it("caps inline preview at 4 documents, puts failed/indexing first, and emits browse", async () => {
+		const many = [
+			doc({ id: "d1", name: "a.pdf", status: "ready" }),
+			doc({ id: "d2", name: "b.pdf", status: "ready" }),
+			doc({ id: "d3", name: "c.pdf", status: "ready" }),
+			doc({ id: "d4", name: "d.pdf", status: "ready" }),
+			doc({ id: "d5", name: "slow.pdf", status: "reading" }),
+			doc({ id: "d6", name: "broken.pdf", status: "failed" }),
+		];
+		const wrapper = list(many, true);
+		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(4);
+		expect(wrapper.findAll("[data-slot=document-name]").map((el) => el.text())).toEqual(["broken.pdf", "slow.pdf", "a.pdf", "b.pdf"]);
+		expect(wrapper.get("[data-slot=sources-count]").text()).toBe("6");
+		expect(wrapper.get("[data-slot=sources-failed-count]").text()).toBe("1 failed");
+		expect(wrapper.get("[data-slot=sources-reading-count]").text()).toBe("1 indexing");
+		const browse = wrapper.get("[data-slot=sources-browse-all]");
+		expect(browse.text()).toContain("Browse all 6 sources");
+		await browse.trigger("click");
+		expect(wrapper.emitted("browse")).toHaveLength(1);
+	});
+});
+
+describe("SourcesPanel", () => {
+	it("shows live upload queue (Uploading, Pending, Failed), search, status filters, and document actions", async () => {
+		const docs = shallowRef<WorkspaceDocument[]>([doc({ id: "d1", name: "alpha.pdf", status: "ready" }), doc({ id: "d2", name: "broken.pdf", status: "failed" })]);
+		const uploader = useDocumentUpload(
+			() => "w1",
+			() => docs.value,
+			(next) => (docs.value = next),
+		);
+		const first = deferred<WorkspaceDocument>();
+		const second = deferred<WorkspaceDocument>();
+		mocks.uploadDocument.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+		const uploadPromise = uploader.upload([new File(["1"], "one.pdf"), new File(["2"], "two.pdf")]);
+
+		const wrapper = mount(SourcesPanel, {
+			props: {
+				request: {
+					workspaceId: "w1",
+					workspaceName: "Audit",
+					editable: true,
+					documents: () => docs.value,
+					onChanged: (next: WorkspaceDocument[]) => {
+						docs.value = next;
+					},
+					onUpload: uploader.upload,
+				},
+			},
+		});
+		await nextTick();
+
+		expect(wrapper.get("[data-slot=upload-queue-summary]").text()).toContain("Uploading 1 · 1 pending");
+		expect(wrapper.findAll("[data-slot=upload-queue-item]").map((el) => el.attributes("data-upload-status"))).toEqual(["uploading", "pending"]);
+
+		// Filter to Uploading only
+		await wrapper.get("[data-slot=sources-filter-uploading]").trigger("click");
+		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(0);
+		expect(wrapper.findAll("[data-slot=upload-queue-item]")).toHaveLength(2);
+
+		// Filter to Needs attention
+		await wrapper.get("[data-slot=sources-filter-attention]").trigger("click");
+		expect(wrapper.findAll("[data-slot=workspace-document]").map((el) => el.text())).toEqual([expect.stringContaining("broken.pdf")]);
+
+		// Back to All and search
+		await wrapper.get("[data-slot=sources-filter-all]").trigger("click");
+		await wrapper.get("[data-slot=sources-search]").setValue("alpha");
+		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(1);
+		await wrapper.get("[data-slot=sources-search]").setValue("no-such-file");
+		expect(wrapper.get("[data-slot=sources-panel-empty]").text()).toContain("No sources match");
+		await wrapper.get("[data-slot=sources-search]").setValue("");
+
+		first.resolve(doc({ id: "d3", name: "one.pdf", status: "reading" }));
+		second.reject(new Error("Bad PDF"));
+		await uploadPromise;
+		await nextTick();
+
+		expect(wrapper.findAll("[data-slot=upload-queue-item]")).toHaveLength(1);
+		expect(wrapper.get("[data-slot=upload-queue-status]").text()).toBe("Bad PDF");
+		// Dismiss failed upload
+		await wrapper.get("[data-slot=upload-queue-item] [data-stub=Button]").trigger("click");
+		expect(wrapper.findAll("[data-slot=upload-queue-item]")).toHaveLength(0);
 	});
 });

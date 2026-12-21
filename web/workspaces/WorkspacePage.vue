@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { dashboardsFeature } from "../account";
 import { dialog } from "../dialogs";
 import EmptyState from "../EmptyState.vue";
-import { closePanel } from "../side-panel/panel";
+import { closePanel, viewWorkspaceSources } from "../side-panel/panel";
 import { toast } from "../toasts";
 import { useThreads, useWorkspaceThreads } from "../threads";
 import { firstGreeting, forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
@@ -38,15 +38,15 @@ import {
 } from "./store";
 
 /**
- * A workspace (`?w=<slug>`), in one column, the chat's: its name, the person's own chats in
- * it, then what the workspace is (its instructions, documents and people, WorkspaceAbout.vue),
- * and the composer, whose new chat is in this workspace, at the bottom, where the chat's own
- * box will be. While the person has no chat here, the workspace's sections are the page, under
- * setup cards for an editor until each step is done (WorkspaceOnboarding.vue). The sidebar's
- * row draws the header at once; which of these the page shows depends on the workspace and on
- * the person's chats in it, so the column fades in once both are here, and nothing in it moves
- * then. A workspace just made in this tab shows at once. A workspace the person cannot use is
- * not found. An older link by the workspace's id opens it too, and the slug takes its place.
+ * A workspace (`?w=<slug>`), in one column, the chat's: its name, the composer at the top
+ * whose new chat is in this workspace, then the person's own chats in it and what the
+ * workspace is (its instructions, documents and people, WorkspaceAbout.vue). While the person
+ * has no chat here, the workspace's sections are the page, under setup cards for an editor
+ * until each step is done (WorkspaceOnboarding.vue). The sidebar's row draws the header at
+ * once; which of these the page shows depends on the workspace and on the person's chats in
+ * it, so the column fades in once both are here, and nothing in it moves then. A workspace
+ * just made in this tab shows at once. A workspace the person cannot use is not found. An
+ * older link by the workspace's id opens it too, and the slug takes its place.
  *
  * A workspace opened before on this page, or fetched as the person pointed at its row, shows at
  * once from memory (cache.ts), with no fade, as a chat does; the server is asked then, and its
@@ -115,20 +115,8 @@ watch(
 );
 onBeforeUnmount(() => clearTimeout(greetTimer));
 
-/**
- * What Tab reaches scrolls clear of the message box: the page keeps scroll padding at the
- * bottom as tall as the box's row and its fade and inset (24px). The box grows with its text, files and
- * the credits alert, so the padding follows its height.
- */
-const FADE_PX = 24;
+/** The message box container: drags over it attach to the question instead of uploading to Sources. */
 const dock = ref<HTMLElement | null>(null);
-const dockHeight = ref(0);
-const dockObserver = new ResizeObserver(([entry]) => (dockHeight.value = entry ? Math.ceil(entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height) : 0));
-watch(dock, (now, before) => {
-	if (before) dockObserver.unobserve(before);
-	if (now) dockObserver.observe(now);
-});
-onBeforeUnmount(() => dockObserver.disconnect());
 /** The setup is done, and focus was on it: asking is what is left to do. */
 const composer = ref<ComposerHandle>();
 
@@ -315,6 +303,25 @@ function documentsChanged(documents: WorkspaceDocument[]) {
 	if (reading.value) startPolling();
 }
 
+/** Opens the workspace's Sources list and live upload queue in the right-hand side panel. */
+function browseSources(from: HTMLElement | null = null) {
+	const workspace = detail.value;
+	if (!workspace) return;
+	viewWorkspaceSources(
+		{
+			workspaceId: workspace.id,
+			workspaceName: workspace.name,
+			editable: canEdit(workspace),
+			documents: () => detail.value?.documents ?? [],
+			onChanged: documentsChanged,
+			onUpload: async (files) => {
+				await dropTarget()?.upload(files);
+			},
+		},
+		from,
+	);
+}
+
 /** A workspace connector added, edited, authenticated, toggled, disconnected or removed. */
 function connectorsChanged(connectors: WorkspaceConnector[]) {
 	if (!detail.value) return;
@@ -428,8 +435,9 @@ function askDelete() {
 </script>
 
 <template>
-	<header data-slot="chat-header" class="flex min-h-12 shrink-0 border-b border-outline-gray-1">
-		<div class="scroll-gutter-match flex min-w-0 items-center gap-2">
+	<header data-slot="chat-header" class="chat-header-grid flex min-h-12 shrink-0 border-b border-outline-gray-1">
+		<slot name="rail" />
+		<div class="scroll-gutter-match flex min-w-0 items-center gap-2 md:col-start-2">
 			<slot name="start" />
 			<h1 v-if="missing || loadError" class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9 md:sr-only">Workspace</h1>
 			<WorkspaceHeading
@@ -466,10 +474,9 @@ function askDelete() {
 		</div>
 	</div>
 
-	<!-- The page scrolls under its message box, which floats at the bottom of the column, where a chat's box
-	     sits. The box comes first, for the keyboard and screen readers, and shows last (order-last, sticky). It
-	     sits in the same scroller, so the wheel scrolls the page over it, and its own row is the room the page
-	     needs to scroll clear of it. -->
+	<!-- The message box sits at the top of the workspace column, above the person's chats (or setup)
+	     and the workspace's sections. It scrolls with the page and sits at z-20 so its $ skill menu
+	     opens over the sections below. -->
 	<div
 		v-else
 		data-slot="workspace-view"
@@ -478,30 +485,20 @@ function askDelete() {
 		@dragover="pageDragOver"
 		@drop="pageDrop"
 		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-y-contain [--scroll-fade-size:12px] sm:[scrollbar-gutter:stable_both-edges]"
-		:style="{ scrollPaddingBottom: `${dockHeight + FADE_PX}px` }"
 	>
-		<div class="flex min-h-full flex-col">
-			<div ref="dock" class="pointer-events-none sticky bottom-0 z-20 order-last" data-slot="workspace-dock">
-				<div class="mx-auto w-full max-w-[720px] px-4 sm:px-5">
-					<div class="pointer-events-auto relative min-w-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5">
-						<!-- The page's background behind the box, fading in over 12px above it, as a chat fades out above its box. -->
-						<div
-							class="pointer-events-none absolute -inset-x-4 -top-6 bottom-0 -z-10 bg-surface-base [mask-image:linear-gradient(to_bottom,transparent,#000_12px)] sm:-inset-x-5"
-							aria-hidden="true"
-						/>
-						<WorkspaceComposer
-							ref="composer"
-							:key="workspaceId"
-							:workspace-id="workspaceId"
-							:name="summary?.name ?? ''"
-							:disabled="!workspaceId || !ready"
-							@ask="emit('ask', $event)"
-						/>
-					</div>
-				</div>
+		<div class="mx-auto flex min-h-full w-full max-w-[720px] flex-col gap-6 px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-6 sm:px-5">
+			<div ref="dock" class="relative z-20" data-slot="workspace-dock">
+				<WorkspaceComposer
+					ref="composer"
+					:key="workspaceId"
+					:workspace-id="workspaceId"
+					:name="summary?.name ?? ''"
+					:disabled="!workspaceId || !ready"
+					@ask="emit('ask', $event)"
+				/>
 			</div>
-			<!-- The column fills the page while it waits, so the box stays at the bottom. Isolated at z-0 so no row controls can paint over the sticky dock. -->
-			<div class="relative z-0 isolate mx-auto w-full max-w-[720px] flex-1 px-4 pb-10 pt-6 sm:px-5" :aria-busy="!ready || undefined">
+			<!-- Isolated at z-0 so no row controls can paint over the composer's menus. -->
+			<div class="relative z-0 isolate flex-1" :aria-busy="!ready || undefined">
 				<p v-if="!ready" class="sr-only" role="status">Loading workspace…</p>
 				<Transition enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
 					<WorkspaceSkeleton v-if="slow && !ready" />
@@ -521,6 +518,7 @@ function askDelete() {
 							@share="share"
 							@dashboards="addDashboard"
 							@documents="documentsChanged"
+							@browse-sources="browseSources()"
 							@finished="composer?.focus()"
 						/>
 						<WorkspaceAbout
@@ -530,6 +528,7 @@ function askDelete() {
 							@instructions="editInstructions"
 							@share="share"
 							@documents="documentsChanged"
+							@browse-sources="browseSources($event)"
 							@connectors="connectorsChanged"
 							@dashboards="dashboardsChanged"
 						/>

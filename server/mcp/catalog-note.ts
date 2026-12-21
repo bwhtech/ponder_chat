@@ -1,4 +1,4 @@
-import { unavailableText, type CatalogData, type CatalogTool } from "./catalog.ts";
+import { unavailableText, type CatalogConnector, type CatalogData, type CatalogSkill, type CatalogTool } from "./catalog.ts";
 import { signature } from "./signature.ts";
 
 /**
@@ -9,9 +9,12 @@ import { signature } from "./signature.ts";
  *
  * When every tool's line fits in TOOL_LINES_BUDGET, the note also lists the tools with
  * their signatures, so with a few tools the model calls one without a search first.
+ * Connector skills (SEP-2640) are listed by their namespaced id and one-line description
+ * so the model can load them on demand with connector_skill.
  * No Node imports: the workflow loads this file.
  */
 const TOOL_LINES_BUDGET = 3_000;
+const SKILL_LINES_BUDGET = 4_000;
 const MAX_LINE_DESCRIPTION = 120;
 
 export function connectorNote(catalog: CatalogData): string {
@@ -20,16 +23,40 @@ export function connectorNote(catalog: CatalogData): string {
 	const unavailable = catalog.connectors.filter((connector) => connector.unavailable);
 	const toolLines = catalog.tools.map(toolLine);
 	const listsTools = toolLines.length > 0 && toolLines.join("\n").length <= TOOL_LINES_BUDGET;
+	const skills = skillLines(catalog.skills ?? []);
 	return [
 		"<connectors>",
 		"The apps the person connected to Ponder. Their tools are named <slug>__<tool>.",
-		...(usable.length ? usable.map((connector) => `- ${clean(connector.slug)}: ${clean(connector.name)}${connector.server && connector.server !== connector.name ? ` (${clean(connector.server)})` : ""}, ${plural(connector.tools, "tool")}`) : []),
+		...(usable.length ? usable.map(connectorSummary) : []),
 		...unavailable.map((connector) => `- ${clean(connector.slug)}: no tools now. ${clean(unavailableText(connector))}`),
+		...(skills.length ? ["Connector skills (load one with connector_skill before starting a matching task):", ...skills] : []),
 		...(listsTools ? ["All their tools, so you can call one with connector_call without a search:", ...toolLines] : []),
 		...(!listsTools && catalog.tools.length ? ["Find their tools with connector_search, then call one with connector_call."] : []),
-		...(catalog.leftOut ? [`The person has too many tools on, so Ponder left out ${plural(catalog.leftOut, "tool")}. If one you need is missing, ask them to turn off tools they don't use in Settings, Connectors.`] : []),
+		...(catalog.leftOut
+			? [
+					`The person has too many tools on, so Ponder left out ${plural(catalog.leftOut, "tool")}. If one you need is missing, ask them to turn off tools they don't use in Settings, Connectors.`,
+				]
+			: []),
 		"</connectors>",
 	].join("\n");
+}
+
+function connectorSummary(connector: CatalogConnector) {
+	const counts = connector.skills ? `${plural(connector.tools, "tool")}, ${plural(connector.skills, "skill")}` : plural(connector.tools, "tool");
+	return `- ${clean(connector.slug)}: ${clean(connector.name)}${connector.server && connector.server !== connector.name ? ` (${clean(connector.server)})` : ""}, ${counts}`;
+}
+
+function skillLines(skills: CatalogSkill[]): string[] {
+	const lines: string[] = [];
+	let chars = 0;
+	for (const skill of skills) {
+		const about = firstLine(skill.description);
+		const line = clean(`- ${skill.id}${about ? `: ${about}` : ""}`);
+		if (lines.length && chars + line.length + 1 > SKILL_LINES_BUDGET) break;
+		chars += line.length + 1;
+		lines.push(line);
+	}
+	return lines;
 }
 
 /**

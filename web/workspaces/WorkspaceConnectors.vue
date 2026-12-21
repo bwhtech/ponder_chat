@@ -19,7 +19,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ changed: [connectors: WorkspaceConnector[]] }>();
 
-const ADD = setupStep("connectors");
+const ADD = computed(() => setupStep("connectors"));
 const adapter = computed(() => workspaceConnectorAdapter(props.workspaceId));
 const section = ref<ConnectorsHandle>();
 

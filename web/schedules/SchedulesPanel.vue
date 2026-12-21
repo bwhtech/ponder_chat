@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "frappe-ui";
+import { brandName } from "../brand";
 import EmptyState from "../EmptyState.vue";
 import PanelBody from "../settings/PanelBody.vue";
 import PanelHeader from "../settings/PanelHeader.vue";
@@ -36,7 +37,7 @@ const create = () => (settings.schedule = "new");
 			data-slot="schedules-empty"
 			icon="lucide-calendar-clock"
 			title="No schedules yet"
-			body="Ask Ponder in a chat, or make one here. Each run opens a new chat."
+			:body="`Ask ${brandName} in a chat, or make one here. Each run opens a new chat.`"
 		>
 			<Button variant="solid" theme="gray" icon-left="lucide-plus" label="New schedule" class="touch-target" @click="create" />
 		</EmptyState>

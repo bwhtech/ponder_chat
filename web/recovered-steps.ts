@@ -8,11 +8,18 @@ type WebStep = { state: string; input?: { url?: unknown }; output?: { error?: un
  * it (#74): the reply found its way round, and a list of what failed is noise. A page the
  * person named in their message stays, so they see it was not read when the answer comes
  * from elsewhere. A failure the reply ends on stays too.
+ *
+ * A Sources answer can take several attempts with different wording. Wait for the reply
+ * to finish before showing a failure, and only show one if the last attempt failed.
  */
-export function withoutRecoveredFailures(reply: UIMessage, asked: UIMessage | undefined): UIMessage {
+export function withoutRecoveredFailures(reply: UIMessage, asked: UIMessage | undefined, streaming = false): UIMessage {
 	const named = new Set(asked?.parts.flatMap((part) => (part.type === "text" ? addressesIn(part.text).map(pageKey) : [])));
 	const last = reply.parts.findLastIndex((part) => part.type !== "step-start");
-	const parts = reply.parts.filter((part, index) => index >= last || !recoveredFailure(part, named));
+	const lastAsk = reply.parts.findLastIndex((part) => part.type === "tool-ask_sources");
+	const parts = reply.parts.filter((part, index) => {
+		if (part.type === "tool-ask_sources" && part.state === "output-error") return !streaming && index === lastAsk;
+		return index >= last || !recoveredFailure(part, named);
+	});
 	return parts.length === reply.parts.length ? reply : { ...reply, parts };
 }
 

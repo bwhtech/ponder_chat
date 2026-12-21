@@ -6,7 +6,7 @@ import type { UIMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import { AUTO_MODEL_ID, isAuto } from "./auto-model.ts";
 import { ARTIFACT_CDNS } from "./cdns.ts";
-import { CONNECTOR_CALL, CONNECTOR_SEARCH } from "./connectors.ts";
+import { CONNECTOR_CALL, CONNECTOR_SEARCH, CONNECTOR_SKILL } from "./connectors.ts";
 import { displayName, nameFromEmail } from "./display-name.ts";
 import { COMPONENT_NAMES, genuiLibrary, genuiPrompt, GENUI_PROMPT_OPTIONS, SHOW_UI } from "./genui.ts";
 import { closeOpenCalls } from "./open-calls.ts";
@@ -47,7 +47,7 @@ describe("names", () => {
 describe("shared names and limits", () => {
 	it("are the ones both sides use", () => {
 		expect(ARTIFACT_CDNS.every((cdn) => cdn.startsWith("https://"))).toBe(true);
-		expect([CONNECTOR_SEARCH, CONNECTOR_CALL]).toEqual(["connector_search", "connector_call"]);
+		expect([CONNECTOR_SEARCH, CONNECTOR_CALL, CONNECTOR_SKILL]).toEqual(["connector_search", "connector_call", "connector_skill"]);
 		expect(THREAD_CHANGED).toBe("data-thread-changed");
 		expect(MAX_INSTRUCTIONS).toBe(20_000);
 	});
@@ -115,7 +115,14 @@ describe("closeOpenCalls", () => {
 });
 
 describe("Schedules", () => {
-	const view = (fields: Partial<ScheduleView>) => ({ enabled: true, rule: { freq: "daily" as const, hour: 9, minute: 0 }, timezone: "Asia/Kolkata", lastRunAt: null, lastRunStatus: null, ...fields });
+	const view = (fields: Partial<ScheduleView>) => ({
+		enabled: true,
+		rule: { freq: "daily" as const, hour: 9, minute: 0 },
+		timezone: "Asia/Kolkata",
+		lastRunAt: null,
+		lastRunStatus: null,
+		...fields,
+	});
 
 	it("says a schedule's state", () => {
 		expect(scheduleState(view({ lastRunStatus: "needs_approval" }))).toBe("needs-approval");
@@ -188,9 +195,10 @@ describe("skill files", () => {
 	});
 
 	it("reads quoted values, folded and literal blocks, and CRLF files", () => {
-		const folded = "---\r\nname: notes\r\ndescription: >\r\n  Long description\r\n\r\n  over lines\r\nother: |\r\n  keep\r\n  lines\r\nquoted: 'it''s'\r\nnot a key line\r\n---\r\nBody";
+		const folded =
+			"---\r\nname: notes\r\ndescription: >\r\n  Long description\r\n\r\n  over lines\r\nother: |\r\n  keep\r\n  lines\r\nquoted: 'it''s'\r\nnot a key line\r\n---\r\nBody";
 		expect(parseSkillFile(folded)).toEqual({ name: "notes", description: "Long description over lines", automatic: true, body: "Body" });
-		expect(parseSkillFile("---\ndescription: \"a \\\"b\\\"\"\n---")).toEqual({ name: "", description: 'a "b"', automatic: true, body: "" });
+		expect(parseSkillFile('---\ndescription: "a \\"b\\""\n---')).toEqual({ name: "", description: 'a "b"', automatic: true, body: "" });
 		expect(parseSkillFile("no frontmatter")).toBeNull();
 	});
 
@@ -202,8 +210,7 @@ describe("skill files", () => {
 	});
 });
 
-const isRenderer = (value: unknown): value is { render: () => unknown } =>
-	typeof value === "object" && value !== null && "render" in value && typeof value.render === "function";
+const isRenderer = (value: unknown): value is { render: () => unknown } => typeof value === "object" && value !== null && "render" in value && typeof value.render === "function";
 
 describe("cards (genui)", () => {
 	it("defines every component, and a prompt that names the tool and the components", () => {

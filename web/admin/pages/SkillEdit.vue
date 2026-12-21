@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
 import { checkSkill, MAX_DESCRIPTION, parseSkillFile, skillTitle, toSkillName, type SkillFields } from "../../../shared/skill-file";
 import { Response } from "frappe-ui-ai-elements";
+import { brandName } from "../../brand";
 import { admin, ApiError, unwrap, type SkillDetail } from "../api";
 import NewSkillDialog from "../components/NewSkillDialog.vue";
 import MarkdownEditor from "../../MarkdownEditor.vue";
@@ -74,7 +75,7 @@ watch(
 	},
 );
 
-const errors = computed(() => [...new Set([...checkSkill(form.value, form.value.enabled), ...serverErrors.value])]);
+const errors = computed(() => [...new Set([...checkSkill(form.value, form.value.enabled, brandName.value), ...serverErrors.value])]);
 watch(form, () => (serverErrors.value = []), { deep: true });
 const dirty = computed(() => (Object.keys(form.value) as (keyof Form)[]).some((key) => form.value[key] !== saved.value[key]));
 
@@ -90,9 +91,7 @@ async function save() {
 	if (errors.value.length) return toast.error(errors.value[0]!);
 	saving.value = true;
 	try {
-		const result = await unwrap(
-			admin.skills[":id"].$put({ param: { id: props.id }, json: { ...form.value, expectedUpdatedAt: skill.value?.updatedAt } }),
-		);
+		const result = await unwrap(admin.skills[":id"].$put({ param: { id: props.id }, json: { ...form.value, expectedUpdatedAt: skill.value?.updatedAt } }));
 		show(result);
 		toast.success(result.enabled ? "Saved. New replies use it now." : "Saved");
 	} catch (e) {
@@ -204,7 +203,12 @@ function onKeydown(event: KeyboardEvent) {
 					<TabButtons v-model="tab" :options="tabs" class="w-max" />
 					<span class="ml-auto truncate text-sm text-ink-gray-6">Instructions · {{ words }} words</span>
 				</div>
-				<MarkdownEditor v-if="tab === 'edit'" v-model="form.body" placeholder="Write the steps Ponder follows, as you would brief a new colleague." class="mt-3 min-h-0 flex-1" />
+				<MarkdownEditor
+					v-if="tab === 'edit'"
+					v-model="form.body"
+					:placeholder="`Write the steps ${brandName} follows, as you would brief a new colleague.`"
+					class="mt-3 min-h-0 flex-1"
+				/>
 				<div v-else class="mt-3 min-h-0 flex-1 overflow-y-auto rounded-4 border border-outline-gray-2 p-5">
 					<Response v-if="form.body.trim()" :content="form.body" class="max-w-[770px]" />
 					<p v-else class="text-p-sm text-ink-gray-6">No instructions yet.</p>
@@ -221,30 +225,24 @@ function onKeydown(event: KeyboardEvent) {
 				</Alert>
 
 				<div class="space-y-4">
-					<FormControl
-						v-model="form.name"
-						label="Name"
-						required
-						autocomplete="off"
-						:description="`People type $${form.name || 'name'} to use it.`"
-					/>
+					<FormControl v-model="form.name" label="Name" required autocomplete="off" :description="`People type $${form.name || 'name'} to use it.`" />
 					<FormControl
 						v-model="form.description"
 						type="textarea"
 						label="Description"
 						required
 						:rows="4"
-						:description="`Tells Ponder when to use it. ${form.description.length} of ${MAX_DESCRIPTION} characters.`"
+						:description="`Tells ${brandName} when to use it. ${form.description.length} of ${MAX_DESCRIPTION} characters.`"
 					/>
 				</div>
 
 				<div class="space-y-4 border-t border-outline-gray-1 pt-5">
 					<Switch v-model="form.enabled" label="On for everyone" />
-					<Switch v-model="form.automatic" label="Ponder can use it on its own" description="Off: only when someone types its name." />
+					<Switch v-model="form.automatic" :label="`${brandName} can use it on its own`" description="Off: only when someone types its name." />
 				</div>
 
 				<div class="space-y-3 border-t border-outline-gray-1 pt-5">
-					<p class="text-sm text-ink-gray-6">What Ponder sees first</p>
+					<p class="text-sm text-ink-gray-6">What {{ brandName }} sees first</p>
 					<p v-if="form.automatic" class="break-words rounded-4 bg-surface-gray-1 p-3 font-mono text-xs leading-5 text-ink-gray-7">
 						- {{ form.name || "name" }}: {{ form.description || "…" }}
 					</p>

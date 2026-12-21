@@ -1,5 +1,6 @@
 import type { ViewedFile } from "frappe-ui-ai-elements";
 import { ApiError, client, unwrap } from "../api";
+import { features, overDocumentLimit } from "../features";
 import { isRecord } from "../json";
 import { count } from "../numbers";
 
@@ -31,8 +32,6 @@ export type LogStep = "uploaded" | "reindexed" | "ready" | "failed";
 export type LogEntry = { generation: number; step: LogStep; at: string; detail: Record<string, string | number | boolean | null>; costUsd: number | null };
 export type DocumentLog = { document: WorkspaceDocument; steps: LogEntry[] };
 
-/** The same limit as a chat attachment (server/files.ts). */
-export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 /** The file picker's types: the server decides, and says why it refuses one. */
 export const DOCUMENT_TYPES = "application/pdf,.pdf";
 
@@ -40,10 +39,10 @@ const param = (workspaceId: string, documentId?: string) => ({ id: encodeURIComp
 
 /**
  * Sends one file. A form, not the typed client: the route reads the form itself. A file over
- * the limit is refused here, in the server's words, so ten megabytes are not sent for nothing.
+ * the limit is refused here, in the server's words, so it is not sent for nothing.
  */
 export async function uploadDocument(workspaceId: string, file: File): Promise<WorkspaceDocument> {
-	if (file.size > MAX_DOCUMENT_BYTES) throw new ApiError(`“${file.name}” is larger than 10 MB.`, 413);
+	if (await overDocumentLimit(file)) throw new ApiError(`“${file.name}” is larger than ${features.value.maxDocumentMb} MB.`, 413);
 	const body = new FormData();
 	body.append("file", file);
 	const response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/documents`, { method: "POST", body });
@@ -80,7 +79,10 @@ export function sourcePageImage(workspaceId: string, sourceId: string, page: num
 export async function fetchQuoteMarks(workspaceId: string, sourceId: string, page: number, quote: string): Promise<{ x: number; y: number; w: number; h: number }[]> {
 	if (!quote.trim()) return [];
 	const answer = await unwrap(
-		client.api.workspaces[":id"].sources[":source"].pages[":page"].highlight.$get({ param: { id: encodeURIComponent(workspaceId), source: encodeURIComponent(sourceId), page: String(page) }, query: { quote } }),
+		client.api.workspaces[":id"].sources[":source"].pages[":page"].highlight.$get({
+			param: { id: encodeURIComponent(workspaceId), source: encodeURIComponent(sourceId), page: String(page) },
+			query: { quote },
+		}),
 		"The quote could not be found on the page.",
 	);
 	return "highlight" in answer ? answer.highlight : [];
@@ -94,6 +96,13 @@ export function fileSize(bytes: number) {
 }
 
 export const STATUS_LABELS: Record<DocumentStatus, string> = { reading: "Indexing…", ready: "Ready", failed: "Failed" };
+
+const STATUS_RANK: Record<DocumentStatus, number> = { failed: 0, reading: 1, ready: 2 };
+
+/** Keeps failed and indexing documents at the top so progressive disclosure never hides them. */
+export function sortDocumentsForDisplay(documents: readonly WorkspaceDocument[]) {
+	return [...documents].sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status]);
+}
 
 /** How far an Indexing document is, in a few words: "45%". None when there is nothing to count. */
 export function progressText(progress: DocumentProgress | null) {

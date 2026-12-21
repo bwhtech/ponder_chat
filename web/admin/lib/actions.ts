@@ -1,4 +1,5 @@
 import { dialog, toast } from "frappe-ui";
+import { brandName } from "../../brand";
 import { admin, unwrap, type Person } from "../api";
 import { refreshCounts } from "../store";
 
@@ -85,10 +86,7 @@ function cancelInvite(person: Person, handlers: Handlers) {
 function setRole(person: Person, role: "admin" | "user", handlers: Handlers) {
 	dialog.confirm({
 		title: role === "admin" ? `Make ${person.name} an admin?` : `Remove ${person.name}'s admin role?`,
-		message:
-			role === "admin"
-				? "Admins can open this page, invite and ban people, and change credits."
-				: "They keep using the chat, but can no longer open this page.",
+		message: role === "admin" ? "Admins can open this page, invite and ban people, and change credits." : "They keep using the chat, but can no longer open this page.",
 		confirmLabel: role === "admin" ? "Make admin" : "Remove admin role",
 		onConfirm: async () => {
 			await unwrap(one.role.$put({ ...byId(person), json: { role } }));
@@ -117,7 +115,7 @@ function signOutEverywhere(person: Person, handlers: Handlers) {
 function unlinkMicrosoft(person: Person, handlers: Handlers) {
 	dialog.confirm({
 		title: `Unlink ${person.name}'s Microsoft account?`,
-		message: `Their next sign-in with Microsoft links the account that shows ${person.email}. Do this when their Microsoft account was made again and Ponder refuses it.`,
+		message: `Their next sign-in with Microsoft links the account that shows ${person.email}. Do this when their Microsoft account was made again and ${brandName.value} refuses it.`,
 		confirmLabel: "Unlink",
 		onConfirm: async () => {
 			await unwrap(one.microsoft.$delete(byId(person)));

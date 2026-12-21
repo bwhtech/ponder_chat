@@ -1,11 +1,12 @@
 import { dialog, toast } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
+import { MAX_DOCUMENT_MB, MAX_FILE_MB, MIN_FILE_MB } from "../../../shared/file-size";
 import { admin, unwrap, type Admin, type KeyStatus, type Settings } from "../api";
 import { settings } from "../store";
 import { creditValue, money } from "./format";
 
 /**
- * The General settings: the credit fields with their checks and Save, how PDFs are read,
+ * The General settings: the credit and file size fields with their checks and Save, how PDFs are read,
  * Auto's cost level, the summary, title and suggestions models and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
  * each make one, which loads the saved values. Reactive, so a template reads
  * `form.defaultCredits` and binds `v-model` to it.
@@ -18,6 +19,8 @@ export function useSettingsForm() {
 	const perUsd = ref("");
 	/** Empty for no limit. */
 	const orgCredits = ref("");
+	const maxFileMb = ref("");
+	const maxDocumentMb = ref("");
 	const pdfTextOnServer = ref(true);
 	const savingPdf = ref(false);
 	const compactionModel = ref("");
@@ -67,6 +70,8 @@ export function useSettingsForm() {
 			autoCostTier: next.autoCostTier,
 			schedulesEnabled: next.schedulesEnabled,
 			maxSchedulesPerUser: next.maxSchedulesPerUser,
+			maxFileMb: next.maxFileMb,
+			maxDocumentMb: next.maxDocumentMb,
 		};
 		Object.assign(settings, saved.value);
 		schedulesEnabled.value = next.schedulesEnabled;
@@ -80,6 +85,8 @@ export function useSettingsForm() {
 		defaultCredits.value = String(next.defaultDailyCredits);
 		perUsd.value = String(next.creditsPerUsd);
 		orgCredits.value = next.orgDailyCredits === null ? "" : String(next.orgDailyCredits);
+		maxFileMb.value = String(next.maxFileMb);
+		maxDocumentMb.value = String(next.maxDocumentMb);
 	}
 
 	const wholeNumber = (value: string, min: number) => {
@@ -90,15 +97,33 @@ export function useSettingsForm() {
 	const perUsdError = computed(() => (wholeNumber(perUsd.value, 1) ? "" : "Enter a whole number, 1 or more."));
 	const orgError = computed(() => (orgCredits.value.trim() === "" || wholeNumber(orgCredits.value, 0) ? "" : "Enter a whole number, or leave it empty."));
 
+	const inRange = (value: string, max: number) => (wholeNumber(value, MIN_FILE_MB) && Number(value) <= max ? "" : `Enter a whole number from ${MIN_FILE_MB} to ${max}.`);
+	const maxFileMbError = computed(() => inRange(maxFileMb.value, MAX_FILE_MB));
+	const maxDocumentMbError = computed(() => inRange(maxDocumentMb.value, MAX_DOCUMENT_MB));
+
 	const valueChanged = computed(() => perUsd.value !== String(saved.value?.creditsPerUsd));
 	const creditsChanged = computed(() => defaultCredits.value !== String(saved.value?.defaultDailyCredits) || valueChanged.value);
 	const orgChanged = computed(() => orgCredits.value.trim() !== String(saved.value?.orgDailyCredits ?? ""));
-	const changed = computed(() => creditsChanged.value || orgChanged.value);
-	const canSave = computed(() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value && !orgError.value);
+	const maxFileMbChanged = computed(() => maxFileMb.value !== String(saved.value?.maxFileMb));
+	const maxDocumentMbChanged = computed(() => maxDocumentMb.value !== String(saved.value?.maxDocumentMb));
+	const changed = computed(() => creditsChanged.value || orgChanged.value || maxFileMbChanged.value || maxDocumentMbChanged.value);
+	const canSave = computed(
+		() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value && !orgError.value && !maxFileMbError.value && !maxDocumentMbError.value,
+	);
 
 	async function apply() {
 		saving.value = true;
 		try {
+			if (maxFileMbChanged.value) {
+				const limit = await unwrap(admin.settings["max-file-size"].$put({ json: { mb: Number(maxFileMb.value) } }));
+				if (saved.value) saved.value.maxFileMb = limit.maxFileMb;
+				settings.maxFileMb = limit.maxFileMb;
+			}
+			if (maxDocumentMbChanged.value) {
+				const limit = await unwrap(admin.settings["max-document-size"].$put({ json: { mb: Number(maxDocumentMb.value) } }));
+				if (saved.value) saved.value.maxDocumentMb = limit.maxDocumentMb;
+				settings.maxDocumentMb = limit.maxDocumentMb;
+			}
 			// Shown once both are saved: a failed second one keeps the fields as typed, for Save again.
 			let next: Settings | undefined;
 			if (creditsChanged.value) next = await unwrap(admin.settings.$put({ json: { defaultDailyCredits: Number(defaultCredits.value), creditsPerUsd: Number(perUsd.value) } }));
@@ -280,6 +305,8 @@ export function useSettingsForm() {
 		defaultCredits,
 		perUsd,
 		orgCredits,
+		maxFileMb,
+		maxDocumentMb,
 		pdfTextOnServer,
 		savingPdf,
 		compactionModel,
@@ -303,6 +330,8 @@ export function useSettingsForm() {
 		defaultError,
 		perUsdError,
 		orgError,
+		maxFileMbError,
+		maxDocumentMbError,
 		canSave,
 		save,
 		setPdfReading,

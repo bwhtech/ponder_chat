@@ -12,6 +12,10 @@ hk install
 - **Pre-push** (`hk.pkl`): runs `no-suppressions`, `bun fmt --check`, `bun check` (TypeScript 7), and `bun lint` in parallel (~6.5s locally), matching CI's fast checks.
 - Do not bypass hooks with `--no-verify`.
 
+## Branding / White-Label Name
+
+Always use the configured white-label app name in user-facing copy, UI labels, error messages, emails, OAuth metadata, and system prompts (`brandName` or `appName` from `web/brand.ts` on the frontend; `Branding.appName` / `Branding.shortAppName` from `server/branding/Branding.ts` on the server). Never hardcode `"Ponder"` or `"Ponder Chat"` in user-facing text.
+
 ## Ponder Chat releases
 
 Follow [Release Ponder Chat](README.md#release-ponder-chat) for every version, including patches.

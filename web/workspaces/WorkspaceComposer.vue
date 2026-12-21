@@ -18,8 +18,8 @@ import WebTools from "../WebTools.vue";
  * The workspace page's message box: a question here starts a new chat in this workspace
  * (Shell.vue hands it to the chat, first-message.ts). The same box as a chat's, with $ for
  * skills; the placeholder names the workspace. What was typed stays per workspace, as a
- * chat's draft does. Web starts off, so the chat answers from the workspace's Sources (web-tools.ts). The box floats at the bottom of the page, where the chat's own box is, so
- * the $ menu opens above it, as in a chat.
+ * chat's draft does. Web starts off, so the chat answers from the workspace's Sources (web-tools.ts). The box sits at the top of the workspace column, so
+ * the $ menu opens below it.
  */
 const props = defineProps<{ workspaceId: string; name: string; disabled?: boolean }>();
 const emit = defineEmits<{ ask: [message: FirstMessage] }>();
@@ -67,6 +67,7 @@ function ask({ text, files }: { text: string; files: File[] }) {
 		>
 			<SkillMenu
 				v-if="skills.open.value && skillQuery"
+				placement="below"
 				:items="skills.matches.value"
 				:query="skillQuery.query"
 				:active="skills.active.value"

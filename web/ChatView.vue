@@ -15,7 +15,7 @@ import { useReplySuggestions } from "./reply-suggestions";
 import { closeOpenCalls, useMessageQueue, waitingOnPerson, type Queued } from "./message-queue";
 import { isAuto } from "../shared/auto-model";
 import type { DashboardContextInput } from "../shared/dashboards";
-import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models } from "./models";
+import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models, overUploadLimit } from "./models";
 import { chosenCitations, citationLabel, citationPart, withComment, type Citation } from "./cite/citations";
 import type { CiteAnchor, PendingCite } from "./cite/selection";
 import { SkillMenu, useSkillPicker } from "./skills/picker";
@@ -641,6 +641,12 @@ async function stopRun() {
 async function upload(files: File[]): Promise<FileUIPart[] | null> {
 	uploadError.value = "";
 	if (!files.length) return [];
+	const refused = await Promise.all(files.map(overUploadLimit));
+	const tooLarge = files.find((_, index) => refused[index]);
+	if (tooLarge) {
+		uploadError.value = `"${tooLarge.name}" is larger than ${features.value.maxFileMb} MB.`;
+		return null;
+	}
 	uploading.value = true;
 	try {
 		return await Promise.all(
@@ -763,7 +769,7 @@ function replyModelId(message: UIMessage) {
 								<div class="contents" :data-cite-source="message.role === 'assistant' && !isStreaming(message) ? message.id : undefined">
 									<MessageParts
 										v-if="editing?.id !== message.id"
-										:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1])))"
+										:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1], isStreaming(message))))"
 										:streaming="isStreaming(message)"
 										:reasoning-duration="reasoningSeconds"
 										@approve="answerApproval($event, true)"

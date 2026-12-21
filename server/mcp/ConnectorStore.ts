@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { OAuthAuthorizationServerInformation, OAuthClientInformation, OAuthTokens } from "@ai-sdk/mcp";
+import type { OAuthDiscoveryState, StoredOAuthClientInformation, StoredOAuthTokens } from "@modelcontextprotocol/client";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -53,6 +53,31 @@ export type ToolInfo = {
 	destructive: boolean;
 };
 
+/** A file belonging to an MCP skill, with its SHA-256 digest and raw byte length (SEP-2640). */
+const SkillResourceSchema = Schema.Struct({
+	uri: Schema.String,
+	digest: Schema.String,
+	size: Schema.Number,
+});
+export type SkillResource = { uri: string; digest: string; size: number };
+
+const SkillFrontmatterSchema = Schema.declare(
+	(value): value is { name: string; description: string; [key: string]: unknown } =>
+		Predicate.isObject(value) && typeof value.name === "string" && typeof value.description === "string",
+);
+
+/** One SEP-2640 Skill manifest as the server returned it from skills/list or skills/get. */
+const SkillInfoSchema = Schema.Struct({
+	uri: Schema.String,
+	frontmatter: SkillFrontmatterSchema,
+	resources: Schema.Union([Schema.mutable(Schema.Array(SkillResourceSchema)), Schema.Literal("dynamic")]),
+});
+export type SkillInfo = {
+	uri: string;
+	frontmatter: { name: string; description: string; [key: string]: unknown };
+	resources: SkillResource[] | "dynamic";
+};
+
 export const ServerInfoSchema = Schema.Struct({
 	name: Schema.optional(Schema.String),
 	title: Schema.optional(Schema.String),
@@ -66,20 +91,23 @@ const sdkObject = <T>() => Schema.declare((value): value is T => Predicate.isObj
 
 export const CredentialsSchema = Schema.Struct({
 	headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-	client: Schema.optional(sdkObject<OAuthClientInformation>()),
+	client: Schema.optional(sdkObject<StoredOAuthClientInformation>()),
 	clientIsDynamic: Schema.optional(Schema.Boolean),
-	authServer: Schema.optional(sdkObject<OAuthAuthorizationServerInformation>()),
-	tokens: Schema.optional(sdkObject<OAuthTokens>()),
+	frappeSiteResource: Schema.optional(Schema.Boolean),
+	discoveryState: Schema.optional(sdkObject<OAuthDiscoveryState>()),
+	tokens: Schema.optional(sdkObject<StoredOAuthTokens>()),
 });
 export const CredentialsJson = Schema.fromJsonString(CredentialsSchema);
 
 export type Credentials = {
 	headers?: Record<string, string>;
-	client?: OAuthClientInformation;
+	client?: StoredOAuthClientInformation;
 	/** The client came from dynamic registration, so the SDK may register again when it is refused. */
 	clientIsDynamic?: boolean;
-	authServer?: OAuthAuthorizationServerInformation;
-	tokens?: OAuthTokens;
+	/** Keep the same Frappe resource for sign-in, code exchange and refresh. */
+	frappeSiteResource?: boolean;
+	discoveryState?: OAuthDiscoveryState;
+	tokens?: StoredOAuthTokens;
 };
 
 export type Connection = {
@@ -101,6 +129,7 @@ export type Connection = {
 	expiresAt: Date | null;
 	serverInfo: ServerInfo | null;
 	tools: ToolInfo[];
+	skills: SkillInfo[];
 	toolsCheckedAt: Date | null;
 	toolRules: Record<string, Rule>;
 	lastError: string | null;
@@ -130,6 +159,7 @@ export const Row = Schema.Struct({
 	expires_at: Schema.NullOr(Schema.Date),
 	server_info: Schema.NullOr(ServerInfoSchema),
 	tools: Schema.mutable(Schema.Array(ToolInfoSchema)),
+	skills: Schema.mutable(Schema.Array(SkillInfoSchema)),
 	tools_checked_at: Schema.NullOr(Schema.Date),
 	tool_rules: Schema.Record(Schema.String, RuleSchema),
 	last_error: Schema.NullOr(Schema.String),
@@ -155,6 +185,7 @@ export const fromRow = (row: typeof Row.Type): Connection => ({
 	expiresAt: row.expires_at,
 	serverInfo: row.server_info,
 	tools: row.tools,
+	skills: row.skills,
 	toolsCheckedAt: row.tools_checked_at,
 	toolRules: row.tool_rules,
 	lastError: row.last_error,
@@ -177,6 +208,7 @@ export type NewConnection = {
 	credentials: Credentials;
 	serverInfo: ServerInfo | null;
 	tools: ToolInfo[];
+	skills?: SkillInfo[];
 	icon: string | null;
 };
 
@@ -236,7 +268,7 @@ const credentialsContext = (id: string) => `mcp_connections:${id}:credentials`;
 
 /** When the access token expires, from the tokens as saved. Null when the server did not say. */
 export function tokenExpiry(credentials: Credentials) {
-	const tokens = credentials.tokens as (OAuthTokens & { expires_at?: number }) | undefined;
+	const tokens = credentials.tokens as (StoredOAuthTokens & { expires_at?: number }) | undefined;
 	return tokens?.expires_at ? new Date(tokens.expires_at) : null;
 }
 
@@ -271,7 +303,8 @@ export class ConnectorStore extends Context.Service<
 		readonly setStatus: (id: string, status: Status, lastError?: string | null) => Effect.Effect<void, SqlError>;
 		/** Records a failure and keeps the status: a connected server that did not answer once stays connected. */
 		readonly setLastError: (id: string, lastError: string) => Effect.Effect<void, SqlError>;
-		readonly saveTools: (id: string, tools: ToolInfo[], serverInfo: ServerInfo | null) => Effect.Effect<void, SqlError>;
+		readonly saveTools: (id: string, tools: ToolInfo[], serverInfo: ServerInfo | null, skills?: SkillInfo[]) => Effect.Effect<void, SqlError>;
+		readonly saveSkill: (id: string, skill: SkillInfo) => Effect.Effect<void, SqlError>;
 		readonly saveIcon: (id: string, icon: string) => Effect.Effect<void, SqlError>;
 		readonly markUsed: (id: string) => Effect.Effect<void, SqlError>;
 		/** None when the connection is not the person's. */
@@ -323,6 +356,7 @@ const make = Effect.gen(function* () {
 				unique (user_id, slug)
 			)`;
 		yield* sql`alter table mcp_connections add column if not exists icon text`;
+		yield* sql`alter table mcp_connections add column if not exists skills jsonb not null default '[]'`;
 		// Shared MCP server templates: workspace-scoped (workspace_id is set) or org-wide (workspace_id is null).
 		yield* sql`
 			create table if not exists shared_connectors (
@@ -402,8 +436,10 @@ const make = Effect.gen(function* () {
 		SqlSchema.findAll({ Request: Schema.Struct({ userId: Schema.String }), Result: Row, execute });
 
 	const findAllOf = findMany(({ userId }) => sql`select * from mcp_connections where user_id = ${userId} and shared_connector_id is null order by created_at`);
-	const findForReply = findMany(({ userId }) => sql`
-		select * from mcp_connections where user_id = ${userId} and shared_connector_id is null and enabled order by slug`);
+	const findForReply = findMany(
+		({ userId }) => sql`
+		select * from mcp_connections where user_id = ${userId} and shared_connector_id is null and enabled order by slug`,
+	);
 	const findToRetry = SqlSchema.findAll({
 		Request: Schema.Struct({ userId: Schema.String, waitMs: Schema.Number }),
 		Result: Row,
@@ -424,8 +460,7 @@ const make = Effect.gen(function* () {
 	const findForSharedConnector = SqlSchema.findOneOption({
 		Request: Schema.Struct({ userId: Schema.String, sharedConnectorId: Schema.String }),
 		Result: Row,
-		execute: ({ userId, sharedConnectorId }) =>
-			sql`select * from mcp_connections where user_id = ${userId} and shared_connector_id = ${sharedConnectorId}`,
+		execute: ({ userId, sharedConnectorId }) => sql`select * from mcp_connections where user_id = ${userId} and shared_connector_id = ${sharedConnectorId}`,
 	});
 
 	const rows = <E>(found: Effect.Effect<Array<typeof Row.Type>, E | Schema.SchemaError>) =>
@@ -437,7 +472,9 @@ const make = Effect.gen(function* () {
 	/** The first row of a statement that returns the connection's row, decoded. */
 	const firstRow = (statement: Effect.Effect<ReadonlyArray<unknown>, SqlError>) =>
 		statement.pipe(
-			Effect.flatMap((found) => (found.length ? Effect.map(Schema.decodeUnknownEffect(Row)(found[0]), (row) => Option.some(fromRow(row))) : Effect.succeed(Option.none<Connection>()))),
+			Effect.flatMap((found) =>
+				found.length ? Effect.map(Schema.decodeUnknownEffect(Row)(found[0]), (row) => Option.some(fromRow(row))) : Effect.succeed(Option.none<Connection>()),
+			),
 			Effect.catchTags({ SchemaError: Effect.die }),
 		);
 
@@ -483,19 +520,15 @@ const make = Effect.gen(function* () {
 		const sealed = yield* sealCredentials(id, input.credentials);
 		return yield* firstRow(sql`
 			insert into mcp_connections (id, user_id, shared_connector_id, name, slug, url, transport, auth, credentials, header_names, oauth_client_id,
-				expires_at, server_info, tools, tools_checked_at, icon)
+				expires_at, server_info, tools, skills, tools_checked_at, icon)
 			values (${id}, ${input.userId}, ${input.sharedConnectorId ?? null}, ${input.name}, ${input.slug}, ${input.url}, ${input.transport}, ${input.auth},
 				${sealed}, ${Object.keys(input.credentials.headers ?? {})}, ${input.oauthClientId},
-				${tokenExpiry(input.credentials)}, ${input.serverInfo ? sql.json(input.serverInfo) : null}, ${sql.json(input.tools)}, now(), ${input.icon})
+				${tokenExpiry(input.credentials)}, ${input.serverInfo ? sql.json(input.serverInfo) : null}, ${sql.json(input.tools)}, ${sql.json(input.skills ?? [])}, now(), ${input.icon})
 			on conflict do nothing
 			returning *`);
 	});
 
-	const saveCredentials = Effect.fn("ConnectorStore.saveCredentials")(function* (
-		id: string,
-		credentials: Credentials,
-		status?: { status: Status; lastError?: string | null },
-	) {
+	const saveCredentials = Effect.fn("ConnectorStore.saveCredentials")(function* (id: string, credentials: Credentials, status?: { status: Status; lastError?: string | null }) {
 		const sealed = yield* sealCredentials(id, credentials);
 		yield* sql`
 			update mcp_connections set
@@ -516,11 +549,20 @@ const make = Effect.gen(function* () {
 		yield* sql`update mcp_connections set last_error = ${lastError} where id = ${id}`;
 	});
 
-	const saveTools = Effect.fn("ConnectorStore.saveTools")(function* (id: string, tools: ToolInfo[], serverInfo: ServerInfo | null) {
+	const saveTools = Effect.fn("ConnectorStore.saveTools")(function* (id: string, tools: ToolInfo[], serverInfo: ServerInfo | null, skills?: SkillInfo[]) {
 		yield* sql`
 			update mcp_connections set tools = ${sql.json(tools)}, server_info = ${serverInfo ? sql.json(serverInfo) : null},
+				skills = ${skills ? sql.json(skills) : sql`skills`},
 				tools_checked_at = now(), status = 'connected', last_error = null, updated_at = now()
 			where id = ${id}`;
+	});
+
+	const saveSkill = Effect.fn("ConnectorStore.saveSkill")(function* (id: string, skill: SkillInfo) {
+		const found = yield* sql<{ skills: unknown }>`select skills from mcp_connections where id = ${id}`;
+		if (!found.length) return;
+		const existing = yield* Schema.decodeUnknownEffect(Schema.Array(SkillInfoSchema))(found[0]!.skills).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		const replaced = existing.some((each) => each.uri === skill.uri) ? existing.map((each) => (each.uri === skill.uri ? skill : each)) : [...existing, skill];
+		yield* sql`update mcp_connections set skills = ${sql.json(replaced)}, updated_at = now() where id = ${id}`;
 	});
 
 	const saveIcon = Effect.fn("ConnectorStore.saveIcon")(function* (id: string, icon: string) {
@@ -599,6 +641,7 @@ const make = Effect.gen(function* () {
 		setStatus,
 		setLastError,
 		saveTools,
+		saveSkill,
 		saveIcon,
 		markUsed,
 		updateConnection,

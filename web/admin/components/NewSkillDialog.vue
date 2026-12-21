@@ -3,6 +3,7 @@ import { Button, Dialog, FormControl, toast } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { checkDetails, MAX_DESCRIPTION, toSkillName } from "../../../shared/skill-file";
+import { brandName } from "../../brand";
 import { admin, unwrap, type SkillDetail } from "../api";
 
 /**
@@ -32,7 +33,7 @@ watch(name, (typed) => {
 	if (cleaned !== typed) name.value = cleaned;
 });
 
-const errors = computed(() => checkDetails({ name: name.value.replace(/-$/, ""), description: description.value }));
+const errors = computed(() => checkDetails({ name: name.value.replace(/-$/, ""), description: description.value }, brandName.value));
 const nameError = computed(() => (touched.value ? (errors.value.find((e) => e.includes("name")) ?? "") : ""));
 const descriptionError = computed(() => (touched.value ? (errors.value.find((e) => e.includes("description")) ?? "") : ""));
 
@@ -77,7 +78,7 @@ async function create() {
 				placeholder="Turn a meeting transcript into decisions, owners and dates."
 				required
 				:rows="3"
-				:description="`Tells Ponder when to use it. ${description.length} of ${MAX_DESCRIPTION} characters.`"
+				:description="`Tells ${brandName} when to use it. ${description.length} of ${MAX_DESCRIPTION} characters.`"
 				:error="descriptionError"
 			/>
 			<div class="flex justify-end gap-2 pt-2">
