@@ -15,6 +15,8 @@ export type ChatTurn = {
 	python: boolean;
 	/** Set by the route, so the prompt does not read the clock inside the workflow. */
 	today: string;
+	/** The person's time zone, when known (replies.ts). Only ever added: a run started before it replays without it. */
+	timezone?: string;
 	maxSteps: number;
 	/** The assistant message this run carries on, after the person answered an approval (runs.ts). */
 	continued: Continued | null;

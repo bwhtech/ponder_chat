@@ -132,6 +132,10 @@ export class AccountDisabled extends Schema.TaggedError<AccountDisabled>()("Acco
  */
 const MAX_REPLIES_IN_FLIGHT = 3;
 
+/** The day in the person's time zone ("Wed, Dec 16, 2026"); the server's own without one. */
+const dayIn = (millis: number, timezone: string | undefined) =>
+	new Date(millis).toLocaleDateString("en-US", { timeZone: timezone, weekday: "short", year: "numeric", month: "short", day: "numeric" });
+
 export type StartInput = {
 	threadId: string;
 	owner: string;
@@ -141,6 +145,8 @@ export type StartInput = {
 	workspaceId?: string;
 	/** The Dashboard the person writes from: only in a chat of its Workspace, read from the database (Dashboards.contextFor). */
 	dashboardContext?: DashboardContextInput;
+	/** The time zone of the person's browser, checked by the route: their day, and a hint at where they are. */
+	timezone?: string;
 };
 
 /** A reply that nobody waits for: a schedule's run (schedules/run.ts), in a new chat of its own. */
@@ -158,6 +164,8 @@ export type UnattendedInput = {
 	workspaceId: string | null;
 	/** The id of the prompt's message. */
 	messageId: string;
+	/** The schedule's time zone. */
+	timezone: string;
 };
 
 export class Replies extends Context.Service<
@@ -397,13 +405,14 @@ const make = Effect.gen(function* () {
 			// Under Auto, a reply carried on after an approval goes back to the model that wrote it.
 			const answeredBy = continued && isAuto(model.id) ? Option.getOrUndefined(yield* router.lastAnsweringModel(threadId)) : undefined;
 			// Set here, so the prompt does not read the clock inside the workflow (chat.ts).
-			const today = new Date(yield* Clock.currentTimeMillis).toDateString();
+			const today = dayIn(yield* Clock.currentTimeMillis, input.timezone);
 			return yield* workflow.start({
 				threadId,
 				owner,
 				model: { id: model.id, name: model.name },
 				python,
 				today,
+				timezone: input.timezone,
 				maxSteps: config.maxSteps,
 				continued,
 				answeredBy,
@@ -511,13 +520,14 @@ const make = Effect.gen(function* () {
 							.withTransaction(Effect.andThen(workspaces.admit(owner, workspaceId, "ask"), threads.createScheduled(thread)))
 							.pipe(Effect.catchTags({ WorkspaceRefused: () => new Workspaces.WorkspaceNotFound({ workspaceId }) }));
 					} else yield* threads.createScheduled(thread);
-					const today = new Date(checkedAt).toDateString();
+					const today = dayIn(checkedAt, input.timezone);
 					const runId = yield* workflow.start({
 						threadId,
 						owner,
 						model: { id: model.id, name: model.name },
 						python,
 						today,
+						timezone: input.timezone,
 						maxSteps: config.maxSteps,
 						continued: null,
 						...(workspaceId && { workspaceId }),
