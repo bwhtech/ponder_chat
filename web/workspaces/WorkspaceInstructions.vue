@@ -50,16 +50,25 @@ watch(
 				@click="emit('edit')"
 			/>
 		</div>
-		<WorkspaceSetupCard v-if="!instructions" class="flex-1" :step="ADD" untitled :compact="compact" data-slot="workspace-add-instructions" @act="emit('edit')" />
+		<WorkspaceSetupCard
+			v-if="!instructions"
+			class="flex-1"
+			:step="ADD"
+			untitled
+			:compact="compact"
+			:art-size="compact ? 'sm' : undefined"
+			data-slot="workspace-add-instructions"
+			@act="emit('edit')"
+		/>
 		<!-- Owners and members share the same readable preview (past LONG, behind Show all). Clicking the surface
 		     opens the editor for owners; links and buttons inside remain interactive for both mouse and keyboard users. -->
 		<div
 			v-else
 			:id="editable ? 'workspace-instructions-preview' : undefined"
-			class="rounded-4 bg-surface-gray-1 px-3.5 py-2.5 ring-1 ring-inset ring-outline-gray-1"
+			class="rounded-4 bg-surface-base px-3.5 py-2.5 ring-1 ring-inset ring-outline-gray-1"
 			:class="
 				editable
-					? 'cursor-pointer transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-2 [&:not(:has(button:active,a:active))]:active:bg-surface-gray-3 motion-reduce:transition-none'
+					? 'cursor-pointer transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 [&:not(:has(button:active,a:active))]:active:bg-surface-gray-2 motion-reduce:transition-none'
 					: undefined
 			"
 			@click="openFromSurface"

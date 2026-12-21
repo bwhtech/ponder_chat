@@ -433,7 +433,7 @@ describe("WorkspaceDocuments", () => {
 		expect(wrapper.find("[data-slot=document-picker]").exists()).toBe(false);
 	});
 
-	it("caps inline preview at 4 documents, puts failed/indexing first, and emits browse", async () => {
+	it("caps inline preview at 5 documents, puts failed/indexing first, hides total count pill, and emits browse", async () => {
 		const many = [
 			doc({ id: "d1", name: "a.pdf", status: "ready" }),
 			doc({ id: "d2", name: "b.pdf", status: "ready" }),
@@ -443,13 +443,13 @@ describe("WorkspaceDocuments", () => {
 			doc({ id: "d6", name: "broken.pdf", status: "failed" }),
 		];
 		const wrapper = list(many, true);
-		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(4);
-		expect(wrapper.findAll("[data-slot=document-name]").map((el) => el.text())).toEqual(["broken.pdf", "slow.pdf", "a.pdf", "b.pdf"]);
-		expect(wrapper.get("[data-slot=sources-count]").text()).toBe("6");
+		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(5);
+		expect(wrapper.findAll("[data-slot=document-name]").map((el) => el.text())).toEqual(["broken.pdf", "slow.pdf", "a.pdf", "b.pdf", "c.pdf"]);
+		expect(wrapper.find("[data-slot=sources-count]").exists()).toBe(false);
 		expect(wrapper.get("[data-slot=sources-failed-count]").text()).toBe("1 failed");
 		expect(wrapper.get("[data-slot=sources-reading-count]").text()).toBe("1 indexing");
 		const browse = wrapper.get("[data-slot=sources-browse-all]");
-		expect(browse.text()).toContain("Browse all 6 sources");
+		expect(browse.text()).toContain("View all 6 sources");
 		await browse.trigger("click");
 		expect(wrapper.emitted("browse")).toHaveLength(1);
 	});

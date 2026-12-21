@@ -4,23 +4,22 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { dashboardsFeature } from "../account";
 import { dialog } from "../dialogs";
 import EmptyState from "../EmptyState.vue";
-import { closePanel, viewWorkspaceSources } from "../side-panel/panel";
+import { closePanel, viewWorkspaceChats, viewWorkspaceSources } from "../side-panel/panel";
 import { toast } from "../toasts";
 import { useThreads, useWorkspaceThreads } from "../threads";
-import { firstGreeting, forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
+import { forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
 import { rememberWorkspaceConnectors, type WorkspaceConnector } from "./connectors";
-import { withDashboard, type WorkspaceDashboard } from "./dashboards";
+import type { WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import type { WorkspaceDocument } from "./documents";
 import type { FirstMessage } from "./first-message";
-import type { AboutHandle, ComposerHandle, UploadHandle } from "./handles";
-import { setupSteps, type SetupStepKey } from "./onboarding";
+import type { AboutHandle, ComposerHandle } from "./handles";
 import { Poller } from "./poller";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
 import WorkspaceChats from "./WorkspaceChats.vue";
 import WorkspaceComposer from "./WorkspaceComposer.vue";
+import WorkspaceDashboards from "./WorkspaceDashboards.vue";
 import WorkspaceHeading from "./WorkspaceHeading.vue";
-import WorkspaceOnboarding from "./WorkspaceOnboarding.vue";
 import WorkspaceSkeleton from "./WorkspaceSkeleton.vue";
 import {
 	canEdit,
@@ -38,15 +37,10 @@ import {
 } from "./store";
 
 /**
- * A workspace (`?w=<slug>`), in one column, the chat's: its name, the composer at the top
- * whose new chat is in this workspace, then the person's own chats in it and what the
- * workspace is (its instructions, documents and people, WorkspaceAbout.vue). While the person
- * has no chat here, the workspace's sections are the page, under setup cards for an editor
- * until each step is done (WorkspaceOnboarding.vue). The sidebar's row draws the header at
- * once; which of these the page shows depends on the workspace and on the person's chats in
- * it, so the column fades in once both are here, and nothing in it moves then. A workspace
- * just made in this tab shows at once. A workspace the person cannot use is not found. An
- * older link by the workspace's id opens it too, and the slug takes its place.
+ * A workspace (`?w=<slug>`), arranged as a centered-stage Bento Grid: an aligned header with the
+ * workspace title and header people avatar menu, a centered hero composer ("How can I help you
+ * today?"), and a container-queried two-column grid below — Your chats and Dashboards on the
+ * left, and one unified context card (Instructions, Sources, Connectors) on the right.
  *
  * A workspace opened before on this page, or fetched as the person pointed at its row, shows at
  * once from memory (cache.ts), with no fade, as a chat does; the server is asked then, and its
@@ -69,10 +63,19 @@ const workspaceId = computed(() => summary.value?.id ?? "");
 const { chats, loaded: chatsLoaded } = useWorkspaceThreads(() => workspaceId.value);
 /** A workspace made in this tab has no chats: its page need not wait for the list to say so. */
 const madeHere = ref("");
-/** The workspace, and whether the person has a chat in it, are known: the column can show. */
+/** The workspace, and whether the person has a chat in it, are known: the page can show. */
 const ready = computed(() => Boolean(detail.value && (chatsLoaded.value || madeHere.value === detail.value.id)));
-/** No chat of the person's here, for sure: the setup cards show for an editor, over the workspace's sections. */
-const onboarding = computed(() => ready.value && !chats.value.length);
+
+const showAbout = computed(() => {
+	const workspace = detail.value;
+	if (!workspace) return false;
+	return canEdit(workspace) || Boolean(workspace.instructions.trim()) || workspace.documents.length > 0 || (workspace.connectors?.length ?? 0) > 0;
+});
+const showDashboards = computed(() => {
+	const workspace = detail.value;
+	if (!workspace || !dashboardsFeature.value.enabled) return false;
+	return workspace.dashboards.length > 0 || canEdit(workspace);
+});
 
 /**
  * A load that takes longer than a moment shows a skeleton of the column (WorkspaceSkeleton.vue)
@@ -93,52 +96,21 @@ watch(
 );
 onBeforeUnmount(() => clearTimeout(slowTimer));
 
-/**
- * The first time the setup shows on this page, it is the column's entrance (style.css,
- * [data-greet]): its heading rises in, its cards follow one after another, and the sections
- * under it come with the last card. The column then does not fade as well. Later showings, and
- * a workspace with no setup to do, are just there, or fade in as the page loads.
- */
-const GREET_MS = 600;
-const greeting = ref(false);
-let greetTimer: ReturnType<typeof setTimeout> | undefined;
-watch(
-	ready,
-	(now) => {
-		const shown = detail.value;
-		if (!now || !shown || chats.value.length || !setupSteps(shown, dashboardsFeature.value.enabled).some((step) => !step.done) || !firstGreeting(shown.id)) return;
-		greeting.value = true;
-		greetTimer = setTimeout(() => (greeting.value = false), GREET_MS);
-	},
-	// Before the column renders, so it never draws without the greeting first.
-	{ immediate: true, flush: "sync" },
-);
-onBeforeUnmount(() => clearTimeout(greetTimer));
-
 /** The message box container: drags over it attach to the question instead of uploading to Sources. */
 const dock = ref<HTMLElement | null>(null);
-/** The setup is done, and focus was on it: asking is what is left to do. */
 const composer = ref<ComposerHandle>();
 
 /**
- * Files dropped anywhere else on the page, such as the blank space under the setup cards, are
- * uploaded too, for a person who can edit, once the page is ready: on the setup while they have
- * no chat here, so the Sources step counts them, else in the Sources section. Otherwise
- * (still loading, or they can only ask) the drop is refused, so the browser does not open the
- * file in place of the app. The setup, the sections and the message box take their own drops
- * first (they mark the event handled).
- *
- * While files are dragged over the page, and a drop would upload them, the Sources step says
- * so (`dragging`), except over the message box, which attaches them to the question. The count
- * goes up and down as the drag enters and leaves each element, so it does not flicker between
- * them; a drop, or the drag leaving the page or being cancelled (Esc), brings it to zero.
+ * Files dropped anywhere else on the page are uploaded to Sources for a person who can edit,
+ * once the page is ready. Otherwise (still loading, or they can only ask) the drop is refused,
+ * so the browser does not open the file in place of the app. The context card and the message
+ * box take their own drops first (they mark the event handled).
  */
-const onboardingUpload = ref<UploadHandle>();
 const aboutUpload = ref<AboutHandle>();
 const hasFiles = (event: DragEvent) => Boolean(event.dataTransfer?.types.includes("Files"));
 function dropTarget() {
 	if (!ready.value || !detail.value || !canEdit(detail.value)) return undefined;
-	return chats.value.length ? aboutUpload.value : onboardingUpload.value;
+	return aboutUpload.value;
 }
 const dragDepth = ref(0);
 const dragOverBox = ref(false);
@@ -176,29 +148,22 @@ watch(
 
 async function load() {
 	const mine = ++asked;
-	// One made in this tab shows as it was made, and one opened before as it was last shown.
-	// Otherwise no document is Reading now, so the polls stop (below).
 	const made = takeMadeWorkspace(props.slugOrId);
 	detail.value = made ?? peekWorkspace(props.slugOrId);
 	madeHere.value = made?.id ?? "";
 	missing.value = false;
 	loadError.value = "";
-	// The workspace shown can be changed (an upload, its instructions) before this answer comes.
-	// Then the answer is older than the page: it is dropped, and the workspace read again.
 	const seen = changes;
 	try {
 		const found = await openingWorkspace(props.slugOrId);
 		if (mine !== asked) return;
 		replaceWorkspaceKey(props.slugOrId, found.slug);
 		if (seen !== changes) return void poller.start(0);
-		// The same as the copy shown: nothing to draw again.
 		if (JSON.stringify(found) !== JSON.stringify(detail.value)) detail.value = found;
 	} catch (error) {
 		if (mine !== asked) return;
 		if (isGone(error)) gone();
 		else if (!detail.value) loadError.value = (error as Error).message;
-		// Offline for a moment, with a copy shown: it stays, as a chat's does, and is read again
-		// once the person is back online or back on the tab (below).
 	}
 }
 
@@ -214,7 +179,6 @@ function gone() {
 	detail.value = undefined;
 	missing.value = true;
 	closePanel();
-	// It may have been in the sidebar: the person lost it, or it was deleted.
 	void loadWorkspaces();
 }
 
@@ -237,11 +201,6 @@ async function readAgain(current: () => boolean = () => true) {
 	}
 }
 
-/**
- * Back on the tab, or back online: the workspace is read again, so a copy shown from memory,
- * or one whose read failed or never came back, does not stay out of date, nor show a
- * workspace the person lost meanwhile.
- */
 function recheck() {
 	if (document.visibilityState === "visible" && detail.value && !missing.value) void readAgain();
 }
@@ -252,22 +211,12 @@ onBeforeUnmount(() => {
 	document.removeEventListener("visibilitychange", recheck);
 });
 
-/** Each version the page shows, for the next visit (cache.ts): a change made here is in it. */
 watch(detail, (now) => {
 	if (!now) return;
 	writeWorkspace(now);
 	rememberWorkspaceConnectors(now.id, now.connectors ?? []);
 });
 
-/**
- * While a document is Indexing, the workspace is read again, a little less often each time
- * (2 s up to 10 s), until none is. While one shows its progress (a model reads its pages, or
- * its passages are embedded), the wait stays at 3 s at most, so the numbers move on the
- * row. A failed poll changes nothing on the page; the next one tries again, unless the
- * workspace is gone. An answer asked for before a change in the side panel is dropped: it
- * may not have the new document yet. One chain of polls runs at a time, and none once the
- * page is left (poller.ts).
- */
 const POLL_FIRST_MS = 2000;
 const POLL_MAX_MS = 10_000;
 const POLL_PROGRESS_MAX_MS = 3000;
@@ -275,7 +224,6 @@ const poller = new Poller(poll);
 let pollDelay = POLL_FIRST_MS;
 const reading = computed(() => Boolean(detail.value?.documents.some((document: WorkspaceDocument) => document.status === "reading")));
 const counting = computed(() => Boolean(detail.value?.documents.some((document: WorkspaceDocument) => document.status === "reading" && document.progress)));
-// At once too: a copy from memory may show a document Reading as the page opens.
 watch(reading, (now) => (now ? startPolling() : poller.stop()), { immediate: true });
 onBeforeUnmount(() => poller.stop());
 
@@ -284,22 +232,18 @@ function startPolling() {
 	poller.start(pollDelay);
 }
 
-/** Reads the workspace again; the wait before the next read, or null. */
 async function poll(current: () => boolean) {
 	const mine = asked;
-	// Deleted, or shared no more: asking again will not help. Offline for a moment: the next poll tries again.
 	if (!(await readAgain(current))) return null;
 	if (!current() || mine !== asked || !reading.value) return null;
 	pollDelay = Math.min(counting.value ? POLL_PROGRESS_MAX_MS : POLL_MAX_MS, pollDelay * 1.5);
 	return pollDelay;
 }
 
-/** An upload, a delete or "Try again", in the sections or on the setup cards. */
 function documentsChanged(documents: WorkspaceDocument[]) {
 	if (!detail.value) return;
 	changes++;
 	detail.value = { ...detail.value, documents };
-	// A new Reading document starts the polls again from the shortest wait.
 	if (reading.value) startPolling();
 }
 
@@ -322,37 +266,44 @@ function browseSources(from: HTMLElement | null = null) {
 	);
 }
 
-/** A workspace connector added, edited, authenticated, toggled, disconnected or removed. */
+/** Opens the workspace's searchable Chats list in the right-hand side panel. */
+function browseChats(from: HTMLElement | null = null) {
+	const workspace = detail.value;
+	if (!workspace) return;
+	viewWorkspaceChats(
+		{
+			workspaceId: workspace.id,
+			workspaceName: workspace.name,
+			shared: isShared(workspace),
+			chats: () => chats.value,
+			onOpen: (id) => {
+				closePanel();
+				emit("openChat", id);
+			},
+		},
+		from,
+	);
+}
+
 function connectorsChanged(connectors: WorkspaceConnector[]) {
 	if (!detail.value) return;
 	changes++;
 	detail.value = { ...detail.value, connectors };
 }
 
-/** A Dashboard added, edited or deleted here: the sidebar's tree follows too (dashboards.ts). */
+function connectorAdded(connector: WorkspaceConnector) {
+	if (!detail.value) return;
+	const current = detail.value.connectors ?? [];
+	const exists = current.some((each) => each.id === connector.id);
+	connectorsChanged(exists ? current.map((each) => (each.id === connector.id ? connector : each)) : [...current, connector]);
+}
+
 function dashboardsChanged(dashboards: WorkspaceDashboard[]) {
 	if (!detail.value) return;
 	changes++;
 	detail.value = { ...detail.value, dashboards };
 }
 
-/** The setup's Dashboards card: Add dashboard, with "Connect a Frappe site" in it. */
-function addDashboard() {
-	const workspace = detail.value;
-	if (!workspace) return;
-	openWorkspaceDialog({
-		kind: "dashboard",
-		workspace,
-		dashboard: null,
-		onSaved: (made) => detail.value && dashboardsChanged(withDashboard(detail.value.dashboards, made)),
-		onConnectorAdded: connectorAdded,
-	});
-}
-
-/**
- * A new name or icon from the title shows at once; the sidebar and a chat's breadcrumb follow once it
- * is saved. If saving fails, only the edited field rolls back.
- */
 async function updateHeading(change: { name: string } | { icon: string | null }) {
 	const before = detail.value;
 	if (!before) return;
@@ -370,32 +321,9 @@ async function updateHeading(change: { name: string } | { icon: string | null })
 }
 
 function editInstructions() {
-	if (detail.value) openWorkspaceDialog({ kind: "instructions", workspace: detail.value, onSaved: savedHere, quiet: stepToDo("instructions") });
+	if (detail.value) openWorkspaceDialog({ kind: "instructions", workspace: detail.value, onSaved: savedHere });
 }
 
-function addConnector() {
-	if (!detail.value) return;
-	openWorkspaceDialog({
-		kind: "connector",
-		workspaceId: detail.value.id,
-		onSaved: connectorAdded,
-		onAuthenticateNow: (connector) => aboutUpload.value?.authenticateConnector(connector),
-	});
-}
-
-function connectorAdded(connector: WorkspaceConnector) {
-	if (!detail.value) return;
-	const current = detail.value.connectors ?? [];
-	const exists = current.some((each) => each.id === connector.id);
-	connectorsChanged(exists ? current.map((each) => (each.id === connector.id ? connector : each)) : [...current, connector]);
-}
-
-/**
- * Share saves each change at once, and the page follows each answer: its People, the setup's
- * People step, the header's icon. A person who removed themselves leaves the page; one who
- * gave themselves Can ask stays, as a person who asks. A workspace gone meanwhile is loaded
- * again, which says so.
- */
 function share() {
 	if (detail.value) openWorkspaceDialog({ kind: "share", workspace: detail.value, onSaved: sharedHere, onGone: () => void load() });
 }
@@ -407,12 +335,6 @@ function sharedHere(saved: WorkspaceDetail) {
 	emit("deleted");
 }
 
-/** The setup shows this step still to do: saving it is confirmed there, with no toast over the setup. */
-function stepToDo(key: SetupStepKey) {
-	return Boolean(detail.value && onboarding.value && setupSteps(detail.value, dashboardsFeature.value.enabled).some((step) => step.key === key && !step.done));
-}
-
-/** A change saved on this page: a load or a poll asked for before it is older, and is dropped. */
 function savedHere(saved: WorkspaceDetail) {
 	changes++;
 	detail.value = saved;
@@ -435,14 +357,15 @@ function askDelete() {
 </script>
 
 <template>
-	<header data-slot="chat-header" class="chat-header-grid flex min-h-12 shrink-0 border-b border-outline-gray-1">
+	<header data-slot="chat-header" class="workspace-header-grid flex min-h-12 shrink-0 border-b border-outline-gray-1">
 		<slot name="rail" />
-		<div class="scroll-gutter-match flex min-w-0 items-center gap-2 md:col-start-2">
+		<div class="workspace-gutter-match flex min-w-0 items-center gap-2 md:col-start-2">
 			<slot name="start" />
 			<h1 v-if="missing || loadError" class="min-w-0 flex-1 truncate text-lg-semibold text-ink-gray-9 md:sr-only">Workspace</h1>
 			<WorkspaceHeading
 				v-else-if="summary"
 				:workspace="summary"
+				:detail="detail"
 				:ready="Boolean(detail)"
 				@rename="updateHeading({ name: $event })"
 				@icon="updateHeading({ icon: $event })"
@@ -455,7 +378,7 @@ function askDelete() {
 					<Skeleton class="h-4 w-44 max-w-full rounded-4" />
 				</div>
 				<div class="hidden shrink-0 items-center gap-1 sm:flex">
-					<Skeleton class="h-7 w-[4.75rem] rounded-4" />
+					<Skeleton class="h-7 w-14 rounded-full" />
 					<Skeleton class="size-7 rounded-4" />
 				</div>
 			</div>
@@ -474,9 +397,6 @@ function askDelete() {
 		</div>
 	</div>
 
-	<!-- The message box sits at the top of the workspace column, above the person's chats (or setup)
-	     and the workspace's sections. It scrolls with the page and sits at z-20 so its $ skill menu
-	     opens over the sections below. -->
 	<div
 		v-else
 		data-slot="workspace-view"
@@ -486,10 +406,16 @@ function askDelete() {
 		@drop="pageDrop"
 		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-y-contain [--scroll-fade-size:12px] sm:[scrollbar-gutter:stable_both-edges]"
 	>
-		<div class="mx-auto flex min-h-full w-full max-w-[720px] flex-col gap-6 px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-6 sm:px-5">
-			<div ref="dock" class="relative z-20" data-slot="workspace-dock">
+		<div
+			class="mx-auto flex min-h-full w-full max-w-[1040px] flex-col gap-12 px-4 pb-[max(3.5rem,env(safe-area-inset-bottom))] pt-12 [container-type:inline-size] sm:gap-14 sm:px-6 sm:pt-14"
+		>
+			<!-- Centered hero stage: composer leads the workspace above the Bento Grid; z-20 so its $ skill menu opens over content below. -->
+			<div ref="dock" class="relative z-20 mx-auto flex w-full max-w-[660px] flex-col items-center gap-5" data-slot="workspace-dock">
+				<p class="text-center text-2xl font-semibold tracking-tight text-ink-gray-9" data-slot="workspace-prompt-heading">How can I help you today?</p>
 				<WorkspaceComposer
 					ref="composer"
+					class="w-full"
+					elevated
 					:key="workspaceId"
 					:workspace-id="workspaceId"
 					:name="summary?.name ?? ''"
@@ -497,40 +423,33 @@ function askDelete() {
 					@ask="emit('ask', $event)"
 				/>
 			</div>
+
 			<!-- Isolated at z-0 so no row controls can paint over the composer's menus. -->
 			<div class="relative z-0 isolate flex-1" :aria-busy="!ready || undefined">
 				<p v-if="!ready" class="sr-only" role="status">Loading workspace…</p>
 				<Transition enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
 					<WorkspaceSkeleton v-if="slow && !ready" />
 				</Transition>
-				<!-- Fades in when the workspace and the person's chats in it are here, unless the setup greets; a workspace
-				     made here, or opened before, shows at once. -->
-				<Transition :css="!greeting" enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
-					<div v-if="ready && detail" :key="detail.id" class="flex flex-col gap-6" :data-greet="greeting || undefined">
-						<WorkspaceChats v-if="chats.length" :chats="chats" :shared="isShared(detail)" @open="emit('openChat', $event)" />
-						<WorkspaceOnboarding
-							v-else
-							ref="onboardingUpload"
+				<Transition enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
+					<div
+						v-if="ready && detail"
+						:key="detail.id"
+						class="grid grid-cols-1 items-start gap-8"
+						:class="showAbout ? '[@container(min-width:740px)]:grid-cols-[minmax(0,1.3fr)_minmax(0,0.85fr)]' : 'mx-auto w-full max-w-[660px]'"
+					>
+						<div class="flex min-w-0 flex-col gap-8">
+							<WorkspaceChats :chats="chats" :shared="isShared(detail)" :workspace-name="detail.name" @open="emit('openChat', $event)" @browse="browseChats($event)" />
+							<WorkspaceDashboards v-if="showDashboards" :workspace="detail" :editable="canEdit(detail)" compact @changed="dashboardsChanged" @connector-added="connectorAdded" />
+						</div>
+						<WorkspaceAbout
+							v-if="showAbout"
+							ref="aboutUpload"
 							:workspace="detail"
 							:dragging="pageDragging"
 							@instructions="editInstructions"
-							@connectors="addConnector"
-							@share="share"
-							@dashboards="addDashboard"
-							@documents="documentsChanged"
-							@browse-sources="browseSources()"
-							@finished="composer?.focus()"
-						/>
-						<WorkspaceAbout
-							ref="aboutUpload"
-							:workspace="detail"
-							:setup="onboarding"
-							@instructions="editInstructions"
-							@share="share"
 							@documents="documentsChanged"
 							@browse-sources="browseSources($event)"
 							@connectors="connectorsChanged"
-							@dashboards="dashboardsChanged"
 						/>
 					</div>
 				</Transition>
