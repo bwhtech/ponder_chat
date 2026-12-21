@@ -1,20 +1,8 @@
 <script setup lang="ts">
-import {
-	Badge,
-	Button,
-	DesktopShell,
-	Dropdown,
-	FrappeUIProvider,
-	MobileNav,
-	MobileNavItem,
-	MobileShell,
-	ScrollArea,
-	Sidebar,
-	SidebarItem,
-	SidebarSection,
-} from "frappe-ui";
+import { Badge, Button, DesktopShell, Dropdown, FrappeUIProvider, MobileNav, MobileNavItem, MobileShell, ScrollArea, Sidebar, SidebarItem, SidebarSection } from "frappe-ui";
 import { computed, defineAsyncComponent, onBeforeUnmount, watch } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
+import { brandName } from "../brand";
 import AccountMenu from "./components/AccountMenu.vue";
 import NoAccess from "./components/NoAccess.vue";
 import { isMobile } from "./lib/viewport";
@@ -65,7 +53,7 @@ onBeforeUnmount(() => clearInterval(timer));
 <template>
 	<FrappeUIProvider>
 		<div class="h-dvh w-full bg-surface-base text-ink-gray-8">
-			<EmptyState v-if="!viewer && viewerError" icon="lucide-wifi-off" title="Can't reach Ponder" body="Check your connection, then try again." alert class="h-full">
+			<EmptyState v-if="!viewer && viewerError" icon="lucide-wifi-off" :title="`Can't reach ${brandName}`" body="Check your connection, then try again." alert class="h-full">
 				<Button label="Try again" @click="retryViewer" />
 			</EmptyState>
 			<div v-else-if="!viewer" class="h-full" aria-busy="true" />
@@ -109,14 +97,7 @@ onBeforeUnmount(() => clearInterval(timer));
 							<template #default="{ active }">
 								<span class="relative">
 									<span class="lucide-inbox block size-6" :class="active ? 'text-ink-gray-8' : 'text-ink-gray-5'" aria-hidden="true" />
-									<Badge
-										v-if="counts.pendingRequests"
-										theme="amber"
-										variant="solid"
-										size="sm"
-										:label="String(counts.pendingRequests)"
-										class="absolute -right-3 -top-1.5"
-									/>
+									<Badge v-if="counts.pendingRequests" theme="amber" variant="solid" size="sm" :label="String(counts.pendingRequests)" class="absolute -right-3 -top-1.5" />
 								</span>
 							</template>
 						</MobileNavItem>

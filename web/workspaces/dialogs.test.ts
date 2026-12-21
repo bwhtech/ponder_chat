@@ -2,6 +2,7 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, nextTick } from "vue";
+import { DEFAULT_APP_NAME, setAppName } from "../brand";
 import {
 	ADD_PEOPLE,
 	closeWorkspaceDialog,
@@ -34,6 +35,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	document.body.innerHTML = "";
+	setAppName(DEFAULT_APP_NAME);
 });
 
 describe("web/workspaces/dialogs", () => {
@@ -56,7 +58,9 @@ describe("web/workspaces/dialogs", () => {
 		expect(GENERAL_ACCESS.ask.label).toBe("Everyone in the organisation");
 		expect(ADD_PEOPLE).toBe("Add people or teams");
 		expect(NAME_PLACEHOLDER).toBe("e.g. HR policies");
-		expect(INSTRUCTIONS_PLACEHOLDER).toContain("Ponder");
+		expect(INSTRUCTIONS_PLACEHOLDER.value).toContain("Ponder");
+		setAppName("BWH AI");
+		expect(INSTRUCTIONS_PLACEHOLDER.value).toBe("Tell BWH AI how to answer here.");
 		expect(INSTRUCTIONS_DIALOG_SIZE).toBe("2xl");
 		expect(INSTRUCTIONS_DIALOG_WIDTH).toBe("max-w-2xl");
 

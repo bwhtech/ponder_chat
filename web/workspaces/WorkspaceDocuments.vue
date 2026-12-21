@@ -39,7 +39,7 @@ const { uploading, errors, upload } = useDocumentUpload(
 const picked = (event: Event) => void upload(pickedFiles(event));
 const retrying = ref(new Set<string>());
 const viewFile = useFileViewer();
-const UPLOAD = setupStep("documents");
+const UPLOAD = computed(() => setupStep("documents"));
 
 const sortedDocuments = computed(() => sortDocumentsForDisplay(props.documents));
 const hasMore = computed(() => sortedDocuments.value.length > PREVIEW_LIMIT);

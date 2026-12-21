@@ -295,12 +295,16 @@ export function isDocumentRequest(headers: Headers, path: string) {
 	return !path.startsWith("/api/") && (headers.get("accept") ?? "").includes("text/html");
 }
 
+function escapeHtml(value: string) {
+	return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 /**
  * A small page for the frame when the person must act in Ponder first: it tells the Ponder
  * page why, only to the given origins, and says it in words for a frame opened by itself.
  */
-export function authRequiredPage(reason: DashboardLaunchBlockReason, parentOrigins: ReadonlyArray<string>) {
+export function authRequiredPage(reason: DashboardLaunchBlockReason, parentOrigins: ReadonlyArray<string>, brandName = "Ponder") {
 	const message = scriptLiteral(DASHBOARD_AUTH_REQUIRED_MESSAGE);
 	const posts = parentOrigins.map((origin) => `try{window.parent.postMessage({type:${message},reason:${scriptLiteral(reason)}},${scriptLiteral(origin)})}catch(e){}`).join("");
-	return `<!doctype html><html><head><meta charset="utf-8"><title>Dashboard</title></head><body><p>Open this Dashboard again from Ponder.</p><script>${posts}</script></body></html>`;
+	return `<!doctype html><html><head><meta charset="utf-8"><title>Dashboard</title></head><body><p>Open this Dashboard again from ${escapeHtml(brandName)}.</p><script>${posts}</script></body></html>`;
 }

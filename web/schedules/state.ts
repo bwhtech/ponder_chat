@@ -1,4 +1,5 @@
 import { describeRule, scheduleState, zoneName, type ScheduleRunStatus, type ScheduleView } from "../../shared/schedules";
+import { brandName } from "../brand";
 import { clockTime, fromNow, fullDate, when } from "../dates";
 
 /** A run's status in words, where its row needs them: a run that is done says nothing. */
@@ -29,7 +30,7 @@ export function statusLine(schedule: ScheduleView, ownZone: string): { state: st
 	if (state === "needs-approval") return { state: "Waiting for you", tone: "text-ink-amber-6", rest: cadence };
 	if (state === "active") return { state: "", tone: "", rest: cadence };
 	if (state === "done") return { state: "", tone: "", rest: schedule.lastRunAt ? `Ran ${when(schedule.lastRunAt)}` : "Done" };
-	if (schedule.pausedReason) return { state: "Paused by Ponder", tone: "text-ink-amber-6", rest: cadence };
+	if (schedule.pausedReason) return { state: `Paused by ${brandName.value}`, tone: "text-ink-amber-6", rest: cadence };
 	return { state: "Paused", tone: "text-ink-gray-6", rest: cadence };
 }
 

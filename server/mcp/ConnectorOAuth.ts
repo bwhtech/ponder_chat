@@ -16,6 +16,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type { SqlError } from "effect/sql/SqlError";
+import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import { originOf } from "../hosts.ts";
 import * as NetGuard from "../net/NetGuard.ts";
@@ -71,6 +72,8 @@ type Options = {
 	/** The OAuth state of a sign-in. Absent when a token is only refreshed. */
 	state?: string;
 	verifier?: string;
+	/** The app name registered with the OAuth server (Branding.appName). */
+	clientName?: string;
 	/** Saves the credentials when they change outside a sign-in (a refresh, refused tokens). */
 	persist?: (credentials: Credentials) => Promise<void>;
 };
@@ -100,7 +103,7 @@ export class OAuthProvider implements OAuthClientProvider {
 
 	get clientMetadata(): OAuthClientMetadata {
 		return {
-			client_name: "Ponder Chat",
+			client_name: this.options.clientName ?? Branding.DEFAULT_APP_NAME,
 			client_uri: clientOrigin(this.options.redirectUrl, this.edge.hosts[0]!),
 			// Register only the active callback: multi-URI DCR breaks Frappe (frappe/frappe#47654)
 			// and mixes http loopback with https origins under application_type "web".
@@ -264,10 +267,11 @@ const make = Effect.gen(function* () {
 	const startSignIn = Effect.fn("ConnectorOAuth.startSignIn")(function* (input: StartSignIn) {
 		const state = randomBytes(32).toString("base64url");
 		const redirectUrl = `${input.origin}${CALLBACK_PATH}`;
+		const clientName = yield* Branding.currentAppName;
 		// A new sign-in starts without tokens or stale discovery state, so the SDK asks for a new authorization.
 		// If a dynamic client was registered on a different host, drop it so DCR registers this origin.
 		const base = staleDynamicClient(input.credentials, redirectUrl) ? { ...input.credentials, client: undefined, clientIsDynamic: undefined } : input.credentials;
-		const provider = new OAuthProvider({ ...base, tokens: undefined, discoveryState: undefined }, { redirectUrl, state }, edge);
+		const provider = new OAuthProvider({ ...base, tokens: undefined, discoveryState: undefined }, { redirectUrl, state, clientName }, edge);
 		const result = yield* authorize("sign-in", provider, { serverUrl: input.url });
 		if (result !== "REDIRECT" || !provider.authorizationUrl) return yield* new ConnectorProblem({ reason: "no-redirect" });
 		yield* store.saveSignIn(
@@ -292,7 +296,8 @@ const make = Effect.gen(function* () {
 		const url = yield* input.url(signIn.value);
 		if (!url) return yield* new ConnectorProblem({ reason: "removed-during-sign-in" });
 		const { secret } = signIn.value;
-		const provider = new OAuthProvider(secret.credentials, { redirectUrl: secret.redirectUrl, state: input.state, verifier: secret.verifier }, edge);
+		const clientName = yield* Branding.currentAppName;
+		const provider = new OAuthProvider(secret.credentials, { redirectUrl: secret.redirectUrl, state: input.state, verifier: secret.verifier, clientName }, edge);
 		yield* authorize("sign-in", provider, { serverUrl: url, authorizationCode: input.code, iss: input.issuer });
 		if (!provider.credentials.tokens?.access_token) return yield* new ConnectorProblem({ reason: "no-token" });
 		return { connectionId: signIn.value.connectionId, draft: secret.draft, shared: secret.shared, credentials: provider.credentials };

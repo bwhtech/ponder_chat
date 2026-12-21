@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { isSqlError, type SqlError } from "effect/sql/SqlError";
 import {
 	DASHBOARD_SIGN_IN_MESSAGE,
+	dashboardSignInMessage,
 	restrictedDashboardMessage,
 	type DashboardContextInput,
 	type DashboardLaunchBlockReason,
@@ -17,6 +18,7 @@ import {
 	type WorkspaceDashboardView,
 } from "../../../shared/dashboards.ts";
 import * as AdminEvents from "../../admin/AdminEvents.ts";
+import * as Branding from "../../branding/Branding.ts";
 import * as PonderConfig from "../../config.ts";
 import { embedOriginOf } from "../../config.ts";
 import * as ConnectorStore from "../../mcp/ConnectorStore.ts";
@@ -178,14 +180,14 @@ type Token = ({ kind: "ok" } & DashboardToken) | { kind: "blocked"; reason: Dash
 export const hashLaunchToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** The sentence a blocked launch says, with the Connector's name. */
-export function blockedMessage(reason: DashboardLaunchBlockReason, connectorName: string) {
+export function blockedMessage(reason: DashboardLaunchBlockReason, connectorName: string, brandName = Branding.DEFAULT_BRAND_NAME) {
 	switch (reason) {
 		case "not_connected":
 			return `Connect ${connectorName} first, from this workspace's connectors, to see this Dashboard.`;
 		case "disabled":
 			return `You turned ${connectorName} off. Turn it on in this workspace's connectors to see this Dashboard.`;
 		case "needs_sign_in":
-			return DASHBOARD_SIGN_IN_MESSAGE;
+			return brandName === Branding.DEFAULT_BRAND_NAME ? DASHBOARD_SIGN_IN_MESSAGE : dashboardSignInMessage(brandName);
 		case "scope_restricted":
 			return restrictedDashboardMessage(connectorName);
 		case "error":
@@ -475,7 +477,8 @@ const make = Effect.gen(function* () {
 		const row = yield* found(workspaceId, idOrSlug);
 		const connector = yield* sharedStore.get(workspaceScope(workspaceId), row.shared_connector_id);
 		if (Option.isNone(connector)) return yield* new DashboardNotFound();
-		const blocked = (reason: DashboardLaunchBlockReason): DashboardLaunchResult => ({ ok: false, reason, message: blockedMessage(reason, connector.value.name) });
+		const brand = Branding.shortAppName(yield* Branding.currentAppName);
+		const blocked = (reason: DashboardLaunchBlockReason): DashboardLaunchResult => ({ ok: false, reason, message: blockedMessage(reason, connector.value.name, brand) });
 		const token = yield* tokenFor(userId, connector.value);
 		if (token.kind === "blocked") return blocked(token.reason);
 		const frappeOrigin = frappeOriginOf(connector.value.url);

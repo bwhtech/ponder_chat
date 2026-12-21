@@ -43,9 +43,9 @@ export class NoOne extends Schema.TaggedError<NoOne>()("NoOne", {}) {
 }
 
 /** The last admin can't become a user. */
-export class LastAdmin extends Schema.TaggedError<LastAdmin>()("LastAdmin", {}) {
+export class LastAdmin extends Schema.TaggedError<LastAdmin>()("LastAdmin", { appName: Schema.optional(Schema.String) }) {
 	override get message() {
-		return "Ponder Chat needs at least one admin.";
+		return `${this.appName ?? Branding.DEFAULT_APP_NAME} needs at least one admin.`;
 	}
 }
 
@@ -146,7 +146,10 @@ export class AdminActions extends Context.Service<
 		/** Removes the saved SMTP sender so Ponder falls back to Cloudflare (if set) or logs. */
 		readonly removeSmtp: (actor: Actor) => Effect.Effect<EmailSettings.EmailStatus, SqlError>;
 		/** Sends a test email using the given SMTP settings (or the active saved sender). */
-		readonly testEmail: (input: { to: string; smtp?: EmailSettings.SaveSmtpInput }) => Effect.Effect<
+		readonly testEmail: (input: {
+			to: string;
+			smtp?: EmailSettings.SaveSmtpInput;
+		}) => Effect.Effect<
 			{ to: string; via: "smtp" | "cloudflare"; provider: string | null; host: string | null },
 			EmailSettings.InvalidEmailSettings | Mailer.EmailNotSent | SqlError
 		>;
@@ -184,9 +187,7 @@ const make = Effect.gen(function* () {
 
 	/** A person's own daily limit, or an invite's (by email). null for the default. */
 	const ownDailyCredits = (id: string) =>
-		id.includes("@")
-			? Effect.map(invites.inviteCredits(id), (limit) => Option.getOrNull(limit))
-			: Effect.map(credits.ownLimit(id), (limit) => Option.getOrNull(limit));
+		id.includes("@") ? Effect.map(invites.inviteCredits(id), (limit) => Option.getOrNull(limit)) : Effect.map(credits.ownLimit(id), (limit) => Option.getOrNull(limit));
 
 	/** False when there is no such person or invite. */
 	const saveDailyCredits = Effect.fnUntraced(function* (id: string, dailyCredits: number | null) {
@@ -210,7 +211,7 @@ const make = Effect.gen(function* () {
 	});
 
 	const setRole = Effect.fn("AdminActions.setRole")(function* (headers: Headers, userId: string, role: Accounts.Role) {
-		if (role === "user" && (yield* reports.admins).every((admin) => admin.id === userId)) return yield* new LastAdmin();
+		if (role === "user" && (yield* reports.admins).every((admin) => admin.id === userId)) return yield* new LastAdmin({ appName: yield* branding.appName });
 		yield* auth.call((api) => api.setRole({ body: { userId, role }, headers }));
 	});
 
@@ -234,7 +235,11 @@ const make = Effect.gen(function* () {
 		for (const email of emails) {
 			yield* mailer.send(Mailer.inviteEmail(email, origin, withMicrosoft)).pipe(
 				Effect.catchTags({
-					EmailNotSent: (error) => Effect.andThen(logEmailError(error), Effect.sync(() => notSent.push(email))),
+					EmailNotSent: (error) =>
+						Effect.andThen(
+							logEmailError(error),
+							Effect.sync(() => notSent.push(email)),
+						),
 				}),
 			);
 		}
@@ -422,7 +427,9 @@ const make = Effect.gen(function* () {
 		const before = yield* emailSettings.status;
 		const after = yield* emailSettings.saveSmtp(input, actor.id);
 		const summary = (smtp: EmailSettings.EmailStatus["smtp"]) =>
-			smtp ? { provider: smtp.provider, host: smtp.host, fromEmail: smtp.fromEmail, senderName: smtp.senderName } : { provider: null, host: null, fromEmail: null, senderName: null };
+			smtp
+				? { provider: smtp.provider, host: smtp.host, fromEmail: smtp.fromEmail, senderName: smtp.senderName }
+				: { provider: null, host: null, fromEmail: null, senderName: null };
 		yield* record(actor, "set-email-smtp", {
 			before: summary(before.smtp),
 			after: { ...summary(after.smtp), ...(input.password?.trim() && { passwordChanged: true }) },

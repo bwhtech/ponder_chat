@@ -73,32 +73,49 @@ describe("loadLogos", () => {
 		expect(fromBoot).toHaveBeenCalledWith("appName");
 		expect(brand.logos).toEqual({ light: 7, dark: null });
 		expect(brand.appName.value).toBe("Acme AI");
+		expect(brand.brandName.value).toBe("Acme AI");
 		expect(brand.adminTitle.value).toBe("Acme AI Admin");
 		expect(document.title).toBe("Acme AI");
+		expect(localStorage.getItem("ponder-app-name")).toBe("Acme AI");
+		brand.setAppName("");
+		expect(brand.brandName.value).toBe("Ponder");
+		expect(localStorage.getItem("ponder-app-name")).toBeNull();
 		expect(fetchStub).not.toHaveBeenCalled();
 	});
 
 	it("asks the API without boot data", async () => {
-		vi.stubGlobal("fetch", vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ logos: { light: 2, dark: 4 }, appName: "Foundation AI" }))));
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ logos: { light: 2, dark: 4 }, appName: "Foundation AI" }))),
+		);
 		await brand.loadLogos();
 		expect(brand.logos).toEqual({ light: 2, dark: 4 });
 		expect(brand.appName.value).toBe("Foundation AI");
 	});
 
 	it("keeps Ponder's logo on a refusal, a bad answer or offline", async () => {
-		vi.stubGlobal("fetch", vi.fn<typeof fetch>(() => Promise.resolve(new Response("", { status: 500 }))));
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(() => Promise.resolve(new Response("", { status: 500 }))),
+		);
 		await brand.loadLogos();
 		expect(brand.logos).toEqual({ light: null, dark: null });
 
 		vi.resetModules();
 		brand = await import("./brand");
-		vi.stubGlobal("fetch", vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ logos: { light: "x" } }))));
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ logos: { light: "x" } }))),
+		);
 		await brand.loadLogos();
 		expect(brand.logos).toEqual({ light: null, dark: null });
 
 		vi.resetModules();
 		brand = await import("./brand");
-		vi.stubGlobal("fetch", vi.fn<typeof fetch>(() => Promise.reject(new Error("offline"))));
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(() => Promise.reject(new Error("offline"))),
+		);
 		await expect(brand.loadLogos()).resolves.toBeUndefined();
 		expect(brand.logos).toEqual({ light: null, dark: null });
 	});

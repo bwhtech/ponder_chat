@@ -20,7 +20,11 @@ export type DashboardStatus = "connected" | "not_connected" | "needs_sign_in" | 
  */
 export type DashboardLaunchBlockReason = DashboardStatus | "scope_restricted";
 
-export const DASHBOARD_SIGN_IN_MESSAGE = "Ponder needs your permission to open site pages and use tools with your Frappe account.";
+export function dashboardSignInMessage(appName = "Ponder") {
+	return `${appName} needs your permission to open site pages and use tools with your Frappe account.`;
+}
+
+export const DASHBOARD_SIGN_IN_MESSAGE = dashboardSignInMessage();
 
 export function restrictedDashboardMessage(connectorName: string) {
 	return `Your ${connectorName} sign-in only allows MCP tools (scope "mcp"). Open the dashboard in Frappe or ask your administrator about page access.`;

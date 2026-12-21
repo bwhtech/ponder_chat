@@ -1,3 +1,4 @@
+import { brandName } from "../brand";
 import { canEdit, isShared } from "./access";
 import type { WorkspaceDetail } from "./store";
 
@@ -18,17 +19,25 @@ export type SetupStep = {
 };
 
 /** What each step says, on its setup card and on the card an empty section of the page shows (WorkspaceAbout.vue). */
-const TEXT: Record<SetupStepKey, Omit<SetupStep, "key" | "done">> = {
-	instructions: { title: "Instructions", description: "Tell Ponder how to answer here.", action: "Add instructions" },
-	documents: { title: "Sources", description: "Add files for Ponder to answer from.", action: "Upload files" },
-	connectors: { title: "Connectors", description: "Give Ponder access to your tools.", action: "Add connector" },
-	people: { title: "People", description: "Invite people to this workspace.", action: "Share workspace" },
-	dashboards: { title: "Dashboards", description: "Open a live Frappe page beside your chat.", action: "Add dashboard" },
-};
+function stepText(key: SetupStepKey): Omit<SetupStep, "key" | "done"> {
+	const name = brandName.value;
+	switch (key) {
+		case "instructions":
+			return { title: "Instructions", description: `Tell ${name} how to answer here.`, action: "Add instructions" };
+		case "documents":
+			return { title: "Sources", description: `Add files for ${name} to answer from.`, action: "Upload files" };
+		case "connectors":
+			return { title: "Connectors", description: `Give ${name} access to your tools.`, action: "Add connector" };
+		case "people":
+			return { title: "People", description: "Invite people to this workspace.", action: "Share workspace" };
+		case "dashboards":
+			return { title: "Dashboards", description: "Open a live Frappe page beside your chat.", action: "Add dashboard" };
+	}
+}
 
 /** One step, as its card shows it. */
 export function setupStep(key: SetupStepKey, done = false): SetupStep {
-	return { key, ...TEXT[key], done };
+	return { key, ...stepText(key), done };
 }
 
 /**

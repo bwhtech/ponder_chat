@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { getToolName, getToolPhase, Tool, ToolContent, ToolHeader, ToolOutput, type ToolMessagePart } from "frappe-ui-ai-elements";
+import { brandName } from "../brand";
 import { skillDescription, skillTitle } from "./skills";
 
 /** A use_skill call (server/workflow/skills.ts): Ponder chose a skill on its own. One line, with what the skill is for below. */
@@ -20,18 +21,11 @@ const description = computed(() => skillDescription(name.value));
 
 <template>
 	<Tool>
-		<ToolHeader
-			:state="part.state"
-			:tool-name="getToolName(part)"
-			:title="title"
-			icon="lucide-sparkles"
-			:streaming="streaming"
-			:approved="part.approval?.approved"
-		/>
+		<ToolHeader :state="part.state" :tool-name="getToolName(part)" :title="title" icon="lucide-sparkles" :streaming="streaming" :approved="part.approval?.approved" />
 		<ToolContent>
 			<p class="text-p-sm text-ink-gray-6">
 				<!-- One text node: Vue drops the space at the start of a <template> block. -->
-				Ponder chose this skill for the question. {{ description ?? "" }}
+				{{ brandName }} chose this skill for the question. {{ description ?? "" }}
 			</p>
 			<ToolOutput v-if="part.state === 'output-error'" :output="undefined" :error-text="part.errorText" />
 		</ToolContent>

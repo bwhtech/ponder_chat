@@ -2,7 +2,7 @@ import { readonly, ref } from "vue";
 import {
 	DASHBOARD_AUTH_REQUIRED_MESSAGE,
 	DASHBOARD_ROUTE_MESSAGE,
-	DASHBOARD_SIGN_IN_MESSAGE,
+	dashboardSignInMessage,
 	MAX_DASHBOARD_CURRENT_PATH,
 	MAX_DASHBOARD_PATH,
 	restrictedDashboardMessage,
@@ -12,6 +12,7 @@ import {
 	type WorkspaceDashboardView,
 } from "../../shared/dashboards";
 import { client, unwrap } from "../api";
+import { brandName } from "../brand";
 import { isRecord } from "../json";
 import { peekWorkspace, writeWorkspace } from "./cache";
 import { setSidebarDashboards, workspaceById } from "./store";
@@ -105,14 +106,14 @@ export function blockedCopy(reason: DashboardLaunchBlockReason, connectorName: s
 		case "not_connected":
 			return {
 				title: `Connect ${connectorName} to see this dashboard`,
-				body: `Sign in with your own Frappe account to allow Ponder to access site pages and tools as you.`,
+				body: `Sign in with your own Frappe account to allow ${brandName.value} to access site pages and tools as you.`,
 				action: "sign-in",
 				actionLabel: `Sign in to ${connectorName}`,
 			};
 		case "needs_sign_in":
 			return {
 				title: `Sign in to ${connectorName} again`,
-				body: DASHBOARD_SIGN_IN_MESSAGE,
+				body: dashboardSignInMessage(brandName.value),
 				action: "sign-in",
 				actionLabel: `Sign in to ${connectorName}`,
 			};

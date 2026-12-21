@@ -83,7 +83,7 @@ const menu = computed(() => {
 			data-slot="connector-open"
 			@click="emit('open')"
 		>
-			<div class="relative shrink-0">
+			<div class="relative flex shrink-0">
 				<ConnectorAvatar :name="c.name" :icon="c.icon" />
 				<Transition
 					enter-from-class="scale-90 opacity-0 motion-reduce:scale-100"
@@ -93,25 +93,25 @@ const menu = computed(() => {
 				>
 					<span
 						v-if="connected && c.enabled"
-						class="absolute -bottom-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-surface-green-7 text-white ring-2 ring-[--surface-base]"
+						class="absolute -bottom-0.5 -right-0.5 flex size-3 items-center justify-center rounded-full bg-surface-green-7 text-white ring-[1.5px] ring-[--surface-base]"
 						aria-hidden="true"
 						data-slot="connector-connected-badge"
 					>
-						<span class="lucide-check size-2.5" />
+						<span class="lucide-check size-2" />
 					</span>
 					<span
 						v-else-if="c.status === 'needs_sign_in'"
-						class="absolute -bottom-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-surface-amber-7 text-white ring-2 ring-[--surface-base]"
+						class="absolute -bottom-0.5 -right-0.5 flex size-3 items-center justify-center rounded-full bg-surface-amber-7 text-white ring-[1.5px] ring-[--surface-base]"
 						aria-hidden="true"
 					>
-						<span class="text-[9px] font-bold leading-none">!</span>
+						<span class="text-[8px] font-bold leading-none">!</span>
 					</span>
 					<span
 						v-else-if="c.status === 'error'"
-						class="absolute -bottom-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-surface-red-7 text-white ring-2 ring-[--surface-base]"
+						class="absolute -bottom-0.5 -right-0.5 flex size-3 items-center justify-center rounded-full bg-surface-red-7 text-white ring-[1.5px] ring-[--surface-base]"
 						aria-hidden="true"
 					>
-						<span class="lucide-x size-2.5" />
+						<span class="lucide-x size-2" />
 					</span>
 				</Transition>
 			</div>
@@ -151,23 +151,12 @@ const menu = computed(() => {
 						data-slot="connector-auth-btn"
 						@click="c.auth === 'headers' ? emit('changeKey') : emit('open')"
 					/>
-					<Switch
-						v-else
-						key="switch"
-						v-model="enabled"
-						:aria-label="`Use ${c.name} ${copy.inScope}`"
-					/>
+					<Switch v-else key="switch" v-model="enabled" :aria-label="`Use ${c.name} ${copy.inScope}`" />
 				</Transition>
 			</div>
 
 			<Dropdown v-if="menu.length" :options="menu" align="end">
-				<Button
-					variant="ghost"
-					icon="lucide-ellipsis"
-					:aria-label="`Actions for ${c.name}`"
-					class="touch-target -mr-1"
-					data-slot="connector-menu"
-				/>
+				<Button variant="ghost" icon="lucide-ellipsis" :aria-label="`Actions for ${c.name}`" class="touch-target -mr-1" data-slot="connector-menu" />
 			</Dropdown>
 		</div>
 	</li>

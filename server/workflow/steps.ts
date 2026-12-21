@@ -89,7 +89,7 @@ export async function turnContextStep(
 			thread = undefined;
 			throw error;
 		}));
-	const [memory, catalog, skills, trustedPages, workspace] = await Promise.all([
+	const [memory, catalog, skills, trustedPages, workspace, appName] = await Promise.all([
 		gatherContext("memory", `thread ${threadId}`, { guidance: "", recalled: "" }, async () => {
 			const Memory = await import("../memory.ts");
 			const loaded = await messages();
@@ -115,6 +115,10 @@ export async function turnContextStep(
 					return Option.getOrNull(await runStep(workspaceTurn({ owner, workspaceId, threadId, research: turn.web === "research" })));
 				})
 			: null,
+		gatherContext("branding", "app name", "Ponder Chat", async () => {
+			const Branding = await import("../branding/Branding.ts");
+			return runStep(Branding.currentAppName);
+		}),
 	]);
 	// The Dashboard the person writes from goes with the <connectors> note: with the latest message only, never summarized.
 	const { dashboardNote } = await import("../workspaces/prompt.ts");
@@ -145,7 +149,8 @@ export async function turnContextStep(
 		sources: Boolean(workspace?.sources.length),
 		sourcesOnly,
 	};
-	const system = ReplyTools.systemPrompt(turn, { guidance: memory.guidance, workspace, sourcesOnly, skills, catalog });
+	const { shortAppName } = await import("../branding/Branding.ts");
+	const system = ReplyTools.systemPrompt(turn, { guidance: memory.guidance, workspace, sourcesOnly, skills, catalog, brandName: shortAppName(appName) });
 	return { memory, catalog, skills, trustedPages, workspace, context, system, connectors, toolsTurn, tools: await ReplyTools.toolSetup(toolsTurn) };
 }
 
