@@ -222,6 +222,9 @@ describe("a Dashboard that can't open", () => {
 		mocks.authenticate.mockReturnValue(new Promise(() => undefined));
 		const page = await open();
 		await page.get("[data-slot=dashboard-fix]").trigger("click");
+		// A second tap waits for the first: it starts nothing, and leaving still stops the first.
+		await page.get("[data-slot=dashboard-fix]").trigger("click");
+		expect(mocks.authenticate).toHaveBeenCalledTimes(1);
 		const signal = mocks.authenticate.mock.calls[0]?.[2].signal;
 		expect(signal?.aborted).toBe(false);
 

@@ -143,11 +143,14 @@ function connectorOf(shown: WorkspaceDashboard): WorkspaceConnector | undefined 
 	return detail.value?.connectors?.find((each) => each.id === shown.sharedConnectorId);
 }
 
-/** Leaving this page before the sign-in page's address comes stops it: this tab stays where the person went. */
-let signingIn: AbortController | undefined;
+/**
+ * The sign-in on its way: its button turns, and another tap waits for it. Leaving this page before
+ * the sign-in page's address comes stops it: this tab stays where the person went.
+ */
+const signingIn = shallowRef<AbortController>();
 onBeforeUnmount(() => {
-	if (!signingIn) return;
-	signingIn.abort();
+	if (!signingIn.value) return;
+	signingIn.value.abort();
 	forgetDashboardAfterSignIn();
 });
 
@@ -155,16 +158,16 @@ onBeforeUnmount(() => {
 function signIn() {
 	const shown = dashboard.value;
 	const id = summary.value?.id ?? detail.value?.id;
-	if (!shown || !id) return;
+	if (!shown || !id || signingIn.value) return;
 	const connector = connectorOf(shown) ?? { id: shown.sharedConnectorId, name: shown.connectorName, connectionId: null };
 	// In this tab (a phone), the sign-in comes back to the workspace's overview: Shell.vue opens this Dashboard again.
 	const slug = workspace.value?.slug;
 	if (slug && signsInInThisTab()) rememberDashboardAfterSignIn(slug, shown.slug, shown.sharedConnectorId);
 	const mine = new AbortController();
-	signingIn = mine;
+	signingIn.value = mine;
 	void authenticateWorkspaceOAuth(id, connector, { onUpdated: () => undefined, signal: mine.signal })
 		.then((done) => done && !mine.signal.aborted && void load())
-		.finally(() => signingIn === mine && (signingIn = undefined));
+		.finally(() => signingIn.value === mine && (signingIn.value = undefined));
 }
 
 const turningOn = ref(false);
@@ -414,8 +417,16 @@ onBeforeUnmount(() => {
 						:data-reason="phase.kind === 'blocked' ? phase.reason : undefined"
 					>
 						<div class="flex flex-wrap items-center justify-center gap-2">
-							<Button v-if="blocked.action" variant="solid" theme="gray" :label="blocked.actionLabel" :loading="turningOn" data-slot="dashboard-fix" @click="act" />
-							<Button v-if="phase.kind === 'blocked' && phase.reason === 'error'" variant="subtle" label="Sign in again" @click="signIn" />
+							<Button
+								v-if="blocked.action"
+								variant="solid"
+								theme="gray"
+								:label="blocked.actionLabel"
+								:loading="turningOn || (blocked.action === 'sign-in' && Boolean(signingIn))"
+								data-slot="dashboard-fix"
+								@click="act"
+							/>
+							<Button v-if="phase.kind === 'blocked' && phase.reason === 'error'" variant="subtle" label="Sign in again" :loading="Boolean(signingIn)" @click="signIn" />
 							<a
 								v-if="blocked.action === null && openInFrappe"
 								:href="openInFrappe"
