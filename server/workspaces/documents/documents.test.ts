@@ -67,12 +67,24 @@ const form = (file: File) => {
 };
 /** The workspace as someone who can only ask sees it: this is what the page polls. */
 const seenBy = async (person: Who) => (await call<{ workspace: WorkspaceDetail }>(person, "GET", `/api/workspaces/${ids.workspace}`)).body.workspace.documents;
-const sourceOf = async (documentId: string) => (await database((sql) => sql<{ source_id: string }>`select source_id from workspace_documents where id = ${documentId}`))[0].source_id;
+const sourceOf = async (documentId: string) =>
+	(await database((sql) => sql<{ source_id: string }>`select source_id from workspace_documents where id = ${documentId}`))[0].source_id;
 const runsOf = (functionId: string) =>
-	database((sql) => sql<{ id: string; user: string; cost: number; steps: number; model: string; finish_reason: string }>`select id, "user", cost_usd::float8 as cost, steps, model, finish_reason from runs where function_id = ${functionId} order by created_at`);
+	database(
+		(sql) =>
+			sql<{
+				id: string;
+				user: string;
+				cost: number;
+				steps: number;
+				model: string;
+				finish_reason: string;
+			}>`select id, "user", cost_usd::float8 as cost, steps, model, finish_reason from runs where function_id = ${functionId} order by created_at`,
+	);
 
 const drafts: SourceAnswerDraft[] = [];
-const tool = (person: Who, call: SourceToolCall) => runPromise(runSourceTool({ owner: who[person], workspaceId: ids.workspace, threadId: `thread-${tag}` }, call, (draft) => void drafts.push(draft)));
+const tool = (person: Who, call: SourceToolCall) =>
+	runPromise(runSourceTool({ owner: who[person], workspaceId: ids.workspace, threadId: `thread-${tag}` }, call, (draft) => void drafts.push(draft)));
 
 describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 	beforeAll(async () => {
@@ -80,7 +92,8 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 			Effect.gen(function* () {
 				yield* sql.unsafe(`create schema if not exists ${schema}`);
 				yield* sql.unsafe(USERS_TABLE);
-				for (const person of Object.keys(who) as Who[]) yield* sql`insert into users (id, name, email, role) values (${who[person]}, ${person}, ${`${person}@example.invalid`}, ${person === "ana" ? "admin" : "user"})`;
+				for (const person of Object.keys(who) as Who[])
+					yield* sql`insert into users (id, name, email, role) values (${who[person]}, ${person}, ${`${person}@example.invalid`}, ${person === "ana" ? "admin" : "user"})`;
 			}),
 		);
 		await runPromise(
@@ -107,7 +120,12 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 	});
 
 	it("an upload goes to RAG Max as a source of the workspace's knowledge base, and is Reading at once", async () => {
-		const answer = await call<{ document: { id: string; status: string; name: string; pages: number } }>("cy", "POST", `/api/workspaces/${ids.workspace}/documents`, form(pdf("ward manual")));
+		const answer = await call<{ document: { id: string; status: string; name: string; pages: number } }>(
+			"cy",
+			"POST",
+			`/api/workspaces/${ids.workspace}/documents`,
+			form(pdf("ward manual")),
+		);
 		assert.strictEqual(answer.status, 201);
 		ids.manual = answer.body.document.id;
 		assert.deepStrictEqual([answer.body.document.status, answer.body.document.name, answer.body.document.pages], ["reading", "ward manual.pdf", 3]);
@@ -228,7 +246,9 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 
 	it("a chat turn gets the names of the ready documents, and deep research gets passages with its message", async () => {
 		const threadId = `thread-${tag}`;
-		await runPromise(Threads.Threads.use((threads) => threads.save(threadId, who.bob, [{ id: "m1", role: "user", parts: [{ type: "text", text: "exit site care" }] }])).pipe(Effect.orDie));
+		await runPromise(
+			Threads.Threads.use((threads) => threads.save(threadId, who.bob, [{ id: "m1", role: "user", parts: [{ type: "text", text: "exit site care" }] }])).pipe(Effect.orDie),
+		);
 		const turn = Option.getOrThrow(await runPromise(workspaceTurn({ owner: who.bob, workspaceId: ids.workspace, threadId, research: false })));
 		assert.deepStrictEqual([turn.name, turn.instructions, turn.excerpts], ["Ward", "Answer for nurses.", ""]);
 		assert.deepStrictEqual(turn.sources, [
@@ -250,11 +270,24 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.deepStrictEqual([outcome.failed, outcome.completesReply], [false, true]);
 		const answer = outcome.output as SourceAnswer;
 		assert.deepStrictEqual([answer.found, answer.text, answer.correctedFrom], [true, 'The answer to "How often is the exit site cleaned?" is on page 2.', null]);
-		assert.deepStrictEqual(answer.claims[0].citations[0], { sourceId: await sourceOf(ids.manual), sourceName: "ward manual.pdf", page: 2, quote: "the exact words of the page", valid: true, evidence: "text" });
+		assert.deepStrictEqual(answer.claims[0].citations[0], {
+			sourceId: await sourceOf(ids.manual),
+			sourceName: "ward manual.pdf",
+			page: 2,
+			quote: "the exact words of the page",
+			valid: true,
+			evidence: "text",
+		});
 		// The page gets the step, the text as it is written, and then the checked answer, before the second read ends.
 		assert.deepStrictEqual(drafts, [{ stage: "Answer" }, { text: answer.text.slice(0, Math.ceil(answer.text.length / 2)) }, { text: answer.text }, { answer }]);
 		const ready = [await sourceOf(ids.manual), await sourceOf(ids.second)].sort();
-		assert.deepStrictEqual(rag.asks.at(-1), { knowledgeBase: ids.workspace, question: "How often is the exit site cleaned?", key: "wrun-1/call-1", answerModel: null, sources: ready });
+		assert.deepStrictEqual(rag.asks.at(-1), {
+			knowledgeBase: ids.workspace,
+			question: "How often is the exit site cleaned?",
+			key: "wrun-1/call-1",
+			answerModel: null,
+			sources: ready,
+		});
 
 		// The step runs again (a restart): the same run in RAG Max, and the same one row of spend.
 		const asked = rag.asks.length;
@@ -296,20 +329,31 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 
 		const listed = await tool("bob", { name: "list_sources", input: {}, toolCallId: "call-5", turnKey: "wrun-1" });
 		const sources = (listed.output as { sources: { id: string; name: string }[] }).sources;
-		assert.deepStrictEqual(sources.map((source) => source.name), ["ward manual.pdf", "scanned form.pdf"]);
+		assert.deepStrictEqual(
+			sources.map((source) => source.name),
+			["ward manual.pdf", "scanned form.pdf"],
+		);
 		const read = await tool("bob", { name: "read_pages", input: { source_id: sources[0].id, from: 2 }, toolCallId: "call-6", turnKey: "wrun-1" });
 		assert.deepStrictEqual((read.output as { pages: { page: number; text: string }[] }).pages, [{ page: 2, text: "Page 2 of ward manual.pdf." }]);
 	});
 
 	it("a source that Ponder does not know never reaches a chat: the tools and search use only the Ready documents", async () => {
 		// As an upload cut short would leave it: in RAG Max, ready, and in no document of Ponder's.
-		const stray = await createRagClient({ url: rag.url, apiKey: rag.apiKey }).knowledgeBase(ids.workspace).sources.add({ name: "stray.pdf", bytes: new TextEncoder().encode("%PDF-1.7\nstray") });
+		const stray = await createRagClient({ url: rag.url, apiKey: rag.apiKey })
+			.knowledgeBase(ids.workspace)
+			.sources.add({ name: "stray.pdf", bytes: new TextEncoder().encode("%PDF-1.7\nstray") });
 		rag.settle(stray.id, "ready");
 		try {
 			const listed = await tool("bob", { name: "list_sources", input: {}, toolCallId: "call-s1", turnKey: "wrun-stray" });
-			assert.notInclude((listed.output as { sources: { name: string }[] }).sources.map((source) => source.name), "stray.pdf");
+			assert.notInclude(
+				(listed.output as { sources: { name: string }[] }).sources.map((source) => source.name),
+				"stray.pdf",
+			);
 			const found = await tool("bob", { name: "search_sources", input: { query: "stray" }, toolCallId: "call-s2", turnKey: "wrun-stray" });
-			assert.notInclude((found.output as { passages: { sourceName: string }[] }).passages.map((passage) => passage.sourceName), "stray.pdf");
+			assert.notInclude(
+				(found.output as { passages: { sourceName: string }[] }).passages.map((passage) => passage.sourceName),
+				"stray.pdf",
+			);
 			const read = await tool("bob", { name: "read_pages", input: { source_id: stray.id }, toolCallId: "call-s3", turnKey: "wrun-stray" });
 			assert.isTrue(read.failed);
 			await tool("bob", { name: "ask_sources", input: { question: "What does the stray file say?" }, toolCallId: "call-s4", turnKey: "wrun-stray" });
@@ -335,12 +379,50 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.deepStrictEqual([error?._tag, error?.code], ["RagFailed", "unavailable"]);
 	});
 
+	it("ask_sources retries a cached model_error run once under a fresh deterministic key and returns a clean error if both fail", async () => {
+		const before = rag.asks.length;
+		rag.failRun = (_question, key) => (key === "wrun-retry/call-r1" ? { code: "model_error", message: "The model did not return JSON.", retryable: true } : null);
+		try {
+			const call: SourceToolCall = { name: "ask_sources", input: { question: "Is chewing tobacco allowed?" }, toolCallId: "call-r1", turnKey: "wrun-retry" };
+			const outcome = await tool("bob", call);
+			assert.deepStrictEqual([outcome.failed, outcome.completesReply], [false, true]);
+			assert.strictEqual((outcome.output as SourceAnswer).found, true);
+			assert.deepStrictEqual(
+				rag.asks.slice(before).map((ask) => ask.key),
+				["wrun-retry/call-r1", "wrun-retry:retry-1/call-r1"],
+			);
+			// Replaying the same step hits both cached keys and starts no third run.
+			const asked = rag.asks.length;
+			assert.deepStrictEqual((await tool("bob", call)).output, outcome.output);
+			assert.strictEqual(rag.asks.length, asked);
+		} finally {
+			rag.failRun = undefined;
+		}
+
+		const beforeFail = rag.asks.length;
+		rag.failRun = () => ({ code: "model_error", message: "The model did not return JSON.", retryable: true });
+		try {
+			const outcome = await tool("bob", { name: "ask_sources", input: { question: "Still failing?" }, toolCallId: "call-f1", turnKey: "wrun-fail" });
+			assert.deepStrictEqual(outcome, { failed: true, completesReply: false, output: "The model did not return JSON." });
+			assert.deepStrictEqual(
+				rag.asks.slice(beforeFail).map((ask) => ask.key),
+				["wrun-fail/call-f1", "wrun-fail:retry-1/call-f1"],
+			);
+		} finally {
+			rag.failRun = undefined;
+		}
+	});
+
 	it("a citation's page opens as a picture with the quote's place, for everyone who can ask and nobody else", async () => {
 		const sourceId = await sourceOf(ids.manual);
 		const path = `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/2`;
 		const image = await call("bob", "GET", `${path}/image`);
 		assert.deepStrictEqual([image.status, [...image.bytes!.slice(0, 2)], image.bytes![4]], [200, [0xff, 0xd8], 2]);
-		const marks = await call<{ highlight: { x: number; y: number; w: number; h: number }[] }>("bob", "GET", `${path}/highlight?quote=${encodeURIComponent("the exact words of the page")}`);
+		const marks = await call<{ highlight: { x: number; y: number; w: number; h: number }[] }>(
+			"bob",
+			"GET",
+			`${path}/highlight?quote=${encodeURIComponent("the exact words of the page")}`,
+		);
 		assert.deepStrictEqual(marks.body.highlight, [{ x: 0.1, y: 0.2, w: 0.5, h: 0.03 }]);
 		// Not a workspace of theirs, not a source of this workspace, not a page: all "Not found".
 		assert.strictEqual((await call("dan", "GET", `${path}/image`)).status, 404);
@@ -379,7 +461,10 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.strictEqual((await call("bob", "DELETE", `/api/workspaces/${ids.workspace}/documents/${ids.second}`)).status, 403);
 		assert.strictEqual((await call("ana", "DELETE", `/api/workspaces/${ids.workspace}/documents/${ids.second}`)).status, 200);
 		assert.isFalse(rag.sources.has(sourceId));
-		assert.deepStrictEqual((await seenBy("ana")).map((document) => document.id), [ids.manual]);
+		assert.deepStrictEqual(
+			(await seenBy("ana")).map((document) => document.id),
+			[ids.manual],
+		);
 	});
 
 	it("a deleted workspace's knowledge base is removed from RAG Max by the sweep, also after RAG Max was out of reach", async () => {
