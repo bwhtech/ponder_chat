@@ -299,13 +299,7 @@ const make = Effect.gen(function* () {
 			return { kind: "blocked", reason: "error" } satisfies Identity;
 		}
 		const result = answer.success;
-		if (
-			result.kind === "blocked" &&
-			result.reason === "scope_restricted" &&
-			!siteResource &&
-			!connector.oauthClientId &&
-			(yield* offersFrappeSiteSignIn(connector.url, guard.fetch))
-		) {
+		if (result.kind === "blocked" && result.reason === "scope_restricted" && !siteResource && (yield* offersFrappeSiteSignIn(connector.url, guard.fetch))) {
 			return { kind: "blocked", reason: "needs_sign_in" } satisfies Identity;
 		}
 		return result;

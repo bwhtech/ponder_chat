@@ -49,7 +49,7 @@ const updateWorkspaceConnector = z.object({
 });
 
 const authenticateBody = z.object({
-	dashboardId: z.string().min(1).max(100).optional(),
+	forDashboard: z.boolean().optional(),
 	headers: headerList.optional(),
 });
 

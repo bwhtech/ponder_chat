@@ -194,12 +194,12 @@ describe("web/workspaces/connectors", () => {
 		expect(WORKSPACE_CONNECTOR_COPY.addedDescription("Linear")).toContain("Linear");
 	});
 
-	it.each([undefined, "d-1"])("sends the Dashboard ID only for OAuth started from a Dashboard (%s)", async (dashboardId) => {
+	it.each([undefined, true])("sends forDashboard only when OAuth starts from dashboard setup (%s)", async (forDashboard) => {
 		const item = makeConnector("wc-1");
 		apiMocks.authenticate.mockResolvedValueOnce({ authorizeUrl: "https://auth.example/authorize" });
 		runSharedOAuthMock.mockImplementationOnce(async ({ start }) => (await start()) === "https://auth.example/authorize");
-		await expect(authenticateWorkspaceOAuth("w-1", item, { dashboardId, onUpdated: vi.fn() })).resolves.toBe(true);
-		expect(apiMocks.authenticate).toHaveBeenCalledWith(expect.objectContaining({ json: dashboardId ? { dashboardId } : {} }));
+		await expect(authenticateWorkspaceOAuth("w-1", item, { forDashboard, onUpdated: vi.fn() })).resolves.toBe(true);
+		expect(apiMocks.authenticate).toHaveBeenCalledWith(expect.objectContaining({ json: forDashboard ? { forDashboard: true } : {} }));
 	});
 
 	it("delegates OAuth sign-in and settles confirm dialogs on confirm, cancel, and error", async () => {

@@ -23,7 +23,7 @@ A Workspace already has Connectors (PR #185). An editor adds a Connector to the 
 
 Frappe accepts a token with `scope="mcp"` only on its MCP endpoint. Its path-specific metadata at `/.well-known/oauth-protected-resource/api/v2/mcp` advertises that scope even when the site has no additional MCP roles. The token alone says nothing about the site's role settings.
 
-When a member clicks Sign in on a Dashboard, Ponder verifies that the Dashboard belongs to the Workspace and uses this Connector. For Frappe's `/api/v2/mcp`, Ponder checks the site's root OAuth metadata. If the site advertises a same-origin site resource and authorization server without an MCP-only scope, Ponder uses that resource for the new authorization, code exchange and refresh. Frappe decides what the member may authorize. Sign-in from the connector settings still uses the MCP resource.
+When a Workspace Connector has a Dashboard, when an editor authenticates it while creating a Dashboard, or when a member re-authenticates an existing site-resource connection, Ponder checks Frappe's root OAuth metadata for `/api/v2/mcp`. If the site advertises a same-origin site resource and authorization server without an MCP-only scope, Ponder uses that resource for the new authorization, code exchange and refresh. Frappe decides what the member may authorize. Connectors with no Dashboards keep MCP discovery.
 
 If Frappe refuses a member's MCP-only token and offers site sign-in, Ponder prompts the member to sign in again. Changing resources requires a fresh dynamic registration because Frappe fixes the client's scopes at registration. Ponder keeps any client supplied by the editor. If the restriction remains, the member can open the dashboard directly in Frappe.
 

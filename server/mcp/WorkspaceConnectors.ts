@@ -48,7 +48,7 @@ export class WorkspaceConnectors extends Context.Service<
 			origin: string,
 			workspaceId: string,
 			connectorId: string,
-			input?: { headers?: { name: string; value: string }[]; dashboardId?: string },
+			input?: { headers?: { name: string; value: string }[]; forDashboard?: boolean },
 		) => Effect.Effect<{ authorizeUrl: string } | { connector: WorkspaceConnectorView }, WorkspaceConnectorError>;
 		readonly refresh: (userId: string, workspaceId: string, connectorId: string) => Effect.Effect<WorkspaceConnectorView, WorkspaceConnectorError>;
 		readonly changeMySettings: (
@@ -158,16 +158,18 @@ const make = Effect.gen(function* () {
 		origin: string,
 		workspaceId: string,
 		connectorId: string,
-		input: { headers?: { name: string; value: string }[]; dashboardId?: string } = {},
+		input: { headers?: { name: string; value: string }[]; forDashboard?: boolean } = {},
 	) {
 		const workspace = yield* workspaces.get(userId, workspaceId);
 		const template = yield* requireInWorkspace(workspace.id, connectorId);
+		const hasDashboard = workspace.dashboards.some((dashboard) => dashboard.sharedConnectorId === template.id);
+		const forDashboard = hasDashboard || (input.forDashboard === true && atLeast(workspace.access, "edit"));
 		return yield* shared.authenticate(
 			userId,
 			origin,
 			{ scope: "workspace", connectorId: template.id, workspaceId: workspace.id, workspaceSlug: workspace.slug },
 			template,
-			{ headers: input.headers, forDashboard: workspace.dashboards.some((dashboard) => dashboard.id === input.dashboardId && dashboard.sharedConnectorId === connectorId) },
+			{ headers: input.headers, forDashboard },
 			workspaces.check(userId, workspace.id, "ask"),
 		);
 	});

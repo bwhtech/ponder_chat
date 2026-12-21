@@ -362,7 +362,8 @@ const make = Effect.gen(function* () {
 				const saved = Option.isSome(existing)
 					? yield* store.readCredentials(existing.value).pipe(Effect.catchTags({ UnreadableSecret: () => Effect.succeed<Credentials>({}) }))
 					: ({} as Credentials);
-				const siteResource = target.scope === "workspace" && input.forDashboard === true && (yield* offersFrappeSiteSignIn(template.url, guard.fetch));
+				const wantsSiteResource = input.forDashboard === true || Boolean(saved.frappeSiteResource);
+				const siteResource = target.scope === "workspace" && wantsSiteResource && (yield* offersFrappeSiteSignIn(template.url, guard.fetch));
 				// Frappe fixes scopes at registration. A change of resource needs a fresh dynamic
 				// client on this sign-in. Always keep an editor's pre-registered client.
 				const reuse = Boolean(saved.frappeSiteResource) === siteResource;

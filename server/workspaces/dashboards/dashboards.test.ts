@@ -304,11 +304,18 @@ const connectors = <A, E>(work: (service: typeof WorkspaceConnectors.WorkspaceCo
 const dashboards = <A, E>(work: (service: typeof Dashboards.Dashboards.Service) => Effect.Effect<A, E>) => runPromise(Dashboards.Dashboards.use(work));
 
 /** Signs `person` in to the workspace Connector on the fake site, as `subject`. */
-async function signIn(person: Who, workspaceId: string, connectorId: string, subject: string, on: Site = site, dashboardId?: string) {
-	// Exercise the HTTP validator too. An older client sends {}, which must stay MCP-only.
-	const started = dashboardId
-		? (await call<{ authorizeUrl: string }>(person, "POST", `/api/workspaces/${workspaceId}/connectors/${connectorId}/authenticate`, { dashboardId })).body
-		: await connectors((s) => s.authenticate(who[person], CHAT, workspaceId, connectorId));
+async function signIn(person: Who, workspaceId: string, connectorId: string, subject: string, on: Site = site, options?: { forDashboard?: boolean; viaHttp?: boolean }) {
+	const started =
+		options?.forDashboard || options?.viaHttp
+			? (
+					await call<{ authorizeUrl: string }>(
+						person,
+						"POST",
+						`/api/workspaces/${workspaceId}/connectors/${connectorId}/authenticate`,
+						options.forDashboard ? { forDashboard: true } : {},
+					)
+				).body
+			: await connectors((s) => s.authenticate(who[person], CHAT, workspaceId, connectorId));
 	assert.isTrue("authorizeUrl" in started);
 	on.nextSubject = subject;
 	const redirect = await fetch((started as { authorizeUrl: string }).authorizeUrl, { redirect: "manual" });
@@ -578,35 +585,44 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 	});
 
 	describe("launching", () => {
-		it("uses Frappe's site resource for a Dashboard, including when a member already registered an MCP-only client", async () => {
+		it("uses Frappe's site resource once a Connector has a Dashboard, including replacing an older MCP-only client", async () => {
 			const { workspaceId } = await setup("discovery");
 			const connector = await connectors((s) => s.add(actor("ana"), workspaceId, { name: "Frappe", url: `${site.base}/api/v2/mcp`, transport: "http", auth: "oauth" }));
-			await signIn("ana", workspaceId, connector.id, "discovery-member");
+			await signIn("ana", workspaceId, connector.id, "discovery-member", site, { viaHttp: true });
 			const dashboard = await dashboards((s) => s.create(actor("ana"), workspaceId, { title: "Desk", description: "", sharedConnectorId: connector.id, path: "/app" }));
 			const first = await launch("ana", workspaceId, dashboard.id);
 			assert.strictEqual(first.body.ok === false && first.body.reason, "needs_sign_in");
-			await signIn("ana", workspaceId, connector.id, "discovery-member", site, dashboard.id);
+			await signIn("ana", workspaceId, connector.id, "discovery-member", site, { viaHttp: true });
 			const cookie = await session("ana", workspaceId, dashboard.id);
 			assert.include(await (await embed("/app", cookie)).text(), "Hello discovery-member");
 			site.shortLived.add("new-member");
-			await signIn("bob", workspaceId, connector.id, "new-member", site, dashboard.id);
+			await signIn("bob", workspaceId, connector.id, "new-member", site, { viaHttp: true });
 			const bobCookie = await session("bob", workspaceId, dashboard.id);
 			assert.include(await (await embed("/app", bobCookie)).text(), "Hello new-member");
 		});
 
-		it("keeps the MCP grant limited to tools until the member signs in from the matching Dashboard", async () => {
+		it("grants the site resource before a Dashboard is saved only for editors, preserves it on reconnect, and does not loop if refused", async () => {
 			const { workspaceId } = await setup("scoped-site");
 			const connector = await connectors((s) => s.add(actor("ana"), workspaceId, { name: "Scoped", url: `${otherSite.base}/api/v2/mcp`, transport: "http", auth: "oauth" }));
+			// Before a Dashboard exists, a non-editor cannot opt into the site resource; an editor preparing a Dashboard can.
+			await signIn("bob", workspaceId, connector.id, "scoped-viewer", otherSite, { forDashboard: true });
+			await signIn("ana", workspaceId, connector.id, "scoped-editor", otherSite, { forDashboard: true });
 			const dashboard = await dashboards((s) => s.create(actor("ana"), workspaceId, { title: "Desk", description: "", sharedConnectorId: connector.id, path: "/app" }));
-			await signIn("ana", workspaceId, connector.id, "scoped-member", otherSite, "unrelated-dashboard");
-			const result = await launch("ana", workspaceId, dashboard.id);
-			assert.strictEqual(result.body.ok === false && result.body.reason, "needs_sign_in");
-			await signIn("ana", workspaceId, connector.id, "scoped-member", otherSite, dashboard.id);
-			const cookie = await session("ana", workspaceId, dashboard.id);
-			assert.include(await (await embed("/app", cookie)).text(), "Hello scoped-member");
+			const viewerLaunch = await launch("bob", workspaceId, dashboard.id);
+			assert.strictEqual(viewerLaunch.body.ok === false && viewerLaunch.body.reason, "needs_sign_in");
+			const editorCookie = await session("ana", workspaceId, dashboard.id);
+			assert.include(await (await embed("/app", editorCookie)).text(), "Hello scoped-editor");
+
+			// Re-authenticating from settings preserves an existing site-resource grant even if the Dashboard was removed temporarily.
+			await dashboards((s) => s.remove(actor("ana"), workspaceId, dashboard.id));
+			await signIn("ana", workspaceId, connector.id, "scoped-editor", otherSite, { viaHttp: true });
+			const restored = await dashboards((s) => s.create(actor("ana"), workspaceId, { title: "Desk", description: "", sharedConnectorId: connector.id, path: "/app" }));
+			const restoredCookie = await session("ana", workspaceId, restored.id);
+			assert.include(await (await embed("/app", restoredCookie)).text(), "Hello scoped-editor");
+
 			// A site can still refuse page access after a fresh consent. Don't loop.
-			otherSite.restricted.set("scoped-member", "Not permitted with scope mcp");
-			const refused = await launch("ana", workspaceId, dashboard.id);
+			otherSite.restricted.set("scoped-editor", "Not permitted with scope mcp");
+			const refused = await launch("ana", workspaceId, restored.id);
 			assert.strictEqual(refused.body.ok === false && refused.body.reason, "scope_restricted");
 			assert.notInclude(JSON.stringify(refused.body), "additional_mcp_roles");
 		});
