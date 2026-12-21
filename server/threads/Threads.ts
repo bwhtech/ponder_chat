@@ -37,6 +37,15 @@ export type ThreadSummary = {
 	unread?: true;
 };
 
+/** How long a chat stays in the trash before it is deleted for good (workflow/sweep.ts). */
+export const TRASH_DAYS = 30;
+
+/** A chat in the person's trash (Settings → Trash): when it went there, and when it is deleted for good. */
+export type TrashedThread = { id: string; title: string; trashedAt: string; deletesAt: string };
+
+/** A chat in the trash for TRASH_DAYS, for the sweep to delete for good. */
+export type ExpiredThread = { id: string; owner: string };
+
 /** A chat that a schedule's run opens: its title is set, and it stays unread until the person opens it. */
 export type ScheduledThread = { id: string; owner: string; title: string; scheduleId: string; workspaceId: string | null; messages: UIMessage[] };
 
@@ -62,6 +71,8 @@ const SummaryRow = Schema.Struct({
 });
 const ScheduleRow = Schema.Struct({ schedule_id: Schema.NullOr(Schema.String) });
 const ThreadOfOwner = Schema.Struct({ id: Schema.String, owner: Schema.String });
+const TrashedRow = Schema.Struct({ id: Schema.String, title: Schema.NullOr(Schema.String), first: Schema.NullOr(Schema.String), deleted_at: Schema.Date });
+const TrashRow = Schema.Struct({ deleted_at: Schema.NullOr(Schema.Date) });
 
 export class Threads extends Context.Service<
 	Threads,
@@ -78,7 +89,7 @@ export class Threads extends Context.Service<
 		readonly loadJson: (id: string) => Effect.Effect<string, SqlError>;
 		/** When the person's thread was last saved, and its workspace; none for one not saved yet (or not theirs). Its version for caching. */
 		readonly version: (id: string, owner: string) => Effect.Effect<Option.Option<ThreadVersion>, SqlError>;
-		/** Whose thread this is; none for a new one. */
+		/** Whose thread this is, in the trash too; none for a new one. */
 		readonly owner: (id: string) => Effect.Effect<Option.Option<string>, SqlError>;
 		/** The workspace the thread is in; none for a thread in no workspace, or not saved yet. */
 		readonly workspaceOf: (id: string) => Effect.Effect<Option.Option<string>, SqlError>;
@@ -106,8 +117,21 @@ export class Threads extends Context.Service<
 		readonly markRead: (id: string, owner: string) => Effect.Effect<boolean, SqlError>;
 		/** Renames the person's thread; an empty title goes back to the first message. False when it is not theirs. */
 		readonly rename: (id: string, owner: string, title: string) => Effect.Effect<boolean, SqlError>;
-		/** Deletes the person's thread. False when it is not theirs. */
+		/** Deletes the person's thread for good, in the trash or not. False when it is not theirs. */
 		readonly remove: (id: string, owner: string) => Effect.Effect<boolean, SqlError>;
+		/**
+		 * Moves the person's thread to the trash: it leaves every list, search and GET as a
+		 * deleted one does, and keeps its id. False when it is not theirs, or in the trash already.
+		 */
+		readonly trash: (id: string, owner: string) => Effect.Effect<boolean, SqlError>;
+		/** Brings the person's thread back from the trash, where it was in their list. False when it is not in their trash. */
+		readonly restore: (id: string, owner: string) => Effect.Effect<boolean, SqlError>;
+		/** Whether the thread is in the trash. */
+		readonly inTrash: (id: string) => Effect.Effect<boolean, SqlError>;
+		/** The person's trash, the latest first, at most 200. */
+		readonly trashed: (owner: string) => Effect.Effect<TrashedThread[], SqlError>;
+		/** Threads in the trash for TRASH_DAYS or more, at most 100, the oldest first. */
+		readonly expired: Effect.Effect<ReadonlyArray<ExpiredThread>, SqlError>;
 	}
 >()("ponder/threads/Threads") {}
 
@@ -150,6 +174,9 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table threads add column if not exists schedule_id text`;
 		yield* sql`alter table threads add column if not exists unread boolean not null default false`;
 		yield* sql`create index if not exists idx_threads_schedule on threads (schedule_id) where schedule_id is not null`;
+		// A chat in the trash: when it went there. TRASH_DAYS later the sweep deletes it for good.
+		yield* sql`alter table threads add column if not exists deleted_at timestamptz`;
+		yield* sql`create index if not exists threads_trash on threads (owner, deleted_at desc) where deleted_at is not null`;
 		yield* migrateSearch;
 		yield* migrateSummaryColumns;
 	});
@@ -186,7 +213,7 @@ const make = Effect.gen(function* () {
 	const findVersion = SqlSchema.findOneOption({
 		Request: ThreadOfOwner,
 		Result: VersionRow,
-		execute: ({ id, owner }) => sql`select updated_at, workspace_id from threads where id = ${id} and owner = ${owner}`,
+		execute: ({ id, owner }) => sql`select updated_at, workspace_id from threads where id = ${id} and owner = ${owner} and deleted_at is null`,
 	});
 	const findWorkspace = SqlSchema.findOneOption({
 		Request: Schema.String,
@@ -203,7 +230,7 @@ const make = Effect.gen(function* () {
 		Result: SummaryRow,
 		execute: ({ owner, workspaceId }) => sql`
 			select id, title, updated_at, message_count as messages, first_text as first, workspace_id, schedule_id, unread
-			from threads where owner = ${owner} ${workspaceId === null ? sql`` : sql`and workspace_id = ${workspaceId}`}
+			from threads where owner = ${owner} and deleted_at is null ${workspaceId === null ? sql`` : sql`and workspace_id = ${workspaceId}`}
 			order by updated_at desc limit 200`,
 	});
 
@@ -240,11 +267,11 @@ const make = Effect.gen(function* () {
 		yield* sql`
 			insert into threads (id, owner, messages, workspace_id) values (${id}, ${owner}, ${sql.json(messages)}, ${workspaceId ?? null})
 			on conflict (id) do update set messages = excluded.messages, updated_at = now()
-			where threads.owner = excluded.owner`;
+			where threads.owner = excluded.owner and threads.deleted_at is null`;
 	});
 
 	const update = Effect.fn("Threads.update")(function* (id: string, owner: string, messages: UIMessage[]) {
-		const rows = yield* sql`update threads set messages = ${sql.json(messages)}, updated_at = now() where id = ${id} and owner = ${owner} returning id`;
+		const rows = yield* sql`update threads set messages = ${sql.json(messages)}, updated_at = now() where id = ${id} and owner = ${owner} and deleted_at is null returning id`;
 		return rows.length > 0;
 	});
 
@@ -285,12 +312,12 @@ const make = Effect.gen(function* () {
 
 	const markRead = Effect.fn("Threads.markRead")(function* (id: string, owner: string) {
 		// Not updated_at: reading a chat does not move it up the list.
-		const rows = yield* sql`update threads set unread = false where id = ${id} and owner = ${owner} returning id`;
+		const rows = yield* sql`update threads set unread = false where id = ${id} and owner = ${owner} and deleted_at is null returning id`;
 		return rows.length > 0;
 	});
 
 	const rename = Effect.fn("Threads.rename")(function* (id: string, owner: string, title: string) {
-		const rows = yield* sql`update threads set title = ${title.trim() || null} where id = ${id} and owner = ${owner} returning id`;
+		const rows = yield* sql`update threads set title = ${title.trim() || null} where id = ${id} and owner = ${owner} and deleted_at is null returning id`;
 		return rows.length > 0;
 	});
 
@@ -299,7 +326,61 @@ const make = Effect.gen(function* () {
 		return rows.length > 0;
 	});
 
-	return Threads.of({ migrate, load, loadJson, version, owner, workspaceOf, save, update, list, createScheduled, scheduleOf, markRead, rename, remove });
+	// Not updated_at: a restored chat goes back to its place in the list.
+	const trash = Effect.fn("Threads.trash")(function* (id: string, owner: string) {
+		const rows = yield* sql`update threads set deleted_at = now() where id = ${id} and owner = ${owner} and deleted_at is null returning id`;
+		return rows.length > 0;
+	});
+
+	const restore = Effect.fn("Threads.restore")(function* (id: string, owner: string) {
+		const rows = yield* sql`update threads set deleted_at = null where id = ${id} and owner = ${owner} and deleted_at is not null returning id`;
+		return rows.length > 0;
+	});
+
+	const findTrash = SqlSchema.findOneOption({
+		Request: Schema.String,
+		Result: TrashRow,
+		execute: (id) => sql`select deleted_at from threads where id = ${id}`,
+	});
+
+	const inTrash = Effect.fn("Threads.inTrash")(function* (id: string) {
+		const row = yield* findTrash(id).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		return Option.isSome(row) && row.value.deleted_at !== null;
+	});
+
+	const findTrashed = SqlSchema.findAll({
+		Request: Schema.String,
+		Result: TrashedRow,
+		execute: (owner) => sql`
+			select id, title, first_text as first, deleted_at from threads
+			where owner = ${owner} and deleted_at is not null
+			order by deleted_at desc limit 200`,
+	});
+
+	const trashed = Effect.fn("Threads.trashed")(function* (owner: string) {
+		const rows = yield* findTrashed(owner).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		return rows.map(
+			(row): TrashedThread => ({
+				id: row.id,
+				title: row.title || nameFromFirstMessage(row.first),
+				trashedAt: row.deleted_at.toISOString(),
+				deletesAt: new Date(row.deleted_at.getTime() + TRASH_DAYS * 86_400_000).toISOString(),
+			}),
+		);
+	});
+
+	const findExpired = SqlSchema.findAll({
+		Request: Schema.Void,
+		Result: ThreadOfOwner,
+		execute: () => sql`
+			select id, owner from threads
+			where deleted_at is not null and deleted_at <= now() - make_interval(days => ${TRASH_DAYS})
+			order by deleted_at limit 100`,
+	});
+
+	const expired = findExpired(undefined).pipe(Effect.catchTags({ SchemaError: Effect.die }), Effect.withSpan("Threads.expired"));
+
+	return Threads.of({ migrate, load, loadJson, version, owner, workspaceOf, save, update, list, createScheduled, scheduleOf, markRead, rename, remove, trash, restore, inTrash, trashed, expired });
 });
 
 export const layer = Layer.effect(Threads, make);

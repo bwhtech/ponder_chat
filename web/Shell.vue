@@ -244,7 +244,7 @@ if (back.searchParams.get("settings") === "connectors") {
 	const id = back.searchParams.get("connector");
 	const problem = back.searchParams.get("connector_error");
 	for (const key of ["settings", "connector", "connector_error"]) back.searchParams.delete(key);
-	history.replaceState(null, "", back);
+	history.replaceState(history.state, "", back);
 	openSettings("connectors", id);
 	if (problem) toast.error(problem);
 	else if (id) void import("./connectors/api").then(({ loadConnectors }) => loadConnectors()).then(() => toast.success("Connected"));
@@ -252,7 +252,7 @@ if (back.searchParams.get("settings") === "connectors") {
 	const connector = back.searchParams.get("workspace_connector");
 	const problem = back.searchParams.get("connector_error");
 	for (const key of ["workspace_connector", "connector_error"]) back.searchParams.delete(key);
-	history.replaceState(null, "", back);
+	history.replaceState(history.state, "", back);
 	if (problem) toast.error(problem);
 	else if (connector) toast.success("Authenticated");
 } else {

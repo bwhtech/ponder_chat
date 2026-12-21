@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({
 	fromBoot: vi.fn<(key: string) => unknown>(() => undefined),
 	list: vi.fn<(input: ListInput) => Promise<ListAnswer>>(),
 	patch: vi.fn((_input: unknown) => Promise.resolve({})),
-	remove: vi.fn((_input: unknown) => Promise.resolve({})),
+	trash: vi.fn((_input: unknown) => Promise.resolve({})),
+	restore: vi.fn((_input: unknown) => Promise.resolve({})),
 	read: vi.fn((_input: unknown) => Promise.resolve({})),
 	openWorkspaceKey: { value: "x" },
 	openDashboardKey: { value: "" },
@@ -19,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./boot", () => ({ fromBoot: mocks.fromBoot }));
 vi.mock("./api", () => ({
 	unwrap: (call: Promise<unknown>) => call,
-	client: { api: { threads: { $get: mocks.list, ":id": { $patch: mocks.patch, $delete: mocks.remove, read: { $post: mocks.read } } } } },
+	client: { api: { threads: { $get: mocks.list, ":id": { $patch: mocks.patch, $delete: mocks.trash, read: { $post: mocks.read }, restore: { $post: mocks.restore } } } } },
 }));
 vi.mock("./workspaces/store", () => ({ openWorkspaceKey: mocks.openWorkspaceKey, openDashboardKey: mocks.openDashboardKey }));
 
@@ -68,12 +69,12 @@ afterEach(() => {
 });
 
 describe("init", () => {
-	it("starts a new thread with no thread in the URL, and loads the list from the page", async () => {
+	it("starts a new thread with no thread in the URL, keeps the URL plain, and loads the list from the page", async () => {
 		mocks.fromBoot.mockImplementation((key) => (key === "threads" ? [summary("a")] : undefined));
 		const t = threads.useThreads();
 		await t.init();
 		expect(t.current.value).toMatch(/^[0-9a-f-]{8}$/);
-		expect(params().get("t")).toBe(t.current.value);
+		expect(params().has("t")).toBe(false);
 		expect(mocks.openWorkspaceKey.value).toBe("");
 		expect(t.messages.value).toEqual([]);
 		expect(t.threads.value).toEqual([summary("a")]);
@@ -125,6 +126,23 @@ describe("init", () => {
 		expect(t.running.value).toBe(true);
 		expect(t.currentWorkspace.value).toBe("w1");
 		expect(cache.peekThread("abc")?.etag).toBe("v1");
+	});
+
+	it("comes back to the new thread after a reload", async () => {
+		history.replaceState({ newThread: "n1" }, "", "/");
+		const t = threads.useThreads();
+		await t.init();
+		expect(t.current.value).toBe("n1");
+		expect(params().has("t")).toBe(false);
+	});
+
+	it("puts a new thread in the URL when its message went out after the person left it", async () => {
+		history.replaceState({ newThread: "n1" }, "", "/");
+		server.set("n1", { body: { messages: messages("sent late") }, etag: "v" });
+		const t = threads.useThreads();
+		await t.init();
+		expect(t.messages.value).toEqual(messages("sent late"));
+		expect(params().get("t")).toBe("n1");
 	});
 
 	it("opens no thread on a workspace page", async () => {
@@ -352,6 +370,17 @@ describe("added", () => {
 		expect(mocks.list).toHaveBeenCalledTimes(2);
 	});
 
+	it("puts a new thread in the URL, in the same history entry, unless the person has left it", async () => {
+		const t = threads.useThreads();
+		t.start();
+		const entries = history.length;
+		t.added("other", "Hello");
+		expect(params().has("t")).toBe(false);
+		t.added(t.current.value, "Hello");
+		expect(params().get("t")).toBe(t.current.value);
+		expect(history.length).toBe(entries);
+	});
+
 	it("drops a new thread the server never lists", async () => {
 		const t = threads.useThreads();
 		t.added("gone", "Hello");
@@ -361,10 +390,10 @@ describe("added", () => {
 		expect(t.threads.value).toEqual([]);
 	});
 
-	it("stops asking once the thread was deleted", async () => {
+	it("stops asking once the thread was moved to the trash", async () => {
 		const t = threads.useThreads();
 		t.added("x", "Hello");
-		await t.remove("x");
+		await t.trash("x");
 		expect(mocks.list).toHaveBeenCalledTimes(1);
 		await vi.advanceTimersByTimeAsync(1_500);
 		await vi.advanceTimersByTimeAsync(10_000);
@@ -373,7 +402,7 @@ describe("added", () => {
 	});
 });
 
-describe("rename and remove", () => {
+describe("rename, trash and restore", () => {
 	it("renames, then loads the list again", async () => {
 		const t = threads.useThreads();
 		await t.rename("a b", "New");
@@ -381,30 +410,30 @@ describe("rename and remove", () => {
 		expect(mocks.list).toHaveBeenCalled();
 	});
 
-	it("removes a thread, opening the next one when it was open", async () => {
+	it("moves a thread to the trash, opening the next one when it was open", async () => {
 		server.set("next", { body: { messages: messages("next") }, etag: "v" });
 		const t = threads.useThreads();
 		await t.open("gone");
 		cache.writeThread("gone", { messages: messages("x"), running: false, etag: "v" });
 		mocks.list.mockResolvedValue(listAnswer([summary("next")]));
-		await t.remove("gone");
-		expect(mocks.remove).toHaveBeenCalledWith({ param: { id: "gone" } });
+		await t.trash("gone");
+		expect(mocks.trash).toHaveBeenCalledWith({ param: { id: "gone" } });
 		expect(cache.peekThread("gone")).toBeUndefined();
 		expect(t.current.value).toBe("next");
 	});
 
-	it("starts a new thread when the last one is removed", async () => {
+	it("starts a new thread when the last one is moved to the trash", async () => {
 		const t = threads.useThreads();
 		await t.open("only");
-		await t.remove("only");
+		await t.trash("only");
 		expect(t.current.value).not.toBe("only");
 		expect(t.messages.value).toEqual([]);
 	});
 
-	it("leaves the open thread when another is removed", async () => {
+	it("leaves the open thread when another is moved to the trash", async () => {
 		const t = threads.useThreads();
 		await t.open("open");
-		await t.remove("other");
+		await t.trash("other");
 		expect(t.current.value).toBe("open");
 	});
 });
@@ -463,17 +492,30 @@ describe("useWorkspaceThreads", () => {
 		expect(other.loaded.value).toBe(true);
 	});
 
-	it("drops a list asked for before a chat changed, and leaves out deleted chats", async () => {
+	it("drops a list asked for before a chat changed, and leaves out chats in the trash", async () => {
 		let answer!: (value: ListAnswer) => void;
 		mocks.list.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
 		const t = threads.useThreads();
 		const { chats } = threads.useWorkspaceThreads(() => "w1");
 		await nextTick();
 		listFor({ w1: [summary("keep", { workspaceId: "w1" }), summary("del", { workspaceId: "w1" })] });
-		await t.remove("del");
+		await t.trash("del");
 		answer(listAnswer([summary("stale", { workspaceId: "w1" })]));
 		await flush();
 		expect(chats.value.map((chat) => chat.id)).toEqual(["keep"]);
+	});
+
+	it("shows a chat restored from the trash in its workspace's list again", async () => {
+		const t = threads.useThreads();
+		const { chats } = threads.useWorkspaceThreads(() => "w1");
+		listFor({ w1: [summary("back", { workspaceId: "w1" })] });
+		await t.trash("back");
+		await flush();
+		expect(chats.value).toEqual([]);
+		await t.restore("back");
+		await flush();
+		expect(mocks.restore).toHaveBeenCalledWith({ param: { id: "back" } });
+		expect(chats.value.map((chat) => chat.id)).toEqual(["back"]);
 	});
 
 	it("shares a request on its way, and prefetches a workspace not kept", async () => {

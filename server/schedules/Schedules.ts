@@ -571,10 +571,10 @@ const make = Effect.gen(function* () {
 		if (!owned.length) return yield* new ScheduleNotFound({ scheduleId: id });
 		const limit = Math.max(1, Math.min(MAX_RUNS_PAGE, Math.floor(page.limit)));
 		const offset = Math.max(0, Math.floor(page.offset));
-		// One more than the page, to know whether another follows. A chat that was deleted is not linked.
+		// One more than the page, to know whether another follows. A chat that was deleted, or is in the trash, is not linked.
 		const rows = yield* decodeRows(RunRow)(sql`
 			select r.id, r.scheduled_for, t.id as thread_id, r.status, r.error, r.started_at, r.finished_at, r.duration_ms, r.cost_usd, r.reconnect
-			from schedule_runs r left join threads t on t.id = r.thread_id and t.owner = ${owner}
+			from schedule_runs r left join threads t on t.id = r.thread_id and t.owner = ${owner} and t.deleted_at is null
 			where r.schedule_id = ${id}
 			order by r.scheduled_for desc, r.created_at desc
 			limit ${limit + 1} offset ${offset}`);

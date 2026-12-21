@@ -4,6 +4,7 @@ import { nameFromFirstMessage } from "../shared/thread-name";
 import { client, unwrap, type Answer } from "./api";
 import { fromBoot } from "./boot";
 import { isRecord } from "./json";
+import { newThreadInHistory } from "./new-thread";
 import { forgetThread, peekThread, readThread, threadFrom, writeThread, type CachedThread } from "./thread-cache";
 import { forgetChat, peekWorkspaceChats, writeWorkspaceChats } from "./workspaces/cache";
 import { openDashboardKey, openWorkspaceKey } from "./workspaces/store";
@@ -11,7 +12,9 @@ import { openDashboardKey, openWorkspaceKey } from "./workspaces/store";
 /**
  * The person's threads and the one open now. The open thread lives in the URL
  * (`?t=<id>`), so a link, a reload and Back / Forward all land on it. Switching
- * loads the thread's messages without reloading the page.
+ * loads the thread's messages without reloading the page. A new thread has a plain URL
+ * until its first message goes out: its id waits in the history entry's state, so a reload
+ * and Back / Forward still land on it, and on its draft.
  *
  * A thread kept on this device (thread-cache.ts) shows at once, and the server is
  * asked afterwards: a 304 when nothing changed, or the newer thread, which replaces
@@ -75,7 +78,8 @@ export function useThreads() {
 		start,
 		added,
 		rename,
-		remove,
+		trash,
+		restore,
 		init,
 	};
 }
@@ -85,16 +89,22 @@ async function init() {
 	// Read now, not on load: signing in (account.ts) may have just cleared another person's list.
 	threads.value = storedList();
 	listLoaded.value = threads.value.length > 0;
+	await Promise.all([refresh(), openFromHistory()]);
+	addEventListener("popstate", () => void openFromHistory());
+}
+
+/** Opens the thread of the history entry the page is on: the one in its URL, its new one, or else a new one. */
+async function openFromHistory() {
 	const params = new URL(location.href).searchParams;
 	const id = params.get("t");
+	if (id) return open(id, { push: false });
 	// A workspace page has no thread open until one is picked or started.
-	await Promise.all([refresh(), id ? open(id, { push: false }) : params.has("w") ? undefined : start({ push: false })]);
-	addEventListener("popstate", () => {
-		const params = new URL(location.href).searchParams;
-		const id = params.get("t");
-		if (id && id !== current.value) void open(id, { push: false });
-		else if (!id && !params.has("w")) start({ push: false });
-	});
+	if (params.has("w")) return;
+	const started = newThreadInHistory();
+	if (!started) return start({ push: false });
+	if (started !== current.value) await load(started);
+	// Its first message went out after the person left this entry, as when its files were still uploading.
+	if (started === newThreadInHistory() && (messages.value.length || threads.value.some((thread) => thread.id === started))) setUrl(started, false);
 }
 
 async function refresh() {
@@ -161,9 +171,9 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 }
 
 /**
- * Goes up each time this page deletes, renames or starts a chat. A workspace's list asked for
+ * Goes up each time this page trashes, restores, renames or starts a chat. A workspace's list asked for
  * before then may not have the change: it is neither shared with a later ask nor kept, and
- * the change asks again (useWorkspaceThreads). A deleted chat leaves every list at once.
+ * the change asks again (useWorkspaceThreads). A chat moved to the trash leaves every list at once.
  */
 const chatsChanged = ref(0);
 const deleted = shallowRef<ReadonlySet<string>>(new Set());
@@ -336,15 +346,17 @@ function start({ push = true } = {}) {
 	loading.value = false;
 	threadWorkspace.value = null;
 	current.value = id;
-	setUrl(id, push);
+	setUrl(id, push, { sent: false });
 }
 
 /**
- * A new thread's first message went out: the thread joins the top of the list now, named by
- * that message, as the server names it until it has a title. The server names it with a cheap
- * model a moment later (server/thread-title.ts), so the list is asked again until the name changes.
+ * A new thread's first message went out: its id goes in the URL, unless the person has left it,
+ * and the thread joins the top of the list now, named by that message, as the server names it
+ * until it has a title. The server names it with a cheap model a moment later
+ * (server/thread-title.ts), so the list is asked again until the name changes.
  */
 function added(id: string, text: string, workspaceId?: string) {
+	if (newThreadInHistory() === id) setUrl(id, false);
 	if (threads.value.some((thread) => thread.id === id)) return;
 	const thread = { id, title: nameFromFirstMessage(text), updatedAt: new Date().toISOString(), messages: 1, ...(workspaceId && { workspaceId }) };
 	pending.set(id, thread);
@@ -370,8 +382,9 @@ async function rename(id: string, title: string) {
 	await refresh();
 }
 
-async function remove(id: string) {
-	await unwrap(client.api.threads[":id"].$delete({ param: { id: encodeURIComponent(id) } }), "The thread could not be deleted.");
+/** Moves the chat to the trash (Settings → Trash), where it stays for 30 days. */
+async function trash(id: string) {
+	await unwrap(client.api.threads[":id"].$delete({ param: { id: encodeURIComponent(id) } }), "The chat could not be moved to the trash.");
 	forgetThread(id);
 	forgetChat(id);
 	deleted.value = new Set([...deleted.value, id]);
@@ -383,6 +396,14 @@ async function remove(id: string) {
 		if (next) await open(next.id);
 		else start();
 	}
+}
+
+/** Brings the chat back from the trash, to its place in the lists. */
+async function restore(id: string) {
+	await unwrap(client.api.threads[":id"].restore.$post({ param: { id: encodeURIComponent(id) } }), "The chat could not be restored.");
+	deleted.value = new Set([...deleted.value].filter((each) => each !== id));
+	chatChanged();
+	await refresh();
 }
 
 /**
@@ -419,13 +440,16 @@ function isThreadSummary(value: unknown): value is ThreadSummary {
 	);
 }
 
-function setUrl(id: string, push: boolean) {
+/** Puts the thread in the URL, or only in the history entry's state while nothing is sent in it. */
+function setUrl(id: string, push: boolean, { sent = true } = {}) {
 	const url = new URL(location.href);
 	url.searchParams.delete("w");
 	url.searchParams.delete("d");
 	openWorkspaceKey.value = "";
 	openDashboardKey.value = "";
-	url.searchParams.set("t", id);
-	if (push) history.pushState(null, "", url);
-	else history.replaceState(null, "", url);
+	if (sent) url.searchParams.set("t", id);
+	else url.searchParams.delete("t");
+	const state = sent ? null : { newThread: id };
+	if (push) history.pushState(state, "", url);
+	else history.replaceState(state, "", url);
 }

@@ -120,6 +120,55 @@ describe.skipIf(!url)("Threads", () => {
 			}),
 		);
 
+		it.effect("moves a thread to the trash: it leaves the list, and nothing is saved into it", () =>
+			Effect.gen(function* () {
+				const threads = yield* Threads.Threads;
+				const messages = yield* threads.load(id("a"));
+				assert.isFalse(yield* threads.trash(id("a"), other));
+				assert.isTrue(yield* threads.trash(id("a"), owner));
+				assert.isTrue(yield* threads.inTrash(id("a")));
+				assert.deepStrictEqual((yield* threads.list(owner)).map((thread) => thread.id), [id("b")]);
+				assert.deepStrictEqual(yield* threads.version(id("a"), owner), Option.none());
+				yield* threads.save(id("a"), owner, [message("user", "Into the trash")]);
+				assert.isFalse(yield* threads.update(id("a"), owner, []));
+				assert.deepStrictEqual(yield* threads.load(id("a")), messages);
+			}),
+		);
+
+		it.effect("lists the trash with the day each is deleted for good", () =>
+			Effect.gen(function* () {
+				const threads = yield* Threads.Threads;
+				const [trashed] = yield* threads.trashed(owner);
+				assert.strictEqual(trashed?.id, id("a"));
+				assert.strictEqual(trashed?.title, "Holiday");
+				assert.strictEqual(Date.parse(trashed!.deletesAt) - Date.parse(trashed!.trashedAt), Threads.TRASH_DAYS * 86_400_000);
+				assert.deepStrictEqual(yield* threads.trashed(other), []);
+			}),
+		);
+
+		it.effect("gives the threads in the trash for 30 days to delete", () =>
+			Effect.gen(function* () {
+				const threads = yield* Threads.Threads;
+				const sql = yield* PgClient.PgClient;
+				const expired = () => Effect.map(threads.expired, (found) => found.filter((thread) => thread.owner === owner));
+				assert.deepStrictEqual(yield* expired(), []);
+				yield* sql`update threads set deleted_at = now() - interval '30 days' where id = ${id("a")}`;
+				assert.deepStrictEqual(yield* expired(), [{ id: id("a"), owner }]);
+			}),
+		);
+
+		it.effect("restores a thread from the trash to its place in the list", () =>
+			Effect.gen(function* () {
+				const threads = yield* Threads.Threads;
+				assert.isFalse(yield* threads.restore(id("a"), other));
+				assert.isFalse(yield* threads.restore(id("b"), owner));
+				assert.isTrue(yield* threads.restore(id("a"), owner));
+				assert.isFalse(yield* threads.inTrash(id("a")));
+				assert.deepStrictEqual((yield* threads.list(owner)).map((thread) => thread.id), [id("b"), id("a")]);
+				assert.deepStrictEqual(yield* threads.trashed(owner), []);
+			}),
+		);
+
 		it.effect("deletes the person's threads", () =>
 			Effect.gen(function* () {
 				const threads = yield* Threads.Threads;

@@ -107,13 +107,12 @@ test("rates replies with thumbs up/down, persists across reload without busting 
 	}
 	await other.close();
 
-	// Deleting the chat cascades and deletes its votes in Postgres.
-	const [beforeDelete] = await db<{ count: number }[]>`select count(*)::int as count from reply_feedback where thread_id = ${threadId}`;
-	expect(beforeDelete?.count).toBe(1);
-
+	// The trash keeps the chat's votes for a restore; deleting it for good cascades and deletes them in Postgres.
+	const votes = async () => (await db<{ count: number }[]>`select count(*)::int as count from reply_feedback where thread_id = ${threadId}`)[0]?.count;
 	expect((await page.request.delete(`/api/threads/${threadId}`, { headers: { Origin: e2e.baseUrl } })).status()).toBe(200);
-	const [afterDelete] = await db<{ count: number }[]>`select count(*)::int as count from reply_feedback where thread_id = ${threadId}`;
-	expect(afterDelete?.count).toBe(0);
+	expect(await votes()).toBe(1);
+	expect((await page.request.delete(`/api/trash/${threadId}`, { headers: { Origin: e2e.baseUrl } })).status()).toBe(200);
+	expect(await votes()).toBe(0);
 });
 
 test("shows reply feedback counts and down share per model on the /admin overview", async ({ page, admin }) => {

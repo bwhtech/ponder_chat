@@ -6,7 +6,7 @@ import type { ThreadSummary } from "./threads";
 
 type MenuOption = { label: string; onClick?: () => void };
 
-const { uiStubs, threadState, searchState, dialogMock, downloadThreadMarkdown } = await vi.hoisted(async () => {
+const { uiStubs, threadState, searchState, dialogMock, downloadThreadMarkdown, toastMock } = await vi.hoisted(async () => {
 	const vue = await import("vue");
 
 	const TextInput = vue.defineComponent({
@@ -92,7 +92,8 @@ const { uiStubs, threadState, searchState, dialogMock, downloadThreadMarkdown } 
 			current: vue.ref(""),
 			prefetch: vi.fn<(id: string) => void>(),
 			rename: vi.fn<(id: string, title: string) => Promise<void>>(() => Promise.resolve()),
-			remove: vi.fn<(id: string) => Promise<void>>(() => Promise.resolve()),
+			trash: vi.fn<(id: string) => Promise<void>>(() => Promise.resolve()),
+			restore: vi.fn<(id: string) => Promise<void>>(() => Promise.resolve()),
 		},
 		searchState: {
 			hits: vue.ref<{ id: string; title: string; excerpt: string }[]>([]),
@@ -104,6 +105,7 @@ const { uiStubs, threadState, searchState, dialogMock, downloadThreadMarkdown } 
 			danger: vi.fn<(args: { onConfirm?: () => unknown }) => void>(),
 		},
 		downloadThreadMarkdown: vi.fn<(id: string, title: string) => Promise<void>>(() => Promise.resolve()),
+		toastMock: { success: vi.fn<(message: string, options?: { action?: { onClick: () => void } }) => void>(), error: vi.fn<(message: string) => void>() },
 	};
 });
 
@@ -118,6 +120,7 @@ vi.mock("./thread-search", async () => {
 });
 vi.mock("./dialogs", () => ({ dialog: dialogMock }));
 vi.mock("./export-markdown", () => ({ downloadThreadMarkdown }));
+vi.mock("./toasts", () => ({ toast: toastMock }));
 
 import ThreadList from "./ThreadList.vue";
 
@@ -135,7 +138,9 @@ describe("ThreadList", () => {
 		threadState.current.value = "";
 		threadState.prefetch.mockReset();
 		threadState.rename.mockReset().mockResolvedValue(undefined);
-		threadState.remove.mockReset().mockResolvedValue(undefined);
+		threadState.trash.mockReset().mockResolvedValue(undefined);
+		threadState.restore.mockReset().mockResolvedValue(undefined);
+		toastMock.success.mockReset();
 		searchState.hits.value = [];
 		searchState.searching.value = false;
 		searchState.failed.value = false;
@@ -185,7 +190,7 @@ describe("ThreadList", () => {
 		expect(wrapper.emitted("select")).toEqual([["t-today"]]);
 		expect(threadState.prefetch).toHaveBeenCalledWith("t-today");
 
-		// Menu actions: Rename, Export as Markdown, Delete.
+		// Menu actions: Rename, Export as Markdown, Move to trash.
 		await items[0]?.get("[data-menu-option='Rename']").trigger("click");
 		expect(dialogMock.prompt).toHaveBeenCalledTimes(1);
 		const promptArgs = dialogMock.prompt.mock.calls[0]?.[0];
@@ -196,11 +201,12 @@ describe("ThreadList", () => {
 		await flushPromises();
 		expect(downloadThreadMarkdown).toHaveBeenCalledWith("t-today", "Daily brief · 6 Dec");
 
-		await items[0]?.get("[data-menu-option='Delete']").trigger("click");
-		expect(dialogMock.danger).toHaveBeenCalledTimes(1);
-		const dangerArgs = dialogMock.danger.mock.calls[0]?.[0];
-		await dangerArgs?.onConfirm?.();
-		expect(threadState.remove).toHaveBeenCalledWith("t-today");
+		await items[0]?.get("[data-menu-option='Move to trash']").trigger("click");
+		await flushPromises();
+		expect(dialogMock.danger).not.toHaveBeenCalled();
+		expect(threadState.trash).toHaveBeenCalledWith("t-today");
+		toastMock.success.mock.calls[0]?.[1]?.action?.onClick();
+		expect(threadState.restore).toHaveBeenCalledWith("t-today");
 
 		wrapper.unmount();
 	});
