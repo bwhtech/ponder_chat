@@ -173,18 +173,6 @@ function deferred<T>() {
 	return { promise, resolve, reject };
 }
 
-/** The message box's row: measured once as it is watched. */
-type Measured = (entries: { borderBoxSize: { blockSize: number }[]; contentRect: { height: number } }[]) => void;
-class Observer {
-	constructor(private readonly measured: Measured) {}
-	observe() {
-		this.measured([{ borderBoxSize: [], contentRect: { height: 80.4 } }]);
-		this.measured([]);
-	}
-	unobserve() {}
-	disconnect() {}
-}
-
 let unmounts: (() => void)[] = [];
 function page(key = "research") {
 	const wrapper = mount(WorkspacePage, { props: { slugOrId: key } });
@@ -206,7 +194,6 @@ beforeEach(() => {
 	mocks.refreshThreads.mockResolvedValue(undefined);
 	threads.chats.value = [];
 	threads.loaded.value = true;
-	vi.stubGlobal("ResizeObserver", Observer);
 	vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
 	forgetWorkspace("w1");
 	forgetWorkspace("w2");
