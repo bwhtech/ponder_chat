@@ -763,7 +763,7 @@ function replyModelId(message: UIMessage) {
 								<div class="contents" :data-cite-source="message.role === 'assistant' && !isStreaming(message) ? message.id : undefined">
 									<MessageParts
 										v-if="editing?.id !== message.id"
-										:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1])))"
+										:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1], isStreaming(message))))"
 										:streaming="isStreaming(message)"
 										:reasoning-duration="reasoningSeconds"
 										@approve="answerApproval($event, true)"
