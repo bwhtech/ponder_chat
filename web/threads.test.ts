@@ -69,12 +69,12 @@ afterEach(() => {
 });
 
 describe("init", () => {
-	it("starts a new thread with no thread in the URL, and loads the list from the page", async () => {
+	it("starts a new thread with no thread in the URL, keeps the URL plain, and loads the list from the page", async () => {
 		mocks.fromBoot.mockImplementation((key) => (key === "threads" ? [summary("a")] : undefined));
 		const t = threads.useThreads();
 		await t.init();
 		expect(t.current.value).toMatch(/^[0-9a-f-]{8}$/);
-		expect(params().get("t")).toBe(t.current.value);
+		expect(params().has("t")).toBe(false);
 		expect(mocks.openWorkspaceKey.value).toBe("");
 		expect(t.messages.value).toEqual([]);
 		expect(t.threads.value).toEqual([summary("a")]);
@@ -126,6 +126,23 @@ describe("init", () => {
 		expect(t.running.value).toBe(true);
 		expect(t.currentWorkspace.value).toBe("w1");
 		expect(cache.peekThread("abc")?.etag).toBe("v1");
+	});
+
+	it("comes back to the new thread after a reload", async () => {
+		history.replaceState({ newThread: "n1" }, "", "/");
+		const t = threads.useThreads();
+		await t.init();
+		expect(t.current.value).toBe("n1");
+		expect(params().has("t")).toBe(false);
+	});
+
+	it("puts a new thread in the URL when its message went out after the person left it", async () => {
+		history.replaceState({ newThread: "n1" }, "", "/");
+		server.set("n1", { body: { messages: messages("sent late") }, etag: "v" });
+		const t = threads.useThreads();
+		await t.init();
+		expect(t.messages.value).toEqual(messages("sent late"));
+		expect(params().get("t")).toBe("n1");
 	});
 
 	it("opens no thread on a workspace page", async () => {
@@ -351,6 +368,17 @@ describe("added", () => {
 		expect(t.threads.value[0]?.title).toBe("Trip plan");
 		await vi.advanceTimersByTimeAsync(6_000);
 		expect(mocks.list).toHaveBeenCalledTimes(2);
+	});
+
+	it("puts a new thread in the URL, in the same history entry, unless the person has left it", async () => {
+		const t = threads.useThreads();
+		t.start();
+		const entries = history.length;
+		t.added("other", "Hello");
+		expect(params().has("t")).toBe(false);
+		t.added(t.current.value, "Hello");
+		expect(params().get("t")).toBe(t.current.value);
+		expect(history.length).toBe(entries);
 	});
 
 	it("drops a new thread the server never lists", async () => {
