@@ -1,4 +1,5 @@
 import { skillTitle } from "../../../shared/skill-file";
+import { brandName } from "../../brand";
 import type { Activity } from "../api";
 import { teamRoleName } from "../../../shared/team-role";
 import { count, plural } from "../../numbers";
@@ -48,7 +49,11 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	"decline-request": () => ({ text: "Declined a request for credits", details: [] }),
 	invite: (_, after) => ({
 		text: "Invited",
-		details: [after.note ? `Note: ${after.note}` : "", after.dailyCredits == null ? "" : `Daily credits: ${credits(Number(after.dailyCredits))}`, after.emailed ? "Emailed the invite" : ""].filter(Boolean),
+		details: [
+			after.note ? `Note: ${after.note}` : "",
+			after.dailyCredits == null ? "" : `Daily credits: ${credits(Number(after.dailyCredits))}`,
+			after.emailed ? "Emailed the invite" : "",
+		].filter(Boolean),
 	}),
 	"send-invite": () => ({ text: "Emailed the invite again", details: [] }),
 	"remove-invite": () => ({ text: "Cancelled the invite", details: [] }),
@@ -65,7 +70,7 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	}),
 	"set-pdf-reading": (_, after) => ({
 		text: "Changed how PDFs are read",
-		details: [after.pdfTextOnServer ? "Ponder reads the text" : "OpenRouter reads each PDF"],
+		details: [after.pdfTextOnServer ? `${brandName.value} reads the text` : "OpenRouter reads each PDF"],
 	}),
 	"set-compaction-model": (before, after) => ({
 		text: "Changed the summary model",
@@ -95,7 +100,7 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	// A person's own Schedules (server/schedules/Schedules.ts): the actor and the target are the owner. The server keeps the id, never the title or prompt.
 	"schedule.created": () => ({ text: "Made a Schedule", details: [] }),
 	"schedule.paused": (_, after) => ({
-		text: after.by === "ponder" ? "Ponder paused their Schedule" : "Paused a Schedule",
+		text: after.by === "ponder" ? `${brandName.value} paused their Schedule` : "Paused a Schedule",
 		details: after.by === "ponder" ? [PAUSE_REASONS[String(after.reason)] ?? "It could not run"] : [],
 	}),
 	"schedule.deleted": () => ({ text: "Deleted a Schedule", details: [] }),
@@ -211,7 +216,6 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		details: [[plural(Number(before.members ?? 0), "member"), plural(Number(before.grants ?? 0), "workspace grant"), plural(Number(before.invites ?? 0), "invite")].join(" · ")],
 	}),
 };
-
 
 /** “HR”, as the team was named then. */
 function teamName(fields: Fields) {
@@ -378,7 +382,9 @@ function roleText(before: Fields, after: Fields) {
 }
 
 function isAdminRole(role: unknown) {
-	return String(role ?? "").split(",").some((part) => part.trim() === "admin");
+	return String(role ?? "")
+		.split(",")
+		.some((part) => part.trim() === "admin");
 }
 
 function tierName(tier: unknown) {

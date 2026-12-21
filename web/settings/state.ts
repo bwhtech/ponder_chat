@@ -1,4 +1,5 @@
-import { reactive, shallowRef } from "vue";
+import { computed, reactive, shallowRef } from "vue";
+import { brandName } from "../brand";
 
 /**
  * Where Settings is: open or not, which tab, and which connector's or schedule's page. Kept here so
@@ -22,8 +23,10 @@ export const SETTINGS_TABS: { value: SettingsTab; label: string; icon: string }[
 export const USAGE_INTRO = "Your credits today, and what used them over the last 30 days.";
 
 /** The Memory tab's first lines, in the tab (MemoryPanel.vue) and in its stand-in. */
-export const MEMORY_INTRO =
-	"Ponder remembers what you tell it about yourself, your work and how you like answers, and uses it in new chats so you don't have to repeat yourself. It never keeps passwords, contact details, ID numbers, health details, or what you say about other people.";
+export const MEMORY_INTRO = computed(
+	() =>
+		`${brandName.value} remembers what you tell it about yourself, your work and how you like answers, and uses it in new chats so you don't have to repeat yourself. It never keeps passwords, contact details, ID numbers, health details, or what you say about other people.`,
+);
 
 /** The Memory tab's own tabs, in the tab and in its stand-in. */
 export const MEMORY_TABS = [
@@ -35,8 +38,11 @@ export const MEMORY_TABS = [
 /** The Trash tab's first line, in the tab (TrashPanel.vue) and in its stand-in. */
 export const TRASH_INTRO = "Deleted chats stay here for 30 days.";
 
+/** The Connectors tab's first line, in the tab (connectors/ConnectorsPanel.vue) and in its stand-in. */
+export const CONNECTORS_INTRO = computed(() => `Apps that ${brandName.value} can use for you.`);
+
 /** The Schedules tab's first line, in the tab (schedules/SchedulesPanel.vue) and in its stand-in. */
-export const SCHEDULES_INTRO = "Prompts that Ponder runs at set times.";
+export const SCHEDULES_INTRO = computed(() => `Prompts that ${brandName.value} runs at set times.`);
 
 /** `schedule` is a schedule's id, or "new" for the form of a new one (schedules/SchedulePage.vue). */
 export const settings = reactive({ open: false, tab: "account" as SettingsTab, connector: null as string | null, schedule: null as string | null });

@@ -2,6 +2,7 @@
 import { Alert, Button, Dialog, Select, Switch, TextInput } from "frappe-ui";
 import { toast } from "../toasts";
 import { computed, ref } from "vue";
+import { brandName } from "../brand";
 import PanelBody from "../settings/PanelBody.vue";
 import PanelHeader from "../settings/PanelHeader.vue";
 import { settings } from "../settings/state";
@@ -43,7 +44,7 @@ const skillsDimmed = computed(() => !c.value.enabled || c.value.status !== "conn
 const skillsSubtitle = computed(() => {
 	if (c.value.status !== "connected") return "May be out of date until reconnected.";
 	if (!c.value.enabled) return "Paused while this connector is off.";
-	return "Guidance Ponder loads automatically when a chat needs it.";
+	return `Guidance ${brandName.value} loads automatically when a chat needs it.`;
 });
 
 const enabled = computed({
@@ -96,9 +97,9 @@ const status = computed(() => {
 
 const signIn = computed(() => {
 	if (c.value.auth === "none") return "None. Anyone with the address can use this server.";
-	if (c.value.auth === "headers") return `An API key in the ${c.value.headerNames.join(", ")} header. Saved encrypted; Ponder never shows it again.`;
+	if (c.value.auth === "headers") return `An API key in the ${c.value.headerNames.join(", ")} header. Saved encrypted; ${brandName.value} never shows it again.`;
 	if (c.value.oauthClientId) return `OAuth, with your own app (client ID ${c.value.oauthClientId}).`;
-	return `OAuth. Ponder registered itself with ${c.value.name}.`;
+	return `OAuth. ${brandName.value} registered itself with ${c.value.name}.`;
 });
 
 // A new key: the server checks it before it is saved. Each opening of the dialog is a new
@@ -193,7 +194,7 @@ function copyUrl() {
 				<p v-if="!c.tools.length" class="py-6 text-center text-p-sm text-ink-gray-6">This server lists no tools.</p>
 				<p v-else-if="!shown.length" class="py-6 text-center text-p-sm text-ink-gray-6">No tools match “{{ query }}”.</p>
 				<p class="text-p-sm text-ink-gray-5">
-					“Read-only” is what {{ c.name }} says about a tool. Ponder uses it only to choose where each tool starts, so check the rules of the tools you rely on.
+					“Read-only” is what {{ c.name }} says about a tool. {{ brandName }} uses it only to choose where each tool starts, so check the rules of the tools you rely on.
 				</p>
 			</section>
 
@@ -258,7 +259,7 @@ function copyUrl() {
 
 	<Dialog v-model:open="keyOpen" :title="`New API key for ${c.name}`" size="md">
 		<div class="space-y-4">
-			<p class="text-p-sm text-ink-gray-6">Ponder checks the key with {{ c.name }} before it saves it, encrypted.</p>
+			<p class="text-p-sm text-ink-gray-6">{{ brandName }} checks the key with {{ c.name }} before it saves it, encrypted.</p>
 			<HeadersInput v-model="keyRows" names-fixed />
 			<div class="flex justify-end gap-2 pt-2">
 				<Button label="Cancel" @click="keyOpen = false" />

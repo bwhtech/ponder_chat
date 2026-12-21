@@ -2,6 +2,7 @@ import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { isAuto } from "../../shared/auto-model.ts";
 import type { WebMode } from "../../shared/web-mode.ts";
 import { ARTIFACT_GUIDANCE, artifactTools } from "../artifacts/schema.ts";
+import { DEFAULT_BRAND_NAME } from "../branding/Branding.ts";
 import { estimateTokens } from "../compaction/tokens.ts";
 import { GENUI_GUIDANCE, genuiTools } from "../genui/tool.ts";
 import type { CatalogData } from "../mcp/catalog.ts";
@@ -75,7 +76,9 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 				description: WEB_SEARCH_DESCRIPTION,
 				inputSchema: webSearchInput,
 				execute: async (input, { toolCallId, messages }) =>
-					searchesBefore(toolCallId, messages) < MAX_SEARCHES_PER_REPLY ? inItsStep({ tool: "web_search", input }) : { query: input.query, results: [], error: SEARCH_LIMIT_REACHED },
+					searchesBefore(toolCallId, messages) < MAX_SEARCHES_PER_REPLY
+						? inItsStep({ tool: "web_search", input })
+						: { query: input.query, results: [], error: SEARCH_LIMIT_REACHED },
 			}),
 			// A page that the person did not give and no search returned waits for the person, so
 			// text in a page, a connector's result or a file cannot send private data out in an address.
@@ -156,13 +159,16 @@ export function planToolCalls(turn: ToolsTurn, calls: ModelToolCall[], messages:
 }
 
 /** The reply's system prompt. The workspace comes right after Ponder's own rules: it stays the same for the whole chat, so the cache keeps it. */
-export function systemPrompt(turn: ChatTurn, context: { guidance: string; workspace: WorkspaceTurn | null; sourcesOnly: boolean; skills: ActiveSkill[]; catalog: CatalogData }) {
-	const { workspace, sourcesOnly } = context;
+export function systemPrompt(
+	turn: ChatTurn,
+	context: { guidance: string; workspace: WorkspaceTurn | null; sourcesOnly: boolean; skills: ActiveSkill[]; catalog: CatalogData; brandName?: string },
+) {
+	const { workspace, sourcesOnly, brandName = DEFAULT_BRAND_NAME } = context;
 	const parts =
 		turn.web === "research"
-			? [researchInstructions(turn), workspace ? workspacePrompt(workspace, { mode: "research" }) : "", context.guidance]
+			? [researchInstructions(turn, brandName), workspace ? workspacePrompt(workspace, { mode: "research" }) : "", context.guidance]
 			: [
-					instructions(turn),
+					instructions(turn, brandName),
 					workspace ? workspacePrompt(workspace, { mode: sourcesOnly ? "sources-only" : "tools" }) : "",
 					skillsGuidance(context.skills),
 					context.catalog.connectors.length ? CONNECTOR_GUIDANCE : "",
@@ -181,8 +187,8 @@ const WEB_GUIDANCE: Record<WebMode, string> = {
 };
 
 /** The research model's prompt: no tools, so none of the tool guidance; how the report is written and cited. */
-function researchInstructions({ today, workspaceId }: ChatTurn) {
-	return `You are Ponder's deep research. Today is ${today}. The person asked for deep research on their latest message.
+function researchInstructions({ today, workspaceId }: ChatTurn, brandName: string) {
+	return `You are ${brandName}'s deep research. Today is ${today}. The person asked for deep research on their latest message.
 
 Search the web widely and read the best sources, then write a report: the answer in two or three sentences first, then sections with headings for its parts, and at the end what you could not find or confirm. Make it as long as the question needs; most reports fit in 800 to 1,500 words. Use Markdown. Never write an em dash (—): use a comma, a colon, parentheses or a new sentence instead.
 
@@ -195,9 +201,9 @@ This chat is in a workspace. Start from the passages of its documents that come 
 	}`;
 }
 
-function instructions({ model, today, python, web }: ChatTurn) {
+function instructions({ model, today, python, web }: ChatTurn, brandName: string) {
 	const runsOn = isAuto(model.id) ? "a model that OpenRouter's Auto Router picks for each message" : model.name;
-	return `You are Ponder, a helpful assistant. You run on ${runsOn}. Today is ${today}.
+	return `You are ${brandName}, a helpful assistant. You run on ${runsOn}. Today is ${today}.
 
 Answer clearly and directly. Use Markdown when it helps: lists, tables, and code blocks with a language. Keep answers as short as the question allows. If you are not sure, say so. Never write an em dash (—): use a comma, a colon, parentheses or a new sentence instead.
 

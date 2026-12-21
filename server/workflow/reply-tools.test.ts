@@ -51,7 +51,9 @@ describe("replyTools", () => {
 
 	it("hands the loop a step for web_search, web_fetch, run_python and the source tools", async () => {
 		const full = turn({ web: "search", python: true, workspaceId: "w1", sources: true, sourcesOnly: true });
-		expect(Object.keys(replyTools(full))).toEqual(expect.arrayContaining(["web_search", "web_fetch", "run_python", "offer_web_search", "ask_sources", "search_sources", "read_pages", "list_sources"]));
+		expect(Object.keys(replyTools(full))).toEqual(
+			expect.arrayContaining(["web_search", "web_fetch", "run_python", "offer_web_search", "ask_sources", "search_sources", "read_pages", "list_sources"]),
+		);
 		const calls = [
 			{ name: "web_search", input: { query: "weather" } },
 			{ name: "web_fetch", input: { url: "https://a.example" } },
@@ -100,7 +102,10 @@ describe("toolSetup and planToolCalls", () => {
 
 	it("runs no search past the most a reply may make", async () => {
 		const calls = Array.from({ length: 6 }, (_, index) => ({ type: "tool-call" as const, toolCallId: `c${index}`, toolName: "web_search", input: { query: "weather" } }));
-		const messages: ModelMessage[] = [{ role: "user", content: "Weather?" }, { role: "assistant", content: calls }];
+		const messages: ModelMessage[] = [
+			{ role: "user", content: "Weather?" },
+			{ role: "assistant", content: calls },
+		];
 		const planned = await planToolCalls(turn({ web: "search" }), calls, messages, false);
 		expect(planned[4]).toMatchObject({ step: { tool: "web_search" } });
 		expect(planned[5]).toMatchObject({ outcome: { output: { results: [], error: SEARCH_LIMIT_REACHED } } });
@@ -126,12 +131,25 @@ describe("systemPrompt", () => {
 		expect(search).toContain("You run on Claude Sonnet.");
 		expect(search).toContain("You can search the web with web_search");
 		expect(search).toContain("You can run Python with run_python.");
-		const off = systemPrompt(chatTurn({ web: "off", model: { id: "openrouter/auto", name: "Auto" } }), { guidance: "G", workspace, sourcesOnly: true, skills: [], catalog: EMPTY_CATALOG });
+		const off = systemPrompt(chatTurn({ web: "off", model: { id: "openrouter/auto", name: "Auto" } }), {
+			guidance: "G",
+			workspace,
+			sourcesOnly: true,
+			skills: [],
+			catalog: EMPTY_CATALOG,
+		});
 		expect(off).toContain("OpenRouter's Auto Router");
 		expect(off).toContain("Web search is off in this chat");
 		expect(off).not.toContain("You can run Python with run_python.");
 		expect(off).toContain("Handbook");
 		const tools = systemPrompt(chatTurn(), { guidance: "", workspace, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG });
 		expect(tools).toContain("Handbook");
+	});
+
+	it("uses the configured white-label brand name in regular and research prompts", () => {
+		const chat = systemPrompt(chatTurn(), { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG, brandName: "BWH AI" });
+		expect(chat).toContain("You are BWH AI, a helpful assistant.");
+		const research = systemPrompt(chatTurn({ web: "research" }), { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG, brandName: "BWH AI" });
+		expect(research).toContain("You are BWH AI's deep research.");
 	});
 });

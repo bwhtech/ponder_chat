@@ -4,6 +4,7 @@ import { List, ListCell, ListHeader, ListHeaderCell, ListRow, ListRows } from "f
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { skillTitle } from "../../../shared/skill-file";
+import { brandName } from "../../brand";
 import { admin, unwrap, type SkillDetail, type SkillSummary } from "../api";
 import AccountMenu from "../components/AccountMenu.vue";
 import ListSkeleton from "../components/ListSkeleton.vue";
@@ -121,7 +122,7 @@ const actionsFor = (skill: SkillSummary) => [
 ];
 
 const startedBy = (skill: SkillSummary) =>
-	skill.automatic ? "Ponder uses it when the description fits. People can also type its name." : "Only when someone types its name in a message.";
+	skill.automatic ? `${brandName.value} uses it when the description fits. People can also type its name.` : "Only when someone types its name in a message.";
 </script>
 
 <template>
@@ -138,8 +139,8 @@ const startedBy = (skill: SkillSummary) =>
 
 	<div class="mx-auto w-full max-w-5xl px-3 pb-16 pt-4 sm:px-5 md:pt-6">
 		<p class="max-w-[640px] pb-4 text-p-sm text-ink-gray-6">
-			A skill is a Markdown file of instructions. A skill that is on works for everyone. Ponder uses an automatic skill on its own when its
-			description fits, and anyone can start any skill by typing <span class="font-mono text-ink-gray-8">$name</span> in a message.
+			A skill is a Markdown file of instructions. A skill that is on works for everyone. {{ brandName }} uses an automatic skill on its own when its description fits, and anyone
+			can start any skill by typing <span class="font-mono text-ink-gray-8">$name</span> in a message.
 		</p>
 
 		<div v-if="skills.length" class="flex flex-col gap-2 pb-3 md:flex-row md:items-center">
@@ -168,7 +169,10 @@ const startedBy = (skill: SkillSummary) =>
 		</List>
 
 		<!-- Desktop: a table. A row is a link stretched under the row, so the switch and the menu can sit on top. -->
-		<div v-else-if="status.kind !== 'error' && (loading || rows.length)" class="scroll-fade-x scrollbar-thin -mx-3 overflow-x-auto [--scroll-fade-range:24px] [--scroll-fade-size:24px]">
+		<div
+			v-else-if="status.kind !== 'error' && (loading || rows.length)"
+			class="scroll-fade-x scrollbar-thin -mx-3 overflow-x-auto [--scroll-fade-range:24px] [--scroll-fade-size:24px]"
+		>
 			<List :columns="['minmax(14rem,1fr)', '8rem', '4.5rem', '10rem', '2.5rem']" :row-height="60" class="min-w-[44rem] list-row-px-3">
 				<ListHeader>
 					<ListHeaderCell>Skill</ListHeaderCell>

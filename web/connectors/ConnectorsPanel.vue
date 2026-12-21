@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { Button, Skeleton } from "frappe-ui";
 import { ref } from "vue";
+import { brandName } from "../brand";
 import PanelBody from "../settings/PanelBody.vue";
 import PanelHeader from "../settings/PanelHeader.vue";
+import { CONNECTORS_INTRO } from "../settings/state";
 import AddConnectorDialog from "./AddConnectorDialog.vue";
 import { connectors, connectorsError, loadConnectors } from "./api";
 import ConnectorRow from "./ConnectorRow.vue";
@@ -14,7 +16,7 @@ const retry = () => void loadConnectors().catch(() => undefined);
 </script>
 
 <template>
-	<PanelHeader title="Connectors" description="Apps that Ponder can use for you.">
+	<PanelHeader title="Connectors" :description="CONNECTORS_INTRO">
 		<template v-if="connectors?.length && !connectorsError" #actions>
 			<Button variant="solid" theme="gray" icon-left="lucide-plus" label="Add connector" @click="adding = true" />
 		</template>
@@ -41,7 +43,7 @@ const retry = () => void loadConnectors().catch(() => undefined);
 			</div>
 			<p class="mt-5 flex items-start gap-2 text-p-sm text-ink-gray-6">
 				<span class="lucide-shield-check mt-0.5 size-4 shrink-0" aria-hidden="true" />
-				Ponder asks you before it uses a tool that changes something. You can change this for each tool on the connector's page.
+				{{ brandName }} asks you before it uses a tool that changes something. You can change this for each tool on the connector's page.
 			</p>
 		</template>
 
@@ -50,7 +52,7 @@ const retry = () => void loadConnectors().catch(() => undefined);
 			data-slot="connectors-empty"
 			icon="lucide-plug"
 			title="No connectors yet"
-			body="Connect Linear, Notion, a Frappe site or any MCP server. Then Ponder can look things up and do things there for you."
+			:body="`Connect Linear, Notion, a Frappe site or any MCP server. Then ${brandName} can look things up and do things there for you.`"
 		>
 			<Button variant="solid" theme="gray" icon-left="lucide-plus" label="Add connector" @click="adding = true" />
 		</EmptyState>

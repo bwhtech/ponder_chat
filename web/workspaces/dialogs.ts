@@ -1,4 +1,5 @@
-import { nextTick, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
+import { brandName } from "../brand";
 import type { WorkspaceConnector } from "./connectors";
 import type { WorkspaceDashboard } from "./dashboards";
 import type { WorkspaceDetail } from "./store";
@@ -83,7 +84,7 @@ export function generalAccessNote(orgAccess: "none" | "ask", canChange: boolean)
 
 /** The placeholders of New workspace and Instructions, in the dialogs and in their stand-in. */
 export const NAME_PLACEHOLDER = "e.g. HR policies";
-export const INSTRUCTIONS_PLACEHOLDER = "Tell Ponder how to answer here.";
+export const INSTRUCTIONS_PLACEHOLDER = computed(() => `Tell ${brandName.value} how to answer here.`);
 /** Add dashboard's fields, in the dialog and in its stand-in. */
 export const DASHBOARD_TITLE_PLACEHOLDER = "e.g. Sales this month";
 export const DASHBOARD_PATH_PLACEHOLDER = "/app or /insights/dashboards/…";

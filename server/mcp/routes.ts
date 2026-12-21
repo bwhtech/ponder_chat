@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import { z } from "zod";
 import type { SignedInEnv } from "../auth.ts";
 import * as Auth from "../auth/Auth.ts";
+import * as Branding from "../branding/Branding.ts";
 import { limitPerPerson } from "../rate-limit.ts";
 import type { Services } from "../runtime/layer.ts";
 import { route } from "../runtime/route.ts";
@@ -49,25 +50,58 @@ const probeBody = z.object({ url: z.string().trim().max(2_000) });
 const connectors = <A, E>(use: (service: Connectors.Connectors["Service"]) => Effect.Effect<A, E>) => Connectors.Connectors.use(use);
 
 export const connectorsApi = new Hono<Env>()
-	.get("/", (c) => answer(c, Effect.map(connectors((service) => service.listConnectors(userOf(c))), (list) => ({ connectors: list }))))
+	.get("/", (c) =>
+		answer(
+			c,
+			Effect.map(
+				connectors((service) => service.listConnectors(userOf(c))),
+				(list) => ({ connectors: list }),
+			),
+		),
+	)
 
 	.post("/probe", limited, validate("json", probeBody), (c) => answer(c, probe(c.req.valid("json").url)))
 
-	.post("/", limited, validate("json", newConnector), (c) => answer(c, Effect.flatMap(Auth.appOrigin(c.req.raw.headers), (origin) => connectors((service) => service.addConnector(userOf(c), origin, c.req.valid("json"))))))
+	.post("/", limited, validate("json", newConnector), (c) =>
+		answer(
+			c,
+			Effect.flatMap(Auth.appOrigin(c.req.raw.headers), (origin) => connectors((service) => service.addConnector(userOf(c), origin, c.req.valid("json")))),
+		),
+	)
 
-	.post("/:id/sign-in", limited, (c) => answer(c, Effect.flatMap(Auth.appOrigin(c.req.raw.headers), (origin) => connectors((service) => service.signInAgain(userOf(c), origin, idOf(c))))))
+	.post("/:id/sign-in", limited, (c) =>
+		answer(
+			c,
+			Effect.flatMap(Auth.appOrigin(c.req.raw.headers), (origin) => connectors((service) => service.signInAgain(userOf(c), origin, idOf(c)))),
+		),
+	)
 
-	.post("/:id/refresh", limited, (c) => answer(c, Effect.map(connectors((service) => service.refreshConnector(userOf(c), idOf(c))), (connector) => ({ connector }))))
+	.post("/:id/refresh", limited, (c) =>
+		answer(
+			c,
+			Effect.map(
+				connectors((service) => service.refreshConnector(userOf(c), idOf(c))),
+				(connector) => ({ connector }),
+			),
+		),
+	)
 
 	.patch("/:id", validate("json", change), (c) =>
-		answer(c, Effect.map(connectors((service) => service.changeConnector(userOf(c), idOf(c), c.req.valid("json"))), (connector) => ({ connector }))),
+		answer(
+			c,
+			Effect.map(
+				connectors((service) => service.changeConnector(userOf(c), idOf(c), c.req.valid("json"))),
+				(connector) => ({ connector }),
+			),
+		),
 	)
 
 	.delete("/:id", (c) =>
 		answer(
 			c,
-			Effect.flatMap(connectors((service) => service.removeConnector(userOf(c), idOf(c))), (removed) =>
-				removed ? Effect.succeed({ ok: true }) : Effect.fail(new ConnectorProblem({ reason: "not-found" })),
+			Effect.flatMap(
+				connectors((service) => service.removeConnector(userOf(c), idOf(c))),
+				(removed) => (removed ? Effect.succeed({ ok: true }) : Effect.fail(new ConnectorProblem({ reason: "not-found" }))),
 			),
 		),
 	);
@@ -109,11 +143,11 @@ export function oauthCallback(c: Context) {
 	return route(
 		c,
 		Effect.gen(function* () {
-			const found = yield* Auth.Auth.use((auth) => auth.getSession(c.req.raw.headers));
+			const [found, appName] = yield* Effect.all([Auth.Auth.use((auth) => auth.getSession(c.req.raw.headers)), Branding.currentAppName], { concurrency: "unbounded" });
 			const session = Option.getOrUndefined(found);
 			let message: SignInMessage;
 			let workspaceSlug: string | undefined;
-			if (!session) message = failed("Sign in to Ponder first, then connect again.");
+			if (!session) message = failed(`Sign in to ${Branding.shortAppName(appName)} first, then connect again.`);
 			else if (query.error) {
 				let sharedTarget: ConnectorStore.SharedSignInTarget | undefined;
 				if (query.state) {
@@ -154,14 +188,18 @@ export function oauthCallback(c: Context) {
 				workspaceSlug = completed.workspaceSlug;
 			}
 			if (query.state) message.state = query.state;
-			return c.html(callbackPage(message, workspaceSlug), 200, { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+			return c.html(callbackPage(message, appName, workspaceSlug), 200, { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
 		}),
 	);
 }
 
 const failed = (error: string): SignInMessage => ({ type: "ponder:connector-sign-in", ok: false, error });
 
-function callbackPage(message: SignInMessage, workspaceSlug?: string) {
+function escapeHtml(value: string) {
+	return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function callbackPage(message: SignInMessage, appName: string, workspaceSlug?: string) {
 	// JSON in a script: "<" is escaped, so no value can close the script tag.
 	const data = JSON.stringify(message).replace(/</g, "\\u003c");
 	const back = workspaceSlug
@@ -172,7 +210,7 @@ function callbackPage(message: SignInMessage, workspaceSlug?: string) {
 			})
 		: new URLSearchParams({ settings: "connectors", ...(message.id && { connector: message.id }), ...(message.error && { connector_error: message.error }) });
 	return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Ponder Chat</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(appName)}</title>
 <style>body{font:15px system-ui,sans-serif;color:#555;display:grid;place-items:center;height:100vh;margin:0}</style></head>
 <body><p>${message.ok ? "Connected. You can close this window." : "The sign-in did not finish. You can close this window."}</p>
 <script>

@@ -4,6 +4,7 @@ import { BarChart, DonutChart, NumberCard } from "frappe-ui/charts";
 import { List, ListCell, ListHeader, ListHeaderCell, ListRow, ListRows } from "frappe-ui/list";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { brandName } from "../../brand";
 import { admin, unwrap, type Overview } from "../api";
 import AccountMenu from "../components/AccountMenu.vue";
 import CreditBar from "../components/CreditBar.vue";
@@ -54,9 +55,7 @@ async function load() {
 	}
 }
 
-const daily = computed(() =>
-	(data.value?.days ?? []).map((day) => ({ day: shortDay(day.date), Credits: day.credits, "Active people": day.active })),
-);
+const daily = computed(() => (data.value?.days ?? []).map((day) => ({ day: shortDay(day.date), Credits: day.credits, "Active people": day.active })));
 const rangeCredits = computed(() => daily.value.reduce((total, day) => total + day.Credits, 0));
 /** Charts draw in quickly, and not at all with reduced motion: frappe-ui's own default ignores the setting. */
 const chartMotion = matchMedia("(prefers-reduced-motion: reduce)").matches ? { animation: false } : { animationDuration: 250, animationDurationUpdate: 200 };
@@ -138,13 +137,7 @@ function openRequests() {
 					/>
 					<NumberCard title="Credits used" :value="loading ? null : now.credits" :format="credits" :loading="loading" />
 					<NumberCard title="Cost" :value="loading ? null : now.credits" :format="dollars" :loading="loading" />
-					<NumberCard
-						title="People out of credits"
-						:loading="loading"
-						:value="loading ? null : now.outOfCredits"
-						:format="count"
-						class="col-span-2 sm:col-span-1"
-					/>
+					<NumberCard title="People out of credits" :loading="loading" :value="loading ? null : now.outOfCredits" :format="count" class="col-span-2 sm:col-span-1" />
 				</div>
 			</section>
 
@@ -190,7 +183,16 @@ function openRequests() {
 							/>
 						</div>
 						<div data-slot="dashboard" class="h-64 rounded-4 border border-outline-gray-1 bg-surface-elevation-2 p-3 md:p-4">
-							<DonutChart :echart-options="chartMotion" :format="credits" title="Credits by model" :subtitle="loading ? undefined : `Last ${range} days · ${credits(rangeCredits)} credits`" :data="data?.byModel ?? []" category="model" value="credits" :loading="loading" />
+							<DonutChart
+								:echart-options="chartMotion"
+								:format="credits"
+								title="Credits by model"
+								:subtitle="loading ? undefined : `Last ${range} days · ${credits(rangeCredits)} credits`"
+								:data="data?.byModel ?? []"
+								category="model"
+								value="credits"
+								:loading="loading"
+							/>
 						</div>
 					</div>
 				</div>
@@ -198,8 +200,10 @@ function openRequests() {
 
 			<section class="space-y-3">
 				<div class="flex items-baseline justify-between">
-					<h2 class="text-base-semibold text-ink-gray-9">Who uses Ponder</h2>
-					<RouterLink to="/people" class="flex items-center gap-1 rounded-4 text-sm text-ink-gray-6 hover:text-ink-gray-8">All people<span class="lucide-arrow-right size-3.5" aria-hidden="true" /></RouterLink>
+					<h2 class="text-base-semibold text-ink-gray-9">Who uses {{ brandName }}</h2>
+					<RouterLink to="/people" class="flex items-center gap-1 rounded-4 text-sm text-ink-gray-6 hover:text-ink-gray-8"
+						>All people<span class="lucide-arrow-right size-3.5" aria-hidden="true"
+					/></RouterLink>
 				</div>
 
 				<!-- Phone: a feed, one person a row, today's credits under the name. -->
@@ -244,7 +248,7 @@ function openRequests() {
 						</ListRows>
 					</List>
 				</div>
-				<EmptyState v-else-if="!loading" icon="lucide-users" title="No one has used Ponder yet" body="People show here after their first reply." />
+				<EmptyState v-else-if="!loading" icon="lucide-users" :title="`No one has used ${brandName} yet`" body="People show here after their first reply." />
 
 				<ListSkeleton v-if="loading" :avatar="isMobile ? 'lg' : 'sm'" :two-lines="isMobile" label="Loading people" />
 			</section>
@@ -304,7 +308,9 @@ function openRequests() {
 					</ListHeader>
 					<ListRows :items="feedback.byModel" row-key="model" v-slot="{ item }">
 						<ListRow :data-model="item.model">
-							<ListCell><span class="truncate text-base text-ink-gray-8">{{ item.model }}</span></ListCell>
+							<ListCell
+								><span class="truncate text-base text-ink-gray-8">{{ item.model }}</span></ListCell
+							>
 							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">{{ count(item.up) }}</ListCell>
 							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">{{ count(item.down) }}</ListCell>
 							<ListCell class="justify-end text-sm tabular-nums text-ink-gray-7">{{ count(item.downRate) }}%</ListCell>
@@ -353,6 +359,6 @@ function openRequests() {
 			</section>
 		</template>
 
-		<PrivacyNote>Admins see how much people use Ponder, not what they write.</PrivacyNote>
+		<PrivacyNote>Admins see how much people use {{ brandName }}, not what they write.</PrivacyNote>
 	</div>
 </template>

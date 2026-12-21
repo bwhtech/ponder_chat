@@ -2,6 +2,7 @@
 import { Alert, Button, Dialog, LoadingIndicator, Password, TextInput } from "frappe-ui";
 import { toast } from "../toasts";
 import { computed, reactive, ref, watch } from "vue";
+import { brandName } from "../brand";
 import { settings } from "../settings/state";
 import { addConnector, connectors, loadConnectors, type Connector, type Header, type SignInMessage } from "./api";
 import ConnectorAvatar from "./ConnectorAvatar.vue";
@@ -28,7 +29,14 @@ let nameTyped = false;
 // The newest add. Closing the dialog, Cancel and a new add abort it, and an aborted add changes nothing here.
 let attempt: AbortController | undefined;
 
-const { probe, result, probeLine, checkUrl: runCheck, cancel: cancelProbe, reset: resetProbe } = useConnectorProbe((url, answer) => {
+const {
+	probe,
+	result,
+	probeLine,
+	checkUrl: runCheck,
+	cancel: cancelProbe,
+	reset: resetProbe,
+} = useConnectorProbe((url, answer) => {
 	if (!nameTyped) form.name = answer.name?.trim() || nameFromUrl(url);
 	if (answer.auth === "headers" && !headers.value.length) headers.value = [{ name: "Authorization", value: "" }];
 });
@@ -134,8 +142,8 @@ const doneText = computed(() => {
 	const tools = step.value.kind === "done" ? step.value.connector.tools : [];
 	const ask = tools.filter((tool) => tool.rule === "ask").length;
 	if (!tools.length) return "The server lists no tools yet. Refresh its tools later, on its page.";
-	if (!ask) return `${tools.length} tools. They only read, so Ponder uses them without asking.`;
-	return `${tools.length} tools. Ponder uses the ${tools.length - ask} that only read, and asks you before it uses the other ${ask}.`;
+	if (!ask) return `${tools.length} tools. They only read, so ${brandName.value} uses them without asking.`;
+	return `${tools.length} tools. ${brandName.value} uses the ${tools.length - ask} that only read, and asks you before it uses the other ${ask}.`;
 });
 
 function review() {
@@ -154,25 +162,27 @@ function copyRedirect() {
 	<Dialog v-model:open="open" :title="step.kind === 'done' ? '' : 'Add connector'" size="lg">
 		<!-- Waiting for the sign-in window -->
 		<div v-if="step.kind === 'waiting'" class="flex flex-col items-center gap-3 py-10 text-center" aria-live="polite">
-			<div class="relative">
+			<div class="relative inline-flex">
 				<ConnectorAvatar :name="step.name" size="2xl" />
-				<span class="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full bg-surface-base shadow-sm">
-					<LoadingIndicator class="size-4 text-ink-gray-6" />
+				<span class="absolute -bottom-0.5 -right-0.5 flex size-5 items-center justify-center rounded-full bg-surface-base shadow-sm ring-2 ring-[--surface-elevation-1]">
+					<LoadingIndicator class="size-3 text-ink-gray-6" />
 				</span>
 			</div>
 			<p class="text-lg-semibold text-ink-gray-9">Sign in to {{ step.name }} in the new window</p>
 			<p class="max-w-sm text-p-sm text-ink-gray-6">
-				{{ step.name }} shows what Ponder may do. Ponder keeps the sign-in encrypted, and you can remove it at any time.
+				{{ step.name }} shows what {{ brandName }} may do. {{ brandName }} keeps the sign-in encrypted, and you can remove it at any time.
 			</p>
 			<Button variant="ghost" label="Cancel" @click="cancelWaiting" />
 		</div>
 
 		<!-- Connected -->
 		<div v-else-if="step.kind === 'done'" class="flex flex-col items-center gap-3 py-8 text-center" aria-live="polite">
-			<div class="relative">
+			<div class="relative inline-flex">
 				<ConnectorAvatar :name="step.connector.name" :icon="step.connector.icon" size="2xl" />
-				<span class="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full bg-surface-green-2 text-ink-green-6 shadow-sm">
-					<span class="lucide-check size-3.5" aria-hidden="true" />
+				<span
+					class="absolute -bottom-0.5 -right-0.5 flex size-5 items-center justify-center rounded-full bg-surface-green-2 text-ink-green-6 shadow-sm ring-2 ring-[--surface-elevation-1]"
+				>
+					<span class="lucide-check size-3" aria-hidden="true" />
 				</span>
 			</div>
 			<p class="text-lg-semibold text-ink-gray-9">{{ step.connector.name }} is connected</p>
@@ -198,21 +208,19 @@ function copyRedirect() {
 
 			<div class="space-y-1.5">
 				<TextInput v-model="form.url" label="Server URL" type="url" placeholder="https://mcp.example.com/mcp" required autocomplete="off" />
-				<p v-if="probe.kind === 'checking'" class="flex items-center gap-2 text-p-sm text-ink-gray-5">
-					<LoadingIndicator class="size-3.5" /> Checking the server…
-				</p>
+				<p v-if="probe.kind === 'checking'" class="flex items-center gap-2 text-p-sm text-ink-gray-5"><LoadingIndicator class="size-3.5" /> Checking the server…</p>
 				<p v-else-if="probe.kind !== 'idle'" class="flex items-start gap-2 text-p-sm" :class="probeLine.tone" aria-live="polite">
 					<span :class="probeLine.icon" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
 					<span>{{ probe.kind === "ok" ? probe.found.message : probe.message }}</span>
 					<Button v-if="probe.kind === 'failed'" variant="ghost" size="sm" label="Check again" class="-my-1 ml-auto shrink-0" @click="checkUrl" />
 				</p>
-				<p v-else class="text-p-sm text-ink-gray-5">The address of a remote MCP server. Ponder checks what it needs.</p>
+				<p v-else class="text-p-sm text-ink-gray-5">The address of a remote MCP server. {{ brandName }} checks what it needs.</p>
 			</div>
 
 			<TextInput
 				v-model="form.name"
 				label="Name"
-				description="How the connector shows in Ponder and in its tool calls."
+				:description="`How the connector shows in ${brandName} and in its tool calls.`"
 				required
 				maxlength="60"
 				@input="nameTyped = true"
@@ -221,7 +229,7 @@ function copyRedirect() {
 			<div v-if="result?.ok && result.auth === 'headers'" class="space-y-1.5">
 				<p class="text-sm text-ink-gray-6">API key</p>
 				<HeadersInput v-model="headers" />
-				<p class="text-p-sm text-ink-gray-5">Saved encrypted. Ponder sends it only to this server and never shows it again.</p>
+				<p class="text-p-sm text-ink-gray-5">Saved encrypted. {{ brandName }} sends it only to this server and never shows it again.</p>
 			</div>
 
 			<div>
@@ -238,7 +246,7 @@ function copyRedirect() {
 						<div>
 							<p class="text-base-medium text-ink-gray-8">Your own OAuth app</p>
 							<p class="text-p-sm text-ink-gray-5">
-								Only for a server that does not let Ponder register itself, such as GitHub. Register an app there with this redirect URL, then enter its ID and secret.
+								Only for a server that does not let {{ brandName }} register itself, such as GitHub. Register an app there with this redirect URL, then enter its ID and secret.
 							</p>
 						</div>
 						<div class="flex items-center gap-1 rounded-4 bg-surface-gray-1 px-2.5 py-1.5">
@@ -260,7 +268,7 @@ function copyRedirect() {
 				</div>
 			</div>
 
-			<p class="text-p-sm text-ink-gray-5">Only add servers you trust. Ponder runs their tools with your sign-in, and what they return goes to the model.</p>
+			<p class="text-p-sm text-ink-gray-5">Only add servers you trust. {{ brandName }} runs their tools with your sign-in, and what they return goes to the model.</p>
 
 			<div class="flex justify-end gap-2 pt-2">
 				<Button label="Cancel" @click="open = false" />

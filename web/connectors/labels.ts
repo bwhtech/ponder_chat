@@ -1,4 +1,5 @@
 import { toast } from "../toasts";
+import { brandName } from "../brand";
 import { getToolIcon, type ToolLabel, type ToolLabeler } from "frappe-ui-ai-elements";
 import { CONNECTOR_CALL, CONNECTOR_SEARCH, CONNECTOR_SKILL } from "../../shared/connectors";
 import { changeWorkspaceConnectorSettings, findWorkspaceTool } from "../workspaces/connectors";
@@ -55,12 +56,12 @@ function toolLabel(modelName: string, workspaceId?: string | null): ToolLabel | 
 		const { connector, tool } = wsFound;
 		return {
 			title: `${connector.name} · ${toolTitle(tool)}`,
-			question: `Allow Ponder to use ${connector.name}: ${toolTitle(tool)}?`,
+			question: `Allow ${brandName.value} to use ${connector.name}: ${toolTitle(tool)}?`,
 			action: tool.readOnly ? "read" : "write",
 			icon: getToolIcon(tool.name),
 			alwaysAllow: async () => {
 				await changeWorkspaceConnectorSettings(workspaceId, connector.id, { rules: { [tool.name]: "allow" } });
-				toast.success(`Ponder now uses ${toolTitle(tool)} in ${connector.name} without asking. You can change this on the workspace page.`);
+				toast.success(`${brandName.value} now uses ${toolTitle(tool)} in ${connector.name} without asking. You can change this on the workspace page.`);
 			},
 		};
 	}
@@ -69,13 +70,13 @@ function toolLabel(modelName: string, workspaceId?: string | null): ToolLabel | 
 	const { connector, tool } = found;
 	return {
 		title: `${connector.name} · ${toolTitle(tool)}`,
-		question: `Allow Ponder to use ${connector.name}: ${toolTitle(tool)}?`,
+		question: `Allow ${brandName.value} to use ${connector.name}: ${toolTitle(tool)}?`,
 		action: tool.readOnly ? "read" : "write",
 		// The icon a step of its own got from its name: a plus for add_note, a page for find_order.
 		icon: getToolIcon(tool.name),
 		alwaysAllow: async () => {
 			await changeConnector(connector.id, { rules: { [tool.name]: "allow" } });
-			toast.success(`Ponder now uses ${toolTitle(tool)} in ${connector.name} without asking. You can change this in Settings, Connectors.`);
+			toast.success(`${brandName.value} now uses ${toolTitle(tool)} in ${connector.name} without asking. You can change this in Settings, Connectors.`);
 		},
 	};
 }

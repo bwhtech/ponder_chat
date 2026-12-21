@@ -1,6 +1,7 @@
 import { reactive } from "vue";
 import type { WorkspaceConnectorView } from "../../shared/connectors";
 import { client, unwrap } from "../api";
+import { brandName } from "../brand";
 import type { Header } from "../connectors/api";
 import {
 	runSharedOAuthSignIn,
@@ -165,7 +166,7 @@ export function confirmDisconnectWorkspaceConnector(workspaceId: string, connect
 	return new Promise((resolve) => {
 		dialog.confirm({
 			title: `Disconnect your ${connector.name} account?`,
-			message: `Ponder forgets your sign-in for ${connector.name} in this workspace. The connector stays here and you can authenticate again any time.`,
+			message: `${brandName.value} forgets your sign-in for ${connector.name} in this workspace. The connector stays here and you can authenticate again any time.`,
 			confirmLabel: "Disconnect",
 			onConfirm: async () => {
 				try {

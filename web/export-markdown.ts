@@ -1,4 +1,5 @@
 import type { UIMessage } from "ai";
+import { brandName } from "./brand";
 import { isMessages, isRecord } from "./json";
 import { toast } from "./toasts";
 import { isAuto } from "../shared/auto-model";
@@ -25,7 +26,7 @@ export async function downloadThreadMarkdown(id: string, title: string) {
 
 export function threadMarkdown(title: string, messages: UIMessage[]) {
 	const sections = messages.map((message) => {
-		const heading = message.role === "user" ? "## You" : `## Ponder${replyModel(message)}`;
+		const heading = message.role === "user" ? "## You" : `## ${brandName.value}${replyModel(message)}`;
 		return [heading, ...message.parts.map(partMarkdown).filter(Boolean)].join("\n\n");
 	});
 	return `# ${title}\n\n${sections.join("\n\n---\n\n")}\n`;
@@ -33,7 +34,11 @@ export function threadMarkdown(title: string, messages: UIMessage[]) {
 
 /** A quote from an earlier reply, as a blockquote, with the person's comment under it. */
 function citationMarkdown(citation: CitationPart["data"]): string {
-	const quote = citation.text.trim().split("\n").map((line) => `> ${line}`).join("\n");
+	const quote = citation.text
+		.trim()
+		.split("\n")
+		.map((line) => `> ${line}`)
+		.join("\n");
 	return citation.comment ? `${quote}\n\n${citation.comment}` : quote;
 }
 
@@ -56,13 +61,7 @@ function partMarkdown(part: Part): string {
 function pythonMarkdown(tool: ToolPart) {
 	const code = String(tool.input?.code ?? "").trim();
 	const files = (tool.output?.files as { name: string }[] | undefined) ?? [];
-	return [
-		"> Ran Python",
-		code && "```python\n" + code + "\n```",
-		files.length ? files.map((file) => `📎 ${file.name}`).join("\n") : "",
-	]
-		.filter(Boolean)
-		.join("\n\n");
+	return ["> Ran Python", code && "```python\n" + code + "\n```", files.length ? files.map((file) => `📎 ${file.name}`).join("\n") : ""].filter(Boolean).join("\n\n");
 }
 
 function replyModel(message: UIMessage) {
@@ -72,7 +71,13 @@ function replyModel(message: UIMessage) {
 }
 
 function fileName(title: string) {
-	return title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "Chat";
+	return (
+		title
+			.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
+			.replace(/\s+/g, " ")
+			.trim()
+			.slice(0, 80) || "Chat"
+	);
 }
 
 function download(name: string, text: string) {

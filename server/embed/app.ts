@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import type { DashboardLaunchBlockReason } from "../../shared/dashboards.ts";
 import * as Auth from "../auth/Auth.ts";
+import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import { embedOriginOf, embedSameSite } from "../config.ts";
 import { describeError } from "../mcp/errors.ts";
@@ -63,10 +64,10 @@ const NO_BODY = new Set([101, 204, 205, 304]);
 const policy = (origins: ReadonlyArray<string>) => ({ "Content-Security-Policy": frameAncestors(origins), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
 
 /** The frame must go back to Ponder: a page that says why to the Ponder page, or a plain 401 for a script or an API call. */
-function needsPonder(c: Context, reason: DashboardLaunchBlockReason, origins: ReadonlyArray<string>, status: 401 | 404 = 401) {
+function needsPonder(c: Context, reason: DashboardLaunchBlockReason, origins: ReadonlyArray<string>, brandName: string, status: 401 | 404 = 401) {
 	const url = new URL(c.req.url);
-	if (isDocumentRequest(c.req.raw.headers, url.pathname)) return c.html(authRequiredPage(reason, origins), status, policy(origins));
-	return c.text(status === 401 ? "Open this Dashboard again from Ponder." : "Not found", status, policy(origins));
+	if (isDocumentRequest(c.req.raw.headers, url.pathname)) return c.html(authRequiredPage(reason, origins, brandName), status, policy(origins));
+	return c.text(status === 401 ? `Open this Dashboard again from ${brandName}.` : "Not found", status, policy(origins));
 }
 
 export const embedApp = new Hono()
@@ -81,10 +82,11 @@ export const embedApp = new Hono()
 			c,
 			Effect.gen(function* () {
 				const config = yield* PonderConfig.PonderConfig;
+				const brand = Branding.shortAppName(yield* Branding.currentAppName);
 				const trusted = Auth.trustedOrigins(config.hosts);
 				const opened = yield* Dashboards.Dashboards.use((dashboards) => dashboards.openLaunch(c.req.query("token") ?? ""));
-				if (opened.kind === "invalid") return c.text("This link expired or was used already. Open the Dashboard again from Ponder.", 401, policy(trusted));
-				if (opened.kind === "blocked") return c.html(authRequiredPage(opened.reason, [opened.parentOrigin]), 401, policy([opened.parentOrigin]));
+				if (opened.kind === "invalid") return c.text(`This link expired or was used already. Open the Dashboard again from ${brand}.`, 401, policy(trusted));
+				if (opened.kind === "blocked") return c.html(authRequiredPage(opened.reason, [opened.parentOrigin], brand), 401, policy([opened.parentOrigin]));
 				const embedHost = Option.getOrElse(config.embedHost, () => new URL(c.req.url).host);
 				const sameSite = embedSameSite(embedHost, opened.session.parentOrigin);
 				// A new session, another person or Ponder session, or another site: what the last page kept on the shared origin goes.
@@ -114,18 +116,19 @@ export const embedApp = new Hono()
 			Effect.gen(function* () {
 				const config = yield* PonderConfig.PonderConfig;
 				const guard = yield* NetGuard.NetGuard;
+				const brand = Branding.shortAppName(yield* Branding.currentAppName);
 				const trusted = Auth.trustedOrigins(config.hosts);
 				const embedOrigin = embedOriginOf(Option.getOrElse(config.embedHost, () => new URL(c.req.url).host));
 				if (!fromEmbedHost(c.req.raw.headers, c.req.method, embedOrigin))
-					return c.text("This request came from another site. Open the Dashboard from Ponder.", 403, policy(trusted));
+					return c.text(`This request came from another site. Open the Dashboard from ${brand}.`, 403, policy(trusted));
 				const found = yield* openSession(sealed);
-				if (Option.isNone(found)) return needsPonder(c, "needs_sign_in", trusted);
+				if (Option.isNone(found)) return needsPonder(c, "needs_sign_in", trusted, brand);
 				const session = found.value;
 				const parent = [session.parentOrigin];
 				const access = yield* Dashboards.Dashboards.use((dashboards) => dashboards.authorizeSession(session));
-				if (access.kind === "signed_out") return needsPonder(c, "needs_sign_in", parent);
-				if (access.kind === "gone") return needsPonder(c, "error", parent, 404);
-				if (access.kind === "blocked") return needsPonder(c, access.reason, parent);
+				if (access.kind === "signed_out") return needsPonder(c, "needs_sign_in", parent, brand);
+				if (access.kind === "gone") return needsPonder(c, "error", parent, brand, 404);
+				if (access.kind === "blocked") return needsPonder(c, access.reason, parent, brand);
 
 				const requested = new URL(c.req.url);
 				const target = upstreamUrl(session.frappeOrigin, `${requested.pathname}${requested.search}`);

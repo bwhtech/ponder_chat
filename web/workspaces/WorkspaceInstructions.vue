@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "frappe-ui";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { loadMarkdown, Markdown } from "../markdown";
 import { setupStep } from "./onboarding";
 import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
@@ -18,7 +18,7 @@ const props = defineProps<{ instructions: string; editable: boolean; compact?: b
 const emit = defineEmits<{ edit: [] }>();
 
 const LONG = 600;
-const ADD = setupStep("instructions");
+const ADD = computed(() => setupStep("instructions"));
 const expanded = ref(false);
 
 function openFromSurface(event: MouseEvent) {
@@ -50,22 +50,18 @@ watch(
 				@click="emit('edit')"
 			/>
 		</div>
-		<WorkspaceSetupCard
-			v-if="!instructions"
-			class="flex-1"
-			:step="ADD"
-			untitled
-			:compact="compact"
-			data-slot="workspace-add-instructions"
-			@act="emit('edit')"
-		/>
+		<WorkspaceSetupCard v-if="!instructions" class="flex-1" :step="ADD" untitled :compact="compact" data-slot="workspace-add-instructions" @act="emit('edit')" />
 		<!-- Owners and members share the same readable preview (past LONG, behind Show all). Clicking the surface
 		     opens the editor for owners; links and buttons inside remain interactive for both mouse and keyboard users. -->
 		<div
 			v-else
 			:id="editable ? 'workspace-instructions-preview' : undefined"
 			class="rounded-4 bg-surface-gray-1 px-3.5 py-2.5 ring-1 ring-inset ring-outline-gray-1"
-			:class="editable ? 'cursor-pointer transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-2 [&:not(:has(button:active,a:active))]:active:bg-surface-gray-3 motion-reduce:transition-none' : undefined"
+			:class="
+				editable
+					? 'cursor-pointer transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-2 [&:not(:has(button:active,a:active))]:active:bg-surface-gray-3 motion-reduce:transition-none'
+					: undefined
+			"
 			@click="openFromSurface"
 		>
 			<div

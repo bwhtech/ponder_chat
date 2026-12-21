@@ -2,6 +2,7 @@
 import { Alert, Button, Dialog, LoadingIndicator, Password, TextInput } from "frappe-ui";
 import { computed, reactive, ref, watch } from "vue";
 import type { AuthKind } from "../../shared/connectors";
+import { brandName } from "../brand";
 import { toast } from "../toasts";
 import type { Header } from "./api";
 import ConnectorAvatar from "./ConnectorAvatar.vue";
@@ -299,7 +300,7 @@ const dialogTitle = computed(() => {
 								<div v-if="!result || result.auth === 'oauth'" class="space-y-3">
 									<div>
 										<p class="text-base-medium text-ink-gray-8">OAuth app</p>
-										<p class="text-p-sm text-ink-gray-6">Only if this server needs a pre-registered OAuth client. Leave blank when Ponder can register itself.</p>
+										<p class="text-p-sm text-ink-gray-6">Only if this server needs a pre-registered OAuth client. Leave blank when {{ brandName }} can register itself.</p>
 									</div>
 									<div class="flex items-center gap-2 rounded-4 bg-surface-gray-1 px-2.5 py-1.5 text-xs">
 										<span class="shrink-0 text-ink-gray-6">Redirect URL</span>

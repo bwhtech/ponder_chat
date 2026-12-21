@@ -34,20 +34,20 @@ const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/;
 const MANUAL_KEY = "disable-model-invocation";
 
 /** What stops the name and the description from being saved. Empty when they can be saved. */
-export function checkDetails({ name, description }: Pick<SkillFields, "name" | "description">): string[] {
+export function checkDetails({ name, description }: Pick<SkillFields, "name" | "description">, appName = "Ponder"): string[] {
 	const errors: string[] = [];
 	if (!name) errors.push("Add a name.");
 	else if (!SKILL_NAME.test(name) || name.length > MAX_NAME) {
 		errors.push(`The name can have only lowercase letters, numbers and single hyphens, like meeting-notes, and at most ${MAX_NAME} characters.`);
 	}
-	if (!description.trim()) errors.push("Add a description. Ponder reads it to decide when the skill applies.");
+	if (!description.trim()) errors.push(`Add a description. ${appName} reads it to decide when the skill applies.`);
 	else if (description.length > MAX_DESCRIPTION) errors.push(`Make the description ${MAX_DESCRIPTION} characters or fewer.`);
 	return errors;
 }
 
 /** What stops the whole skill from being saved. A skill that is on needs instructions. */
-export function checkSkill(skill: SkillFields, enabled: boolean): string[] {
-	const errors = checkDetails(skill);
+export function checkSkill(skill: SkillFields, enabled: boolean, appName = "Ponder"): string[] {
+	const errors = checkDetails(skill, appName);
 	if (enabled && !skill.body.trim()) errors.push("Write the instructions before you turn the skill on.");
 	if (skill.body.length > MAX_BODY) errors.push(`Make the instructions ${MAX_BODY.toLocaleString("en")} characters or fewer.`);
 	return errors;

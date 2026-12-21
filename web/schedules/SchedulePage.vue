@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Combobox, Dropdown, FormControl, Select, Skele
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { AUTO_MODEL_ID } from "../../shared/auto-model";
 import { scheduleState, type ScheduleNotify, type ScheduleRule } from "../../shared/schedules";
+import { brandName } from "../brand";
 import { dialog } from "../dialogs";
 import EmptyState from "../EmptyState.vue";
 import MarkdownEditorPlaceholder from "../MarkdownEditorPlaceholder.vue";
@@ -116,7 +117,7 @@ function ruleOf(form: Form): ScheduleRule {
 		case "daily":
 			return { freq: "daily", hour, minute, ...ends };
 		case "weekly":
-			return { freq: "weekly", byweekday: [...form.days].sort() , hour, minute, ...ends };
+			return { freq: "weekly", byweekday: [...form.days].sort(), hour, minute, ...ends };
 		case "monthly":
 			return { freq: "monthly", bymonthday: form.monthDay, hour, minute, ...ends };
 	}
@@ -168,7 +169,13 @@ const problems = computed(() => ({
 	title: form.title.trim() ? "" : "Give it a title.",
 	prompt: form.prompt.trim() ? "" : "Write the prompt to run.",
 	when:
-		form.freq === "weekly" && !form.days.length ? "Pick at least one day." : form.freq === "once" && !form.date ? "Pick a date." : form.freq !== "hourly" && !form.time ? "Pick a time." : "",
+		form.freq === "weekly" && !form.days.length
+			? "Pick at least one day."
+			: form.freq === "once" && !form.date
+				? "Pick a date."
+				: form.freq !== "hourly" && !form.time
+					? "Pick a time."
+					: "",
 }));
 const tried = ref(false);
 const titleField = useTemplateRef<HTMLInputElement>("titleField");
@@ -310,7 +317,9 @@ watch(
 const totals = computed(() => {
 	const stats = schedule.value?.stats;
 	if (!stats?.runCount) return "";
-	return ["Last 30 days", `${count(stats.successCount)} done`, stats.failureCount ? `${count(stats.failureCount)} failed` : "", `${creditsText(stats.totalCredits)} credits`].filter(Boolean).join(" · ");
+	return ["Last 30 days", `${count(stats.successCount)} done`, stats.failureCount ? `${count(stats.failureCount)} failed` : "", `${creditsText(stats.totalCredits)} credits`]
+		.filter(Boolean)
+		.join(" · ");
 });
 
 /** The chat of the newest run, for the alert of a schedule that Ponder paused after its failures. */
@@ -365,7 +374,14 @@ async function run() {
 						<p class="text-p-sm text-ink-gray-5">Each run starts fresh, without your other chats.</p>
 					</div>
 				</div>
-				<section v-for="group in [['Schedule', 'Repeats', 'Time', 'Time zone'], ['Options', 'Model', 'Workspace', 'Email me']]" :key="group[0]" class="space-y-3">
+				<section
+					v-for="group in [
+						['Schedule', 'Repeats', 'Time', 'Time zone'],
+						['Options', 'Model', 'Workspace', 'Email me'],
+					]"
+					:key="group[0]"
+					class="space-y-3"
+				>
 					<h3 class="text-base-semibold text-ink-gray-9">{{ group[0] }}</h3>
 					<div class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-[repeat(3,minmax(0,1fr))]">
 						<div v-for="label in group.slice(1)" :key="label" class="space-y-1.5">
@@ -413,10 +429,16 @@ async function run() {
 						<Alert
 							v-if="pausedByPonder"
 							theme="amber"
-							title="Ponder paused this schedule"
+							:title="`${brandName} paused this schedule`"
 							:description="pauseReason"
 							:primary-action="schedule.needsReconnect ? { label: 'Reconnect', onClick: reconnect } : { label: resumeLabel, onClick: () => setEnabled(true) }"
-							:secondary-action="schedule.needsReconnect ? { label: resumeLabel, onClick: () => setEnabled(true) } : latestChat ? { label: 'Open the latest run', onClick: () => emit('openThread', latestChat) } : undefined"
+							:secondary-action="
+								schedule.needsReconnect
+									? { label: resumeLabel, onClick: () => setEnabled(true) }
+									: latestChat
+										? { label: 'Open the latest run', onClick: () => emit('openThread', latestChat) }
+										: undefined
+							"
 						/>
 						<Alert
 							v-else-if="schedule.needsReconnect"
@@ -490,7 +512,15 @@ async function run() {
 					<h3 id="schedule-runs-heading" class="text-base-semibold text-ink-gray-9">Runs</h3>
 					<p v-if="totals" class="text-p-sm text-ink-gray-6" data-slot="schedule-totals">{{ totals }}</p>
 				</div>
-				<ScheduleRuns :runs="runs" :error="runsError" :loading="loadingRuns" :more="nextOffset !== null" @retry="loadRuns()" @more="loadRuns(true)" @open-thread="(id) => emit('openThread', id)" />
+				<ScheduleRuns
+					:runs="runs"
+					:error="runsError"
+					:loading="loadingRuns"
+					:more="nextOffset !== null"
+					@retry="loadRuns()"
+					@more="loadRuns(true)"
+					@open-thread="(id) => emit('openThread', id)"
+				/>
 			</section>
 		</div>
 	</PanelBody>
