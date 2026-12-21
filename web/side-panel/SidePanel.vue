@@ -8,11 +8,12 @@ import SlidesView from "../artifacts/SlidesView.vue";
 import { slideCount } from "../artifacts/slides";
 import { panelHeader } from "./header";
 import { panelStandIn } from "./look";
-import { closePanel, fileKind, panelItem } from "./panel";
+import { closePanel, fileKind, panelBack, panelItem, returnToSources } from "./panel";
 import PdfPagesPlaceholder from "./PdfPagesPlaceholder.vue";
 import TableView from "./TableView.vue";
 import TextView from "./TextView.vue";
 import DocumentDetailsPlaceholder from "../workspaces/DocumentDetailsPlaceholder.vue";
+import { workspaceUploadQueue } from "../workspaces/upload";
 import "./slide.css";
 
 /**
@@ -30,10 +31,15 @@ import "./slide.css";
 const props = defineProps<{ embedded?: boolean }>();
 const PdfPages = defineAsyncComponent({ loader: () => import("./PdfPages.vue"), loadingComponent: PdfPagesPlaceholder, delay: 0 });
 const DocumentDetails = defineAsyncComponent({ loader: () => import("../workspaces/DocumentDetails.vue"), loadingComponent: DocumentDetailsPlaceholder, delay: 0 });
+const SourcesPanel = defineAsyncComponent(() => import("../workspaces/SourcesPanel.vue"));
 const SourcePage = defineAsyncComponent(() => import("../workspaces/SourcePage.vue"));
 
 const item = panelItem;
 const details = computed(() => (item.value?.type === "details" ? item.value.details : null));
+const sources = computed(() => (item.value?.type === "sources" ? item.value.sources : null));
+const sourcesPanel = ref<{ pick: () => void }>();
+const sourcesUploads = workspaceUploadQueue(() => sources.value?.workspaceId ?? "");
+const sourcesTotal = computed(() => (sources.value ? sources.value.documents().length + sourcesUploads.activeCount.value : undefined));
 // Details show their log when the Log button in the header is on; each item starts with it off.
 const logOpen = ref(false);
 const artifact = computed(() => (item.value?.type === "artifact" ? item.value.artifact.value : null));
@@ -65,7 +71,7 @@ watch(item, () => {
 });
 const canPresent = computed(() => artifact.value?.kind === "slides" && !artifact.value.writing && slideCount(artifact.value.content) > 0);
 
-const header = computed(() => panelHeader(item.value, rows.value));
+const header = computed(() => panelHeader(item.value, rows.value, sourcesTotal.value));
 const copied = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -122,12 +128,32 @@ onBeforeUnmount(() => {
 					data-slot="drawer-preview-back"
 					@click="closePanel"
 				/>
-				<span v-if="!embedded" :class="[header.icon, header.ink, 'size-4 shrink-0']" aria-hidden="true" />
+				<Button
+					v-else-if="panelBack"
+					variant="ghost"
+					icon="lucide-arrow-left"
+					tooltip="Back to Sources"
+					aria-label="Back to Sources"
+					class="touch-target -ml-1.5 shrink-0"
+					data-slot="panel-back"
+					@click="returnToSources"
+				/>
+				<span v-if="!embedded && !panelBack" :class="[header.icon, header.ink, 'size-4 shrink-0']" aria-hidden="true" />
 				<h2 class="min-w-0 truncate text-base-medium text-ink-gray-9" :title="header.title">{{ header.title }}</h2>
 				<span v-if="header.meta" class="shrink-0 whitespace-nowrap text-sm text-ink-gray-5">{{ header.meta }}</span>
 				<div class="ml-auto flex shrink-0 items-center gap-0.5 pl-2 [@media(pointer:coarse)]:gap-4">
 					<TabButtons v-if="artifact?.kind === 'html' && !artifact.writing" v-model="pageView" :options="pageViews" class="mr-1" />
 					<Button v-if="canPresent" variant="ghost" icon-left="lucide-play" label="Present" class="mr-1" @click="presenting = true" />
+					<Button
+						v-if="sources?.editable"
+						variant="ghost"
+						icon-left="lucide-upload"
+						label="Upload"
+						class="touch-target mr-1"
+						:loading="sourcesUploads.activeCount.value > 0"
+						data-slot="sources-panel-upload"
+						@click="sourcesPanel?.pick()"
+					/>
 					<Button
 						v-if="details"
 						:variant="logOpen ? 'subtle' : 'ghost'"
@@ -167,6 +193,7 @@ onBeforeUnmount(() => {
 
 			<div :key="item.key" class="min-h-0 flex-1 overflow-auto overscroll-contain" :class="header.inset ? 'bg-surface-gray-1' : ''">
 				<DocumentDetails v-if="details" :request="details" :log-open="logOpen" />
+				<SourcesPanel v-else-if="sources" ref="sourcesPanel" :request="sources" />
 				<SourcePage v-else-if="citedPage" :page="citedPage" />
 				<DocumentView v-else-if="artifact?.kind === 'document'" :artifact="artifact" />
 				<SlidesView v-else-if="artifact?.kind === 'slides'" :artifact="artifact" class="p-4 sm:p-6" />

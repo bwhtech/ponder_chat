@@ -473,7 +473,7 @@ test("a new workspace guides its owner: a card for each setup step leaves once i
 		await expect(setup(page)).toHaveCount(0);
 		await expect(setupStatus(page)).toHaveText("Dashboard added. Workspace set up.");
 		await expect(field).toBeFocused();
-		await expect(about(page).getByRole("region")).toHaveText([/^Instructions/, /^Sources/, /^People/, /^Connectors/, /^Dashboards/]);
+		await expect(about(page).getByRole("region")).toHaveText([/^Instructions/, /^Connectors/, /^Dashboards/, /^Sources/, /^People/]);
 		await expect(about(page).locator('[data-slot="workspace-member"]')).toContainText("Can ask");
 		// The instructions show once, in their own section.
 		await expect(page.getByText(marker)).toHaveCount(1);
@@ -826,12 +826,7 @@ test("the owner renames a workspace by its title or its menu, and adds and edits
 	});
 });
 
-test("the message box floats at the bottom of a workspace page's column, where the chat's box will be; a question there, with a skill, opens its chat", async ({
-	page,
-	admin,
-	db,
-	fake,
-}) => {
+test("the message box sits at the top of a workspace page's column; a question there, with a skill, opens its chat", async ({ page, admin, db, fake }) => {
 	const tag = admin.id.slice(0, 6);
 	const name = `Renal ward ${tag}`;
 	const question = `How often is the exit site cleaned, ${tag}?`;
@@ -845,44 +840,29 @@ test("the message box floats at the bottom of a workspace page's column, where t
 	const box = workspacePage.box(page);
 	await expect(page.locator('[data-slot="workspace-chats"] li')).toHaveCount(20);
 
-	await test.step("Scrolled to the end, the box is in view, on the column's edges, and the bottom of the page and last chat can be clicked", async () => {
-		await workspacePage.scrollToEnd(page);
+	await test.step("The box sits at the top of the column, above Your chats and on the column's edges, and the bottom of the page can be clicked", async () => {
 		await expect(box).toBeInViewport({ ratio: 1 });
 		const boxRect = (await box.boundingBox())!;
+		const chatsRect = (await page.locator('[data-slot="workspace-chats"]').boundingBox())!;
 		const aboutRect = (await about(page).boundingBox())!;
+		expect(boxRect.y + boxRect.height).toBeLessThan(chatsRect.y);
 		expect(Math.abs(boxRect.x - aboutRect.x)).toBeLessThanOrEqual(1);
 		expect(Math.abs(boxRect.x + boxRect.width - (aboutRect.x + aboutRect.width))).toBeLessThanOrEqual(1);
+		await workspacePage.scrollToEnd(page);
 		expect(await workspacePage.reachable(about(page).getByRole("button").last())).toBe(true);
 		const last = page.locator('[data-slot="workspace-chats"] li button').last();
 		await last.scrollIntoViewIfNeeded();
 		expect(await workspacePage.reachable(last)).toBe(true);
 	});
 
-	await test.step("Tab through the chats from the top: each one shows clear of the box", async () => {
-		const chatButtons = page.locator('[data-slot="workspace-chats"] li button');
+	await test.step("$ opens the skills below the box, and one is chosen", async () => {
 		await page.locator('[data-slot="workspace-view"]').evaluate((view) => view.scrollTo({ top: 0 }));
-		await chatButtons.first().focus();
-		const last = await chatButtons.last().elementHandle();
-		for (let presses = 0; presses < 80; presses++) {
-			const focused = await page.evaluate(() => {
-				const active = document.activeElement;
-				if (!active?.closest('[data-slot="workspace-chats"]')) return null;
-				const { top, bottom } = active.getBoundingClientRect();
-				return { top, bottom, label: active.textContent?.trim() ?? "" };
-			});
-			if (focused) expect(focused.bottom, `“${focused.label}” is under the box`).toBeLessThanOrEqual((await box.boundingBox())!.y);
-			if (await page.evaluate((end) => document.activeElement === end, last)) break;
-			await page.keyboard.press("Tab");
-		}
-		expect(await page.evaluate((end) => document.activeElement === end, last)).toBe(true);
-	});
-
-	await test.step("$ opens the skills above the box, and one is chosen", async () => {
 		await workspacePage.field(page).click();
 		await page.keyboard.type(`$${skill}`);
 		const option = page.getByRole("listbox", { name: "Skills" }).getByRole("option").first();
 		await expect(option).toBeVisible();
-		expect((await option.boundingBox())!.y).toBeLessThan((await box.boundingBox())!.y);
+		const boxRect = (await box.boundingBox())!;
+		expect((await option.boundingBox())!.y).toBeGreaterThan(boxRect.y + boxRect.height);
 		await option.click();
 		await expect(box.locator('[data-slot="skill-chip"]')).toHaveCount(1);
 	});

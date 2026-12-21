@@ -5,7 +5,7 @@ import { Skeleton } from "frappe-ui";
 <template>
 	<!--
 		The workspace's column (WorkspacePage.vue) while it loads, if that takes long: mirrors the
-		populated layout ("Your chats", full-width Instructions box, then Sources beside People)
+		populated layout ("Your chats", full-width Instructions and Connectors, then Sources beside People)
 		so content resolves with minimal shift.
 	-->
 	<div class="flex flex-col gap-6" aria-hidden="true" data-slot="workspace-skeleton">
@@ -27,6 +27,16 @@ import { Skeleton } from "frappe-ui";
 						<Skeleton v-for="width in ['w-full', 'w-11/12', 'w-2/3']" :key="width" :class="['h-3.5 rounded-4', width]" />
 					</div>
 				</div>
+				<div class="col-span-full space-y-3">
+					<div class="flex h-7 items-center"><Skeleton class="h-4 w-24 rounded-4" /></div>
+					<div class="space-y-1">
+						<div v-for="width in ['w-32', 'w-28']" :key="width" class="flex min-h-11 items-center gap-3">
+							<Skeleton class="size-7 shrink-0 rounded-3" />
+							<Skeleton :class="['h-3.5 rounded-4', width]" />
+							<Skeleton class="ml-auto h-5 w-9 shrink-0 rounded-full" />
+						</div>
+					</div>
+				</div>
 				<div class="space-y-3">
 					<div class="flex h-7 items-center"><Skeleton class="h-4 w-20 rounded-4" /></div>
 					<div class="space-y-1">
@@ -46,16 +56,6 @@ import { Skeleton } from "frappe-ui";
 							<Skeleton class="size-5 shrink-0 rounded-full" />
 							<Skeleton :class="['h-3.5 rounded-4', width]" />
 							<Skeleton class="ml-auto h-3 w-10 shrink-0 rounded-4" />
-						</div>
-					</div>
-				</div>
-				<div class="col-span-full space-y-3">
-					<div class="flex h-7 items-center"><Skeleton class="h-4 w-24 rounded-4" /></div>
-					<div class="space-y-1">
-						<div v-for="width in ['w-32', 'w-28']" :key="width" class="flex min-h-11 items-center gap-3">
-							<Skeleton class="size-7 shrink-0 rounded-3" />
-							<Skeleton :class="['h-3.5 rounded-4', width]" />
-							<Skeleton class="ml-auto h-5 w-9 shrink-0 rounded-full" />
 						</div>
 					</div>
 				</div>

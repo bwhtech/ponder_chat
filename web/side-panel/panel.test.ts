@@ -8,12 +8,15 @@ import {
 	closeFile,
 	closePanel,
 	fileKind,
+	panelBack,
 	panelItem,
+	returnToSources,
 	viewArtifact,
 	viewCitedPage,
 	viewDocumentDetails,
 	viewFile,
 	viewInPanel,
+	viewWorkspaceSources,
 } from "./panel";
 
 function makeDoc(id: string): WorkspaceDocument {
@@ -93,6 +96,33 @@ describe("web/side-panel/panel", () => {
 		closeDocumentDetails("other");
 		expect(panelItem.value).not.toBeNull();
 		closeDocumentDetails("d1");
+		expect(panelItem.value).toBeNull();
+
+		// Opening a file or Details from Sources keeps a one-level return target.
+		viewWorkspaceSources({
+			workspaceId: "w1",
+			workspaceName: "Audit",
+			editable: true,
+			documents: () => [doc],
+			onChanged: () => undefined,
+			onUpload: async () => undefined,
+		});
+		expect(panelItem.value).toMatchObject({ type: "sources", key: "sources:w1" });
+		expect(panelBack.value).toBeNull();
+
+		viewFile({ url: "/from-sources.pdf", name: "spec.pdf", mediaType: "application/pdf" });
+		expect(panelBack.value).toMatchObject({ type: "sources", key: "sources:w1" });
+		closeFile("/from-sources.pdf");
+		expect(panelItem.value).toMatchObject({ type: "sources", key: "sources:w1" });
+		expect(panelBack.value).toBeNull();
+
+		viewDocumentDetails({ workspaceId: "w1", document: doc, current: () => doc, onChanged: () => undefined }, null);
+		expect(panelBack.value).toMatchObject({ type: "sources", key: "sources:w1" });
+		returnToSources();
+		expect(panelItem.value).toMatchObject({ type: "sources", key: "sources:w1" });
+		expect(panelBack.value).toBeNull();
+		returnToSources();
+		closePanel();
 		expect(panelItem.value).toBeNull();
 	});
 

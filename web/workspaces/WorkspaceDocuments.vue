@@ -2,41 +2,51 @@
 import { Button } from "frappe-ui";
 import { useFileViewer } from "frappe-ui-ai-elements";
 import { closeDocumentDetails, closeFile, viewDocumentDetails } from "../side-panel/panel";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { dialog } from "../dialogs";
 import { toast } from "../toasts";
 import DocumentRow from "./DocumentRow.vue";
-import { deleteDocument, documentFile, DOCUMENT_TYPES, retryDocument, type WorkspaceDocument } from "./documents";
+import { deleteDocument, documentFile, DOCUMENT_TYPES, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
 import type { DocumentsHandle } from "./handles";
 import { setupStep } from "./onboarding";
-import { pickedFiles, useDocumentUpload } from "./upload";
+import { pickedFiles, useDocumentUpload, workspaceUploadQueue } from "./upload";
 import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
+
+/** Maximum sources shown inline before progressive disclosure opens the Sources side panel. */
+const PREVIEW_LIMIT = 4;
 
 /**
  * The workspace's documents, on its page, in the section "Sources" (the files are one kind of
- * source; each one is still a document). Everyone who
- * can ask sees each document's name, and its status while it is not Ready, and opens its file
- * by the name. People who can edit also see its size and why it failed, upload (the "Upload
- * files" card while there are none, as on the setup, then Upload by the heading, or files dropped on the
- * workspace's sections: WorkspaceAbout.vue calls `upload` and sets `dropping`), delete, open its Details (its
- * status and indexing log, in the side panel) and "Try again" a document that failed. The file picker offers only the types
- * the server reads; a file it refuses gets the server's reason. The page polls while one is
- * Indexing (WorkspacePage.vue); `changed` hands it the new list after each change here.
+ * source; each one is still a document). Shows up to four sources inline (failed and indexing
+ * first so active work is never hidden) and offers "Browse all N sources" to open the full
+ * searchable list and live upload queue in the side panel. Everyone who can ask opens each file
+ * by its name. People who can edit also see sizes, upload, delete, open Details and retry failed
+ * documents.
  */
 /** `compact`: the empty card is a row, in a one-column page (WorkspaceAbout.vue). */
 const props = defineProps<{ workspaceId: string; documents: WorkspaceDocument[]; editable: boolean; dropping: boolean; compact?: boolean; wide?: boolean }>();
-const emit = defineEmits<{ changed: [documents: WorkspaceDocument[]] }>();
+const emit = defineEmits<{ changed: [documents: WorkspaceDocument[]]; browse: [from: HTMLElement | null] }>();
 
 const picker = ref<HTMLInputElement>();
+const browseButton = ref<HTMLButtonElement>();
+const { activeCount } = workspaceUploadQueue(() => props.workspaceId);
 const { uploading, errors, upload } = useDocumentUpload(
 	() => props.workspaceId,
 	current,
 	(documents) => emit("changed", documents),
+	{ onMultiUpload: () => emit("browse", browseButton.value ?? null) },
 );
 const picked = (event: Event) => void upload(pickedFiles(event));
 const retrying = ref(new Set<string>());
 const viewFile = useFileViewer();
 const UPLOAD = setupStep("documents");
+
+const sortedDocuments = computed(() => sortDocumentsForDisplay(props.documents));
+const hasMore = computed(() => sortedDocuments.value.length > PREVIEW_LIMIT);
+const visibleDocuments = computed(() => (hasMore.value ? sortedDocuments.value.slice(0, PREVIEW_LIMIT) : sortedDocuments.value));
+const totalBytes = computed(() => props.documents.reduce((sum, doc) => sum + doc.size, 0));
+const failedCount = computed(() => props.documents.filter((doc) => doc.status === "failed").length);
+const readingCount = computed(() => props.documents.filter((doc) => doc.status === "reading").length);
 
 defineExpose({ upload } satisfies DocumentsHandle);
 
@@ -94,17 +104,31 @@ function askDelete(document: WorkspaceDocument) {
 
 <template>
 	<section class="flex flex-col gap-3" aria-labelledby="workspace-documents-heading" data-slot="workspace-documents">
-		<div class="flex h-7 items-center justify-between">
-			<h2 id="workspace-documents-heading" class="text-base-semibold text-ink-gray-9">Sources</h2>
+		<div class="flex h-7 items-center justify-between gap-2">
+			<div class="flex min-w-0 items-center gap-1.5">
+				<h2 id="workspace-documents-heading" class="text-base-semibold text-ink-gray-9">Sources</h2>
+				<span v-if="hasMore || activeCount > 0" class="rounded-full bg-surface-gray-2 px-1.5 py-0.5 text-xs font-medium tabular-nums text-ink-gray-6" data-slot="sources-count">{{
+					documents.length + activeCount
+				}}</span>
+				<span v-if="hasMore && failedCount > 0" class="rounded-full bg-surface-red-2 px-1.5 py-0.5 text-xs font-medium tabular-nums text-ink-red-7" data-slot="sources-failed-count"
+					>{{ failedCount }} failed</span
+				>
+				<span
+					v-if="hasMore && readingCount > 0"
+					class="rounded-full bg-surface-amber-2 px-1.5 py-0.5 text-xs font-medium tabular-nums text-ink-amber-8 dark:text-ink-amber-7"
+					data-slot="sources-reading-count"
+					>{{ readingCount }} indexing</span
+				>
+			</div>
 			<template v-if="editable">
 				<Button
 					v-if="documents.length"
 					variant="ghost"
 					icon-left="lucide-upload"
 					label="Upload"
-					class="touch-target"
+					class="touch-target shrink-0"
 					:class="{ '-mr-2': wide || compact }"
-					:loading="uploading > 0"
+					:loading="uploading > 0 || activeCount > 0"
 					@click="picker?.click()"
 				/>
 				<input ref="picker" type="file" class="hidden" multiple :accept="DOCUMENT_TYPES" aria-label="Upload files" data-slot="document-picker" @change="picked" />
@@ -118,25 +142,41 @@ function askDelete(document: WorkspaceDocument) {
 				:step="UPLOAD"
 				untitled
 				:compact="compact"
-				:busy="uploading > 0"
+				:busy="uploading > 0 || activeCount > 0"
 				:dropping="dropping"
 				data-slot="document-upload-area"
 				@act="picker?.click()"
 			/>
 			<!-- Pulled out by the rows' padding, so the hover background reaches past the text, as in the chats. -->
-			<ul v-else class="-mx-2 space-y-1" data-slot="document-list">
-				<DocumentRow
-					v-for="document in documents"
-					:key="document.id"
-					:document="document"
-					:editable="editable"
-					:retrying="retrying.has(document.id)"
-					@open="open(document)"
-					@details="details(document, $event)"
-					@retry="retry(document)"
-					@delete="askDelete(document)"
-				/>
-			</ul>
+			<template v-else>
+				<ul class="-mx-2 space-y-1" data-slot="document-list">
+					<DocumentRow
+						v-for="document in visibleDocuments"
+						:key="document.id"
+						:document="document"
+						:editable="editable"
+						:retrying="retrying.has(document.id)"
+						@open="open(document)"
+						@details="details(document, $event)"
+						@retry="retry(document)"
+						@delete="askDelete(document)"
+					/>
+				</ul>
+				<button
+					v-if="hasMore || activeCount > 0"
+					ref="browseButton"
+					type="button"
+					class="mt-2 flex w-full items-center justify-between gap-2 rounded-4 border border-outline-gray-1 bg-surface-gray-1 px-3 py-2 text-left text-xs font-medium text-ink-gray-8 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-2 active:bg-surface-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3 motion-reduce:transition-none"
+					data-slot="sources-browse-all"
+					@click="emit('browse', browseButton ?? null)"
+				>
+					<span class="truncate">{{ activeCount > 0 ? `View upload progress (${activeCount} remaining)` : `Browse all ${documents.length} sources` }}</span>
+					<span class="flex shrink-0 items-center gap-1 font-normal tabular-nums text-ink-gray-6">
+						<span v-if="editable && !activeCount">{{ fileSize(totalBytes) }}</span>
+						<span class="lucide-chevron-right size-3.5" aria-hidden="true" />
+					</span>
+				</button>
+			</template>
 			<!-- Files dragged over the sections: over the list, in the middle; the card says so itself. -->
 			<div
 				v-if="dropping && documents.length"

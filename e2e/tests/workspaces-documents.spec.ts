@@ -580,3 +580,54 @@ test("Sources and People sit side by side on a wide page, and one under the othe
 	await expect.poll(async () => (await top(people)) - (await documents(page).boundingBox())!.y - (await documents(page).boundingBox())!.height).toBeGreaterThan(0);
 	await member.context.close();
 });
+
+test("more than four sources disclose into the Sources side panel with search, and multi-file upload opens it with Uploading and Pending states", async ({ page, person }) => {
+	test.setTimeout(90_000);
+	const tag = person.id.slice(0, 6);
+	const { id, slug } = await createWorkspace(page, `Audit pack ${tag}`);
+	for (const name of ["01-summary.pdf", "02-controls.pdf", "03-taxes.pdf", "04-treasury.pdf", "05-vendor-review.pdf"]) {
+		await uploadReady(page, id, pdfFile(name, `# ${name}\n\nNotes for ${name}`));
+	}
+	await page.goto(`/?w=${slug}`);
+
+	// Inline preview caps at 4 rows and surfaces Browse all 5 sources.
+	await expect(rows(page)).toHaveCount(4);
+	const browse = documents(page).locator('[data-slot="sources-browse-all"]');
+	await expect(browse).toContainText("Browse all 5 sources");
+	await browse.click();
+
+	const panel = page.locator('[data-slot="side-panel"]');
+	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(5);
+
+	// Search narrows the side panel list and opening a file provides Back to Sources.
+	await panel.locator('[data-slot="sources-search"]').fill("vendor");
+	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(1);
+	await panel.locator('[data-slot="sources-panel-list"] [data-slot="document-name"]').first().click();
+	await expect(panel.getByRole("heading", { name: "05-vendor-review.pdf" })).toBeVisible();
+	await panel.locator('[data-slot="panel-back"]').click();
+	await expect(panel.locator('[data-slot="sources-panel"]')).toBeVisible();
+	await panel.getByRole("button", { name: "Close" }).click();
+	await expect(panel).toHaveCount(0);
+
+	// Hold the first upload so Uploading and Pending rows are both observable in the Sources side panel.
+	let releaseFirst = () => {};
+	const firstHeld = new Promise<void>((resolve) => (releaseFirst = resolve));
+	let seen = 0;
+	await page.route(`/api/workspaces/${id}/documents`, async (route) => {
+		if (route.request().method() !== "POST") return route.fallback();
+		seen++;
+		if (seen === 1) await firstHeld;
+		await route.continue();
+	});
+
+	await documents(page)
+		.locator('[data-slot="document-picker"]')
+		.setInputFiles([pdfFile("06-batch-one.pdf", "Batch one"), pdfFile("07-batch-two.pdf", "Batch two"), pdfFile("08-batch-three.pdf", "Batch three")]);
+
+	await expect(panel.locator('[data-slot="sources-panel"]')).toBeVisible();
+	await expect(panel.locator('[data-slot="upload-queue-item"][data-upload-status="uploading"]')).toContainText("06-batch-one.pdf");
+	await expect(panel.locator('[data-slot="upload-queue-item"][data-upload-status="pending"]')).toHaveCount(2);
+	releaseFirst();
+	await expect(panel.locator('[data-slot="upload-queue-item"]')).toHaveCount(0, { timeout: 30_000 });
+	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(8);
+});
