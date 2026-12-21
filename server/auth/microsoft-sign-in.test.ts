@@ -89,7 +89,10 @@ const request = Effect.fn("test.request")(function* (jar: Jar, path: string, ini
 		new Request(`${ORIGIN}${path}`, {
 			method: init.method ?? "GET",
 			headers: {
-				cookie: [...jar].filter(([name]) => name !== "ip").map(([name, value]) => `${name}=${value}`).join("; "),
+				cookie: [...jar]
+					.filter(([name]) => name !== "ip")
+					.map(([name, value]) => `${name}=${value}`)
+					.join("; "),
 				origin: ORIGIN,
 				// Sign-in's limits are per address: each browser has its own.
 				"cf-connecting-ip": jar.get("ip") ?? "203.0.113.1",
@@ -520,6 +523,27 @@ describe.skipIf(!base)("Sign in with Microsoft", () => {
 				// An email that is not invited gets the usual answer, and no email (Auth.ts).
 				const response = yield* request(browser(), "/api/auth/sign-in/magic-link", { method: "POST", body: { email: person("nobody"), callbackURL: "/" } });
 				assert.strictEqual(response.status, 200);
+			}),
+		);
+
+		it.effect("allows 20 email sign-in requests per address in 10 minutes before returning 429", () =>
+			Effect.gen(function* () {
+				const email = person("rate-limit");
+				const cases = [
+					{ path: "/api/auth/sign-in/magic-link", init: { method: "POST", body: { email, callbackURL: "/" } } },
+					{ path: "/api/auth/email-otp/send-verification-otp", init: { method: "POST", body: { email, type: "sign-in" } } },
+					{ path: "/api/auth/sign-in/email-otp", init: { method: "POST", body: { email, otp: "000000" } } },
+					{ path: "/api/auth/magic-link/verify?token=invalid&callbackURL=/", init: { method: "GET" } },
+				];
+				for (const entry of cases) {
+					const jar = browser();
+					for (let attempt = 0; attempt < 20; attempt++) {
+						const response = yield* request(jar, entry.path, entry.init);
+						assert.notStrictEqual(response.status, 429, `${entry.path} attempt ${attempt + 1}`);
+					}
+					const blocked = yield* request(jar, entry.path, entry.init);
+					assert.strictEqual(blocked.status, 429, `${entry.path} attempt 21`);
+				}
 			}),
 		);
 
