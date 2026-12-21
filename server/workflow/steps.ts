@@ -229,14 +229,7 @@ export async function webFetchStep(input: WebFetchInput) {
 	return runStep(executeWebFetch(input));
 }
 
-export async function saveReplyStep(
-	threadId: string,
-	owner: string,
-	runId: string,
-	model: string,
-	failed = false,
-	continued: Continued | null = null,
-) {
+export async function saveReplyStep(threadId: string, owner: string, runId: string, model: string, failed = false, continued: Continued | null = null) {
 	"use step";
 	const { runStep } = await import("../runtime/step.ts");
 	const { saveRunReply } = await import("./reply.ts");
@@ -285,20 +278,22 @@ export async function planToolCallsStep(turn: ToolsTurn, calls: ModelToolCall[],
  * email twice. After a crash in the middle of the call, the workflow runtime fails the
  * step instead of running it again (a step with no retries runs once).
  */
-export async function callConnectorToolStep(
-	connectionId: string,
-	toolName: string,
-	input: unknown,
-	owner: string,
-	approved: boolean,
-	workspaceId?: string,
-): Promise<string> {
+export async function callConnectorToolStep(connectionId: string, toolName: string, input: unknown, owner: string, approved: boolean, workspaceId?: string): Promise<string> {
 	"use step";
 	const { runStep } = await import("../runtime/step.ts");
 	const WorkspaceConnectors = await import("../mcp/WorkspaceConnectors.ts");
 	return runStep(WorkspaceConnectors.WorkspaceConnectors.use((connectors) => connectors.callTool(connectionId, toolName, input, owner, approved, workspaceId)));
 }
 callConnectorToolStep.maxRetries = 0;
+
+/** Lazily reads and verifies one MCP skill file from a connector (SEP-2640). Read-only. */
+export async function readConnectorSkillStep(connectionId: string, uri: string, file: string | undefined, owner: string, workspaceId?: string): Promise<string> {
+	"use step";
+	const { runStep } = await import("../runtime/step.ts");
+	const WorkspaceConnectors = await import("../mcp/WorkspaceConnectors.ts");
+	return runStep(WorkspaceConnectors.WorkspaceConnectors.use((connectors) => connectors.readSkill(connectionId, uri, file, owner, workspaceId)));
+}
+readConnectorSkillStep.maxRetries = 1;
 
 /** list_schedules: the person's own Schedules (server/schedules/tool-steps.ts). */
 export async function listSchedulesStep(owner: string) {

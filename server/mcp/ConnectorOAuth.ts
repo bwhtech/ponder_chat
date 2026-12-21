@@ -1,5 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { auth, type OAuthAuthorizationServerInformation, type OAuthClientInformation, type OAuthClientMetadata, type OAuthClientProvider, type OAuthTokens } from "@ai-sdk/mcp";
+import {
+	auth,
+	type FetchLike,
+	type OAuthClientMetadata,
+	type OAuthClientProvider,
+	type OAuthDiscoveryState,
+	type StoredOAuthClientInformation,
+	type StoredOAuthTokens,
+} from "@modelcontextprotocol/client";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,8 +15,6 @@ import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as PonderConfig from "../config.ts";
 import { originOf } from "../hosts.ts";
@@ -18,19 +24,14 @@ import { withPeer } from "../tracing/http.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
 import { tokenExpiry, type Connection, type Credentials, type SharedSignInTarget, type SignIn, type SignInSecret } from "./ConnectorStore.ts";
 import { SITE_METADATA } from "./probe.ts";
-import { ConnectorFailed, ConnectorProblem, describeError, NeedsSignIn, sdkFailure } from "./errors.ts";
+import { ConnectorFailed, ConnectorProblem, NeedsSignIn, sdkFailure } from "./errors.ts";
 
 /**
- * OAuth for connectors. The AI SDK runs the flow the MCP spec asks for: it finds the
- * authorization server (RFC 9728, RFC 8414), registers Ponder when needed (RFC 7591),
- * uses PKCE, checks the state and the issuer, and pins the authorization server to the
- * credentials. This file keeps what the flow saves, in mcp_connections and mcp_sign_ins.
- *
- * The SDK calls Ponder back through its OAuthClientProvider: plain functions, some of
- * them sync getters. So the provider (OAuthProvider below) is built inside the service,
- * with what it needs already read: the hosts, the clock, and a runner for the effects it
- * starts (saving credentials, reading an authorization server's metadata), on the
- * service's own context.
+ * OAuth for connectors. @modelcontextprotocol/client runs the MCP OAuth 2.1 flow: it finds
+ * the authorization server (RFC 9728, RFC 8414, OIDC), registers Ponder when needed
+ * (RFC 7591), uses PKCE, binds issuer/discovery state across the redirect (RFC 9207,
+ * SEP-2352), and stamps credentials with their issuer. This file keeps what the flow saves,
+ * in mcp_connections and mcp_sign_ins.
  */
 export const CALLBACK_PATH = "/oauth/mcp/callback";
 
@@ -58,13 +59,12 @@ export function memberOnlyCredentials(credentials: Credentials): Credentials {
 	return {
 		...(credentials.tokens && { tokens: credentials.tokens }),
 		...(credentials.frappeSiteResource && { frappeSiteResource: true }),
-		...(credentials.authServer && { authServer: credentials.authServer }),
+		...(credentials.discoveryState && { discoveryState: credentials.discoveryState }),
 		...(credentials.clientIsDynamic && credentials.client ? { client: credentials.client, clientIsDynamic: true } : {}),
 	};
 }
 
 const REFRESH_EARLY_MS = 60_000;
-const DISCOVERY_TIMEOUT = "10 seconds";
 
 type Options = {
 	redirectUrl: string;
@@ -79,16 +79,14 @@ type Options = {
 type Edge = {
 	/** The hosts Ponder answers on (PONDER_HOSTS). */
 	hosts: ReadonlyArray<string>;
-	privateNetworksAllowed: boolean;
 	now: () => number;
-	/** RFC 8414 metadata of an authorization server, through the guarded fetch. */
-	discover: (server: URL) => Promise<OAuthAuthorizationServerInformation | undefined>;
 };
 
 /** The SDK's OAuthClientProvider, on one connection's credentials. */
 export class OAuthProvider implements OAuthClientProvider {
 	authorizationUrl: URL | undefined;
-	private discovered: OAuthAuthorizationServerInformation | undefined;
+	/** Silence SDK console warnings; Ponder logs through Effect. */
+	readonly sdkLogger = {};
 
 	constructor(
 		readonly credentials: Credentials,
@@ -121,18 +119,14 @@ export class OAuthProvider implements OAuthClientProvider {
 		return this.options.state ?? randomBytes(32).toString("base64url");
 	}
 
-	storedState() {
-		return this.options.state;
-	}
-
 	tokens() {
 		return this.credentials.tokens;
 	}
 
-	async saveTokens(tokens: OAuthTokens) {
+	async saveTokens(tokens: StoredOAuthTokens) {
 		// expires_at: when the token expires, so a refresh can happen before a call fails.
 		const expiresAt = typeof tokens.expires_in === "number" ? this.edge.now() + tokens.expires_in * 1000 : undefined;
-		this.credentials.tokens = { ...tokens, ...(expiresAt && { expires_at: expiresAt }) } as OAuthTokens;
+		this.credentials.tokens = { ...tokens, ...(expiresAt && { expires_at: expiresAt }) } as StoredOAuthTokens;
 		await this.options.persist?.(this.credentials);
 	}
 
@@ -153,51 +147,29 @@ export class OAuthProvider implements OAuthClientProvider {
 		return this.credentials.client;
 	}
 
-	isClientInformationDynamicallyRegistered() {
-		return this.credentials.clientIsDynamic === true;
-	}
-
-	async saveClientInformation(client: OAuthClientInformation) {
+	async saveClientInformation(client: StoredOAuthClientInformation) {
+		// Stamping issuer onto a pre-registered app must not mark it dynamically registered.
+		if (!this.credentials.client) this.credentials.clientIsDynamic = true;
 		this.credentials.client = client;
-		this.credentials.clientIsDynamic = true;
 		await this.options.persist?.(this.credentials);
 	}
 
-	authorizationServerInformation() {
-		return this.credentials.authServer ?? this.discovered;
+	discoveryState() {
+		return this.credentials.discoveryState;
 	}
 
-	saveAuthorizationServerInformation(information: OAuthAuthorizationServerInformation) {
-		this.credentials.authServer = information;
+	async saveDiscoveryState(state: OAuthDiscoveryState) {
+		this.credentials.discoveryState = state;
+		await this.options.persist?.(this.credentials);
 	}
 
-	async invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier", context?: { tokens: OAuthTokens }) {
+	async invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery") {
 		if ((scope === "all" || scope === "client") && this.credentials.clientIsDynamic) delete this.credentials.client;
-		const sameTokens = !context || context.tokens.access_token === this.credentials.tokens?.access_token;
-		if ((scope === "all" || scope === "tokens") && sameTokens) delete this.credentials.tokens;
-		if (scope === "all") delete this.credentials.authServer;
+		if (scope === "all" || scope === "tokens") delete this.credentials.tokens;
+		if (scope === "all" || scope === "discovery") delete this.credentials.discoveryState;
 		if (scope !== "verifier") await this.options.persist?.(this.credentials);
 	}
-
-	/**
-	 * The authorization server comes from the MCP server's metadata, so it must be public
-	 * too. A person's own OAuth app with a secret must be bound to its authorization server
-	 * before the first sign-in (the SDK refuses it otherwise), so its metadata is read here.
-	 */
-	async validateAuthorizationServerURL(_serverUrl: string | URL, authorizationServerUrl: string | URL) {
-		const url = new URL(authorizationServerUrl);
-		if (!this.edge.privateNetworksAllowed) {
-			if (url.protocol !== "https:") throw new ConnectorProblem({ reason: "sign-in-not-https" });
-			NetGuard.assertPublicHost(url);
-		}
-		const client = this.credentials.client;
-		if (client?.client_secret && !client.issuer && !this.authorizationServerInformation()) this.discovered = await this.edge.discover(url);
-	}
 }
-
-/** The fields of an authorization server's metadata that Ponder reads. Anything else is left alone. */
-const ServerMetadata = Schema.Struct({ issuer: Schema.optional(Schema.String), token_endpoint: Schema.optional(Schema.String) });
-const decodeMetadata = Schema.decodeUnknownOption(ServerMetadata);
 
 export type StartSignIn = {
 	userId: string;
@@ -247,6 +219,19 @@ export class ConnectorOAuth extends Context.Service<
 	}
 >()("ponder/mcp/ConnectorOAuth") {}
 
+/** Enforces https and public hosts on OAuth discovery/token endpoints before passing to NetGuard. */
+export function guardedAuthFetch(guard: NetGuard.NetGuard["Service"], signal?: AbortSignal): FetchLike {
+	return async (input, init) => {
+		const url = new URL(typeof input === "string" ? input : input.toString());
+		if (!guard.privateNetworksAllowed) {
+			if (url.protocol !== "https:") throw new ConnectorProblem({ reason: "sign-in-not-https" });
+			NetGuard.assertPublicHost(url);
+		}
+		const merged = signal ? (init?.signal ? AbortSignal.any([init.signal, signal]) : signal) : init?.signal;
+		return guard.fetch(url, { ...init, ...(merged && { signal: merged }) });
+	};
+}
+
 const make = Effect.gen(function* () {
 	const config = yield* PonderConfig.PonderConfig;
 	const guard = yield* NetGuard.NetGuard;
@@ -254,51 +239,9 @@ const make = Effect.gen(function* () {
 	const clock = yield* Clock.Clock;
 	const run = Effect.runPromiseWith(yield* Effect.context<never>());
 
-	/** RFC 8414 metadata, then OpenID Connect discovery, as the SDK looks for them. */
-	const discoverAuthorizationServer = Effect.fn("ConnectorOAuth.discoverAuthorizationServer")(function* (server: URL) {
-		const path = server.pathname === "/" ? "" : server.pathname.replace(/\/$/, "");
-		const candidates = [
-			`/.well-known/oauth-authorization-server${path}`,
-			`/.well-known/openid-configuration${path}`,
-			...(path ? [`${path}/.well-known/openid-configuration`] : []),
-		];
-		let failure: unknown;
-		let answered = false;
-		for (const candidate of candidates) {
-			// The timeout covers the answer's body too, as the request's AbortSignal did.
-			const fetched = yield* Effect.tryPromise({
-				try: async (signal) => {
-					const response = await guard.fetch(new URL(candidate, server.origin), { headers: { accept: "application/json" }, signal });
-					if (!response.ok) {
-						await response.body?.cancel();
-						return Option.none<unknown>();
-					}
-					return Option.some<unknown>(await response.json().catch(() => undefined));
-				},
-				catch: (error) => error,
-			}).pipe(Effect.timeout(DISCOVERY_TIMEOUT), Effect.result);
-			if (Result.isFailure(fetched)) {
-				failure = fetched.failure;
-				continue;
-			}
-			answered = true;
-			const metadata = Option.flatMap(fetched.success, decodeMetadata);
-			if (Option.isNone(metadata) || !metadata.value.issuer || !metadata.value.token_endpoint) continue;
-			return { issuer: metadata.value.issuer, authorizationServerUrl: server.toString(), tokenEndpoint: metadata.value.token_endpoint };
-		}
-		// Nothing answered (a timeout, the network): not the same as a server with no metadata.
-		if (!answered) {
-			yield* Effect.logWarning(`connectors: no metadata address of the authorization server ${server.host} answered:`, describeError(failure));
-			return yield* new ConnectorProblem({ reason: "sign-in-unreachable" });
-		}
-		return undefined;
-	});
-
 	const edge: Edge = {
 		hosts: config.hosts,
-		privateNetworksAllowed: guard.privateNetworksAllowed,
 		now: () => clock.currentTimeMillisUnsafe(),
-		discover: (server) => run(discoverAuthorizationServer(server)),
 	};
 
 	/**
@@ -312,7 +255,7 @@ const make = Effect.gen(function* () {
 					auth(provider, {
 						...options,
 						...(provider.credentials.frappeSiteResource && { resourceMetadataUrl: new URL(SITE_METADATA, options.serverUrl) }),
-						fetchFn: (input, init) => guard.fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }),
+						fetchFn: guardedAuthFetch(guard, signal),
 					}),
 				),
 			catch: sdkFailure(operation),
@@ -321,10 +264,10 @@ const make = Effect.gen(function* () {
 	const startSignIn = Effect.fn("ConnectorOAuth.startSignIn")(function* (input: StartSignIn) {
 		const state = randomBytes(32).toString("base64url");
 		const redirectUrl = `${input.origin}${CALLBACK_PATH}`;
-		// A new sign-in starts without tokens, so the SDK asks for a new authorization instead of refreshing.
+		// A new sign-in starts without tokens or stale discovery state, so the SDK asks for a new authorization.
 		// If a dynamic client was registered on a different host, drop it so DCR registers this origin.
 		const base = staleDynamicClient(input.credentials, redirectUrl) ? { ...input.credentials, client: undefined, clientIsDynamic: undefined } : input.credentials;
-		const provider = new OAuthProvider({ ...base, tokens: undefined }, { redirectUrl, state }, edge);
+		const provider = new OAuthProvider({ ...base, tokens: undefined, discoveryState: undefined }, { redirectUrl, state }, edge);
 		const result = yield* authorize("sign-in", provider, { serverUrl: input.url });
 		if (result !== "REDIRECT" || !provider.authorizationUrl) return yield* new ConnectorProblem({ reason: "no-redirect" });
 		yield* store.saveSignIn(
@@ -350,7 +293,7 @@ const make = Effect.gen(function* () {
 		if (!url) return yield* new ConnectorProblem({ reason: "removed-during-sign-in" });
 		const { secret } = signIn.value;
 		const provider = new OAuthProvider(secret.credentials, { redirectUrl: secret.redirectUrl, state: input.state, verifier: secret.verifier }, edge);
-		yield* authorize("sign-in", provider, { serverUrl: url, authorizationCode: input.code, callbackState: input.state, callbackIssuer: input.issuer });
+		yield* authorize("sign-in", provider, { serverUrl: url, authorizationCode: input.code, iss: input.issuer });
 		if (!provider.credentials.tokens?.access_token) return yield* new ConnectorProblem({ reason: "no-token" });
 		return { connectionId: signIn.value.connectionId, draft: secret.draft, shared: secret.shared, credentials: provider.credentials };
 	});

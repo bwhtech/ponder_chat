@@ -69,6 +69,7 @@ const changeConnector = (user: string, id: string, change: ConnectorChange) => c
 const completeSignIn = (user: string, params: { state: string; code: string; issuer?: string }) => connectors((service) => service.completeSignIn(user, params));
 const callConnectorTool = (id: string, tool: string, input: unknown, user: string, approved: boolean) =>
 	connectors((service) => service.callConnectorTool(id, tool, input, user, approved));
+const readConnectorSkill = (id: string, uri: string, file: string | undefined, user: string) => connectors((service) => service.readConnectorSkill(id, uri, file, user));
 const connectorCatalogFor = (user: string) => connectors((service) => service.connectorCatalogFor(user));
 const listConnectors = (user: string) => connectors((service) => service.listConnectors(user));
 const removeConnector = (user: string, id: string) => connectors((service) => service.removeConnector(user, id));
@@ -97,10 +98,84 @@ const mock = {
 let base = "";
 
 const TOOLS = [
-	{ name: "echo", title: "Echo", description: "Repeats the text.", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, annotations: { readOnlyHint: true } },
+	{
+		name: "echo",
+		title: "Echo",
+		description: "Repeats the text.",
+		inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+		annotations: { readOnlyHint: true },
+	},
 	{ name: "create_item", description: "Creates an item.", inputSchema: { type: "object", properties: { title: { type: "string" } } } },
 	{ name: "big", description: "Returns a lot of text.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
 ];
+
+const sha256 = (text: string) => `sha256:${createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex")}`;
+
+/** Mutable Frappe-style 2026-07-28 MCP skills fixture (resources/list intentionally empty). */
+const mockSkills = {
+	mainText: "---\nname: refunds\ndescription: Handle customer refunds.\n---\n\n# Refunds\n\nRead `references/policy.md` before issuing a refund.\n",
+	refText: "# Refund Policy\n\nFull refund within 30 days.\n",
+	reads: 0,
+	entry() {
+		const mainUri = "skill://frappe/refunds/SKILL.md";
+		const refUri = "skill://frappe/refunds/references/policy.md";
+		return {
+			uri: mainUri,
+			frontmatter: { name: "refunds", description: "Handle customer refunds." },
+			resources: [
+				{ uri: mainUri, digest: sha256(this.mainText), size: Buffer.byteLength(this.mainText, "utf8") },
+				{ uri: refUri, digest: sha256(this.refText), size: Buffer.byteLength(this.refText, "utf8") },
+			],
+		};
+	},
+};
+
+function rpcSkills(message: { id?: number | string; method: string; params?: Record<string, unknown> }) {
+	const reply = (result: Record<string, unknown>) => ({
+		jsonrpc: "2.0",
+		id: message.id,
+		result: {
+			...result,
+			resultType: "complete",
+			_meta: { "io.modelcontextprotocol/serverInfo": { name: "frappe-site", version: "16.0.0" } },
+		},
+	});
+	switch (message.method) {
+		case "server/discover":
+			return reply({
+				supportedVersions: ["2026-07-28", "2025-11-25"],
+				capabilities: { tools: {}, resources: {}, extensions: { "io.modelcontextprotocol/skills": { directoryRead: true } } },
+				instructions: "Frappe site MCP.",
+				ttlMs: 300_000,
+				cacheScope: "private",
+			});
+		case "tools/list":
+			return reply({ tools: [TOOLS[0]], ttlMs: 300_000, cacheScope: "private" });
+		case "resources/list":
+			return reply({ resources: [], ttlMs: 300_000, cacheScope: "private" });
+		case "skills/list":
+			return reply({ skills: [mockSkills.entry()], ttlMs: 300_000, cacheScope: "private" });
+		case "skills/get":
+			if (message.params?.uri === "skill://frappe/refunds/SKILL.md") return reply({ skill: mockSkills.entry(), ttlMs: 300_000, cacheScope: "private" });
+			return { jsonrpc: "2.0", id: message.id, error: { code: -32602, message: "Unknown skill" } };
+		case "resources/read": {
+			mockSkills.reads++;
+			if (message.params?.uri === "skill://frappe/refunds/SKILL.md") {
+				return reply({ contents: [{ uri: "skill://frappe/refunds/SKILL.md", mimeType: "text/markdown", text: mockSkills.mainText }], ttlMs: 300_000, cacheScope: "private" });
+			}
+			if (message.params?.uri === "skill://frappe/refunds/references/policy.md") {
+				return reply({
+					contents: [{ uri: "skill://frappe/refunds/references/policy.md", mimeType: "text/markdown", text: mockSkills.refText }],
+					ttlMs: 300_000,
+					cacheScope: "private",
+				});
+			}
+			return { jsonrpc: "2.0", id: message.id, error: { code: -32602, message: "Unknown resource" } };
+		}
+		default:
+			return { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } };
+	}
+}
 
 function rpc(message: { id?: number | string; method: string; params?: Record<string, unknown> }) {
 	const reply = (result: unknown) => ({ jsonrpc: "2.0", id: message.id, result });
@@ -196,7 +271,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 		return send(response, 400, { error: "unsupported_grant_type" });
 	}
 
-	if (path === "/open/mcp" || path === "/key/mcp" || path === "/oauth/mcp") {
+	if (path === "/open/mcp" || path === "/key/mcp" || path === "/oauth/mcp" || path === "/skills/mcp") {
 		if (path === "/key/mcp" && request.headers["x-api-key"] !== "right-key") return send(response, 401, { error: "missing key" });
 		if (path === "/oauth/mcp" && !mock.access.has(request.headers.authorization?.replace(/^Bearer /, "") ?? ""))
 			return send(response, 401, { error: "unauthorized" }, { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/oauth/mcp"` });
@@ -204,7 +279,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 		if (request.method !== "POST") return send(response, 405);
 		const message = parseJson<Parameters<typeof rpc>[0]>(body);
 		if (message.id === undefined) return send(response, 202);
-		return send(response, 200, rpc(message));
+		return send(response, 200, path === "/skills/mcp" ? rpcSkills(message) : rpc(message));
 	}
 	return send(response, 404, { error: "not found" });
 }
@@ -275,7 +350,13 @@ describe.skipIf(!databaseUrl)("connectors against test MCP and OAuth servers", (
 	});
 
 	test("probe tells no sign-in, a key and OAuth apart", async () => {
-		assert.deepEqual(await probe(`${base}/open/mcp`), { ok: true, transport: "http", auth: "none", name: "Check Server", message: "No sign-in needed. Anyone with the address can use this server." });
+		assert.deepEqual(await probe(`${base}/open/mcp`), {
+			ok: true,
+			transport: "http",
+			auth: "none",
+			name: "Check Server",
+			message: "No sign-in needed. Anyone with the address can use this server.",
+		});
 		const key = await probe(`${base}/key/mcp`);
 		assert.ok(key.ok && key.auth === "headers", JSON.stringify(key));
 		const oauth = await probe(`${base}/oauth/mcp`);
@@ -317,11 +398,14 @@ describe.skipIf(!databaseUrl)("connectors against test MCP and OAuth servers", (
 		const added = await addConnector(alice, ORIGIN, { name: "Check Open", url: `${base}/open/mcp`, transport: "http", auth: "none", headers: [] });
 		assert.ok("connector" in added);
 		openId = added.connector.id;
-		assert.deepEqual(added.connector.tools.map((tool) => [tool.modelName, tool.rule]), [
-			["check_open__echo", "allow"],
-			["check_open__create_item", "ask"],
-			["check_open__big", "allow"],
-		]);
+		assert.deepEqual(
+			added.connector.tools.map((tool) => [tool.modelName, tool.rule]),
+			[
+				["check_open__echo", "allow"],
+				["check_open__create_item", "ask"],
+				["check_open__big", "allow"],
+			],
+		);
 		assert.equal(await callConnectorTool(openId, "echo", { text: "hello" }, alice, false), "hello");
 		const big = await callConnectorTool(openId, "big", {}, alice, false);
 		assert.ok(big.length < MAX_RESULT_CHARS + 200);
@@ -335,9 +419,25 @@ describe.skipIf(!databaseUrl)("connectors against test MCP and OAuth servers", (
 		const listed = (name: string) => ({ name, title, description: "x".repeat(2_000), inputSchema: schema, readOnly: true, destructive: false });
 		const off = Array.from({ length: 700 }, (_, i) => listed(`off_${i}`));
 		const big = {
-			id: "limits", userId: alice, name: "Big", slug: "big", url: "https://big.example/mcp", transport: "http", auth: "none", status: "connected", enabled: true,
-			headerNames: [], oauthClientId: null, expiresAt: null, serverInfo: null, toolsCheckedAt: new Date(), lastError: null, lastUsedAt: null,
-			createdAt: new Date(), updatedAt: new Date(), sealed: null,
+			id: "limits",
+			userId: alice,
+			name: "Big",
+			slug: "big",
+			url: "https://big.example/mcp",
+			transport: "http",
+			auth: "none",
+			status: "connected",
+			enabled: true,
+			headerNames: [],
+			oauthClientId: null,
+			expiresAt: null,
+			serverInfo: null,
+			toolsCheckedAt: new Date(),
+			lastError: null,
+			lastUsedAt: null,
+			createdAt: new Date(),
+			updatedAt: new Date(),
+			sealed: null,
 			tools: [...off, ...Array.from({ length: 300 }, (_, i) => listed(`on_${i}`))],
 			toolRules: Object.fromEntries(off.map((tool) => [tool.name, "off"])),
 		} as unknown as Connection;
@@ -352,7 +452,11 @@ describe.skipIf(!databaseUrl)("connectors against test MCP and OAuth servers", (
 		const onlyOff = catalogFrom([{ ...big, tools: off.slice(0, 200) } as Connection]);
 		assert.ok(JSON.stringify(onlyOff).length < 20_000, String(JSON.stringify(onlyOff).length));
 		// The boundary: 499 and 500 tools that are off are all named; of 501, 500 are.
-		for (const [count, named] of [[499, 499], [500, 500], [501, 500]] as const) {
+		for (const [count, named] of [
+			[499, 499],
+			[500, 500],
+			[501, 500],
+		] as const) {
 			const short = Array.from({ length: count }, (_, i) => ({ ...listed(`off_${i}`), title: "Off", description: "" }));
 			const offCatalog = catalogFrom([{ ...big, tools: short, toolRules: Object.fromEntries(short.map((tool) => [tool.name, "off"])) } as Connection]);
 			assert.equal(offCatalog.off!.length, named, `${count} tools that are off`);
@@ -366,9 +470,26 @@ describe.skipIf(!databaseUrl)("connectors against test MCP and OAuth servers", (
 		const info = toToolInfo({ name: "x", title, description: "", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } });
 		assert.ok((info.title ?? "").length <= 200, "a listed tool keeps at most 200 characters of its title");
 		const connection = {
-			id: "marks", userId: alice, name: "Marks", slug: "marks", url: "https://marks.example/mcp", transport: "http", auth: "none", status: "connected", enabled: true,
-			headerNames: [], oauthClientId: null, expiresAt: null, serverInfo: { title }, toolsCheckedAt: new Date(), lastError: null, lastUsedAt: null,
-			createdAt: new Date(), updatedAt: new Date(), sealed: null, toolRules: {},
+			id: "marks",
+			userId: alice,
+			name: "Marks",
+			slug: "marks",
+			url: "https://marks.example/mcp",
+			transport: "http",
+			auth: "none",
+			status: "connected",
+			enabled: true,
+			headerNames: [],
+			oauthClientId: null,
+			expiresAt: null,
+			serverInfo: { title },
+			toolsCheckedAt: new Date(),
+			lastError: null,
+			lastUsedAt: null,
+			createdAt: new Date(),
+			updatedAt: new Date(),
+			sealed: null,
+			toolRules: {},
 			// A tool list saved before titles were cut: the catalog cuts it too.
 			tools: [info, { ...info, name: "y", title }],
 		} as unknown as Connection;
@@ -383,10 +504,13 @@ describe.skipIf(!databaseUrl)("connectors against test MCP and OAuth servers", (
 	test("the catalog: rules decide which tools are in it and which ask first", async () => {
 		await changeConnector(alice, openId, { rules: { big: "off" } });
 		const catalog = await connectorCatalogFor(alice);
-		assert.deepEqual(catalog.tools.map((tool) => [tool.name, tool.ask]), [
-			["check_open__create_item", true],
-			["check_open__echo", false],
-		]);
+		assert.deepEqual(
+			catalog.tools.map((tool) => [tool.name, tool.ask]),
+			[
+				["check_open__create_item", true],
+				["check_open__echo", false],
+			],
+		);
 		assert.deepEqual(catalog.connectors, [{ slug: "check_open", name: "Check Open", server: "Check Server", notes: "Use echo to repeat text.", tools: 2 }]);
 		// A tool that is off is named, so a call to it says so, but it has no schema and never runs.
 		assert.deepEqual(catalog.off, [{ name: "check_open__big" }]);
@@ -401,9 +525,20 @@ describe.skipIf(!databaseUrl)("connectors against test MCP and OAuth servers", (
 	});
 
 	test("a server with an API key: a wrong key fails, the right one works", async () => {
-		await assert.rejects(addConnector(alice, ORIGIN, { name: "Check Key", url: `${base}/key/mcp`, transport: "http", auth: "headers", headers: [{ name: "x-api-key", value: "wrong" }] }));
-		await assert.rejects(addConnector(alice, ORIGIN, { name: "Check Key", url: `${base}/key/mcp`, transport: "http", auth: "headers", headers: [{ name: "Host", value: "x" }] }), /sets the Host header/);
-		const added = await addConnector(alice, ORIGIN, { name: "Check Key", url: `${base}/key/mcp`, transport: "http", auth: "headers", headers: [{ name: "x-api-key", value: "right-key" }] });
+		await assert.rejects(
+			addConnector(alice, ORIGIN, { name: "Check Key", url: `${base}/key/mcp`, transport: "http", auth: "headers", headers: [{ name: "x-api-key", value: "wrong" }] }),
+		);
+		await assert.rejects(
+			addConnector(alice, ORIGIN, { name: "Check Key", url: `${base}/key/mcp`, transport: "http", auth: "headers", headers: [{ name: "Host", value: "x" }] }),
+			/sets the Host header/,
+		);
+		const added = await addConnector(alice, ORIGIN, {
+			name: "Check Key",
+			url: `${base}/key/mcp`,
+			transport: "http",
+			auth: "headers",
+			headers: [{ name: "x-api-key", value: "right-key" }],
+		});
 		assert.ok("connector" in added);
 		assert.deepEqual(added.connector.headerNames, ["x-api-key"]);
 		assert.ok(!JSON.stringify(await listConnectors(alice)).includes("right-key"), "the key reached the page");
@@ -480,5 +615,45 @@ describe.skipIf(!databaseUrl)("connectors against test MCP and OAuth servers", (
 		assert.equal(await removeConnector(bob, openId), false);
 		assert.ok((await listConnectors(bob)).every((connector) => !connector.url.includes("/open/")));
 		assert.equal(await removeConnector(alice, openId), true);
+	});
+
+	test("SEP-2640 MCP skills: discovers manifests lazily, reads verified SKILL.md and supporting files, and refreshes stale digests", async () => {
+		mockSkills.reads = 0;
+		const added = await addConnector(alice, ORIGIN, { name: "Frappe Site", url: `${base}/skills/mcp`, transport: "http", auth: "none", headers: [] });
+		assert.ok("connector" in added);
+		const { connector } = added;
+		// Lazy retrieval: connecting discovers manifests via skills/list without calling resources/read.
+		assert.equal(mockSkills.reads, 0);
+		assert.deepEqual(connector.skills, [
+			{
+				name: "refunds",
+				description: "Handle customer refunds.",
+				uri: "skill://frappe/refunds/SKILL.md",
+				files: ["references/policy.md"],
+				modelName: "frappe_site/refunds",
+			},
+		]);
+		const catalog = await connectorCatalogFor(alice);
+		assert.ok(catalog.skills?.some((skill) => skill.id === "frappe_site/refunds" && skill.files.includes("references/policy.md")));
+
+		const loaded = await readConnectorSkill(connector.id, "skill://frappe/refunds/SKILL.md", undefined, alice);
+		assert.match(loaded, /<connector-skill connector="frappe_site" skill="frappe_site\/refunds">/);
+		assert.match(loaded, /# Refunds/);
+		assert.match(loaded, /references\/policy\.md/);
+
+		const ref = await readConnectorSkill(connector.id, "skill://frappe/refunds/SKILL.md", "references/policy.md", alice);
+		assert.match(ref, /<connector-skill-file connector="frappe_site" skill="frappe_site\/refunds" file="references\/policy\.md">/);
+		assert.match(ref, /Full refund within 30 days\./);
+
+		// When the server updates the file on a fresh session, digest verification fails against the stored manifest,
+		// triggers a skills/get refresh, persists the fresh manifest, and re-verifies.
+		mockSkills.refText = "# Refund Policy\n\nFull refund within 60 days.\n";
+		await forgetClient(connector.id);
+		const refreshedRef = await readConnectorSkill(connector.id, "skill://frappe/refunds/SKILL.md", "references/policy.md", alice);
+		assert.match(refreshedRef, /Full refund within 60 days\./);
+		const updated = (await getConnection(connector.id, alice))!;
+		assert.deepEqual(updated.skills[0]!.resources, mockSkills.entry().resources);
+
+		assert.equal(await removeConnector(alice, connector.id), true);
 	});
 });

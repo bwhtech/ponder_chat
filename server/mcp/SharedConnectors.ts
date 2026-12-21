@@ -207,7 +207,7 @@ const make = Effect.gen(function* () {
 		yield* clients.forget(connection.id);
 		return yield* clients.targetFor(connection).pipe(
 			Effect.flatMap(clients.inspect),
-			Effect.tap(({ tools, serverInfo }) => store.saveTools(connection.id, tools, serverInfo)),
+			Effect.tap(({ tools, skills, serverInfo }) => store.saveTools(connection.id, tools, serverInfo, skills)),
 			Effect.tapError((error) => {
 				if (error instanceof NeedsSignIn) return Effect.void;
 				if (options.background && connection.status === "connected" && isTransient(error)) return store.setLastError(connection.id, describeError(error));
@@ -373,7 +373,7 @@ const make = Effect.gen(function* () {
 					...(shared.client
 						? { client: shared.client, clientIsDynamic: false }
 						: reuse && saved.clientIsDynamic && saved.client
-							? { client: saved.client, clientIsDynamic: true, authServer: saved.authServer }
+							? { client: saved.client, clientIsDynamic: true, discoveryState: saved.discoveryState }
 							: {}),
 				};
 				const authorizeUrl = yield* oauth.startSignIn({
@@ -390,7 +390,7 @@ const make = Effect.gen(function* () {
 
 			if (template.auth === "headers") {
 				const userHeaders = yield* checkUserHeaders(template, input.headers ?? []);
-				const { tools, serverInfo, icons } = yield* clients.inspect({ url: template.url, transport: template.transport, headers: userHeaders });
+				const { tools, skills, serverInfo, icons } = yield* clients.inspect({ url: template.url, transport: template.transport, headers: userHeaders });
 				const icon = template.icon ?? (yield* fetchIcon(guard.fetch, template.url, icons));
 				// Re-verify scope membership and template existence after network calls.
 				yield* recheckAccess;
@@ -402,7 +402,7 @@ const make = Effect.gen(function* () {
 				const current = yield* store.getSharedConnection(userId, live.id);
 				if (Option.isSome(current)) {
 					yield* store.saveCredentials(current.value.id, { headers: userHeaders }, { status: "connected" });
-					yield* store.saveTools(current.value.id, tools, serverInfo);
+					yield* store.saveTools(current.value.id, tools, serverInfo, skills);
 					if (icon && !current.value.icon) yield* store.saveIcon(current.value.id, icon);
 					yield* clients.forget(current.value.id);
 					connection = Option.getOrThrow(yield* store.getConnection(current.value.id, userId));
@@ -413,12 +413,13 @@ const make = Effect.gen(function* () {
 						credentials: { headers: userHeaders },
 						serverInfo,
 						tools,
+						skills,
 						icon,
 					});
 					if (created) connection = inserted;
 					else {
 						yield* store.saveCredentials(inserted.id, { headers: userHeaders }, { status: "connected" });
-						yield* store.saveTools(inserted.id, tools, serverInfo);
+						yield* store.saveTools(inserted.id, tools, serverInfo, skills);
 						yield* clients.forget(inserted.id);
 						connection = Option.getOrElse(yield* store.getConnection(inserted.id, userId), () => inserted);
 					}
@@ -464,7 +465,7 @@ const make = Effect.gen(function* () {
 			}
 			const draft = result.draft!;
 			const provider = oauth.unsaved(result.credentials, CALLBACK_PATH);
-			const { tools, serverInfo, icons } = yield* clients.inspect({ url: draft.url, transport: draft.transport, headers: result.credentials.headers, oauth: provider });
+			const { tools, skills, serverInfo, icons } = yield* clients.inspect({ url: draft.url, transport: draft.transport, headers: result.credentials.headers, oauth: provider });
 			const connection = yield* store.insertConnection({
 				userId,
 				name: draft.name,
@@ -476,6 +477,7 @@ const make = Effect.gen(function* () {
 				credentials: provider.credentials,
 				serverInfo,
 				tools,
+				skills,
 				icon: yield* fetchIcon(guard.fetch, draft.url, icons),
 			});
 			if (Option.isNone(connection)) return yield* new ConnectorProblem({ reason: "duplicate" });
@@ -523,7 +525,7 @@ const make = Effect.gen(function* () {
 			...(liveShared.client ? { client: liveShared.client, clientIsDynamic: false } : {}),
 		};
 		const provider = oauth.unsaved(mergedForInspect, CALLBACK_PATH);
-		const { tools, serverInfo, icons } = yield* clients.inspect({
+		const { tools, skills, serverInfo, icons } = yield* clients.inspect({
 			url: template.url,
 			transport: template.transport,
 			headers: liveShared.headers,
@@ -539,12 +541,13 @@ const make = Effect.gen(function* () {
 			credentials: finalMemberCreds,
 			serverInfo,
 			tools,
+			skills,
 			icon,
 		});
 		const connectionId = inserted.id;
 		if (!created) {
 			yield* store.saveCredentials(connectionId, finalMemberCreds, { status: "connected" });
-			yield* store.saveTools(connectionId, tools, serverInfo);
+			yield* store.saveTools(connectionId, tools, serverInfo, skills);
 			yield* clients.forget(connectionId);
 		}
 		yield* backfillMetadata(template, { serverInfo, icon });
@@ -576,12 +579,12 @@ const make = Effect.gen(function* () {
 			if (change.headers) {
 				if (template.auth !== "headers") return yield* new ConnectorProblem({ reason: "no-sign-in" });
 				const headers = yield* checkUserHeaders(template, change.headers);
-				const { tools, serverInfo } = yield* clients.inspect({ url: template.url, transport: template.transport, headers });
+				const { tools, skills, serverInfo } = yield* clients.inspect({ url: template.url, transport: template.transport, headers });
 				yield* recheckAccess;
 				const live = yield* sharedStore.getById(template.id);
 				if (Option.isNone(live)) return yield* new ConnectorProblem({ reason: "not-found" });
 				yield* store.saveCredentials(connection.id, { headers }, { status: "connected" });
-				yield* store.saveTools(connection.id, tools, serverInfo);
+				yield* store.saveTools(connection.id, tools, serverInfo, skills);
 				yield* clients.forget(connection.id);
 			}
 

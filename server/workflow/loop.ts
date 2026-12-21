@@ -5,7 +5,17 @@ import { answeredApprovals, signApprovalStep, verifyApprovalStep, withoutApprova
 import { CreditsRanOutError, modelCallStep, type ModelCall, type ModelToolCall } from "./model-call.ts";
 import { STEP_BOUNDARY } from "./stream-parts.ts";
 import type { ToolSetup, ToolsTurn } from "./reply-tools.ts";
-import { callConnectorToolStep, createScheduleStep, listSchedulesStep, planToolCallsStep, runPythonStep, sourceToolStep, webFetchStep, webSearchStep } from "./steps.ts";
+import {
+	callConnectorToolStep,
+	createScheduleStep,
+	listSchedulesStep,
+	planToolCallsStep,
+	readConnectorSkillStep,
+	runPythonStep,
+	sourceToolStep,
+	webFetchStep,
+	webSearchStep,
+} from "./steps.ts";
 import { errorText, outcomeParts, toolMessage, toolSpans, type PlannedCall, type StepCall, type ToolOutcome, type ToolSpan } from "./tool-outcomes.ts";
 
 export type Reply = {
@@ -201,6 +211,8 @@ function runToolStep(step: Exclude<StepCall, { tool: "sources" }>, { threadId, o
 			return runPythonStep(step.input, threadId, owner);
 		case "connector_call":
 			return callConnectorToolStep(step.connectionId, step.toolName, step.input, owner, step.approved, workspaceId).catch(interruptedOrThrow);
+		case "connector_skill":
+			return readConnectorSkillStep(step.connectionId, step.uri, step.file, owner, workspaceId);
 		case "list_schedules":
 			return listSchedulesStep(owner);
 		case "create_schedule":

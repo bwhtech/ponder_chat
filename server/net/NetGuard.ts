@@ -88,7 +88,7 @@ export class NetGuard extends Context.Service<
 		 * A server that redirects a POST is not followed, as MCP transports expect. With
 		 * `redirect: "manual"`, no request follows one: the Dashboard proxy rewrites them (server/embed/).
 		 *
-		 * A plain fetch function, for the libraries that take one (@ai-sdk/mcp). Effect code
+		 * A plain fetch function, for the libraries that take one (@modelcontextprotocol/client). Effect code
 		 * that wants an HttpClient on it provides it as FetchHttpClient.Fetch.
 		 */
 		readonly fetch: typeof fetch;
