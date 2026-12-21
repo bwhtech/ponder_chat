@@ -15,8 +15,9 @@ const workspace = computed(() => workspaceByKey(props.slugOrId));
 </script>
 
 <template>
-	<header data-slot="chat-header" class="flex min-h-12 shrink-0 border-b border-outline-gray-1">
-		<div class="scroll-gutter-match flex min-w-0 items-center gap-2">
+	<header data-slot="chat-header" class="chat-header-grid flex min-h-12 shrink-0 border-b border-outline-gray-1">
+		<slot name="rail" />
+		<div class="scroll-gutter-match flex min-w-0 items-center gap-2 md:col-start-2">
 			<slot name="start" />
 			<template v-if="workspace">
 				<span class="flex size-7 shrink-0 [@media(pointer:coarse)]:size-10 items-center justify-center rounded-4 bg-surface-gray-2 text-ink-gray-7" aria-hidden="true">
