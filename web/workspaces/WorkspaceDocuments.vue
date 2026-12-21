@@ -13,12 +13,12 @@ import { pickedFiles, useDocumentUpload, workspaceUploadQueue } from "./upload";
 import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
 
 /** Maximum sources shown inline before progressive disclosure opens the Sources side panel. */
-const PREVIEW_LIMIT = 4;
+const PREVIEW_LIMIT = 5;
 
 /**
  * The workspace's documents, on its page, in the section "Sources" (the files are one kind of
- * source; each one is still a document). Shows up to four sources inline (failed and indexing
- * first so active work is never hidden) and offers "Browse all N sources" to open the full
+ * source; each one is still a document). Shows up to five sources inline (failed and indexing
+ * first so active work is never hidden) and offers "View all N sources" to open the full
  * searchable list and live upload queue in the side panel. Everyone who can ask opens each file
  * by its name. People who can edit also see sizes, upload, delete, open Details and retry failed
  * documents.
@@ -107,9 +107,6 @@ function askDelete(document: WorkspaceDocument) {
 		<div class="flex h-7 items-center justify-between gap-2">
 			<div class="flex min-w-0 items-center gap-1.5">
 				<h2 id="workspace-documents-heading" class="text-base-semibold text-ink-gray-9">Sources</h2>
-				<span v-if="hasMore || activeCount > 0" class="rounded-full bg-surface-gray-2 px-1.5 py-0.5 text-xs font-medium tabular-nums text-ink-gray-6" data-slot="sources-count">{{
-					documents.length + activeCount
-				}}</span>
 				<span v-if="hasMore && failedCount > 0" class="rounded-full bg-surface-red-2 px-1.5 py-0.5 text-xs font-medium tabular-nums text-ink-red-7" data-slot="sources-failed-count"
 					>{{ failedCount }} failed</span
 				>
@@ -142,6 +139,7 @@ function askDelete(document: WorkspaceDocument) {
 				:step="UPLOAD"
 				untitled
 				:compact="compact"
+				:art-size="compact ? 'sm' : undefined"
 				:busy="uploading > 0 || activeCount > 0"
 				:dropping="dropping"
 				data-slot="document-upload-area"
@@ -170,7 +168,7 @@ function askDelete(document: WorkspaceDocument) {
 					data-slot="sources-browse-all"
 					@click="emit('browse', browseButton ?? null)"
 				>
-					<span class="truncate">{{ activeCount > 0 ? `View upload progress (${activeCount} remaining)` : `Browse all ${documents.length} sources` }}</span>
+					<span class="truncate">{{ activeCount > 0 ? `View upload progress (${activeCount} remaining)` : `View all ${documents.length} sources` }}</span>
 					<span class="flex shrink-0 items-center gap-1 font-normal tabular-nums text-ink-gray-6">
 						<span v-if="editable && !activeCount">{{ fileSize(totalBytes) }}</span>
 						<span class="lucide-chevron-right size-3.5" aria-hidden="true" />

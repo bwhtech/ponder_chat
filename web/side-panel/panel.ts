@@ -1,5 +1,6 @@
 import type { ViewedFile } from "frappe-ui-ai-elements";
 import { computed, nextTick, ref, shallowRef, type Ref } from "vue";
+import type { ThreadSummary } from "../threads";
 import type { WorkspaceDocument } from "../workspaces/documents";
 
 /**
@@ -45,12 +46,25 @@ export type WorkspaceSourcesRequest = {
 	onUpload: (files: File[]) => Promise<void>;
 };
 
+/**
+ * A workspace's full Chats list in the side panel (web/workspaces/WorkspaceChatsPanel.vue):
+ * searchable list of the person's own chats in this workspace.
+ */
+export type WorkspaceChatsRequest = {
+	workspaceId: string;
+	workspaceName: string;
+	shared: boolean;
+	chats: () => readonly ThreadSummary[];
+	onOpen: (chatId: string) => void;
+};
+
 export type PanelItem =
 	| { type: "file"; key: string; file: ViewedFile }
 	| { type: "page"; key: string; page: CitedPage }
 	| { type: "artifact"; key: string; artifact: Readonly<Ref<Artifact>> }
 	| { type: "details"; key: string; details: DocumentDetailsRequest }
-	| { type: "sources"; key: string; sources: WorkspaceSourcesRequest };
+	| { type: "sources"; key: string; sources: WorkspaceSourcesRequest }
+	| { type: "chats"; key: string; chats: WorkspaceChatsRequest };
 
 const current = shallowRef<PanelItem | null>(null);
 /** One-level return target when opening a file or Details from the Sources panel. */
@@ -94,6 +108,11 @@ export function returnToSources() {
 /** Opens the workspace's Sources browser and upload queue in the side panel. */
 export function viewWorkspaceSources(sources: WorkspaceSourcesRequest, from?: HTMLElement | null) {
 	show({ type: "sources", key: `sources:${sources.workspaceId}`, sources }, from);
+}
+
+/** Opens the workspace's searchable Chats list in the side panel. */
+export function viewWorkspaceChats(chats: WorkspaceChatsRequest, from?: HTMLElement | null) {
+	show({ type: "chats", key: `chats:${chats.workspaceId}`, chats }, from);
 }
 
 export function viewFile(file: ViewedFile) {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
 import type { WorkspaceDocument } from "../workspaces/documents";
 import { panelStandIn } from "./look";
-import { closePanel, panelItem, viewArtifact, viewCitedPage, viewDocumentDetails, viewFile, viewWorkspaceSources, type Artifact } from "./panel";
+import { closePanel, panelItem, viewArtifact, viewCitedPage, viewDocumentDetails, viewFile, viewWorkspaceChats, viewWorkspaceSources, type Artifact } from "./panel";
 
 // frappe-ui ships its TypeScript sources, which the test runner cannot load: stand-ins render their slots.
 const stubs = await vi.hoisted(async () => {
@@ -65,6 +65,7 @@ vi.mock("./TableView.vue", () => ({ default: stubs.TableView }));
 vi.mock("./TextView.vue", () => ({ default: stubs.named("TextView") }));
 vi.mock("../workspaces/DocumentDetails.vue", () => ({ __esModule: true, default: stubs.named("DocumentDetails") }));
 vi.mock("../workspaces/SourcesPanel.vue", () => ({ __esModule: true, default: stubs.named("SourcesPanel") }));
+vi.mock("../workspaces/WorkspaceChatsPanel.vue", () => ({ __esModule: true, default: stubs.named("WorkspaceChatsPanel") }));
 // Loaded with import(): the loader takes `default` from an ES module only.
 vi.mock("../workspaces/SourcePage.vue", () => ({ __esModule: true, default: stubs.named("SourcePage") }));
 
@@ -101,6 +102,16 @@ function sources() {
 		documents: () => [doc],
 		onChanged: () => undefined,
 		onUpload: async () => undefined,
+	});
+}
+
+function chats() {
+	viewWorkspaceChats({
+		workspaceId: "w1",
+		workspaceName: "Audit",
+		shared: true,
+		chats: () => [],
+		onOpen: () => undefined,
 	});
 }
 
@@ -174,6 +185,10 @@ describe("SidePanel", () => {
 		await wrapper.get("[data-slot=panel-back]").trigger("click");
 		await flushPromises();
 		expect(wrapper.find("[data-stub=SourcesPanel]").exists()).toBe(true);
+
+		chats();
+		await flushPromises();
+		expect(wrapper.find("[data-stub=WorkspaceChatsPanel]").exists()).toBe(true);
 
 		await wrapper.findAll("[data-stub=Button]").at(-1)?.trigger("click");
 		expect(panelItem.value).toBeNull();
@@ -250,6 +265,7 @@ describe("PanelPlaceholder", () => {
 			[() => viewArtifact("b", artifact({ kind: "document", title: "Notes" })), "Notes"],
 			[details, "Details"],
 			[sources, "Sources"],
+			[chats, "Your chats"],
 			[() => viewCitedPage({ workspaceId: "w", sourceId: "s", sourceName: "Report", page: 4, quotes: [] }), "Page 4"],
 			[() => viewFile({ url: "/t.csv", name: "t.csv", mediaType: "text/csv" }), "t.csv"],
 			[() => viewFile({ url: "/i.png", name: "i.png", mediaType: "image/png" }), "i.png"],

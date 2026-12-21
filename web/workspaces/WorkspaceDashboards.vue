@@ -90,7 +90,7 @@ defineExpose({ add });
 </script>
 
 <template>
-	<section class="flex flex-col gap-3" aria-labelledby="workspace-dashboards-heading" data-slot="workspace-dashboards">
+	<section class="flex flex-col gap-3 [container-type:inline-size]" aria-labelledby="workspace-dashboards-heading" data-slot="workspace-dashboards">
 		<div class="flex h-7 items-center justify-between gap-2">
 			<h2 id="workspace-dashboards-heading" class="text-base-semibold text-ink-gray-9">Dashboards</h2>
 			<Button
@@ -104,17 +104,17 @@ defineExpose({ add });
 			/>
 		</div>
 		<WorkspaceSetupCard v-if="!dashboards.length" :step="ADD" untitled :compact="compact" data-slot="workspace-add-dashboard" @act="add" />
-		<ul v-else class="-mx-2">
+		<ul v-else class="grid grid-cols-1 gap-2" :class="{ '[@container(min-width:520px)]:grid-cols-2': dashboards.length > 1 }">
 			<li
 				v-for="dashboard in dashboards"
 				:key="dashboard.id"
-				class="relative isolate flex items-center gap-2.5 rounded-4 px-2 py-1.5 transition-colors duration-150 ease-out-strong can-hover:has-[[data-slot=dashboard-open]:hover]:bg-surface-gray-2 has-[[data-slot=dashboard-open]:active]:bg-surface-gray-3 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
+				class="relative isolate flex items-center gap-2.5 rounded-4 border border-outline-gray-1 bg-surface-base p-2.5 transition-colors duration-150 ease-out-strong can-hover:has-[[data-slot=dashboard-open]:hover]:bg-surface-gray-1 has-[[data-slot=dashboard-open]:active]:bg-surface-gray-2 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
 				data-slot="workspace-dashboard"
 				:data-status="dashboard.status"
 			>
 				<a
 					:href="dashboardHref(workspace.slug, dashboard.slug)"
-					class="-my-1.5 flex min-w-0 flex-1 items-center gap-2.5 self-stretch rounded-4 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3 [@media(pointer:coarse)]:min-h-11"
+					class="-my-1 flex min-w-0 flex-1 items-center gap-2.5 self-stretch rounded-3 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3 [@media(pointer:coarse)]:min-h-11"
 					:aria-label="`Open ${dashboard.title}`"
 					data-slot="dashboard-open"
 					@click="open($event, dashboard)"

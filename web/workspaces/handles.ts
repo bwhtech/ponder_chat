@@ -11,13 +11,10 @@ export type ConnectorsHandle = { authenticate: (connector: WorkspaceConnector) =
 /** WorkspaceComposer.vue: puts focus in the message box, once the setup is done (WorkspacePage.vue). */
 export type ComposerHandle = { focus: () => void };
 
-/** WorkspaceSetup.vue: whether focus is on the setup cards, or will come back to one from its dialog or file picker. */
-export type SetupHandle = { holdsFocus: () => boolean };
-
-/** WorkspaceOnboarding.vue: uploads files dropped on the page outside its own drop areas (WorkspacePage.vue). */
+/** WorkspaceAbout.vue: uploads files dropped on the page outside its own drop area (WorkspacePage.vue). */
 export type UploadHandle = { upload: (files: File[]) => Promise<void> };
 
-/** WorkspaceAbout.vue: uploads page-level drops once chats exist and authenticates a connector added from setup (WorkspacePage.vue). */
+/** WorkspaceAbout.vue: uploads page-level drops and authenticates workspace connectors (WorkspacePage.vue). */
 export type AboutHandle = UploadHandle & { authenticateConnector: (connector: WorkspaceConnector) => void };
 
 /** WorkspaceTitle.vue: starts a rename, from the heading's menu. */
