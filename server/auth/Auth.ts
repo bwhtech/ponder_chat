@@ -125,10 +125,10 @@ function build(pool: Pool, hosts: ReadonlyArray<string>, secret: string | undefi
 			window: 60,
 			max: 100,
 			customRules: {
-				"/sign-in/magic-link": { window: 10 * 60, max: 5 },
-				"/email-otp/send-verification-otp": { window: 10 * 60, max: 5 },
-				"/sign-in/email-otp": { window: 10 * 60, max: 10 },
-				"/magic-link/verify": { window: 10 * 60, max: 10 },
+				"/sign-in/magic-link": { window: 10 * 60, max: 20 },
+				"/email-otp/send-verification-otp": { window: 10 * 60, max: 20 },
+				"/sign-in/email-otp": { window: 10 * 60, max: 20 },
+				"/magic-link/verify": { window: 10 * 60, max: 20 },
 				// Better Auth lets an address start 3 sign-ins in 10 seconds. A whole office shares one address,
 				// and a start with Microsoft sends no email and checks no code: the general limit is enough.
 				"/sign-in/social": { window: 60, max: 100 },
@@ -399,8 +399,7 @@ const make = Effect.gen(function* () {
 
 	const handler = (request: Request) => Effect.flatMap(instance, (auth) => Effect.promise(() => auth.handler(request)));
 
-	const getSession = (headers: Headers) =>
-		Effect.flatMap(instance, (auth) => Effect.promise(() => auth.api.getSession({ headers }))).pipe(Effect.map(Option.fromNullishOr));
+	const getSession = (headers: Headers) => Effect.flatMap(instance, (auth) => Effect.promise(() => auth.api.getSession({ headers }))).pipe(Effect.map(Option.fromNullishOr));
 
 	// No span: every /api request and the chat page ask, nearly always from memory.
 	const session = Effect.fnUntraced(function* (headers: Headers) {
