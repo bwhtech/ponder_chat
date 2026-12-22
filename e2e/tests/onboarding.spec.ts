@@ -35,6 +35,21 @@ test("with no workspaces a branded welcome puts a draft in the composer without 
 	expect(await jsonOf(await page.request.get("/api/me"))).not.toHaveProperty("welcome");
 });
 
+test("Settings and connector returns take priority over a first-login welcome", async ({ page, db, fake }) => {
+	await firstSignIn(page, db, fake, uniqueEmail("settings link"));
+	const settings = page.getByRole("dialog", { name: "Settings" });
+	const welcome = page.getByRole("dialog", { name: /Welcome to/ });
+	for (const tab of ["usage", "connectors"]) {
+		await page.goto("/?settings=" + tab);
+		await expect(settings.getByRole("tab", { name: new RegExp(tab, "i") })).toHaveAttribute("aria-selected", "true");
+		await settings.getByRole("button", { name: "Close settings" }).click();
+		await expect(settings).toBeHidden();
+		await expect(welcome).toHaveCount(0);
+	}
+	await page.goto("/");
+	await expect(welcome).toBeVisible();
+});
+
 test("a workspace link goes straight through and the next blank chat offers the shared workspace", async ({ page, db, fake, browser }) => {
 	const person = await firstSignIn(page, db, fake, uniqueEmail("editor"));
 	const owner = await newPerson(browser, db, fake, "owner");

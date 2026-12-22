@@ -9,6 +9,7 @@ import { me } from "./account";
 import { client } from "./api";
 import { appName } from "./brand";
 import { useDraft } from "./drafts";
+import { settings } from "./settings/state";
 import { canUndo, MEMORY_LABELS, useRememberedNotes } from "./remembered-notes";
 import { useReplyFeedback } from "./reply-feedback";
 import { useReplySuggestions } from "./reply-suggestions";
@@ -230,6 +231,8 @@ const Welcome = defineAsyncComponent(() => import("./onboarding/Welcome.vue"));
 function canWelcome() {
 	if (!me.value?.welcome || props.dashboardContext || props.workspaceId || workspace.firstMessage || props.initialMessages.length || input.value || outOfCredits.value)
 		return false;
+	// Shell consumes connector return parameters before mounting the chat.
+	if (settings.open) return false;
 	const params = new URLSearchParams(location.search);
 	return !params.has("t") && !params.has("w") && !params.has("d");
 }
@@ -245,7 +248,15 @@ if (offerWelcome)
 		{ once: true },
 	);
 const showWelcome = computed(
-	() => offerWelcome && !startedWriting.value && me.value?.welcome && workspacesLoaded.value && !outOfCredits.value && !messages.value.length && !workspace.chosen.value,
+	() =>
+		offerWelcome &&
+		!startedWriting.value &&
+		!settings.open &&
+		me.value?.welcome &&
+		workspacesLoaded.value &&
+		!outOfCredits.value &&
+		!messages.value.length &&
+		!workspace.chosen.value,
 );
 function closeWelcome(draft?: string, slug?: string) {
 	if (me.value) delete me.value.welcome;
