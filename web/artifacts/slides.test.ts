@@ -43,6 +43,8 @@ describe("web/artifacts/slides", () => {
 		expect(out).toContain("<!doctype html>");
 		expect(out).toContain("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
 		expect(out).toContain("<title>Slides</title>");
+		// A link would otherwise open in the frame, in place of the deck.
+		expect(out).toContain('<base target="_blank">');
 		expect(out).toContain("background: transparent; overflow: hidden;");
 		expect(out).toContain("<style>h1 { color: navy; }</style><section><h1>Title</h1></section>");
 		expect(out).not.toContain("<script");

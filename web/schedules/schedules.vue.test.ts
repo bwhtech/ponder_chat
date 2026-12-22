@@ -9,7 +9,7 @@ import { models } from "../models";
 import { settings } from "../settings/state";
 import { workspaces, type WorkspaceSummary } from "../workspaces/store";
 import { loadSchedules, savedTimezone, schedules, schedulesError, type ScheduleView } from "./api";
-import { previewOf, useAnswerApproval } from "./approval";
+import { previewOf } from "./approval";
 import CreateSchedulePart from "./CreateSchedulePart.vue";
 import ScheduleRow from "./ScheduleRow.vue";
 import ScheduleRowsSkeleton from "./ScheduleRowsSkeleton.vue";
@@ -18,7 +18,7 @@ import SchedulesPanel from "./SchedulesPanel.vue";
 /**
  * Settings → Schedules' list, and the chat's create_schedule card. frappe-ui's and
  * frappe-ui-ai-elements' components are plain elements that show their props: a Button or
- * a ConfirmationAction is a <button>. The schedule preview and the approval answer are mocks.
+ * a ConfirmationAction is a <button>. The schedule preview is a mock.
  */
 vi.mock("frappe-ui", async () => {
 	const { defineComponent, h } = await import("vue");
@@ -100,11 +100,10 @@ vi.mock("frappe-ui-ai-elements", async () => {
 	};
 });
 
-vi.mock("./approval", async (importOriginal) => ({ ...(await importOriginal<typeof import("./approval")>()), previewOf: vi.fn(), useAnswerApproval: vi.fn() }));
+vi.mock("./approval", async (importOriginal) => ({ ...(await importOriginal<typeof import("./approval")>()), previewOf: vi.fn() }));
 vi.mock("./api", async (importOriginal) => ({ ...(await importOriginal<typeof import("./api")>()), loadSchedules: vi.fn() }));
 
 const ZONE = "Europe/London";
-const answer = vi.fn();
 
 function makeSchedule(over: Partial<ScheduleView> = {}): ScheduleView {
 	return {
@@ -165,7 +164,6 @@ async function click(wrapper: Wrapper, selector: string) {
 
 beforeEach(() => {
 	vi.resetAllMocks();
-	vi.mocked(useAnswerApproval).mockReturnValue(answer);
 	vi.mocked(previewOf).mockReturnValue(preview());
 	savedTimezone.value = ZONE;
 	schedules.value = undefined;
@@ -211,9 +209,9 @@ describe("CreateSchedulePart, while it waits for the person", () => {
 		expect(wrapper.find('[data-slot="schedule-prompt"]').exists()).toBe(false);
 
 		await click(wrapper, '[data-stub="ConfirmationAction"][data-label="Deny"]');
-		expect(answer).toHaveBeenLastCalledWith("ap-1", false);
+		expect(wrapper.emitted("deny")).toHaveLength(1);
 		await click(wrapper, '[data-stub="ConfirmationAction"][data-label="Approve"]');
-		expect(answer).toHaveBeenLastCalledWith("ap-1", true);
+		expect(wrapper.emitted("approve")).toHaveLength(1);
 	});
 
 	it("names the zone when it is not the person's own", () => {
