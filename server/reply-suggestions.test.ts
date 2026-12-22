@@ -48,6 +48,32 @@ describe("turnToSuggestFor", () => {
 	});
 });
 
+describe("a workspace chat on Sources only", () => {
+	it.effect("gets no suggestions, not even ones saved before", () => {
+		const saved = Object.assign(() => Effect.succeed([{ message_id: "assistant-1", suggestions: ["Ask about spring tides"] }]), {}) as unknown as PgClient.PgClient;
+		const threads = Threads.Threads.of({
+			version: () => Effect.succeed(Option.some({ updatedAt: new Date(0), workspaceId: "w1" })),
+			load: () => Effect.succeed([message("user", text("Tell me about tides"), { web: "off" }), message("assistant", text("Tides follow the moon."))]),
+		} as unknown as Threads.Threads["Service"]);
+		const testLayer = replySuggestionsLayer.pipe(
+			Layer.provide(
+				Layer.mergeAll(
+					Layer.succeed(PgClient.PgClient, saved),
+					Layer.succeed(Threads.Threads, threads),
+					Layer.succeed(ThreadRuns.ThreadRuns, {} as ThreadRuns.ThreadRuns["Service"]),
+					Layer.succeed(Settings.Settings, {} as Settings.Settings["Service"]),
+					Layer.succeed(OpenRouterKey.OpenRouterKey, {} as OpenRouterKey.OpenRouterKey["Service"]),
+				),
+			),
+		);
+		return Effect.gen(function* () {
+			const service = yield* ReplySuggestions;
+			assert.isTrue(Option.isNone(yield* service.latest("t1", "u1")));
+			assert.isTrue(Option.isNone(yield* service.suggest("t1", "u1")));
+		}).pipe(Effect.provide(testLayer));
+	});
+});
+
 describe("ReplySuggestions.suggest", () => {
 	it.effect("retries without disabling reasoning when the endpoint says reasoning is mandatory", () => {
 		const optionsSeen: Array<{ reasoning?: unknown }> = [];

@@ -9,6 +9,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import { z } from "zod";
 import { isAuto } from "../shared/auto-model.ts";
+import { keptMode, latestWebChoice } from "../shared/web-mode.ts";
 import { canDisableReasoning, isMandatoryReasoningError, rememberMandatoryReasoning, utilityModelSettings } from "./openrouter/OpenRouter.ts";
 import * as OpenRouterKey from "./openrouter/OpenRouterKey.ts";
 import { sqlMessage } from "./runtime/Database.ts";
@@ -27,7 +28,8 @@ import * as ThreadRuns from "./workflow/runs.ts";
  * shown. The app makes the call, not the person, so it costs no credits (Runs.SYSTEM_FUNCTION_IDS).
  *
  * None for a reply that was stopped, failed, waits for an approval, came from deep research,
- * or ran on a Schedule. Deleting a chat deletes its row (`on delete cascade`).
+ * or ran on a Schedule, and none in a workspace chat that stays on Sources only: they are written
+ * without the Sources, which may not answer them. Deleting a chat deletes its row (`on delete cascade`).
  */
 const MAX_SUGGESTIONS = 3;
 const MAX_LENGTH = 120;
@@ -89,10 +91,12 @@ const make = Effect.gen(function* () {
 		execute: (threadId) => sql`select message_id, suggestions from reply_suggestions where thread_id = ${threadId}`,
 	});
 
-	/** The person's chat, its messages and its saved row, or none when it is not theirs. */
+	/** The person's chat, its messages and its saved row, or none when it is not theirs or stays on Sources only. */
 	const load = Effect.fnUntraced(function* (threadId: string, owner: string) {
-		if (Option.isNone(yield* threads.version(threadId, owner))) return Option.none();
+		const version = yield* threads.version(threadId, owner);
+		if (Option.isNone(version)) return Option.none();
 		const [messages, saved] = yield* Effect.all([threads.load(threadId), findSaved(threadId).pipe(Effect.catchTags({ SchemaError: Effect.die }))], { concurrency: "unbounded" });
+		if (version.value.workspaceId && staysOnSources(messages)) return Option.none();
 		return Option.some({ messages, saved });
 	});
 
@@ -203,6 +207,12 @@ export function turnToSuggestFor(messages: UIMessage[]): Turn | null {
 	const { model, answeredBy } = (reply.metadata ?? {}) as { model?: unknown; answeredBy?: unknown };
 	const chatModel = typeof answeredBy === "string" ? answeredBy : typeof model === "string" && !isAuto(model) ? model : undefined;
 	return asked && answer ? { messageId: reply.id, asked, reply: answer, chatModel } : null;
+}
+
+/** In a workspace, the next question is answered from its Sources only, even after one that searched the web once. */
+function staysOnSources(messages: UIMessage[]) {
+	const choice = latestWebChoice(messages);
+	return choice !== undefined && keptMode(choice, "off") === "off";
 }
 
 /** One line each, without quotes or numbering, cut at a word; no blanks or repeats; at most three. */
