@@ -20,7 +20,7 @@ import { modelName } from "../models";
 import { openSettings } from "../settings/state";
 import { workspaces } from "../workspaces/store";
 import { browserTimezone, savedTimezone } from "./api";
-import { createTitle, previewOf, ruleOf, SCHEDULE_ICON, textOf, useAnswerApproval } from "./approval";
+import { createTitle, previewOf, ruleOf, SCHEDULE_ICON, textOf } from "./approval";
 
 /**
  * A create_schedule call in a reply (server/schedules/tools.ts). While it waits for the
@@ -28,7 +28,7 @@ import { createTitle, previewOf, ruleOf, SCHEDULE_ICON, textOf, useAnswerApprova
  * After that it is one line, which opens the schedule in Settings once it is saved.
  */
 const props = defineProps<{ part: ToolMessagePart; streaming?: boolean }>();
-const answer = useAnswerApproval();
+const emit = defineEmits<{ approve: []; deny: [] }>();
 
 type Input = {
 	title?: unknown;
@@ -103,8 +103,8 @@ const saved = computed(() => {
 			</template>
 		</ConfirmationTitle>
 		<ConfirmationActions class="[@media(pointer:coarse)]:gap-4">
-			<ConfirmationAction label="Deny" class="touch-target" @click="answer(approval, false)" />
-			<ConfirmationAction label="Approve" variant="solid" class="touch-target" :disabled="passed" @click="answer(approval, true)" />
+			<ConfirmationAction label="Deny" class="touch-target" @click="emit('deny')" />
+			<ConfirmationAction label="Approve" variant="solid" class="touch-target" :disabled="passed" @click="emit('approve')" />
 		</ConfirmationActions>
 		<div v-if="open && prompt" class="basis-full border-t border-outline-gray-2 pt-2.5" data-slot="schedule-prompt">
 			<!-- On the card's text column, under its question: past the icon and its gap. -->

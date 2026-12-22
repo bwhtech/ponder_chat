@@ -14,6 +14,7 @@ export {
 	MessageActions,
 	MessageContent,
 	MessageCopyAction,
+	MessageEdit,
 	MessageParts,
 } from "frappe-ui-ai-elements";
 export { default as CitationChip } from "./cite/CitationChip.vue";

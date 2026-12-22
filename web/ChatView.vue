@@ -30,9 +30,7 @@ import { isRecord } from "./json";
 import { preloadChat } from "./preload";
 import { showWorkspace, workspacesLoaded } from "./workspaces/store";
 import { useChatWorkspace, WorkspacePicker } from "./workspaces/chat-workspace";
-import { withCitationLinks } from "./citations";
 import { withoutRecoveredFailures } from "./recovered-steps";
-import { withScheduleCards } from "./schedules/approval";
 import { askedWith, offersWebSearch, savedWebChoice, useWebTools, webLabel, withWebOnce } from "./web-tools";
 import WebTools from "./WebTools.vue";
 // The replies, their parts and the quotes are their own chunk (transcript.ts): a new chat draws without them.
@@ -50,6 +48,7 @@ import {
 	MessageActions,
 	MessageContent,
 	MessageCopyAction,
+	MessageEdit,
 	MessageParts,
 	loadTranscript,
 	PromptRail,
@@ -783,7 +782,7 @@ function replyModelId(message: UIMessage) {
 		</Transition>
 		<!-- Opened before the transcript's code loaded: the skeleton, not an empty chat. A new chat preloads it as its first message is typed. -->
 		<ThreadSkeleton v-if="!landing && !transcriptReady && initialMessages.length" :composer="false" />
-		<ToolContext v-else-if="!landing" :messages="messages" :workspace-id="workspace.chosen.value" :send="send" :answer-approval="answerApproval">
+		<ToolContext v-else-if="!landing" :messages="messages" :workspace-id="workspace.chosen.value" :send="send">
 			<Conversation>
 				<ConversationContent class="mx-auto w-full max-w-[720px] px-4 pb-8 pt-8 sm:px-5">
 					<ConversationItem v-if="firstShown > 0" class="flex justify-center pb-4">
@@ -816,33 +815,14 @@ function replyModelId(message: UIMessage) {
 								<div class="contents" :data-cite-source="message.role === 'assistant' && !isStreaming(message) ? message.id : undefined">
 									<MessageParts
 										v-if="editing?.id !== message.id"
-										:message="withScheduleCards(withCitationLinks(withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1], isStreaming(message))))"
+										:message="withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1], isStreaming(message))"
 										:streaming="isStreaming(message)"
 										:reasoning-duration="reasoningSeconds"
 										@approve="answerApproval($event, true)"
 										@deny="answerApproval($event, false)"
 									/>
 								</div>
-								<form
-									v-if="editing?.id === message.id"
-									data-slot="prompt-edit"
-									class="flex w-full flex-col gap-2 self-end rounded-7 border border-outline-gray-2 bg-surface-white p-3 sm:w-4/5"
-									@submit.prevent="sendEdited"
-								>
-									<textarea
-										v-model="editing.text"
-										aria-label="Edit message"
-										rows="3"
-										class="field-sizing-content max-h-60 w-full resize-none border-0 bg-transparent p-0 text-p-base text-ink-gray-8 focus:ring-0"
-										@vue:mounted="({ el }: { el: HTMLTextAreaElement }) => el.focus()"
-										@keydown.enter.exact.prevent="sendEdited"
-										@keydown.esc="editing = undefined"
-									/>
-									<div class="flex justify-end gap-2">
-										<Button class="touch-target" @click="editing = undefined">Cancel</Button>
-										<Button type="submit" variant="solid" class="touch-target" :disabled="!editing.text.trim()">Send</Button>
-									</div>
-								</form>
+								<MessageEdit v-if="editing?.id === message.id" v-model="editing.text" data-slot="prompt-edit" @submit="sendEdited" @cancel="editing = undefined" />
 								<!-- After steps, "Thinking" is one more step line, so it takes their pitch, not the 10px between blocks. -->
 								<Loader
 									v-if="thinking && message === lastMessage && message.role === 'assistant'"
@@ -855,8 +835,9 @@ function replyModelId(message: UIMessage) {
 								<!-- The person's message: when it was sent, Edit and Copy, on hover or focus, and always on touch. -->
 								<MessageActions
 									v-if="message.role === 'user' && editing?.id !== message.id && textOf(message)"
+									show-on-hover
 									data-slot="prompt-actions"
-									class="!mr-0 self-end opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
+									class="!mr-0 self-end"
 								>
 									<time v-if="sentAt(message)" :datetime="sentAt(message)" :title="dayAndTime(sentAt(message)!)" class="pr-1 text-xs text-ink-gray-5" data-slot="prompt-time">{{
 										clockTime(sentAt(message)!)
@@ -872,11 +853,8 @@ function replyModelId(message: UIMessage) {
 								</MessageActions>
 								<MessageActions
 									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
+									:show-on-hover="message.id !== lastReplyId"
 									data-reply-actions
-									:class="{
-										'opacity-0 transition-opacity duration-150 ease-out-strong focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100':
-											message.id !== lastReplyId,
-									}"
 								>
 									<!-- The newest reply keeps its row in view; older ones show it on hover or focus, and always on touch. -->
 									<span data-slot="reply-buttons" class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2">
@@ -968,9 +946,10 @@ function replyModelId(message: UIMessage) {
 		<Transition leave-active-class="transition-opacity duration-150 ease-out-strong motion-reduce:transition-none" leave-to-class="opacity-0" @before-leave="pinInPlace">
 			<Suggestions
 				v-if="landing && !outOfCredits"
+				layout="responsive"
 				:class="{ 'max-sm:hidden sm:invisible': askIn }"
 				:inert="!!askIn"
-				class="-mx-4 w-[calc(100%+2rem)] px-4 sm:[@media(pointer:coarse)]:gap-y-4 [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:py-1.5 sm:w-full [--scroll-fade-size:40px] sm:order-last sm:mx-0 sm:px-0 sm:mt-1 sm:flex-wrap sm:justify-center sm:overflow-visible sm:[mask-image:none]"
+				class="-mx-4 w-[calc(100%+2rem)] px-4 sm:[@media(pointer:coarse)]:gap-y-4 [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:py-1.5 sm:w-full [--scroll-fade-size:40px] sm:order-last sm:mx-0 sm:px-0 sm:mt-1"
 			>
 				<Suggestion v-for="suggestion in suggestions" :key="suggestion" :suggestion="suggestion" @select="send" />
 			</Suggestions>

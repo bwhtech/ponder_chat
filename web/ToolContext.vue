@@ -9,7 +9,7 @@ import { fetchApprovalQuestion } from "./fetch-approval";
 import { provideCardSend } from "./genui/actions";
 import ShowUiPart from "./genui/ShowUiPart.vue";
 import RunPythonPart from "./RunPythonPart.vue";
-import { provideAnswerApproval, scheduleLabel, type AnswerApproval } from "./schedules/approval";
+import { scheduleLabel } from "./schedules/approval";
 import CreateSchedulePart from "./schedules/CreateSchedulePart.vue";
 import UseSkillPart from "./skills/UseSkillPart.vue";
 import OfferWebSearchPart from "./OfferWebSearchPart.vue";
@@ -31,9 +31,9 @@ import WebToolPart from "./WebToolPart.vue";
  * found no answer in the workspace's Sources says so in a line (offer_web_search). An answer
  * from the workspace's Sources (ask_sources) is the reply itself, with its citations; a
  * search or a read of them is one line. A new schedule waits on a card of its own, which
- * says when it runs (schedules/CreateSchedulePart.vue); `answerApproval` takes its answer.
+ * says when it runs (schedules/CreateSchedulePart.vue).
  */
-const props = defineProps<{ messages: UIMessage[]; workspaceId?: string | null; send?: (text: string) => void; answerApproval?: AnswerApproval }>();
+const props = defineProps<{ messages: UIMessage[]; workspaceId?: string | null; send?: (text: string) => void }>();
 
 // Only a chat with messages shows connector steps, and this mounts with the first message: the connectors load now.
 if (!connectors.value) void loadConnectors().catch(() => undefined);
@@ -60,10 +60,9 @@ provideToolRenderers(
 		list_sources: SourceToolPart,
 		create_schedule: CreateSchedulePart,
 	},
-	{ foldable: ["web_search", "web_fetch", "search_sources", "read_pages", "list_sources"] },
+	{ foldable: ["web_search", "web_fetch", "search_sources", "read_pages", "list_sources"], approvals: ["create_schedule"] },
 );
 provideCardSend((text) => props.send?.(text));
-provideAnswerApproval((id, approved) => props.answerApproval?.(id, approved));
 provideToolLabels((name, part) => {
 	if (name === "web_fetch") return { title: "Read a page", question: fetchApprovalQuestion(props.messages) };
 	return scheduleLabel(name, part) ?? connectorLabel(name, part, props.workspaceId);
