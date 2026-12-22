@@ -15,7 +15,7 @@ test("on a phone, the page is one column: the message box, then the chats, the D
 	await uploadReady(page, id, pdfFile("Tuesday list.pdf", "# Tuesday\n\nKnee arthroscopy at 10:30."));
 	await addChats(db, person.id, id, 12);
 	await page.goto(`/?w=${slug}`);
-	await expect(ws.chatRows(page)).toHaveCount(5);
+	await expect(ws.chatRows(page)).toHaveCount(3);
 	const [box, chats, dashboards, about] = [await rect(ws.box(page)), await rect(ws.chats(page)), await rect(ws.dashboards(page)), await rect(ws.about(page))];
 	expect(box.y + box.height).toBeLessThan(chats.y);
 	expect(chats.y + chats.height).toBeLessThanOrEqual(dashboards.y);

@@ -8,7 +8,7 @@ import { createWorkspace, newPerson, share, workspacePage as ws } from "../works
 
 /**
  * Workspace-level MCP connectors end-to-end against the test MCP servers (e2e/mcp/server.ts):
- * a workspace editor adds connectors, members see them with an Authenticate button to connect
+ * a workspace editor adds connectors, members see them with a Connect button
  * their own accounts (OAuth and personal API key), and authenticated members use those tools
  * inside that workspace's chats only.
  */
@@ -65,7 +65,7 @@ test("editor adds OAuth and API-key connectors; member authenticates their own a
 			await expect(connectorsSection(page).locator('[data-slot="shared-connector"]')).toHaveCount(2);
 		});
 
-		// 2. Member (Can ask) opens the workspace: sees both with Authenticate buttons, no clutter, no editor actions.
+		// 2. Member (Can ask) opens the workspace: sees both with Connect buttons, no clutter, no editor actions.
 		await member.page.goto(`/?w=${workspace.slug}`);
 		const memberSection = connectorsSection(member.page);
 		await expect(memberSection).toBeVisible();
@@ -74,16 +74,16 @@ test("editor adds OAuth and API-key connectors; member authenticates their own a
 
 		const oauthRow = memberSection.locator('[data-slot="shared-connector"]', { hasText: "Shop OAuth" });
 		const keyRow = memberSection.locator('[data-slot="shared-connector"]', { hasText: "Shop Key" });
-		await expect(oauthRow.getByRole("button", { name: "Authenticate" })).toBeVisible();
-		await expect(keyRow.getByRole("button", { name: "Authenticate" })).toBeVisible();
+		await expect(oauthRow.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+		await expect(keyRow.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
 		await expect(oauthRow).not.toContainText("127.0.0.1");
 		await expect(keyRow).not.toContainText("127.0.0.1");
 
-		// 3. Member authenticates OAuth connector via popup -> Authenticate transitions to Switch.
+		// 3. Member authenticates OAuth connector via popup -> Connect transitions to Switch.
 		await test.step("Member authenticates OAuth connector with their own account", async () => {
-			await oauthRow.getByRole("button", { name: "Authenticate" }).click();
+			await oauthRow.getByRole("button", { name: "Connect", exact: true }).click();
 			await expect(oauthRow).toHaveAttribute("data-status", "connected", { timeout: 15_000 });
-			await expect(oauthRow.getByRole("button", { name: "Authenticate" })).toHaveCount(0);
+			await expect(oauthRow.getByRole("button", { name: "Connect", exact: true })).toHaveCount(0);
 			await expect(oauthRow.getByRole("switch", { name: "Use Shop OAuth in this workspace" })).toBeChecked();
 			await expect(oauthRow).not.toContainText("127.0.0.1");
 			await expect(oauthRow).not.toContainText("tools on");
@@ -91,7 +91,7 @@ test("editor adds OAuth and API-key connectors; member authenticates their own a
 
 		// 4. Member authenticates API-key connector (wrong key refused, right key connects).
 		await test.step("Member authenticates API-key connector with their own key", async () => {
-			await keyRow.getByRole("button", { name: "Authenticate" }).click();
+			await keyRow.getByRole("button", { name: "Connect", exact: true }).click();
 			const authDialog = member.page.getByRole("dialog", { name: "Authenticate with Shop Key" });
 			const keyField = authDialog.getByLabel("Value of Authorization");
 			await keyField.fill("Bearer wrong-key");
@@ -167,7 +167,7 @@ test("no-auth workspace connector works immediately for members without authenti
 		await member.page.goto(`/?w=${workspace.slug}`);
 		const row = connectorsSection(member.page).locator('[data-slot="shared-connector"]', { hasText: "Test Shop" });
 		await expect(row).toHaveAttribute("data-status", "connected");
-		await expect(row.getByRole("button", { name: "Authenticate" })).toHaveCount(0);
+		await expect(row.getByRole("button", { name: "Connect", exact: true })).toHaveCount(0);
 		await expect(row.getByRole("switch", { name: "Use Test Shop in this workspace" })).toBeChecked();
 		await expect(row).not.toContainText("127.0.0.1");
 		await expect(row).not.toContainText("tools on");

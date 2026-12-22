@@ -214,6 +214,34 @@ describe("web/connectors/shared runSharedOAuthSignIn", () => {
 		).toBe(false);
 		expect(signInMocks.goToSignIn).toHaveBeenCalledWith(null, "https://auth.example/mobile");
 
+		// The page that asked was left before the address came: this tab stays where the person went.
+		signInMocks.goToSignIn.mockClear();
+		signInMocks.openSignInWindow.mockReturnValueOnce(null);
+		const leaving = new AbortController();
+		const started = runSharedOAuthSignIn({
+			key: "workspace:w-1:sc-5",
+			connector: makeSharedConnector({ id: "sc-5" }),
+			start: async () => {
+				leaving.abort();
+				return "https://auth.example/late";
+			},
+			reload: async () => [],
+			signal: leaving.signal,
+		});
+		expect(await started).toBe(false);
+		expect(signInMocks.goToSignIn).not.toHaveBeenCalled();
+		// Back on the page, a new tap for the same connector starts again.
+		signInMocks.openSignInWindow.mockReturnValueOnce(null);
+		expect(
+			await runSharedOAuthSignIn({
+				key: "workspace:w-1:sc-5",
+				connector: makeSharedConnector({ id: "sc-5" }),
+				start: async () => "https://auth.example/again",
+				reload: async () => [],
+			}),
+		).toBe(false);
+		expect(signInMocks.goToSignIn).toHaveBeenCalledWith(null, "https://auth.example/again");
+
 		// Errors thrown by start() close the popup and show an error toast.
 		const popup3 = makePopup();
 		signInMocks.openSignInWindow.mockReturnValueOnce(popup3.window);

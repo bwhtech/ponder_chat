@@ -23,13 +23,20 @@ wideScreen.addEventListener("change", onWidth);
 onBeforeUnmount(() => wideScreen.removeEventListener("change", onWidth));
 
 const title = ref<TitleHandle>();
+const picker = ref<{ show: () => void }>();
 const shares = computed(() => canShare(props.workspace));
 const edits = computed(() => canEdit(props.workspace));
 const deletes = computed(() => canDelete(props.workspace));
 const menu = computed(() => [
 	...(shares.value ? [{ label: "Share", icon: "lucide-share-2", onClick: () => emit("share") }] : []),
 	...(edits.value ? [{ label: "Rename", icon: "lucide-pencil", onClick: renameAfterMenu }] : []),
-	...(deletes.value ? [{ label: "Delete", icon: "lucide-trash-2", theme: "red" as const, onClick: () => emit("delete") }] : []),
+	// On a phone the icon is not a button (IconPicker): its sheet opens from here.
+	...(edits.value && !wide.value ? [{ label: "Change icon", icon: "lucide-smile", onClick: () => setTimeout(() => picker.value?.show()) }] : []),
+]);
+/** Delete sits in its own group, under a line, so a slip from the item above cannot reach it. */
+const options = computed(() => [
+	...(menu.value.length ? [{ group: "Workspace", hideLabel: true, options: menu.value }] : []),
+	...(deletes.value ? [{ group: "Danger", hideLabel: true, options: [{ label: "Delete", icon: "lucide-trash-2", theme: "red" as const, onClick: () => emit("delete") }] }] : []),
 ]);
 
 let renameOnFocus = false;
@@ -46,15 +53,29 @@ function onMenuFocus() {
 </script>
 
 <template>
-	<IconPicker v-if="edits" :phone="!wide" label="Change workspace icon" :disabled="!ready" :value="workspace.icon" :fallback="accessIcon(workspace)" @pick="emit('icon', $event)" />
-	<span v-else class="flex size-7 shrink-0 items-center justify-center rounded-4 bg-surface-gray-2 text-ink-gray-7" aria-hidden="true">
+	<IconPicker
+		v-if="edits"
+		ref="picker"
+		:phone="!wide"
+		label="Change workspace icon"
+		:disabled="!ready"
+		:value="workspace.icon"
+		:fallback="accessIcon(workspace)"
+		@pick="emit('icon', $event)"
+	/>
+	<span
+		v-else
+		class="flex size-7 shrink-0 items-center justify-center rounded-4 bg-surface-gray-2 text-ink-gray-7 max-sm:size-5 max-sm:bg-transparent [@media(pointer:coarse)]:bg-transparent"
+		:class="{ 'max-sm:hidden': !workspace.icon }"
+		aria-hidden="true"
+	>
 		<WorkspaceIcon :name="workspace.icon" :fallback="accessIcon(workspace)" class="size-4" />
 	</span>
-	<WorkspaceTitle ref="title" :name="workspace.name" :editable="ready && edits" @rename="emit('rename', $event)" />
+	<WorkspaceTitle ref="title" :name="workspace.name" :editable="ready && edits" :tap-to-rename="wide" @rename="emit('rename', $event)" />
 	<div class="flex shrink-0 items-center gap-1">
 		<WorkspacePeopleMenu v-if="detail" :detail="detail" :phone="!wide" :disabled="!ready" @share="emit('share')" />
-		<Skeleton v-else-if="shares && wide" class="h-7 w-14 rounded-full" />
-		<Dropdown v-if="menu.length" :options="menu" align="end">
+		<Skeleton v-else-if="shares" class="h-7 w-14 rounded-full max-sm:h-6 max-sm:w-9" />
+		<Dropdown v-if="menu.length || deletes" :options="options" align="end">
 			<Button
 				variant="ghost"
 				icon="lucide-ellipsis"

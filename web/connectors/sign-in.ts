@@ -14,11 +14,11 @@ import type { SignInMessage } from "./api";
 const CHANNEL = "ponder-connectors";
 
 /** Phones and installed apps sign in in the same tab: popups open as new tabs there, or not at all. */
-const samePage = () => matchMedia("(pointer: coarse)").matches || matchMedia("(display-mode: standalone)").matches;
+export const signsInInThisTab = () => matchMedia("(pointer: coarse)").matches || matchMedia("(display-mode: standalone)").matches;
 
 /** Opens an empty popup now, in the click. Null when this device signs in in the same tab, or the popup was blocked. */
 export function openSignInWindow(): Window | null {
-	if (samePage()) return null;
+	if (signsInInThisTab()) return null;
 	const width = 520;
 	const height = 720;
 	const left = Math.max(0, screenX + (outerWidth - width) / 2);

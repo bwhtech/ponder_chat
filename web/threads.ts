@@ -140,6 +140,10 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 	const fetched = ref<ThreadSummary[]>([]);
 	/** The workspace whose list has been asked for once, answered or not: until then, no chats does not mean none. */
 	const askedFor = ref("");
+	/** The last ask failed and there was no list to keep: no chats then means "could not load", not "none". */
+	const loadFailed = ref(false);
+	/** The workspace whose list did come, from the server or this page's cache: a failure then keeps it. */
+	let listFor = "";
 	// Each ask takes a number; a slower answer for another workspace, or an older one, is dropped.
 	let asking = 0;
 	async function ask() {
@@ -151,11 +155,16 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 		if (cached) {
 			fetched.value = cached;
 			askedFor.value = id;
+			listFor = id;
 		}
 		const fresh = await fetchWorkspaceChats(id);
 		// Asked for before a chat changed: the ask that change started has the newer list.
 		if (token !== asking || fresh === "older") return;
-		if (fresh) fetched.value = fresh;
+		if (fresh) {
+			fetched.value = fresh;
+			listFor = id;
+		}
+		loadFailed.value = !fresh && listFor !== id;
 		askedFor.value = id;
 	}
 	watch([workspaceId, threads, chatsChanged], ask, { immediate: true });
@@ -167,7 +176,7 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 		return [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	});
 	const loaded = computed(() => Boolean(workspaceId()) && askedFor.value === workspaceId());
-	return { chats, loaded };
+	return { chats, loaded, failed: computed(() => loadFailed.value && chats.value.length === 0), retry: ask };
 }
 
 /**

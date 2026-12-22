@@ -224,6 +224,14 @@ html {
 	-webkit-touch-callout: none;
 }
 
+/* A finger needs a 44px row: frappe-ui's menus (every ⋯ and Dropdown) are drawn for a mouse, 28px a row. */
+@media (pointer: coarse) {
+	.menu-content :is([role="menuitem"][data-size], [role="menuitem"] [data-size]) {
+		height: auto;
+		min-height: 2.75rem;
+	}
+}
+
 /* Touch has no hover, so a sidebar row (a chat in the sheet) shows the press instead. */
 [data-slot="sidebar-item"][data-state="inactive"]:active {
 	background-color: var(--surface-gray-3);

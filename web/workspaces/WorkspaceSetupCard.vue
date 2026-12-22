@@ -33,9 +33,9 @@ const smallRow = computed(() => props.compact && resolvedArtSize.value === "sm")
 		class="group relative flex border border-outline-gray-1 bg-surface-base dark:border-outline-gray-2"
 		:class="
 			smallRow
-				? 'items-center gap-2.5 rounded-4 p-1.5 pe-2.5 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 motion-reduce:transition-none'
+				? 'items-center gap-2.5 rounded-4 p-1.5 pe-2.5 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 has-[button:active]:duration-0 motion-reduce:transition-none max-sm:-mx-2 max-sm:min-h-11 max-sm:border-0 max-sm:bg-transparent max-sm:px-2 max-sm:py-1.5'
 				: compact || horizontal
-					? 'items-center gap-3 rounded-5 p-2 pe-3 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 motion-reduce:transition-none'
+					? 'items-center gap-3 rounded-5 p-2 pe-3 transition-colors duration-150 ease-out-strong can-hover:hover:bg-surface-gray-1 has-[button:active]:bg-surface-gray-2 has-[button:active]:duration-0 motion-reduce:transition-none max-sm:-mx-2 max-sm:min-h-11 max-sm:gap-2.5 max-sm:rounded-4 max-sm:border-0 max-sm:bg-transparent max-sm:px-2 max-sm:py-1.5'
 					: 'flex-col rounded-6 p-2 shadow-sm transition-[transform,border-color] duration-[120ms] ease-out-strong can-hover:hover:border-outline-gray-2 has-[button:active]:scale-[0.99] motion-reduce:transition-none'
 		"
 		:aria-labelledby="untitled ? undefined : titleId"
@@ -43,7 +43,15 @@ const smallRow = computed(() => props.compact && resolvedArtSize.value === "sm")
 		:data-step="step.key"
 		:data-layout="compact ? 'row' : 'card'"
 	>
-		<div class="relative shrink-0">
+		<span
+			v-if="compact"
+			class="flex size-5 shrink-0 items-center justify-center text-ink-gray-6 sm:hidden"
+			:class="{ 'self-start pt-0.5': !untitled || busy || dropping }"
+			aria-hidden="true"
+		>
+			<span class="lucide-plus size-4" />
+		</span>
+		<div class="relative shrink-0" :class="{ 'max-sm:hidden': compact }">
 			<WorkspaceSetupArt :kind="step.key" :size="resolvedArtSize" />
 			<Transition
 				enter-from-class="opacity-0"
@@ -65,8 +73,23 @@ const smallRow = computed(() => props.compact && resolvedArtSize.value === "sm")
 		<template v-if="compact || horizontal">
 			<div class="min-w-0 flex-1">
 				<h3 v-if="!untitled" :id="titleId" :class="smallRow ? 'text-sm font-medium text-ink-gray-9' : 'text-base font-medium text-ink-gray-9'">{{ step.title }}</h3>
-				<p v-else :class="smallRow ? 'text-sm font-medium text-ink-gray-9' : 'text-base font-medium text-ink-gray-9'">{{ step.action }}</p>
-				<p :id="descriptionId" class="mt-0.5 text-pretty text-ink-gray-6" :class="smallRow ? 'text-xs' : 'text-p-sm'">{{ busy || dropping ? label : step.description }}</p>
+				<p
+					v-else
+					:class="[
+						smallRow ? 'text-sm font-medium text-ink-gray-9 max-sm:text-base' : 'text-base font-medium text-ink-gray-9',
+						{ 'max-sm:font-normal max-sm:text-ink-gray-7': compact },
+					]"
+				>
+					{{ step.action }}
+				</p>
+				<!-- On a phone an empty section is its heading and one row: the line under it is read, not shown, until something happens. -->
+				<p
+					:id="descriptionId"
+					class="mt-0.5 text-pretty text-ink-gray-6"
+					:class="[smallRow ? 'text-xs' : 'text-p-sm max-sm:text-xs', { 'max-sm:sr-only': compact && untitled && !busy && !dropping }]"
+				>
+					{{ busy || dropping ? label : step.description }}
+				</p>
 			</div>
 			<Button
 				v-if="!compact"
@@ -79,7 +102,7 @@ const smallRow = computed(() => props.compact && resolvedArtSize.value === "sm")
 			/>
 			<template v-else>
 				<LoadingIndicator v-if="busy" class="size-4 shrink-0 text-ink-gray-5" />
-				<span v-else class="lucide-chevron-right size-4 shrink-0 text-ink-gray-4" aria-hidden="true" />
+				<span v-else class="lucide-chevron-right size-4 shrink-0 text-ink-gray-4 max-sm:hidden" aria-hidden="true" />
 				<!-- Over the whole row: the row is the button. -->
 				<button
 					type="button"

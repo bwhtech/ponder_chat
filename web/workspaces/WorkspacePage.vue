@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { dashboardsFeature } from "../account";
 import { dialog } from "../dialogs";
 import EmptyState from "../EmptyState.vue";
+import { phone } from "../phone";
 import { closePanel, viewWorkspaceChats, viewWorkspaceSources } from "../side-panel/panel";
 import { toast } from "../toasts";
 import { useThreads, useWorkspaceThreads } from "../threads";
@@ -13,7 +14,7 @@ import type { WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import type { WorkspaceDocument } from "./documents";
 import type { FirstMessage } from "./first-message";
-import type { AboutHandle, ComposerHandle } from "./handles";
+import type { AboutHandle, WorkspaceComposerHandle } from "./handles";
 import { Poller } from "./poller";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
 import WorkspaceChats from "./WorkspaceChats.vue";
@@ -53,18 +54,29 @@ import {
 const props = defineProps<{ slugOrId: string }>();
 const emit = defineEmits<{ openChat: [id: string]; ask: [message: FirstMessage]; deleted: []; newChat: [] }>();
 
-const { refresh: refreshThreads } = useThreads();
+const { refresh: refreshThreads, listLoaded: sidebarListLoaded } = useThreads();
 const detail = shallowRef<WorkspaceDetail>();
 const missing = ref(false);
 const loadError = ref("");
 /** What the page shows before the workspace loads: the sidebar's row. */
 const summary = computed(() => detail.value ?? workspaceByKey(props.slugOrId));
 const workspaceId = computed(() => summary.value?.id ?? "");
-const { chats, loaded: chatsLoaded } = useWorkspaceThreads(() => workspaceId.value);
+const { chats, loaded: chatsLoaded, failed: chatsFailed, retry: retryChats } = useWorkspaceThreads(() => workspaceId.value);
+const retryingChats = ref(false);
+async function retryChatList() {
+	retryingChats.value = true;
+	try {
+		await retryChats();
+	} finally {
+		retryingChats.value = false;
+	}
+}
 /** A workspace made in this tab has no chats: its page need not wait for the list to say so. */
 const madeHere = ref("");
-/** The workspace, and whether the person has a chat in it, are known: the page can show. */
-const ready = computed(() => Boolean(detail.value && (chatsLoaded.value || madeHere.value === detail.value.id)));
+/** The workspace is known: the page can show. Its chats may still be on their way (`chatsPending`). */
+const ready = computed(() => Boolean(detail.value));
+/** The person's chats here are still being asked for: "Your chats" holds their place, and the rest of the page is usable. */
+const chatsPending = computed(() => Boolean(detail.value && !chatsLoaded.value && madeHere.value !== detail.value.id));
 
 const showAbout = computed(() => {
 	const workspace = detail.value;
@@ -98,7 +110,32 @@ onBeforeUnmount(() => clearTimeout(slowTimer));
 
 /** The message box container: drags over it attach to the question instead of uploading to Sources. */
 const dock = ref<HTMLElement | null>(null);
-const composer = ref<ComposerHandle>();
+const composer = ref<WorkspaceComposerHandle>();
+
+/**
+ * On a phone, once the message box has scrolled away, a bar at the bottom, under the thumb,
+ * that looks like it asks in this workspace: a tap goes back to the box at once and puts focus
+ * in it, in the tap, so the keyboard opens. One jump, not a smooth scroll that focus would
+ * fight on iOS.
+ */
+const scroller = ref<HTMLElement | null>(null);
+const dockInView = ref(true);
+let dockObserver: IntersectionObserver | undefined;
+watch([scroller, dock], ([root, target]) => {
+	dockObserver?.disconnect();
+	dockInView.value = true;
+	if (!root || !target || typeof IntersectionObserver !== "function") return;
+	dockObserver = new IntersectionObserver(([entry]) => (dockInView.value = entry?.isIntersecting ?? true), { root });
+	dockObserver.observe(target);
+});
+onBeforeUnmount(() => dockObserver?.disconnect());
+const showAskShortcut = computed(() => phone.value && ready.value && !dockInView.value);
+/** What the person typed before scrolling away, on one line: the bar shows it is kept. */
+const askDraft = computed(() => composer.value?.draft.trim().replace(/\s+/g, " ") ?? "");
+function askHere() {
+	scroller.value?.scrollTo({ top: 0, behavior: "auto" });
+	composer.value?.focus();
+}
 
 /**
  * Files dropped anywhere else on the page are uploaded to Sources for a person who can edit,
@@ -399,19 +436,20 @@ function askDelete() {
 
 	<div
 		v-else
+		ref="scroller"
 		data-slot="workspace-view"
 		@dragenter="pageDragEnter"
 		@dragleave="pageDragLeave"
 		@dragover="pageDragOver"
 		@drop="pageDrop"
-		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-y-contain [--scroll-fade-size:12px] sm:[scrollbar-gutter:stable_both-edges]"
+		class="scroll-fade-y scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-y-contain [--scroll-fade-size:12px] max-sm:scroll-pb-[calc(3.75rem+max(0.75rem,env(safe-area-inset-bottom)))] sm:[scrollbar-gutter:stable_both-edges]"
 	>
 		<div
-			class="mx-auto flex min-h-full w-full max-w-[1040px] flex-col gap-12 px-4 pb-[max(3.5rem,env(safe-area-inset-bottom))] pt-12 [container-type:inline-size] sm:gap-14 sm:px-6 sm:pt-14"
+			class="mx-auto flex min-h-full w-full max-w-[1040px] flex-col gap-8 px-4 pb-[max(3.5rem,env(safe-area-inset-bottom))] pt-4 [container-type:inline-size] sm:gap-14 sm:px-6 sm:pt-14"
 		>
 			<!-- Centered hero stage: composer leads the workspace above the Bento Grid; z-20 so its $ skill menu opens over content below. -->
 			<div ref="dock" class="relative z-20 mx-auto flex w-full max-w-[680px] flex-col items-center gap-5" data-slot="workspace-dock">
-				<p class="text-center text-2xl font-semibold tracking-tight text-ink-gray-9" data-slot="workspace-prompt-heading">How can I help you today?</p>
+				<p class="text-center text-2xl font-semibold tracking-tight text-ink-gray-9 max-sm:sr-only" data-slot="workspace-prompt-heading">How can I help you today?</p>
 				<WorkspaceComposer
 					ref="composer"
 					class="w-full"
@@ -427,8 +465,14 @@ function askDelete() {
 			<!-- Isolated at z-0 so no row controls can paint over the composer's menus. -->
 			<div class="relative z-0 isolate flex-1" :aria-busy="!ready || undefined">
 				<p v-if="!ready" class="sr-only" role="status">Loading workspace…</p>
-				<Transition enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
-					<WorkspaceSkeleton v-if="slow && !ready" />
+				<!-- The skeleton fades out over the page fading in, out of the flow, so nothing cuts or jumps. -->
+				<Transition
+					enter-from-class="opacity-0"
+					enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none"
+					leave-active-class="absolute inset-x-0 top-0 transition-opacity duration-100 ease-out-strong motion-reduce:transition-none"
+					leave-to-class="opacity-0"
+				>
+					<WorkspaceSkeleton v-if="slow && !ready" :more-chats="chats.length > 3" />
 				</Transition>
 				<Transition enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200 ease-out-strong motion-reduce:transition-none">
 					<div
@@ -438,8 +482,27 @@ function askDelete() {
 						:class="showAbout ? '[@container(min-width:740px)]:grid-cols-[minmax(0,1.3fr)_minmax(0,0.85fr)]' : 'mx-auto w-full max-w-[680px]'"
 					>
 						<div class="flex min-w-0 flex-col gap-8">
-							<WorkspaceChats :chats="chats" :shared="isShared(detail)" :workspace-name="detail.name" @open="emit('openChat', $event)" @browse="browseChats($event)" />
-							<WorkspaceDashboards v-if="showDashboards" :workspace="detail" :editable="canEdit(detail)" compact @changed="dashboardsChanged" @connector-added="connectorAdded" />
+							<WorkspaceChats
+								:chats="chats"
+								:shared="isShared(detail)"
+								:workspace-name="detail.name"
+								:failed="chatsFailed"
+								:loading="chatsPending"
+								:loading-rows="sidebarListLoaded ? 1 : 3"
+								:retrying="retryingChats"
+								@retry="retryChatList"
+								@open="emit('openChat', $event)"
+								@browse="browseChats($event)"
+							/>
+							<WorkspaceDashboards
+								v-if="showDashboards"
+								:workspace="detail"
+								:editable="canEdit(detail)"
+								compact
+								@changed="dashboardsChanged"
+								@connector-added="connectorAdded"
+								@connectors-changed="connectorsChanged"
+							/>
 						</div>
 						<WorkspaceAbout
 							v-if="showAbout"
@@ -453,6 +516,43 @@ function askDelete() {
 						/>
 					</div>
 				</Transition>
+			</div>
+
+			<!-- Phone: Ask, under the thumb, once the box has scrolled away. Sticky in the page's flow, so at the end it sits under the last section, not over it.
+			     Rows scroll under it behind a fade, as under a tab bar. -->
+			<div
+				class="pointer-events-none sticky bottom-0 z-30 -mx-4 -mb-[max(3.5rem,env(safe-area-inset-bottom))] -mt-6 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-6 sm:hidden"
+				data-slot="workspace-ask-bar"
+			>
+				<!-- Its height is always kept, so the page's length does not change as it comes and goes. -->
+				<div class="relative h-12">
+					<Transition
+						enter-from-class="translate-y-2 opacity-0 motion-reduce:translate-y-0"
+						enter-active-class="transition-[opacity,transform] duration-200 ease-out-strong motion-reduce:transition-opacity"
+						leave-to-class="translate-y-2 opacity-0 motion-reduce:translate-y-0"
+						leave-active-class="transition-[opacity,transform] duration-150 ease-out-strong motion-reduce:transition-opacity"
+					>
+						<div v-if="showAskShortcut" class="absolute inset-0">
+							<span
+								class="absolute -inset-x-4 -bottom-[max(0.75rem,env(safe-area-inset-bottom))] -top-6 bg-gradient-to-t from-surface-base from-60% to-transparent"
+								aria-hidden="true"
+							/>
+							<button
+								type="button"
+								class="pointer-events-auto relative flex h-12 w-full select-none items-center gap-2.5 rounded-full border border-outline-gray-2 bg-surface-base px-4 text-left text-base shadow-sm transition-transform duration-150 ease-out-strong [-webkit-tap-highlight-color:transparent] [touch-action:manipulation] active:scale-[0.98] active:duration-0 motion-reduce:transition-none dark:bg-surface-gray-1"
+								:aria-label="askDraft ? `Edit your draft in ${summary?.name ?? 'this workspace'}` : `Ask in ${summary?.name ?? 'this workspace'}`"
+								data-slot="workspace-ask-shortcut"
+								@click="askHere"
+							>
+								<!-- A draft is kept, not sent: the pencil says a tap goes back to edit it. -->
+								<span class="size-4 shrink-0 text-ink-gray-5" :class="askDraft ? 'lucide-pencil-line' : 'lucide-message-circle'" aria-hidden="true" />
+								<span class="min-w-0 flex-1 truncate" :class="askDraft ? 'text-ink-gray-8' : 'text-ink-gray-6'">{{
+									askDraft || `Ask in ${summary?.name ?? "this workspace"}`
+								}}</span>
+							</button>
+						</div>
+					</Transition>
+				</div>
 			</div>
 		</div>
 	</div>

@@ -13,9 +13,15 @@ test("choose an icon in the phone sheet without losing the workspace draft", asy
 	await page.getByRole("option", { name: "target", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue(name);
 	await button("Create workspace").click();
-	await expect(button("Change workspace icon").locator('[data-icon="target"]')).toBeVisible();
+	// On a phone the header's icon is not a button: it changes from the ⋯ menu.
+	const header = page.locator('[data-slot="chat-header"]');
+	await expect(header.locator('[data-icon="target"]')).toBeVisible();
+	await button("Workspace actions").click();
+	await page.getByRole("menuitem", { name: "Change icon" }).click();
+	await page.getByRole("option", { name: "rocket", exact: true }).click();
+	await expect(header.locator('[data-icon="rocket"]')).toBeVisible();
 	await button("Chats").click();
-	await expect(page.locator('[data-slot="workspace-tree-item"]').filter({ hasText: name }).locator('[data-icon="target"]')).toBeVisible();
+	await expect(page.locator('[data-slot="workspace-tree-item"]').filter({ hasText: name }).locator('[data-icon="rocket"]')).toBeVisible();
 });
 
 test("choose an icon in the dashboard sheet without losing the title or page", async ({ page, person }) => {

@@ -14,6 +14,8 @@ import DashboardChatDrawer from "./DashboardChatDrawer.vue";
 import { blockedCopy, deleteDashboard, embedTabs, frameMessage, getDashboard, launchDashboard, rememberDashboard, type WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import { peekWorkspace } from "./cache";
+import { signsInInThisTab } from "../connectors/sign-in";
+import { forgetDashboardAfterSignIn, rememberDashboardAfterSignIn } from "./sign-in-return";
 import { canEdit, isGone, openingWorkspace, replaceDashboardKey, showWorkspace, workspaceByKey, workspaceHref, type WorkspaceDetail } from "./store";
 
 /**
@@ -141,13 +143,31 @@ function connectorOf(shown: WorkspaceDashboard): WorkspaceConnector | undefined 
 	return detail.value?.connectors?.find((each) => each.id === shown.sharedConnectorId);
 }
 
+/**
+ * The sign-in on its way: its button turns, and another tap waits for it. Leaving this page before
+ * the sign-in page's address comes stops it: this tab stays where the person went.
+ */
+const signingIn = shallowRef<AbortController>();
+onBeforeUnmount(() => {
+	if (!signingIn.value) return;
+	signingIn.value.abort();
+	forgetDashboardAfterSignIn();
+});
+
 /** Sign in with the Connector's own popup, opened in this click; the Dashboard opens once it is done. */
 function signIn() {
 	const shown = dashboard.value;
 	const id = summary.value?.id ?? detail.value?.id;
-	if (!shown || !id) return;
+	if (!shown || !id || signingIn.value) return;
 	const connector = connectorOf(shown) ?? { id: shown.sharedConnectorId, name: shown.connectorName, connectionId: null };
-	void authenticateWorkspaceOAuth(id, connector, { onUpdated: () => undefined }).then((done) => done && void load());
+	// In this tab (a phone), the sign-in comes back to the workspace's overview: Shell.vue opens this Dashboard again.
+	const slug = workspace.value?.slug;
+	if (slug && signsInInThisTab()) rememberDashboardAfterSignIn(slug, shown.slug, shown.sharedConnectorId);
+	const mine = new AbortController();
+	signingIn.value = mine;
+	void authenticateWorkspaceOAuth(id, connector, { onUpdated: () => undefined, signal: mine.signal })
+		.then((done) => done && !mine.signal.aborted && void load())
+		.finally(() => signingIn.value === mine && (signingIn.value = undefined));
 }
 
 const turningOn = ref(false);
@@ -397,8 +417,16 @@ onBeforeUnmount(() => {
 						:data-reason="phase.kind === 'blocked' ? phase.reason : undefined"
 					>
 						<div class="flex flex-wrap items-center justify-center gap-2">
-							<Button v-if="blocked.action" variant="solid" theme="gray" :label="blocked.actionLabel" :loading="turningOn" data-slot="dashboard-fix" @click="act" />
-							<Button v-if="phase.kind === 'blocked' && phase.reason === 'error'" variant="subtle" label="Sign in again" @click="signIn" />
+							<Button
+								v-if="blocked.action"
+								variant="solid"
+								theme="gray"
+								:label="blocked.actionLabel"
+								:loading="turningOn || (blocked.action === 'sign-in' && Boolean(signingIn))"
+								data-slot="dashboard-fix"
+								@click="act"
+							/>
+							<Button v-if="phase.kind === 'blocked' && phase.reason === 'error'" variant="subtle" label="Sign in again" :loading="Boolean(signingIn)" @click="signIn" />
 							<a
 								v-if="blocked.action === null && openInFrappe"
 								:href="openInFrappe"

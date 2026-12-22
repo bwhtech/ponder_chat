@@ -192,7 +192,7 @@ function openShare() {
 	<template v-else>
 		<button
 			type="button"
-			class="flex h-10 items-center rounded-full px-1 active:bg-surface-gray-2 disabled:pointer-events-none disabled:opacity-50"
+			class="relative flex h-8 items-center rounded-full px-1 transition-colors duration-150 ease-out-strong after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] active:bg-surface-gray-2 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none"
 			:aria-label="triggerLabel"
 			:disabled="disabled"
 			data-slot="workspace-people-trigger"
@@ -214,10 +214,8 @@ function openShare() {
 						<Avatar :label="entry.avatar" :theme="avatarTheme(entry.avatar)" size="sm" />
 					</span>
 				</template>
-				<span v-if="shareable" class="inline-flex shrink-0 rounded-full bg-surface-base p-[2px]" aria-hidden="true">
-					<span class="flex size-6 items-center justify-center rounded-full border border-dashed border-outline-gray-3 bg-surface-base text-ink-gray-6">
-						<span class="lucide-plus size-3" />
-					</span>
+				<span v-if="extraCount > 0" class="inline-flex shrink-0 rounded-full bg-surface-base p-[2px]" aria-hidden="true">
+					<span class="flex size-6 items-center justify-center rounded-full bg-surface-gray-2 text-2xs font-medium tabular-nums text-ink-gray-7">+{{ extraCount }}</span>
 				</span>
 			</span>
 		</button>
