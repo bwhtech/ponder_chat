@@ -135,7 +135,7 @@ export const workspacePage = {
 	/** Opens every chat in the side panel; there only when there are more than five. */
 	viewAllChats: (page: Page) => chats(page).getByRole("button", { name: /^View all \d+ chats$/ }),
 	/** Your chats with none in it yet. */
-	noChats: (page: Page) => chats(page).getByText(/^No chats in /),
+	noChats: (page: Page) => chats(page).getByText("No chats yet"),
 	dashboards: section("Dashboards"),
 	/** The card of the workspace's Instructions, Sources and Connectors. */
 	about: section("About this workspace"),

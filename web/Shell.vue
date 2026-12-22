@@ -35,6 +35,7 @@ import {
 	workspaceHref,
 	workspaceInUrl,
 } from "./workspaces/store";
+import { takeDashboardAfterSignIn } from "./workspaces/sign-in-return";
 import DashboardPlaceholder from "./workspaces/DashboardPlaceholder.vue";
 import WorkspacePlaceholder from "./workspaces/WorkspacePlaceholder.vue";
 
@@ -244,7 +245,10 @@ if (back.searchParams.get("settings") === "connectors") {
 	const problem = back.searchParams.get("connector_error");
 	for (const key of ["settings", "connector", "connector_error"]) back.searchParams.delete(key);
 	history.replaceState(history.state, "", back);
-	openSettings("connectors", id);
+	// A Dashboard's sign-in the server refused before it knew the workspace: back to that Dashboard, which offers it again.
+	const dashboard = problem ? takeDashboardAfterSignIn({ workspace: null, connector: null, failed: true }) : null;
+	if (dashboard) showDashboard(dashboard.workspace, dashboard.dashboard);
+	else openSettings("connectors", id);
 	if (problem) toast.error(problem);
 	else if (id) void import("./connectors/api").then(({ loadConnectors }) => loadConnectors()).then(() => toast.success("Connected"));
 } else if (back.searchParams.has("workspace_connector") || (back.searchParams.has("w") && back.searchParams.has("connector_error"))) {
@@ -254,6 +258,9 @@ if (back.searchParams.get("settings") === "connectors") {
 	history.replaceState(history.state, "", back);
 	if (problem) toast.error(problem);
 	else if (connector) toast.success("Authenticated");
+	// Started from a Dashboard's row: it opens now, or, when the sign-in failed, shows how to try again.
+	const dashboard = takeDashboardAfterSignIn({ workspace: back.searchParams.get("w"), connector, failed: Boolean(problem) });
+	if (dashboard) showDashboard(dashboard.workspace, dashboard.dashboard);
 } else {
 	const tab = settingsTabInUrl();
 	if (tab) openSettings(tab, scheduleInUrl());

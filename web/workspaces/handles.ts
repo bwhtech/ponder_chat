@@ -11,6 +11,9 @@ export type ConnectorsHandle = { authenticate: (connector: WorkspaceConnector) =
 /** WorkspaceComposer.vue: puts focus in the message box, once the setup is done (WorkspacePage.vue). */
 export type ComposerHandle = { focus: () => void };
 
+/** WorkspaceComposer.vue: also what the person has typed, so the phone's Ask bar can show a draft is kept. */
+export type WorkspaceComposerHandle = ComposerHandle & { readonly draft: string };
+
 /** WorkspaceAbout.vue: uploads files dropped on the page outside its own drop area (WorkspacePage.vue). */
 export type UploadHandle = { upload: (files: File[]) => Promise<void> };
 

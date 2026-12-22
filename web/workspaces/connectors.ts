@@ -130,7 +130,7 @@ export function findWorkspaceTool(modelName: string, workspaceId: string | null 
 export function authenticateWorkspaceOAuth(
 	workspaceId: string,
 	connector: Pick<WorkspaceConnector, "id" | "name" | "connectionId">,
-	callbacks: { onUpdated: (connectors: WorkspaceConnector[]) => void; forDashboard?: boolean },
+	callbacks: { onUpdated: (connectors: WorkspaceConnector[]) => void; forDashboard?: boolean; signal?: AbortSignal },
 ): Promise<boolean> {
 	return runSharedOAuthSignIn({
 		key: `workspace:${workspaceId}:${connector.id}`,
@@ -138,6 +138,7 @@ export function authenticateWorkspaceOAuth(
 		start: async () => (await startWorkspaceOAuth(workspaceId, connector.id, { forDashboard: callbacks.forDashboard })).authorizeUrl,
 		reload: () => loadWorkspaceConnectors(workspaceId),
 		onUpdated: callbacks.onUpdated,
+		signal: callbacks.signal,
 	});
 }
 

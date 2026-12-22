@@ -492,6 +492,32 @@ describe("useWorkspaceThreads", () => {
 		expect(other.loaded.value).toBe(true);
 	});
 
+	it("tells a list that could not load from an empty one, through failed retries, until Try again loads it", async () => {
+		mocks.list.mockResolvedValueOnce(listAnswer([], false));
+		const { chats, failed, retry } = threads.useWorkspaceThreads(() => "w1");
+		await flush();
+		expect(failed.value).toBe(true);
+		expect(chats.value).toEqual([]);
+
+		mocks.list.mockRejectedValueOnce(new Error("offline"));
+		await retry();
+		expect(failed.value).toBe(true);
+
+		listFor({ w1: [summary("back", { workspaceId: "w1" })] });
+		await retry();
+		expect(failed.value).toBe(false);
+		expect(chats.value.map((chat) => chat.id)).toEqual(["back"]);
+	});
+
+	it("keeps a cached list, not a failure, when asking again fails", async () => {
+		workspaceCache.writeWorkspaceChats("w1", [summary("cached", { workspaceId: "w1" })]);
+		mocks.list.mockRejectedValueOnce(new Error("offline"));
+		const { chats, failed } = threads.useWorkspaceThreads(() => "w1");
+		await flush();
+		expect(failed.value).toBe(false);
+		expect(chats.value.map((chat) => chat.id)).toEqual(["cached"]);
+	});
+
 	it("drops a list asked for before a chat changed, and leaves out chats in the trash", async () => {
 		let answer!: (value: ListAnswer) => void;
 		mocks.list.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));

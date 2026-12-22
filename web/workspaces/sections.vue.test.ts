@@ -545,9 +545,32 @@ describe("WorkspaceChats and WorkspaceChatsPanel", () => {
 
 	it("shows a quiet empty state with monochrome art when there are no chats", () => {
 		const wrapper = mount(WorkspaceChats, { props: { chats: [], shared: true, workspaceName: "HQ" } });
-		expect(wrapper.get("[data-slot=workspace-chats-empty]").text()).toContain("No chats in HQ yet");
+		expect(wrapper.get("[data-slot=workspace-chats-empty]").text()).toContain("No chats yet");
 		expect(wrapper.find("[data-slot=workspace-chats-private]").exists()).toBe(true);
 		expect(wrapper.find("[data-slot=chats-browse-all]").exists()).toBe(false);
+	});
+
+	it("says when chats could not load, instead of none, and offers Try again", async () => {
+		const wrapper = mount(WorkspaceChats, { props: { chats: [], shared: false, failed: true } });
+		const failed = wrapper.get("[data-slot=workspace-chats-failed]");
+		expect(failed.attributes("role")).toBe("alert");
+		expect(wrapper.find("[data-slot=workspace-chats-empty]").exists()).toBe(false);
+		await failed.get("button").trigger("click");
+		expect(wrapper.emitted("retry")).toHaveLength(1);
+	});
+
+	it("holds the list's place while chats are asked for, not 'No chats yet', and shows them when they come", async () => {
+		const wrapper = mount(WorkspaceChats, { props: { chats: [], shared: false, loading: true } });
+		expect(wrapper.find("[data-slot=workspace-chats-loading]").exists()).toBe(true);
+		expect(wrapper.text()).not.toContain("No chats yet");
+		// The person's own list has none here: one row, as "No chats yet" will likely take one.
+		await wrapper.setProps({ loadingRows: 1 });
+		expect(wrapper.get("[data-slot=workspace-chats-loading]").element.children).toHaveLength(1);
+		await wrapper.setProps({ chats: [chat(1)] });
+		expect(wrapper.find("[data-slot=workspace-chats-loading]").exists()).toBe(false);
+		expect(wrapper.findAll("li")).toHaveLength(1);
+		await wrapper.setProps({ chats: [], loading: false });
+		expect(wrapper.text()).toContain("No chats yet");
 	});
 
 	it("caps inline chats at 5, opens a chat on click, and emits browse for overflow", async () => {

@@ -69,7 +69,7 @@ const mocks = vi.hoisted(() => ({
 	launchDashboard: vi.fn<(workspaceId: string, idOrSlug: string) => Promise<DashboardLaunchResult>>(),
 	deleteDashboard: vi.fn<(workspaceId: string, dashboardId: string) => Promise<void>>(),
 	openingWorkspace: vi.fn<(idOrSlug: string) => Promise<WorkspaceDetail>>(),
-	authenticate: vi.fn<(workspaceId: string, connector: { id: string }, options: { forDashboard?: boolean }) => Promise<boolean>>(),
+	authenticate: vi.fn<(workspaceId: string, connector: { id: string }, options: { forDashboard?: boolean; signal?: AbortSignal }) => Promise<boolean>>(),
 	changeSettings: vi.fn<(workspaceId: string, connectorId: string, changes: { enabled?: boolean }) => Promise<unknown>>(),
 	danger: vi.fn<(options: { title: string; onConfirm: () => Promise<void> }) => void>(),
 }));
@@ -217,6 +217,22 @@ describe("a Dashboard, full width", () => {
 });
 
 describe("a Dashboard that can't open", () => {
+	it("stops its sign-in when the person leaves before it starts, so this tab stays where they went", async () => {
+		mocks.getDashboard.mockResolvedValueOnce(dashboard({ status: "not_connected" }));
+		mocks.authenticate.mockReturnValue(new Promise(() => undefined));
+		const page = await open();
+		await page.get("[data-slot=dashboard-fix]").trigger("click");
+		// A second tap waits for the first: it starts nothing, and leaving still stops the first.
+		await page.get("[data-slot=dashboard-fix]").trigger("click");
+		expect(mocks.authenticate).toHaveBeenCalledTimes(1);
+		const signal = mocks.authenticate.mock.calls[0]?.[2].signal;
+		expect(signal?.aborted).toBe(false);
+
+		page.unmount();
+
+		expect(signal?.aborted).toBe(true);
+	});
+
 	it("asks a person who never connected to sign in, and opens once they did", async () => {
 		mocks.getDashboard.mockResolvedValueOnce(dashboard({ status: "not_connected" }));
 		mocks.authenticate.mockResolvedValue(true);
