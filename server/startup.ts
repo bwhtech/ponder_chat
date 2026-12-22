@@ -13,6 +13,7 @@ import * as EmailSettings from "./email/EmailSettings.ts";
 import * as Files from "./files.ts";
 import * as InternalControl from "./internal-control.ts";
 import * as Invites from "./people/Invites.ts";
+import { migrateOnboarding } from "./people/onboarding.ts";
 import * as Memory from "./memory.ts";
 import * as Sandbox from "./python/pyodide.ts";
 import * as PythonState from "./python/state.ts";
@@ -70,10 +71,12 @@ export async function startup() {
 		stopSweeps: () => runPromise(Fiber.interrupt(sweeping)),
 		releaseLock: () => runPromise(markWorkerLock(false).pipe(Effect.andThen(Scope.close(lock, Exit.void)))),
 	});
-	await runPromise(Effect.gen(function* () {
-		const python = yield* Sandbox.Sandbox.use((sandbox) => sandbox.ready);
-		yield* Effect.log(`Ponder Chat is ready. Python is ${python ? "on" : "off"}.`);
-	}));
+	await runPromise(
+		Effect.gen(function* () {
+			const python = yield* Sandbox.Sandbox.use((sandbox) => sandbox.ready);
+			yield* Effect.log(`Ponder Chat is ready. Python is ${python ? "on" : "off"}.`);
+		}),
+	);
 }
 
 const markWorkerLock = (held: boolean) => InternalControl.InternalControl.use((control) => control.markWorkerLockHeld(held));
@@ -105,6 +108,7 @@ const migrateAll = Effect.gen(function* () {
 	yield* Invites.Invites.use((invites) => invites.migrate);
 	// After Auth, Workspaces and Invites: its tables reference users and workspaces, and it adds a column to allowed_emails.
 	yield* Teams.Teams.use((teams) => teams.migrate);
+	yield* migrateOnboarding(yield* PgClient.PgClient);
 	yield* AdminEvents.AdminEvents.use((events) => events.migrate);
 	yield* Secrets.Secrets.use((secrets) => secrets.migrate);
 	yield* EmailSettings.EmailSettings.use((email) => email.migrate);

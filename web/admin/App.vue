@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { Badge, Button, DesktopShell, Dropdown, FrappeUIProvider, MobileNav, MobileNavItem, MobileShell, ScrollArea, Sidebar, SidebarItem, SidebarSection } from "frappe-ui";
-import { computed, defineAsyncComponent, onBeforeUnmount, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
 import { brandName } from "../brand";
 import AccountMenu from "./components/AccountMenu.vue";
 import NoAccess from "./components/NoAccess.vue";
 import { isMobile } from "./lib/viewport";
-import { askViewer, counts, refreshCounts, scope, settingsOpen, viewer, viewerError } from "./store";
+import { askViewer, counts, guideTeams, refreshCounts, scope, settingsOpen, viewer, viewerError } from "./store";
 import EmptyState from "../EmptyState.vue";
 
 /**
@@ -26,6 +26,21 @@ const inTeams = computed(() => route.path === "/teams" || route.path.startsWith(
 
 // A team admin's first page is Teams. Replaced, so Back does not return to the empty "/".
 watch([isTeamAdmin, () => route.path], ([team, path]) => team && path === "/" && void router.replace("/teams"), { immediate: true });
+
+// Reserve the rail before the guide downloads. Start only at the landing page so
+// opening a link to a particular admin task leaves that page unobstructed.
+const AdminGuide = defineAsyncComponent(() => import("./components/AdminGuide.vue"));
+const guideArea = ref<"org" | "team">();
+const guideExpanded = ref(true);
+watch(
+	[() => viewer.value?.guide, scope, () => route.path],
+	([area, access, path]) => {
+		if (!area || area !== access) guideArea.value = undefined;
+		else if (!settingsOpen.value && path === (area === "team" ? "/teams" : "/")) guideArea.value = area;
+	},
+	{ immediate: true },
+);
+const reserveGuide = computed(() => guideArea.value && guideExpanded.value && (guideArea.value === "org" || guideTeams.value.length > 0));
 
 // The dialog's code loads after the first page, as it opens only from the account menu or its shortcut.
 const SettingsModal = defineAsyncComponent(() => import("./components/SettingsModal.vue"));
@@ -52,7 +67,7 @@ onBeforeUnmount(() => clearInterval(timer));
 
 <template>
 	<FrappeUIProvider>
-		<div class="h-dvh w-full bg-surface-base text-ink-gray-8">
+		<div class="h-dvh w-full bg-surface-base text-ink-gray-8" :class="{ 'min-[1280px]:pr-[310px]': reserveGuide }">
 			<EmptyState v-if="!viewer && viewerError" icon="lucide-wifi-off" :title="`Can't reach ${brandName}`" body="Check your connection, then try again." alert class="h-full">
 				<Button label="Try again" @click="retryViewer" />
 			</EmptyState>
@@ -151,6 +166,7 @@ onBeforeUnmount(() => clearInterval(timer));
 				<RouterView />
 				<SettingsModal v-model:open="settingsOpen" />
 			</DesktopShell>
+			<AdminGuide v-if="guideArea" :key="guideArea" v-model:expanded="guideExpanded" :area="guideArea" />
 		</div>
 	</FrappeUIProvider>
 </template>

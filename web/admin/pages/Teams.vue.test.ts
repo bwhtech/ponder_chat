@@ -36,17 +36,26 @@ const kit = vi.hoisted(() => {
 			defineComponent({
 				name,
 				inheritAttrs: false,
-				setup: (_, { attrs, slots }) => () => {
-					const given = both(attrs);
-					seen.set(name, given);
-					return render(given, slots);
-				},
+				setup:
+					(_, { attrs, slots }) =>
+					() => {
+						const given = both(attrs);
+						seen.set(name, given);
+						return render(given, slots);
+					},
 			});
 		const generic = (name: string) =>
 			component(name, (attrs, slots) =>
 				h(
 					"div",
-					{ ...data(attrs), class: attrs.class, "data-stub": name, "data-route": text(attrs.route), "aria-label": text(attrs["aria-label"]), onClick: (event: Event) => invoke(attrs.onClick, event) },
+					{
+						...data(attrs),
+						class: attrs.class,
+						"data-stub": name,
+						"data-route": text(attrs.route),
+						"aria-label": text(attrs["aria-label"]),
+						onClick: (event: Event) => invoke(attrs.onClick, event),
+					},
 					[...texts(attrs), ...list(attrs.items).map((item) => h("span", { "data-item": "" }, text(item.label))), ...all(slots)],
 				),
 			);
@@ -111,7 +120,13 @@ const kit = vi.hoisted(() => {
 				action ? h("button", { "data-action": "primary", onClick: () => invoke(action.onClick) }, text(action.label)) : null,
 			]);
 		});
-		const ListRows = component("ListRows", (attrs, slots) => h("div", { "data-stub": "ListRows" }, list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? [])));
+		const ListRows = component("ListRows", (attrs, slots) =>
+			h(
+				"div",
+				{ "data-stub": "ListRows" },
+				list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? []),
+			),
+		);
 		return {
 			generic,
 			input,
@@ -170,7 +185,7 @@ vi.mock("../api", () => ({ ApiError: kit.ApiError, unwrap: kit.unwrap, admin: { 
 vi.mock("../store", async () => {
 	const { computed, reactive } = await import("vue");
 	store.state = reactive(store.state);
-	return { scope: computed(() => store.state.scope) };
+	return { scope: computed(() => store.state.scope), guideTeams: { value: [] } };
 });
 vi.mock("../lib/viewport", async () => ({ isMobile: (await import("vue")).ref(false) }));
 vi.mock("../components/AccountMenu.vue", async () => ({ default: kit.build(await import("vue")).generic("AccountMenu") }));

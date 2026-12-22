@@ -1,6 +1,6 @@
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, shallowRef } from "vue";
 import { DEFAULT_DOCUMENT_MB, DEFAULT_FILE_MB } from "../../shared/file-size";
-import { admin, loadViewer, unwrap, type Settings, type Viewer } from "./api";
+import { admin, loadViewer, unwrap, type Settings, type TeamSummary, type Viewer } from "./api";
 
 /**
  * What the admin pages share: who is signed in, the credit settings (for credits in
@@ -10,7 +10,24 @@ import { admin, loadViewer, unwrap, type Settings, type Viewer } from "./api";
 export const viewer = ref<Viewer | null | undefined>(undefined);
 /** What the viewer reaches here: all of /admin ("org"), only the teams they admin ("team"), or nothing (null). */
 export const scope = computed(() => viewer.value?.user.adminScope ?? null);
-export const settings = reactive<Settings>({ defaultDailyCredits: 0, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "", titleModel: "", suggestionsModel: "", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: DEFAULT_FILE_MB, maxDocumentMb: DEFAULT_DOCUMENT_MB });
+export const settings = reactive<Settings>({
+	defaultDailyCredits: 0,
+	creditsPerUsd: 1000,
+	orgDailyCredits: null,
+	pdfTextOnServer: true,
+	compactionModel: "",
+	titleModel: "",
+	suggestionsModel: "",
+	suggestionsUseChatModel: false,
+	autoCostTier: "medium",
+	schedulesEnabled: true,
+	maxSchedulesPerUser: 10,
+	maxFileMb: DEFAULT_FILE_MB,
+	maxDocumentMb: DEFAULT_DOCUMENT_MB,
+});
+// The Teams page has already fetched exactly the teams this person can manage.
+// Keep their names and IDs when the guide follows them into a team's page.
+export const guideTeams = shallowRef<Pick<TeamSummary, "id" | "name">[]>([]);
 export const counts = reactive({ pendingRequests: 0, invited: 0 });
 /** The settings dialog, on wider screens. Phones have the Settings page instead. */
 export const settingsOpen = ref(false);
