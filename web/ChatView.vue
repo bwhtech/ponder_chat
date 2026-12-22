@@ -3,7 +3,7 @@ import BrandLogo from "./BrandLogo.vue";
 import type { FileUIPart, ReasoningUIPart, UIMessage } from "ai";
 import { Button } from "frappe-ui";
 import { Alert, OutOfCredits } from "./lazy-alert";
-import { computed, getCurrentScope, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from "vue";
+import { computed, defineAsyncComponent, getCurrentScope, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from "vue";
 import { clockTime, dayAndTime } from "./dates";
 import { me } from "./account";
 import { client } from "./api";
@@ -27,6 +27,7 @@ import { useLazyChat } from "./lazy-chat";
 import { once } from "./once";
 import { isRecord } from "./json";
 import { preloadChat } from "./preload";
+import { showWorkspace, workspacesLoaded } from "./workspaces/store";
 import { useChatWorkspace, WorkspacePicker } from "./workspaces/chat-workspace";
 import { withCitationLinks } from "./citations";
 import { withoutRecoveredFailures } from "./recovered-steps";
@@ -223,6 +224,36 @@ const uploadError = ref("");
 
 // Skills: $name in the message box opens the menu (skills/picker.ts); a chosen skill is a chip until the message goes out.
 const composer = ref<HTMLElement | null>(null);
+// Leave links, drafts, dashboard chats and workspace handoffs alone. The server marks
+// eligible accounts, including when there are no workspaces. An unloaded list is different.
+const Welcome = defineAsyncComponent(() => import("./onboarding/Welcome.vue"));
+function canWelcome() {
+	if (!me.value?.welcome || props.dashboardContext || props.workspaceId || workspace.firstMessage || props.initialMessages.length || input.value || outOfCredits.value)
+		return false;
+	const params = new URLSearchParams(location.search);
+	return !params.has("t") && !params.has("w") && !params.has("d");
+}
+const offerWelcome = canWelcome();
+const startedWriting = ref(false);
+// Someone can start typing before the list or the lazy component finishes loading.
+if (offerWelcome)
+	watch(
+		input,
+		() => {
+			startedWriting.value = true;
+		},
+		{ once: true },
+	);
+const showWelcome = computed(
+	() => offerWelcome && !startedWriting.value && me.value?.welcome && workspacesLoaded.value && !outOfCredits.value && !messages.value.length && !workspace.chosen.value,
+);
+function closeWelcome(draft?: string, slug?: string) {
+	if (me.value) delete me.value.welcome;
+	if (slug) return showWorkspace(slug);
+	if (draft && !input.value) input.value = draft;
+	composer.value?.querySelector("textarea")?.focus({ preventScroll: true });
+}
+
 const {
 	chosen: skillChips,
 	typed: skillQuery,
@@ -724,6 +755,11 @@ function replyModelId(message: UIMessage) {
 </script>
 
 <template>
+	<Teleport v-if="offerWelcome" to="body">
+		<Transition name="welcome" appear>
+			<Welcome v-if="showWelcome" @close="closeWelcome" />
+		</Transition>
+	</Teleport>
 	<div ref="area" class="relative min-h-0 flex-1">
 		<Transition leave-active-class="transition-opacity duration-150 ease-out-strong motion-reduce:transition-none" leave-to-class="opacity-0" @before-leave="pinInPlace">
 			<ConversationEmptyState v-if="landing" class="gap-4 !pb-8 sm:!justify-end sm:!pb-6">
@@ -980,7 +1016,7 @@ function replyModelId(message: UIMessage) {
 						@cancel="cancelComment(index)"
 					/>
 				</div>
-				<PromptInputTextarea :placeholder="placeholder" autofocus />
+				<PromptInputTextarea :placeholder="placeholder" :autofocus="!offerWelcome || outOfCredits" />
 				<PromptInputFooter>
 					<PromptInputTools class="shrink-0">
 						<PromptInputAttachButton />

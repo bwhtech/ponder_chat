@@ -22,6 +22,7 @@ import * as Settings from "../settings/Settings.ts";
 import { migrateTeams } from "../teams/tables.ts";
 import * as Accounts from "./Accounts.ts";
 import * as Invites from "./Invites.ts";
+import { migrateOnboarding, onboarding } from "./onboarding.ts";
 
 const run = Math.random().toString(36).slice(2, 10);
 const schema = `test_invites_${run}`;
@@ -52,6 +53,38 @@ describe.skipIf(!base)("Invites", () => {
 				// disallow cancels team invites too. Their workspace grants need a workspaces table.
 				yield* sql`create table workspaces (id text primary key)`;
 				yield* migrateTeams(sql);
+			}),
+		);
+
+		it.effect("grandfathers existing accounts and active admin roles only once", () =>
+			Effect.gen(function* () {
+				const sql = yield* PgClient.PgClient;
+				const state = onboarding(sql);
+				const isolated = sql.literal(`test_onboarding_${run}`);
+				yield* sql.withTransaction(
+					Effect.gen(function* () {
+						yield* sql`create schema ${isolated}`;
+						yield* sql`set local search_path to ${isolated}`;
+						yield* sql`create table users (id text primary key, role text)`;
+						yield* sql`create table workspaces (id text primary key)`;
+						yield* migrateTeams(sql);
+						yield* sql`insert into users values ('lead', 'user'), ('former', null), ('org', 'user, admin')`;
+						yield* sql`insert into teams (id, name, created_by, archived_at) values ('a', 'A', 'org', null), ('b', 'B', 'org', now())`;
+						yield* sql`insert into team_members (team_id, user_id, role, added_by) values ('a', 'lead', 'admin', 'org'), ('b', 'former', 'admin', 'org')`;
+						yield* migrateOnboarding(sql);
+						yield* sql`insert into users values ('new', 'admin')`;
+						yield* sql`update users set role = 'admin' where id = 'lead'`;
+						yield* migrateOnboarding(sql);
+						assert.deepStrictEqual((yield* state.seen("lead")).sort(), ["chat", "team"]);
+						assert.deepStrictEqual(yield* state.seen("former"), ["chat"]);
+						assert.deepStrictEqual((yield* state.seen("org")).sort(), ["chat", "org"]);
+						assert.deepStrictEqual(yield* state.seen("new"), []);
+						yield* state.dismiss("new", "org");
+						yield* state.dismiss("new", "org");
+						assert.deepStrictEqual(yield* state.seen("new"), ["org"]);
+						yield* sql`drop schema ${isolated} cascade`;
+					}),
+				);
 			}),
 		);
 

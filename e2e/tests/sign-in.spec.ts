@@ -13,6 +13,7 @@ test("signs in with the code from the email", async ({ page, db, fake }) => {
 
 	await page.getByLabel("Code").fill(await fake.signInCode(email));
 	await page.getByRole("button", { name: "Sign in", exact: true }).click();
+	await page.getByRole("button", { name: "Dismiss welcome" }).click();
 	await expect(page.getByText("What's on your mind?")).toBeVisible();
 });
 
@@ -25,6 +26,7 @@ test("signs in with the link in the email", async ({ page, db, fake }) => {
 	await page.getByRole("button", { name: "Email me a link" }).click();
 	const { text } = await fake.email(email);
 	await page.goto(text.match(/https?:\/\/\S+/)![0]);
+	await page.getByRole("button", { name: "Dismiss welcome" }).click();
 	await expect(page.getByText("What's on your mind?")).toBeVisible();
 });
 
@@ -49,6 +51,7 @@ test("a link that was already used goes back to the sign-in page with a message"
 	await page.getByRole("button", { name: "Email me a link" }).click();
 	const link = (await fake.email(email)).text.match(/https?:\/\/\S+/)![0];
 	await page.goto(link);
+	await page.getByRole("button", { name: "Dismiss welcome" }).click();
 	await expect(page.getByText("What's on your mind?")).toBeVisible();
 
 	// The second time, auth.ts sends the person back to the page, not to an error in JSON.

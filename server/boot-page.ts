@@ -86,8 +86,9 @@ export type BootData = {
  * credits for today, and whether this server shows Workspace Dashboards (PONDER_EMBED_HOST).
  */
 export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pick<Auth.SignedIn, "id" | "email" | "name">) {
-	const { role, scope, credits } = yield* Effect.all(
+	const { role, scope, credits, seen } = yield* Effect.all(
 		{
+			seen: Accounts.Accounts.use((accounts) => accounts.onboarding.seen(id)),
 			role: Accounts.Accounts.use((accounts) => accounts.roleOf(id)),
 			scope: Teams.Teams.use((teams) => teams.adminScope(id)),
 			credits: Credits.Credits.use((credits) => credits.status(id)),
@@ -96,7 +97,14 @@ export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pic
 	);
 	const embedHost = (yield* PonderConfig.PonderConfig).embedHost;
 	const dashboards: DashboardsFeature = { enabled: Option.isSome(embedHost), embedOrigin: Option.match(embedHost, { onNone: () => null, onSome: embedOriginOf }) };
-	return { user: { id, email, name, role, adminScope: Option.getOrNull(scope) }, credits, dashboards };
+	const adminScope = Option.getOrNull(scope);
+	return {
+		user: { id, email, name, role, adminScope },
+		credits,
+		dashboards,
+		...(!seen.includes("chat") && { welcome: true }),
+		...(adminScope && !seen.includes(adminScope) && { guide: adminScope }),
+	};
 });
 
 /** GET /api/skills: the skills that are on, for the $ menu. Names and descriptions, not the instructions. */
