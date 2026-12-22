@@ -40,7 +40,7 @@ watch(
 	},
 	{ immediate: true },
 );
-const reserveGuide = computed(() => guideArea.value && guideExpanded.value && !settingsOpen.value && (guideArea.value === "org" || guideTeams.value.length > 0));
+const reserveGuide = computed(() => guideArea.value && guideExpanded.value && (guideArea.value === "org" || guideTeams.value.length > 0));
 
 // The dialog's code loads after the first page, as it opens only from the account menu or its shortcut.
 const SettingsModal = defineAsyncComponent(() => import("./components/SettingsModal.vue"));

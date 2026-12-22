@@ -72,6 +72,7 @@ test("dismissing the welcome leaves later team and organisation promotions indep
 	await page.goto("/admin/");
 	const guide = page.getByRole("complementary", { name: "Getting started" });
 	await expect(guide.getByText("You’re a team admin")).toBeVisible();
+	await expect(guide.getByRole("button", { name: "Configure your system" })).toHaveCount(0);
 	await guide.getByText("View team members").click();
 	await expect(page).toHaveURL("/admin/teams/" + team);
 	await expect(guide.getByText("2 of 2")).toBeVisible();
@@ -89,14 +90,34 @@ test("dismissing the welcome leaves later team and organisation promotions indep
 	await toggle.click();
 	await expect(toggle).toHaveAttribute("aria-expanded", "false");
 	await toggle.click();
-	await guide.getByText("Check daily limits").click();
-	await expect(page).toHaveURL("/admin/people");
+	const configure = guide.getByRole("button", { name: /Configure your system/ });
+	await configure.click();
+	const settings = page.getByRole("dialog", { name: "Settings" });
+	await expect(settings.getByLabel("Default daily credits")).toBeVisible();
+	await expect(page).toHaveURL("/admin/");
+	await settings.getByRole("button", { name: "Close settings" }).click();
+	await expect(settings).toBeHidden();
 	await expect(guide.getByText("2 of 3")).toBeVisible();
 	const dismiss = page.waitForResponse(saved);
 	await guide.getByText("Dismiss guide").click();
 	expect((await dismiss).ok()).toBe(true);
 	await expect(guide).toHaveCount(0);
 	expect(await jsonOf(await page.request.get("/api/me"))).not.toHaveProperty("guide");
+});
+
+test("on phones an organisation admin can explore Settings from the guide and return to it", async ({ page, db, fake }) => {
+	const person = await firstSignIn(page, db, fake, uniqueEmail("phone admin"));
+	await db`update users set role = 'admin' where id = ${person.id}`;
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto("/admin/");
+	const guide = page.getByRole("complementary", { name: "Getting started" });
+	await guide.getByRole("button", { name: "Configure your system" }).click();
+	await expect(page).toHaveURL("/admin/settings");
+	await expect(page.getByLabel("Default daily credits")).toBeVisible();
+	await expect(guide.getByRole("button", { name: /Getting started/ })).toHaveAttribute("aria-expanded", "false");
+	await page.goBack();
+	await expect(page).toHaveURL("/admin/");
+	await expect(guide.getByText("2 of 3")).toBeVisible();
 });
 
 test("an organisation workspace offers ordinary chat too, with credit notices taking priority", async ({ page, db, fake }) => {

@@ -34,23 +34,27 @@ const tasks = computed(() =>
 			]
 		: [
 				{ label: "Open the overview", path: "/" },
-				{ label: "Check daily limits", path: "/people" },
+				{ label: "Configure your system", path: "/settings" },
 				{ label: counts.pendingRequests ? "Review credit requests" : "Find credit requests", path: "/requests" },
 			],
 );
 const complete = (path: string) => visited.value.has(path);
 const done = computed(() => tasks.value.filter((task) => complete(task.path)).length);
 const finished = computed(() => done.value === tasks.value.length);
-const visible = computed(() => !dismissed.value && !settingsOpen.value && (!team || guideTeams.value.length > 0));
+const visible = computed(() => !dismissed.value && (!team || guideTeams.value.length > 0));
 const title = computed(() => (finished.value ? "You’re all set" : team ? "You’re a team admin" : `Welcome to ${adminTitle.value}`));
 const description = computed(() =>
 	finished.value
 		? "Your team’s chats stay private."
 		: team
 			? "Open a team to see members, manage invitations and add people."
-			: "Manage access and daily credits here. You can see usage, while everyone’s chats stay private.",
+			: "Open Settings from your account menu to manage daily credits, branding and sign-in. Chats stay private.",
 );
 
+// Desktop opens a dialog without changing the route. Phones navigate to /settings.
+watch(settingsOpen, (open) => {
+	if (open && !team) visited.value.add("/settings");
+});
 watch(
 	() => route.path,
 	(path) => {
@@ -69,11 +73,12 @@ function dismiss() {
 	);
 }
 function afterLeave() {
-	// Keep the rail in place through the exit. Opening Settings also hides the guide temporarily.
+	// Keep the rail in place through the exit.
 	if (dismissed.value && viewer.value?.guide === props.area) delete viewer.value.guide;
 }
 function escape(event: KeyboardEvent) {
-	if (event.key !== "Escape" || event.defaultPrevented || !visible.value || !expanded.value || document.querySelector('[role="dialog"], [role="menu"]')) return;
+	if (event.key !== "Escape" || event.defaultPrevented || settingsOpen.value || !visible.value || !expanded.value || document.querySelector('[role="dialog"], [role="menu"]'))
+		return;
 	expanded.value = false;
 	toggle.value?.focus();
 }
@@ -116,7 +121,8 @@ onUnmounted(() => document.removeEventListener("keydown", escape));
 						v-for="task in tasks"
 						:key="task.path"
 						class="flex min-h-11 w-full items-center gap-2.5 rounded-4 px-2 text-start text-base-medium enabled:can-hover:hover:bg-surface-gray-1 disabled:text-ink-gray-6"
-						:disabled="complete(task.path)"
+						:aria-haspopup="task.path === '/settings' && !isMobile ? 'dialog' : undefined"
+						:disabled="complete(task.path) && task.path !== '/settings'"
 						@click="router.push(task.path)"
 					>
 						<span v-if="complete(task.path)" class="lucide-circle-check size-[18px] text-ink-green-6" aria-hidden="true" />
