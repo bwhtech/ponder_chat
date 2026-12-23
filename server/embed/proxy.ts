@@ -46,8 +46,7 @@ const REQUEST_DROPPED = new Set([
 
 /**
  * Headers that never come back from the Frappe site. Its cookies (`sid` above all) and its
- * frame rules: the embed host sets its own. The body is decoded on the way (undici), so its
- * encoding and length are not the site's any more. Service-Worker-Allowed would let a script
+ * frame rules: the embed host sets its own. Service-Worker-Allowed would let a script
  * of one site claim more of the embed origin, which all sites share (docs/adr/0002).
  */
 const RESPONSE_DROPPED = new Set([
@@ -55,8 +54,6 @@ const RESPONSE_DROPPED = new Set([
 	"set-cookie",
 	"content-security-policy",
 	"content-security-policy-report-only",
-	"content-encoding",
-	"content-length",
 	"transfer-encoding",
 	"connection",
 	"keep-alive",
@@ -67,6 +64,42 @@ const RESPONSE_DROPPED = new Set([
 	"cloudflare-cdn-cache-control",
 	"surrogate-control",
 ]);
+
+/** Dropped only when the proxy decodes or rewrites the body (e.g. HTML route-script injection). */
+const REWRITTEN_BODY_DROPPED = new Set(["content-encoding", "content-length"]);
+
+const ALLOWED_ENCODINGS = new Set(["br", "gzip", "deflate"]);
+
+/** Filters an incoming Accept-Encoding header to the supported passthrough subset (`br, gzip, deflate`). */
+export function sanitizeAcceptEncoding(header: string | null): string | null {
+	if (!header) return null;
+	const kept: string[] = [];
+	const seen = new Set<string>();
+	for (const part of header.split(",")) {
+		const [rawName, ...params] = part.split(";");
+		const name = rawName?.trim().toLowerCase() ?? "";
+		if (!ALLOWED_ENCODINGS.has(name) || seen.has(name)) continue;
+		const rejected = params.some((param) => {
+			const match = /^\s*q\s*=\s*([0-9.]+)\s*$/i.exec(param);
+			return match !== null && Number(match[1]) === 0;
+		});
+		if (rejected) continue;
+		seen.add(name);
+		kept.push(name);
+	}
+	return kept.length ? kept.join(", ") : null;
+}
+
+/**
+ * Whether a response is a cacheable static asset on the Frappe site: under `/assets/`, not
+ * HTML, and not a download attachment. Static assets use `private, no-cache` so reloads
+ * revalidate via ETag/Last-Modified (304) while site switches clear them via Clear-Site-Data.
+ */
+export function isStaticAsset(path: string, contentType: string | null, contentDisposition: string | null = null): boolean {
+	if (!path.startsWith("/assets/")) return false;
+	if (/^\s*attachment/i.test(contentDisposition ?? "")) return false;
+	return !(contentType ?? "").toLowerCase().startsWith("text/html");
+}
 
 /**
  * The address on the Frappe site for a request to the embed host: the same path and query,
@@ -90,19 +123,32 @@ export function upstreamHeaders(incoming: Headers, accessToken: string, frappeHo
 	incoming.forEach((value, name) => {
 		if (!REQUEST_DROPPED.has(name.toLowerCase())) headers.append(name, value);
 	});
+	const encoding = sanitizeAcceptEncoding(incoming.get("accept-encoding"));
+	if (encoding) headers.set("accept-encoding", encoding);
 	headers.set("authorization", `Bearer ${accessToken}`);
 	headers.set("host", frappeHost);
 	return headers;
 }
 
-/** The Frappe site's response headers, without its cookies, its frame rules and its encoding. */
-export function downstreamHeaders(upstream: Headers): Headers {
+export type DownstreamHeaderOptions = {
+	/** Keep content-encoding and content-length when streaming an unmodified upstream body. */
+	readonly passthrough?: boolean;
+	/** Allow conditional browser caching (`private, no-cache`) for static `/assets/` responses. */
+	readonly staticAsset?: boolean;
+};
+
+/** The Frappe site's response headers, without its cookies, frame rules, or CDN cache overrides. */
+export function downstreamHeaders(upstream: Headers, options: DownstreamHeaderOptions = {}): Headers {
 	const headers = new Headers();
 	upstream.forEach((value, name) => {
-		if (!RESPONSE_DROPPED.has(name.toLowerCase())) headers.append(name, value);
+		const lower = name.toLowerCase();
+		if (RESPONSE_DROPPED.has(lower)) return;
+		if (!options.passthrough && REWRITTEN_BODY_DROPPED.has(lower)) return;
+		headers.append(name, value);
 	});
-	// Every site shares these URLs. Even a static asset can belong to a different site on the next launch.
-	headers.set("cache-control", "no-store");
+	// Static assets revalidate with ETag/Last-Modified and are cleared on site switch via Clear-Site-Data.
+	// HTML pages, API answers, redirects, and errors always use no-store.
+	headers.set("cache-control", options.staticAsset ? "private, no-cache" : "no-store");
 	return headers;
 }
 

@@ -48,7 +48,22 @@ export const migrateDocuments = (sql: PgClient.PgClient) =>
 		yield* sql`alter table workspace_documents add column if not exists progress double precision`;
 		yield* sql`alter table workspace_documents add column if not exists stage text`;
 		yield* sql`create index if not exists workspace_documents_workspace on workspace_documents (workspace_id, created_at)`;
-		yield* sql`create index if not exists workspace_documents_reading on workspace_documents (reading_since) where status = 'reading'`;
+		// Widen legacy (reading_since) partial index to (workspace_id, reading_since) so readingWorkspaces is an index-only scan.
+		yield* sql.withTransaction(
+			Effect.gen(function* () {
+				yield* sql`select pg_advisory_xact_lock(hashtext('ponder:workspace-documents:reading-index'))`;
+				yield* sql.unsafe(`
+					do $$
+					declare
+						idx regclass := to_regclass(format('%I.workspace_documents_reading', current_schema()));
+					begin
+						if idx is not null and pg_get_indexdef(idx) not like '%(workspace_id, reading_since)%' then
+							drop index workspace_documents_reading;
+						end if;
+					end $$`);
+				yield* sql`create index if not exists workspace_documents_reading on workspace_documents (workspace_id, reading_since) where status = 'reading'`;
+			}),
+		);
 		// One document for each source: the same file added twice to a workspace is refused (Documents.upload).
 		yield* sql`create unique index if not exists workspace_documents_source on workspace_documents (workspace_id, source_id) where source_id is not null`;
 		yield* sql`

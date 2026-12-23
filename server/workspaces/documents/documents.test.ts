@@ -54,10 +54,15 @@ const app = new Hono<SignedInEnv>()
 		await next();
 	})
 	.route("/api/workspaces", workspacesApi);
-async function call<Body = unknown>(person: Who, method: string, path: string, body?: BodyInit) {
-	const response = await app.request(path, { method, headers: { "x-test-user": who[person] }, body });
+async function call<Body = unknown>(person: Who, method: string, path: string, body?: BodyInit, extraHeaders: Record<string, string> = {}) {
+	const response = await app.request(path, { method, headers: { "x-test-user": who[person], ...extraHeaders }, body });
 	const json = (response.headers.get("content-type") ?? "").includes("json");
-	return { status: response.status, body: json ? await jsonBody<Body>(response) : (undefined as Body), bytes: json ? null : new Uint8Array(await response.arrayBuffer()) };
+	return {
+		status: response.status,
+		headers: response.headers,
+		body: json ? await jsonBody<Body>(response) : (undefined as Body),
+		bytes: json ? null : new Uint8Array(await response.arrayBuffer()),
+	};
 }
 
 const pdf = (text: string) => new File([`%PDF-1.7\n${text}`], `${text}.pdf`, { type: "application/pdf" });
@@ -150,8 +155,10 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 	it("the workspace page shows what RAG Max reports: progress with its stage, then ready, with the cost recorded once", async () => {
 		const sourceId = await sourceOf(ids.manual);
 		rag.progress(sourceId, 0.4, "Read 2/5 pages, 1 with vision");
+		await documents((service) => service.refresh(ids.workspace, { force: true }));
 		assert.deepStrictEqual((await seenBy("bob"))[0].progress, { fraction: 0.4, stage: "Read 2/5 pages, 1 with vision" });
 		rag.settle(sourceId, "ready");
+		await documents((service) => service.refresh(ids.workspace, { force: true }));
 		const [ready] = await seenBy("bob");
 		assert.deepStrictEqual([ready.status, ready.progress, ready.error], ["ready", null, null]);
 		// Asked again, nothing changes and nothing is counted twice.
@@ -420,6 +427,23 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		const path = `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/2`;
 		const image = await call("bob", "GET", `${path}/image`);
 		assert.deepStrictEqual([image.status, [...image.bytes!.slice(0, 2)], image.bytes![4]], [200, [0xff, 0xd8], 2]);
+		const imageEtag = image.headers.get("etag");
+		assert.isString(imageEtag);
+		// Conditional revalidation returns 304 for authorized users and 404 for outsiders.
+		const cachedImage = await call("bob", "GET", `${path}/image`, undefined, { "if-none-match": imageEtag! });
+		assert.strictEqual(cachedImage.status, 304);
+		assert.strictEqual(cachedImage.headers.get("etag"), imageEtag);
+		assert.strictEqual((await call("dan", "GET", `${path}/image`, undefined, { "if-none-match": imageEtag! })).status, 404);
+
+		// Uploaded file endpoint also returns ETag and supports 304 revalidation after access check.
+		const filePath = `/api/workspaces/${ids.workspace}/documents/${ids.manual}/file`;
+		const fileRes = await call("bob", "GET", filePath);
+		assert.strictEqual(fileRes.status, 200);
+		const fileEtag = fileRes.headers.get("etag");
+		assert.isString(fileEtag);
+		assert.strictEqual((await call("bob", "GET", filePath, undefined, { "if-none-match": fileEtag! })).status, 304);
+		assert.strictEqual((await call("dan", "GET", filePath, undefined, { "if-none-match": fileEtag! })).status, 404);
+
 		const marks = await call<{ highlight: { x: number; y: number; w: number; h: number }[] }>(
 			"bob",
 			"GET",
@@ -431,6 +455,22 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.strictEqual((await call("dan", "GET", `/api/workspaces/${ids.other}/sources/${sourceId}/pages/2/image`)).status, 404);
 		assert.strictEqual((await call("bob", "GET", `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/99/image`)).status, 404);
 		assert.strictEqual((await call("bob", "GET", `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/x/image`)).status, 404);
+	});
+
+	it("widens workspace_documents_reading to (workspace_id, reading_since) idempotently", async () => {
+		const indexDef = () => database((sql) => sql<{ indexdef: string }>`select indexdef from pg_indexes where schemaname = ${schema} and indexname = 'workspace_documents_reading'`);
+		assert.include((await indexDef())[0]?.indexdef ?? "", "(workspace_id, reading_since)");
+		// Simulate an older database with the legacy (reading_since) index and re-run migration.
+		await database((sql) =>
+			Effect.gen(function* () {
+				yield* sql`drop index workspace_documents_reading`;
+				yield* sql`create index workspace_documents_reading on workspace_documents (reading_since) where status = 'reading'`;
+			}),
+		);
+		await runPromise(Workspaces.Workspaces.use((service) => service.migrate));
+		assert.include((await indexDef())[0]?.indexdef ?? "", "(workspace_id, reading_since)");
+		await runPromise(Workspaces.Workspaces.use((service) => service.migrate));
+		assert.include((await indexDef())[0]?.indexdef ?? "", "(workspace_id, reading_since)");
 	});
 
 	it("documents from before RAG Max are sent to it once: a PDF is read again, and a file of another type says why it is not", async () => {

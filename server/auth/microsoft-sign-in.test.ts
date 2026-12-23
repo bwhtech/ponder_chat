@@ -15,6 +15,7 @@ import { Client } from "pg";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { listenMicrosoft, MICROSOFT_CLIENT_SECRET, objectId } from "../../e2e/microsoft/server.ts";
 import * as AdminEvents from "../admin/AdminEvents.ts";
 import * as Branding from "../branding/Branding.ts";
@@ -585,6 +586,62 @@ describe.skipIf(!base)("Sign in with Microsoft", () => {
 				const refused = yield* Effect.flip(providers.saveEmail(false, anaId));
 				assert.strictEqual(refused.reason, "microsoft-off");
 				assert.isTrue((yield* providers.active).email);
+			}),
+		);
+
+		it.effect("evicts only the affected user or session on sign-out and ban, and never wipes other users on sign-in", () =>
+			Effect.gen(function* () {
+				const auth = yield* Auth.Auth;
+				const sql = yield* PgClient.PgClient;
+				yield* save({ enabled: true }, undefined);
+				const events: Auth.AuthInvalidation[] = [];
+				const off = auth.onInvalidate?.((event) => void events.push(event));
+				try {
+					const userA = person("cache-a");
+					const userB = person("cache-b");
+					yield* Invites.Invites.use((invites) => Effect.andThen(invites.allow(userA), invites.allow(userB)));
+
+					const { jar: jarA } = yield* signIn(userA);
+					const cookieHeaders = (jar: Jar) =>
+						new Headers({
+							host: HOST,
+							cookie: [...jar]
+								.filter(([name]) => name !== "ip")
+								.map(([name, value]) => `${name}=${value}`)
+								.join("; "),
+						});
+
+					const sessionA = Option.getOrThrow(yield* auth.session(cookieHeaders(jarA)));
+					events.length = 0;
+
+					// Signing in User B must NOT emit a global invalidation or wipe User A's cached session.
+					const { jar: jarB } = yield* signIn(userB);
+					assert.isFalse(events.some((event) => event.all === true));
+					const sessionB = Option.getOrThrow(yield* auth.session(cookieHeaders(jarB)));
+					// Delete User A's row directly in Postgres to prove User A is still served from SessionCache.
+					yield* sql`delete from sessions where id = ${sessionA.session.id}`;
+					assert.strictEqual(Option.getOrThrow(yield* auth.session(cookieHeaders(jarA))).user.id, sessionA.user.id);
+
+					// Re-sign User A in cleanly, warm cache, and sign out through Better Auth: User A is evicted immediately, User B stays cached.
+					const { jar: jarA2 } = yield* signIn(userA);
+					const sessionA2 = Option.getOrThrow(yield* auth.session(cookieHeaders(jarA2)));
+					events.length = 0;
+					const signedOut = yield* request(jarA2, "/api/auth/sign-out", { method: "POST" });
+					assert.strictEqual(signedOut.status, 200);
+					assert.isTrue(events.some((event) => event.sessionId === sessionA2.session.id));
+					assert.isTrue(Option.isNone(yield* auth.session(cookieHeaders(jarA2))));
+					// Promote User A to admin (via DB) and ban User B via Better Auth: User B is evicted immediately with userId event.
+					const { jar: adminJar } = yield* signIn(userA);
+					const adminSession = Option.getOrThrow(yield* auth.session(cookieHeaders(adminJar)));
+					yield* sql`update users set role = 'admin' where id = ${adminSession.user.id}`;
+					events.length = 0;
+					const banned = yield* request(adminJar, "/api/auth/admin/ban-user", { method: "POST", body: { userId: sessionB.user.id } });
+					assert.strictEqual(banned.status, 200);
+					assert.isTrue(events.some((event) => event.userId === sessionB.user.id));
+					assert.isTrue(Option.isNone(yield* auth.session(cookieHeaders(jarB))));
+				} finally {
+					off?.();
+				}
 			}),
 		);
 	});

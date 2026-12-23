@@ -48,6 +48,8 @@ export const migrateDashboards = Effect.fnUntraced(function* (sql: PgClient.PgCl
 			expires_at timestamptz not null
 		)`;
 	yield* sql`alter table dashboard_embed_launches add column if not exists ponder_session_id text not null default ''`;
+	yield* sql`alter table dashboard_embed_launches add column if not exists frappe_user text`;
+	yield* sql`alter table dashboard_embed_launches add column if not exists "system_user" boolean`;
 	yield* sql`create index if not exists dashboard_embed_launches_expires on dashboard_embed_launches (expires_at)`;
 	yield* attachConnectorKeys(sql);
 });
