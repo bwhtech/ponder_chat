@@ -5,6 +5,9 @@ import { client, unwrap, type Answer } from "./api";
 import { fromBoot } from "./boot";
 import { isRecord } from "./json";
 import { newThreadInHistory } from "./new-thread";
+import { invalidateRememberedNotes, prefetchRememberedNotes } from "./remembered-notes";
+import { prefetchReplyFeedback } from "./reply-feedback";
+import { invalidateReplySuggestions, prefetchReplySuggestions } from "./reply-suggestions";
 import { forgetThread, peekThread, readThread, threadFrom, writeThread, type CachedThread } from "./thread-cache";
 import { forgetChat, peekWorkspaceChats, writeWorkspaceChats } from "./workspaces/cache";
 import { openDashboardKey, openWorkspaceKey } from "./workspaces/store";
@@ -167,7 +170,16 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 		loadFailed.value = !fresh && listFor !== id;
 		askedFor.value = id;
 	}
-	watch([workspaceId, threads, chatsChanged], ask, { immediate: true });
+	// Only re-ask when this workspace's own threads change in the sidebar list, not on unrelated chats.
+	const workspaceThreadsKey = computed(() => {
+		const id = workspaceId();
+		if (!id) return "";
+		return threads.value
+			.filter((thread) => thread.workspaceId === id)
+			.map((thread) => `${thread.id}:${thread.updatedAt}:${thread.title}`)
+			.join("|");
+	});
+	watch([workspaceId, workspaceThreadsKey, chatsChanged], ask, { immediate: true });
 	const chats = computed(() => {
 		const id = workspaceId();
 		if (!id) return [];
@@ -259,6 +271,14 @@ async function load(id: string) {
 	if (token !== opening) return;
 	if (cached && !peeked) show(cached);
 
+	// On an uncached open, fetch auxiliary thread data in parallel with GET /api/threads/:id
+	// instead of waiting for ChatView to mount after the thread arrives.
+	if (!cached) {
+		prefetchRememberedNotes(id);
+		prefetchReplyFeedback(id);
+		prefetchReplySuggestions(id);
+	}
+
 	const fresh = await fetchThread(id, cached?.etag ?? null);
 	if (token !== opening) return;
 	loading.value = false;
@@ -277,6 +297,8 @@ async function load(id: string) {
  * another tab, or an earlier reply, went ahead of this page (ChatView.vue).
  */
 async function reload(id: string) {
+	invalidateRememberedNotes(id);
+	invalidateReplySuggestions(id);
 	const fresh = await fetchThread(id, null);
 	if (!fresh || fresh === "same" || id !== current.value) return;
 	show(fresh);
@@ -302,6 +324,8 @@ function prefetch(id: string) {
 
 /** The chat's own messages after a reply, so coming back to the thread is instant. */
 function remember(id: string, thread: Omit<CachedThread, "etag">) {
+	invalidateRememberedNotes(id);
+	invalidateReplySuggestions(id);
 	writeThread(id, { ...thread, etag: null });
 }
 
@@ -342,7 +366,15 @@ function show(thread: CachedThread) {
 }
 
 function sameThread(a: CachedThread, b: CachedThread) {
-	return a.running === b.running && !!a.failed === !!b.failed && JSON.stringify(a.messages) === JSON.stringify(b.messages);
+	if (a.running !== b.running || !!a.failed !== !!b.failed) return false;
+	if (a.messages === b.messages) return true;
+	if (a.messages.length !== b.messages.length) return false;
+	for (let index = 0; index < a.messages.length; index++) {
+		const left = a.messages[index]!;
+		const right = b.messages[index]!;
+		if (left.id !== right.id || left.role !== right.role || left.parts.length !== right.parts.length) return false;
+	}
+	return JSON.stringify(a.messages) === JSON.stringify(b.messages);
 }
 
 /** A new, empty thread. It joins the list when its first message goes out (added). */

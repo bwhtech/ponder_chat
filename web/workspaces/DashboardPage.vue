@@ -83,22 +83,50 @@ async function load() {
 	const mine = ++asked;
 	phase.value = { kind: "loading" };
 	try {
+		const hadSummary = Boolean(summary.value);
 		const id = await workspaceId();
-		void openingWorkspace(props.workspaceKey).then(
-			(found) => mine === asked && (detail.value = found),
-			() => undefined,
-		);
+		if (mine !== asked) return;
+		if (hadSummary) {
+			void openingWorkspace(props.workspaceKey).then(
+				(found) => mine === asked && (detail.value = found),
+				() => undefined,
+			);
+		}
+		const knownStatus = dashboard.value?.status;
+		const knownBlocked = knownStatus === "not_connected" || knownStatus === "disabled" || knownStatus === "needs_sign_in";
+		const launchKey = heading.value?.id ?? props.dashboardKey;
+		const pendingLaunch =
+			hadSummary && !knownBlocked
+				? launchDashboard(id, launchKey).then(
+						(result) => ({ settled: true as const, result }),
+						(error: unknown) => ({ settled: false as const, error }),
+					)
+				: undefined;
 		const found = await getDashboard(id, props.dashboardKey);
 		if (mine !== asked) return;
 		dashboard.value = found;
 		replaceDashboardKey(props.dashboardKey, found.slug);
 		if (found.status === "not_connected" || found.status === "disabled" || found.status === "needs_sign_in") return block(found.status);
-		await launch(mine);
+		if (pendingLaunch) {
+			const outcome = await pendingLaunch;
+			if (mine !== asked) return;
+			if (!outcome.settled) throw outcome.error;
+			applyLaunch(found, outcome.result);
+		} else {
+			await launch(mine);
+		}
 	} catch (error) {
 		if (mine !== asked) return;
 		if (isGone(error)) return gone();
 		phase.value = { kind: "failed", message: (error as Error).message };
 	}
+}
+
+function applyLaunch(shown: WorkspaceDashboard, result: Awaited<ReturnType<typeof launchDashboard>>) {
+	if (!result.ok) return block(result.reason, result.message);
+	currentPath.value = shown.path;
+	tabs.launched(result.frappeOrigin);
+	phase.value = { kind: "frame", launchUrl: result.launchUrl, embedOrigin: result.embedOrigin };
 }
 
 /** A launch URL, good once for a minute, into the frame; or why it can't open. */
@@ -110,10 +138,7 @@ async function launch(mine = ++asked) {
 	try {
 		const result = await launchDashboard(id, shown.id);
 		if (mine !== asked) return;
-		if (!result.ok) return block(result.reason, result.message);
-		currentPath.value = shown.path;
-		tabs.launched(result.frappeOrigin);
-		phase.value = { kind: "frame", launchUrl: result.launchUrl, embedOrigin: result.embedOrigin };
+		applyLaunch(shown, result);
 	} catch (error) {
 		if (mine !== asked) return;
 		if (isGone(error)) return gone();

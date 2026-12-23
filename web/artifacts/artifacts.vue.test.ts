@@ -14,7 +14,13 @@ import SlidesView from "./SlidesView.vue";
 const stubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
 	const slotted = (name: string, tag = "div") =>
-		vue.defineComponent({ name, setup: (_, { slots }) => () => vue.h(tag, { "data-stub": name }, slots.default?.()) });
+		vue.defineComponent({
+			name,
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h(tag, { "data-stub": name }, slots.default?.()),
+		});
 	const Response = vue.defineComponent({
 		name: "Response",
 		props: { content: { type: String, default: "" } },
@@ -228,16 +234,33 @@ describe("SlidesView", () => {
 });
 
 describe("HtmlView", () => {
-	it("runs the page, or shows its code while written or asked", () => {
-		const artifact: Artifact = { id: "h", kind: "html", title: "Page", content: "<p>Hi</p>", writing: false };
-		const preview = mount(HtmlView, { props: { artifact, view: "preview" }, global: { stubs: { CodeBlockContent: true } } });
-		expect(preview.find("iframe").exists()).toBe(true);
-		const writing = mount(HtmlView, {
-			props: { artifact: { ...artifact, writing: true }, view: "preview" },
-			global: { stubs: { CodeBlockContent: true } },
-		});
-		expect(writing.find("iframe").exists()).toBe(false);
-		expect(writing.find("[data-slot=code-block]").exists()).toBe(true);
+	it("runs the page, or shows its code while written or asked, throttling updates while streaming", async () => {
+		vi.useFakeTimers();
+		try {
+			const artifact: Artifact = { id: "h", kind: "html", title: "Page", content: "<p>Hi</p>", writing: false };
+			const preview = mount(HtmlView, { props: { artifact, view: "preview" }, global: { stubs: { CodeBlockContent: true } } });
+			expect(preview.find("iframe").exists()).toBe(true);
+
+			const writing = mount(HtmlView, {
+				props: { artifact: { ...artifact, content: "<p>A", writing: true }, view: "preview" },
+			});
+			expect(writing.find("iframe").exists()).toBe(false);
+			expect(writing.find("[data-slot=code-block]").exists()).toBe(true);
+			expect(writing.find("[data-stub=CodeBlockContent]").attributes("code")).toBe("<p>A");
+
+			await writing.setProps({ artifact: { ...artifact, content: "<p>AB</p>", writing: true } });
+			expect(writing.find("[data-stub=CodeBlockContent]").attributes("code")).toBe("<p>A");
+			vi.advanceTimersByTime(200);
+			await nextTick();
+			expect(writing.find("[data-stub=CodeBlockContent]").attributes("code")).toBe("<p>AB</p>");
+
+			await writing.setProps({ artifact: { ...artifact, content: "<p>ABC</p>", writing: false }, view: "code" });
+			expect(writing.find("[data-stub=CodeBlockContent]").attributes("code")).toBe("<p>ABC</p>");
+			writing.unmount();
+			preview.unmount();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

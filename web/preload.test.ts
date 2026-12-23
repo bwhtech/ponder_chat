@@ -73,6 +73,15 @@ describe("prefetchChat", () => {
 		expect(fetchStub.mock.calls[1]?.[1]).toMatchObject({ mode: "cors", credentials: "same-origin", priority: "low" });
 		expect(prefetchLinks()).toHaveLength(0);
 	});
+
+	it("skips idle prefetch when Data Saver is enabled", () => {
+		prefetchSupported(true);
+		vi.stubGlobal("navigator", { connection: { saveData: true } });
+		mocks.fromBoot.mockReturnValue(["/a.js"]);
+		prefetchChat();
+		expect(prefetchLinks()).toHaveLength(0);
+		expect(mocks.loadChatSdk).not.toHaveBeenCalled();
+	});
 });
 
 describe("afterLoad", () => {

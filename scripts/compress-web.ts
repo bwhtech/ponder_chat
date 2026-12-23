@@ -14,7 +14,7 @@ const brotliAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
 
 const ROOT = "dist";
-const TEXT = /\.(js|css|svg|json|webmanifest|txt|html)$/;
+const TEXT = /\.(m?js|css|svg|json|webmanifest|txt|html)$/;
 
 const paths = [...walk(ROOT)].filter((file) => TEXT.test(file));
 const stats = await Promise.all(
