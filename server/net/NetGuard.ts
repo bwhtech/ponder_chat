@@ -183,7 +183,7 @@ export async function guardedRequest(guard: Pick<NetGuard["Service"], "privateNe
 		if (url.protocol !== "https:") throw new Error("Only https addresses can be used.");
 		assertPublicHost(url);
 	}
-	const body = init.body == null ? undefined : init.body instanceof Uint8Array ? init.body : Readable.from(init.body);
+	const body = init.body == null ? undefined : init.body instanceof Uint8Array ? init.body : Readable.from(webStreamChunks(init.body));
 	const flatHeaders: string[] = [];
 	init.headers.forEach((value, name) => {
 		flatHeaders.push(name, value);
@@ -205,6 +205,20 @@ export async function guardedRequest(guard: Pick<NetGuard["Service"], "privateNe
 		}
 	}
 	return { status: response.statusCode, headers, body: response.body };
+}
+
+/** Iterates a Web ReadableStream for Node's `Readable.from` without relying on DOM AsyncIterable lib types. */
+async function* webStreamChunks(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+	const reader = stream.getReader();
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return;
+			yield value;
+		}
+	} finally {
+		reader.releaseLock();
+	}
 }
 
 const make = Effect.gen(function* () {

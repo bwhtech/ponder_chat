@@ -677,11 +677,13 @@ describe.skipIf(!base)("the routes that read Postgres", () => {
 		await client.query(`create schema ${schema}`);
 		await client.query(`create table ${schema}.charged_runs ("user" text, created_at timestamptz, model text, function_id text, cost_usd numeric)`);
 		await client.query(`insert into ${schema}.charged_runs values ('ana', now(), 'm/one', null, 0.012), ('bob', now(), 'm/one', null, 5)`);
-		await client.query(`create table ${schema}.threads (id text, owner text, title text, updated_at timestamptz, messages jsonb, search tsvector, deleted_at timestamptz)`);
+		await client.query(
+			`create table ${schema}.threads (id text, owner text, title text, first_text text, updated_at timestamptz, messages jsonb, search tsvector, deleted_at timestamptz)`,
+		);
 		await client.query(
 			`insert into ${schema}.threads values
-				('t1', 'ana', 'Garden plans', now(), '[{"role":"user","parts":[{"type":"text","text":"Which tomatoes grow best in shade?"}]}]', to_tsvector('simple', 'Garden plans tomatoes shade')),
-				('t2', 'bob', 'Tomatoes too', now(), '[]', to_tsvector('simple', 'tomatoes'))`,
+				('t1', 'ana', 'Garden plans', 'Which tomatoes grow best in shade?', now(), '[{"role":"user","parts":[{"type":"text","text":"Which tomatoes grow best in shade?"}]}]', to_tsvector('simple', 'Garden plans tomatoes shade')),
+				('t2', 'bob', 'Tomatoes too', null, now(), '[]', to_tsvector('simple', 'tomatoes'))`,
 		);
 		await client.end();
 	});
