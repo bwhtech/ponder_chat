@@ -2,8 +2,9 @@ import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 import type { ModelMessage, ToolResultPart } from "ai";
 import type { CompactRequest } from "../compaction/compaction.ts";
-import { addEstimates, budgetFor, countTokens, estimate, estimateTokens, measuredRatio, type Budget, type Estimate } from "../compaction/tokens.ts";
+import { addEstimates, budgetFor, countTokens, estimateTokens, measuredRatio, type Budget, type Estimate } from "../compaction/tokens.ts";
 import { trimResult } from "./context.ts";
+import { estimateWithFiles } from "./deferred-files.ts";
 import { compactStep } from "./steps.ts";
 import type { ThreadContext } from "./thread-messages.ts";
 
@@ -38,6 +39,8 @@ export class ContextGuard {
 	/** How many prompt messages the last estimate counted. */
 	private seen = 0;
 	private turnCompacted = false;
+	/** Reused on step 1 when initialMessages did not compact and no approvals ran. */
+	private initialCache?: { instructions: string; messages: ModelMessage[]; estimate: Estimate };
 
 	constructor(
 		private base: Base,
@@ -54,7 +57,10 @@ export class ContextGuard {
 	async initialMessages(instructions: string): Promise<ModelMessage[]> {
 		const envelope = estimateTokens(instructions) + this.toolTokens;
 		const total = addEstimates(this.context.estimate, { text: envelope, media: 0 });
-		if (countTokens(total, this.ratio) <= this.budget.trigger) return this.context.messages;
+		if (countTokens(total, this.ratio) <= this.budget.trigger) {
+			this.initialCache = { instructions, messages: this.context.messages, estimate: total };
+			return this.context.messages;
+		}
 		const result = await compactStep(this.writable, this.request("start", envelope));
 		if (result.kind === "compacted" || result.kind === "left-out") return result.messages;
 		if (result.kind === "over-limit" || this.ratio * total.text > this.budget.limit) throw this.tooLong("message");
@@ -67,21 +73,33 @@ export class ContextGuard {
 	 * messages it returns replace the reply's messages for this call and the next.
 	 */
 	async beforeCall(instructions: string, messages: ModelMessage[], { first, measured }: { first: boolean; measured: number }): Promise<ModelMessage[]> {
+		if (first && this.initialCache && this.initialCache.instructions === instructions && this.initialCache.messages === messages) {
+			this.estimate = this.initialCache.estimate;
+			this.seen = messages.length + 1;
+			this.initialCache = undefined;
+			return messages;
+		}
+		this.initialCache = undefined;
 		const prompt: ModelMessage[] = [{ role: "system", content: instructions }, ...messages];
-		const kept = await this.keepInside(prompt, first ? 0 : measured, first ? "message" : "reply");
-		this.estimate = this.estimateOf(kept);
+		const { kept, estimate } = await this.keepInside(prompt, first ? 0 : measured, first ? "message" : "reply");
+		this.estimate = estimate ?? this.estimateOf(kept);
 		this.seen = kept.length;
 		return kept === prompt ? messages : kept.slice(1);
 	}
 
-	private async keepInside(messages: ModelMessage[], measured: number, what: "message" | "reply") {
+	private async keepInside(messages: ModelMessage[], measured: number, what: "message" | "reply"): Promise<{ kept: ModelMessage[]; estimate?: Estimate }> {
 		if (measured > 0) this.ratio = measuredRatio(measured, this.estimate) ?? this.ratio;
-		const tokens = measured > 0 ? measured + countTokens(estimate(messages.slice(this.seen)), this.ratio) : countTokens(this.estimateOf(messages), this.ratio);
-		if (tokens <= this.budget.trigger) return messages;
+		const initial = measured > 0 ? undefined : this.estimateOf(messages);
+		const tokens = measured > 0 ? measured + countTokens(estimateWithFiles(messages.slice(this.seen)), this.ratio) : countTokens(initial!, this.ratio);
+		if (tokens <= this.budget.trigger) return { kept: messages, estimate: initial };
 		let prompt = await this.compactTurn(messages);
-		if (countTokens(this.estimateOf(prompt), this.ratio) > this.budget.trigger) prompt = trimEarlierSteps(prompt);
-		if (this.ratio * this.estimateOf(prompt).text > this.budget.limit) throw this.tooLong(what);
-		return prompt;
+		let promptEstimate = this.estimateOf(prompt);
+		if (countTokens(promptEstimate, this.ratio) > this.budget.trigger) {
+			prompt = trimEarlierSteps(prompt);
+			promptEstimate = this.estimateOf(prompt);
+		}
+		if (this.ratio * promptEstimate.text > this.budget.limit) throw this.tooLong(what);
+		return { kept: prompt, estimate: promptEstimate };
 	}
 
 	/** Summarizes everything before the current turn, once a reply, when that can bring the call under the trigger. */
@@ -93,15 +111,15 @@ export class ContextGuard {
 		// A summary that can't bring the call under the trigger is only a second charge.
 		if (!foldCanFit(messages, { system, turn, toolTokens: this.toolTokens, ratio: this.ratio, trigger: this.budget.trigger })) return messages;
 		this.turnCompacted = true;
-		const envelope = estimate(messages.slice(0, system)).text + this.toolTokens;
-		const result = await compactStep(this.writable, { ...this.request("turn", envelope), turn: estimate(messages.slice(turn)) });
+		const envelope = estimateWithFiles(messages.slice(0, system)).text + this.toolTokens;
+		const result = await compactStep(this.writable, { ...this.request("turn", envelope), turn: estimateWithFiles(messages.slice(turn)) });
 		if (result.kind !== "compacted" && result.kind !== "left-out") return messages;
 		return [...messages.slice(0, system), ...result.messages, ...messages.slice(turn)];
 	}
 
 	/** A prompt's estimate, with the tools, which go with every call. */
 	private estimateOf(prompt: Prompt) {
-		return addEstimates(estimate(prompt), { text: this.toolTokens, media: 0 });
+		return addEstimates(estimateWithFiles(prompt), { text: this.toolTokens, media: 0 });
 	}
 
 	private request(mode: CompactRequest["mode"], envelope: number): CompactRequest {
@@ -123,11 +141,11 @@ export class ContextGuard {
  * current turn stay, and so do the files, which the summary message carries (and media
  * alone never drops). So a large PDF that is over the trigger by itself is not folded again.
  */
-export function foldCanFit(
-	prompt: Prompt,
-	{ system, turn, toolTokens, ratio, trigger }: { system: number; turn: number; toolTokens: number; ratio: number; trigger: number },
-) {
-	const kept = addEstimates(estimate(prompt.slice(0, system)), estimate(prompt.slice(turn)), { text: toolTokens, media: estimate(prompt.slice(system, turn)).media });
+export function foldCanFit(prompt: Prompt, { system, turn, toolTokens, ratio, trigger }: { system: number; turn: number; toolTokens: number; ratio: number; trigger: number }) {
+	const kept = addEstimates(estimateWithFiles(prompt.slice(0, system)), estimateWithFiles(prompt.slice(turn)), {
+		text: toolTokens,
+		media: estimateWithFiles(prompt.slice(system, turn)).media,
+	});
 	return countTokens(kept, ratio) <= trigger;
 }
 

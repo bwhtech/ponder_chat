@@ -97,7 +97,7 @@ class ReplyLoop {
 	 * ask_sources found an answer, which the page shows as it is (the call's result), so no model writes again.
 	 */
 	private async runToolCalls(calls: ModelToolCall[]) {
-		const planned = await planToolCallsStep(this.reply.tools.turn, calls, this.messages);
+		const planned = await planToolCallsStep(this.reply.tools.turn, calls, planContextMessages(this.messages));
 		const asks = planned.filter((plan) => plan.ask).map((plan) => plan.call);
 		const outcomes = await Promise.all(planned.filter((plan) => !plan.ask).map((plan) => this.outcomeOf(plan)));
 		this.messages = [...this.messages, ...toolMessage(outcomes)];
@@ -139,7 +139,7 @@ class ReplyLoop {
 		if (!this.reply.tools.approvable.includes(call.toolName)) return refused(`Tool "${call.toolName}" does not require approval`);
 		const signed = { approvalId: request.approvalId, toolCallId: call.toolCallId, toolName: call.toolName, input: call.input };
 		if (!(await verifyApprovalStep(signed, request.signature))) return refused("The approval is not valid, so the call did not run.");
-		const [planned] = await planToolCallsStep(this.reply.tools.turn, [call], this.messages, true);
+		const [planned] = await planToolCallsStep(this.reply.tools.turn, [call], planContextMessages(this.messages), true);
 		return this.outcomeOf(planned!);
 	}
 
@@ -218,6 +218,56 @@ function runToolStep(step: Exclude<StepCall, { tool: "sources" }>, { threadId, o
 		case "create_schedule":
 			return createScheduleStep(step.input, owner).catch(interruptedOrThrow);
 	}
+}
+
+/**
+ * Strips the conversation down to the tiny subset of parts planToolCallsStep inspects:
+ * web_search calls in the current turn (searchesBefore), web_search result URLs
+ * (needsFetchApproval), and connector_call approvals/results (approvedIn). Avoids
+ * serializing full chat history, artifacts, and files into every planning step.
+ */
+export function planContextMessages(messages: ModelMessage[]): ModelMessage[] {
+	const lastUser = messages.map((message) => message.role).lastIndexOf("user");
+	const summary: ModelMessage[] = [];
+	for (let index = 0; index < messages.length; index++) {
+		const message = messages[index]!;
+		if (index === lastUser) {
+			summary.push({ role: "user", content: "" });
+			continue;
+		}
+		if (message.role === "assistant" && Array.isArray(message.content)) {
+			const kept: Exclude<typeof message.content, string> = [];
+			for (const part of message.content) {
+				if (part.type === "tool-call" && part.toolName === "web_search" && index > lastUser) {
+					kept.push({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: {} });
+				} else if (part.type === "tool-call" && part.toolName === "connector_call") {
+					kept.push({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: part.input });
+				} else if (part.type === "tool-approval-request") {
+					kept.push({ type: "tool-approval-request", approvalId: part.approvalId, toolCallId: part.toolCallId });
+				}
+			}
+			if (kept.length) summary.push({ role: "assistant", content: kept });
+			continue;
+		}
+		if (message.role === "tool" && Array.isArray(message.content)) {
+			const kept: typeof message.content = [];
+			for (const part of message.content) {
+				if (part.type === "tool-approval-response") {
+					kept.push({ type: "tool-approval-response", approvalId: part.approvalId, approved: part.approved });
+				} else if (part.type === "tool-result" && part.toolName === "web_search" && part.output.type === "json") {
+					const results = (part.output.value as { results?: { url?: unknown }[] } | null)?.results;
+					const urls = (results ?? []).flatMap((item) => (typeof item?.url === "string" ? [{ url: item.url }] : []));
+					if (urls.length) {
+						kept.push({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, output: { type: "json", value: { results: urls } } });
+					}
+				} else if (part.type === "tool-result" && part.toolName === "connector_call") {
+					kept.push({ type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, output: { type: "text", value: "" } });
+				}
+			}
+			if (kept.length) summary.push({ role: "tool", content: kept });
+		}
+	}
+	return summary;
 }
 
 /**

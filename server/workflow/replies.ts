@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { AUTO_MODEL_ID, isAuto } from "../../shared/auto-model.ts";
@@ -231,7 +230,15 @@ export class Replies extends Context.Service<
 >()("ponder/workflow/Replies") {}
 
 /** The services of reply.ts and thread-title.ts, which the methods run on. */
-type Uses = Threads.Threads | ThreadRuns.ThreadRuns | WorkflowRuns.WorkflowRuns | Memory.Memory | PonderConfig.PonderConfig | OpenRouterKey.OpenRouterKey | PgClient.PgClient | Settings.Settings;
+type Uses =
+	| Threads.Threads
+	| ThreadRuns.ThreadRuns
+	| WorkflowRuns.WorkflowRuns
+	| Memory.Memory
+	| PonderConfig.PonderConfig
+	| OpenRouterKey.OpenRouterKey
+	| PgClient.PgClient
+	| Settings.Settings;
 
 /** What a page reads at the end of a reply whose run ended without saving it. */
 const ENDED_ERROR = "This reply could not finish. Retry, or choose another model.";
@@ -275,22 +282,8 @@ const make = Effect.gen(function* () {
 	const mayUse = (threadId: string, owner: string) => Effect.map(ownerOf(threadId), (found) => Option.getOrElse(found, () => owner) === owner);
 
 	/**
-	 * The chat's workspace: the one a new chat's first message names, else the one the chat
-	 * has. Checked on every message, so a person who was removed can no longer send. Under
-	 * the thread's lock: two first messages sent at once both use the workspace that the
-	 * first of them saved, never the one the second names.
-	 */
-	const workspaceFor = Effect.fnUntraced(function* (input: StartInput) {
-		const isNew = Option.isNone(yield* ownerOf(input.threadId));
-		const workspaceId = isNew ? input.workspaceId : Option.getOrUndefined(yield* threads.workspaceOf(input.threadId));
-		if (!workspaceId) return { workspaceId: undefined, isNew };
-		if (atLeast(yield* workspaces.accessOf(input.owner, workspaceId), "ask")) return { workspaceId, isNew };
-		return yield* isNew ? new Workspaces.WorkspaceNotFound({ workspaceId }) : new WorkspaceAccessLost({ threadId: input.threadId });
-	});
-
-	/**
 	 * Saves the thread. A new chat joins its workspace in one transaction with the workspace
-	 * locked and checked again (Workspaces.admit): a delete that came after workspaceFor wins,
+	 * locked and checked again (Workspaces.admit): a delete that came after workspace check wins,
 	 * and the chat is not saved into a workspace that let its chats go.
 	 */
 	const saveThread = (input: StartInput, messages: UIMessage[], workspaceId: string | undefined, isNew: boolean) => {
@@ -332,8 +325,9 @@ const make = Effect.gen(function* () {
 	 */
 	const answeredAgain = Effect.fnUntraced(function* (threadId: string, owner: string, asked: UIMessage, answers: Answer[]) {
 		yield* Effect.logWarning(`replies: thread ${threadId} answered approvals that were used already or are not asked; nothing runs`);
-		let messages = yield* threads.load(threadId);
-		if (Option.isNone(yield* runs.active(threadId))) {
+		let [messages, latestOpt] = yield* Effect.all([threads.load(threadId), runs.latest(threadId)], { concurrency: "unbounded" });
+		const latest = Option.getOrUndefined(latestOpt);
+		if (!latest || latest.finished) {
 			const at = messages.findIndex((message) => message.id === asked.id && message.role === "assistant");
 			const settled = at === -1 ? undefined : withUncertainOutcomes(messages[at]!, answers);
 			if (settled) {
@@ -342,7 +336,6 @@ const make = Effect.gen(function* () {
 			}
 		}
 		const saved = messages.find((message) => message.id === asked.id && message.role === "assistant");
-		const latest = Option.getOrUndefined(yield* runs.latest(threadId));
 		return { runId: latest?.runId ?? asked.id, model: latest?.model ?? "", followed: true, stream: chunkStream(settledChunks(saved, asked)) };
 	});
 
@@ -361,19 +354,43 @@ const make = Effect.gen(function* () {
 	/** Under the thread's lock: the run that answers the thread, a new one or the one already going. */
 	const startRun = Effect.fnUntraced(function* (input: StartInput, model: Models.ChatModel, python: boolean, requested: number) {
 		const { threadId, owner, messages } = input;
-		const { workspaceId, isNew } = yield* workspaceFor(input);
+		const [loadedThread, latestOpt] = yield* Effect.all(
+			[
+				threads.loadWithMeta
+					? threads.loadWithMeta(threadId)
+					: Effect.gen(function* () {
+							const foundOwner = yield* ownerOf(threadId);
+							if (Option.isNone(foundOwner)) return Option.none<Threads.LoadedThread>();
+							const [workspace, saved] = yield* Effect.all([threads.workspaceOf(threadId), threads.load(threadId)], { concurrency: "unbounded" });
+							return Option.some<Threads.LoadedThread>({
+								owner: foundOwner.value,
+								workspaceId: Option.getOrNull(workspace),
+								deletedAt: null,
+								messages: saved,
+							});
+						}),
+				runs.latest(threadId),
+			],
+			{ concurrency: "unbounded" },
+		);
+		const isNew = Option.isNone(loadedThread);
+		const workspaceId = isNew ? input.workspaceId : (loadedThread.value.workspaceId ?? undefined);
+		if (workspaceId && !atLeast(yield* workspaces.accessOf(owner, workspaceId), "ask")) {
+			return yield* isNew ? new Workspaces.WorkspaceNotFound({ workspaceId }) : new WorkspaceAccessLost({ threadId });
+		}
 		// A Dashboard of the chat's own Workspace only, as the server reads it; any other is left out, not refused.
 		const dashboard = input.dashboardContext && workspaceId ? Option.getOrUndefined(yield* dashboards.contextFor(owner, workspaceId, input.dashboardContext)) : undefined;
 		const continued = continuedFrom(messages);
-		const previous = Option.getOrUndefined(yield* runs.active(threadId));
+		const latest = Option.getOrUndefined(latestOpt);
+		const previous = latest && !latest.finished ? latest : undefined;
 		if (previous && sameContinuation(previous.continued, continued)) return { runId: previous.runId, model: previous.model, followed: true };
 		if ((yield* runs.inFlight(owner, threadId)) >= MAX_REPLIES_IN_FLIGHT) return yield* new TooManyReplies();
 		// Before anything is stopped or saved: the stale page's thread must not replace the saved one.
 		const asked = continued ? messages.at(-1)! : undefined;
 		const answers = asked ? answersIn(asked) : [];
-		const saved = isNew ? [] : yield* threads.load(threadId);
+		const saved = Option.match(loadedThread, { onNone: (): UIMessage[] => [], onSome: (found) => found.messages });
 		if (asked && answers.length && !stillAsked(findAssistant(saved, asked.id), answers)) return yield* answeredAgain(threadId, owner, asked, answers);
-		const replyId = replyOf(Option.getOrUndefined(yield* runs.latest(threadId)));
+		const replyId = replyOf(latest);
 		// A new message from a page that does not have the reply being written never saw that
 		// reply, such as a second tab: the cancel would save the reply before the page's message.
 		const last = messages.at(-1);
@@ -390,7 +407,7 @@ const make = Effect.gen(function* () {
 			return yield* sentBehind(threadId);
 		}
 		// A continued run is a trace of its own that links to the run it carries on (server/tracing/reply-trace.ts).
-		const carriesOn = continued && tracingOn() ? Option.getOrUndefined(yield* runs.latest(threadId))?.runId : undefined;
+		const carriesOn = continued && tracingOn() ? latest?.runId : undefined;
 		const runId = yield* Effect.gen(function* () {
 			// The run reads the thread from the database, so it is saved first.
 			yield* saveThread(input, merged, workspaceId, isNew);
@@ -448,13 +465,19 @@ const make = Effect.gen(function* () {
 		const refused = refusedMessage(messages.at(-1));
 		if (refused) return yield* new MessageRefused({ reason: refused });
 		const checking = yield* Clock.currentTimeMillis;
-		const status = yield* credits.status(owner);
+		const status = yield* credits.check ? credits.check(owner) : credits.status(owner);
 		const checked = yield* Clock.currentTimeMillis;
-		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checked) / 3_600_000)), org: status.orgLimitReached });
-		const savedOwner = yield* ownerOf(threadId);
-		if (Option.getOrElse(savedOwner, () => owner) !== owner) return yield* new ThreadNotYours({ threadId });
-		// A page left open on a chat that went to the trash: its id stays taken, and nothing is saved into it.
-		if (Option.isSome(savedOwner) && (yield* threads.inTrash(threadId))) return yield* new ThreadNotYours({ threadId });
+		if (status.remaining <= 0)
+			return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checked) / 3_600_000)), org: status.orgLimitReached });
+		if (threads.meta) {
+			const meta = yield* threads.meta(threadId);
+			// Someone else's thread, or a page left open on a chat that went to the trash.
+			if (Option.isSome(meta) && (meta.value.owner !== owner || meta.value.deletedAt !== null)) return yield* new ThreadNotYours({ threadId });
+		} else {
+			const savedOwner = yield* ownerOf(threadId);
+			if (Option.getOrElse(savedOwner, () => owner) !== owner) return yield* new ThreadNotYours({ threadId });
+			if (Option.isSome(savedOwner) && (yield* threads.inTrash(threadId))) return yield* new ThreadNotYours({ threadId });
+		}
 		const model = yield* models.pick(input.model);
 		const python = yield* sandbox.ready;
 		const continued = continuedFrom(messages);
@@ -485,9 +508,10 @@ const make = Effect.gen(function* () {
 	const startUnattended = Effect.fn("Replies.startUnattended")(function* (input: UnattendedInput) {
 		const { threadId, owner, workspaceId } = input;
 		if (!(yield* isActive(owner))) return yield* new AccountDisabled({ owner });
-		const status = yield* credits.status(owner);
+		const status = yield* credits.check ? credits.check(owner) : credits.status(owner);
 		const checkedAt = yield* Clock.currentTimeMillis;
-		if (status.remaining <= 0) return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checkedAt) / 3_600_000)), org: status.orgLimitReached });
+		if (status.remaining <= 0)
+			return yield* new OutOfCredits({ hours: Math.max(1, Math.ceil((new Date(status.resetsAt).getTime() - checkedAt) / 3_600_000)), org: status.orgLimitReached });
 		const model = yield* exactModel(input.model);
 		const python = yield* sandbox.ready;
 		const messages: UIMessage[] = [{ id: input.messageId, role: "user", parts: [{ type: "text", text: input.prompt }], metadata: { web: input.web } }];
@@ -535,7 +559,9 @@ const make = Effect.gen(function* () {
 	const follow = Effect.fn("Replies.follow")(function* (id: string, owner: string, uiStartIndex: number = 0) {
 		const run = Option.getOrUndefined(yield* runs.latest(id));
 		if (!run || !(yield* mayUse(run.threadId, owner))) return Option.none<Reply>();
-		const stream = yield* provided(replyStream(run.runId, run.model, { uiStartIndex, untilTail: run.cancelled || run.failed, continued: run.continued })).pipe(inReplyTrace(run.runId));
+		const stream = yield* provided(replyStream(run.runId, run.model, { uiStartIndex, untilTail: run.cancelled || run.failed, continued: run.continued })).pipe(
+			inReplyTrace(run.runId),
+		);
 		return Option.some<Reply>({ runId: run.runId, stream });
 	});
 
@@ -586,7 +612,7 @@ const make = Effect.gen(function* () {
 	});
 
 	const emptyTrash = Effect.fn("Replies.emptyTrash")(function* (owner: string) {
-		const removed = yield* Effect.forEach(yield* threads.trashed(owner), (thread) => remove(thread.id, owner));
+		const removed = yield* Effect.forEach(yield* threads.trashed(owner), (thread) => remove(thread.id, owner), { concurrency: 4 });
 		return removed.filter(Boolean).length;
 	});
 
@@ -595,7 +621,12 @@ const make = Effect.gen(function* () {
 	}).pipe(Effect.withSpan("Replies.removeExpired"));
 
 	const whenFinished = Effect.fn("Replies.whenFinished")(function* (threadId: string, timeout: number = 10_000) {
-		yield* runs.active(threadId).pipe(Effect.repeat({ while: Option.isSome, schedule: Schedule.spaced("250 millis") }), Effect.timeoutOption(timeout));
+		if (runs.awaitFinished) {
+			yield* runs.awaitFinished(threadId, timeout);
+			return;
+		}
+		if (Option.isNone(yield* runs.active(threadId))) return;
+		yield* Effect.sleep(timeout);
 	});
 
 	const finishEndedRun = Effect.fnUntraced(function* (run: ThreadRun) {
@@ -632,7 +663,9 @@ const make = Effect.gen(function* () {
 	 * no longer has, or a stream it refuses, is logged: the reply is saved either way.
 	 */
 	const endStream = (runId: string, error?: string) =>
-		workflow.endStream(runId, error).pipe(Effect.catchTags({ WorkflowFailed: (failure) => Effect.logWarning(`replies: could not end the stream of run ${runId}:`, problem(failure.cause)) }));
+		workflow
+			.endStream(runId, error)
+			.pipe(Effect.catchTags({ WorkflowFailed: (failure) => Effect.logWarning(`replies: could not end the stream of run ${runId}:`, problem(failure.cause)) }));
 
 	const finishEndedRuns = Effect.gen(function* () {
 		for (const run of yield* runs.unfinished) {

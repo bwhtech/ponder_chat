@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { resolveFileParts } from "./file-context.ts";
 import * as Files from "./files.ts";
+import { parseDeferredFileUrl } from "./workflow/deferred-files.ts";
 
 const MB = 1024 * 1024;
 /** Every id is a PDF of `size` bytes, and each load is counted. */
@@ -55,6 +56,64 @@ describe("resolveFileParts", () => {
 			const resolved = yield* resolveFileParts([reply], "owner", { pdfAsText: false }).pipe(Effect.provideService(Files.Files, files));
 			assert.deepStrictEqual(resolved, [reply]);
 			assert.lengthOf(loads, 0);
+		}),
+	);
+
+	it.effect("metadata-first skips downloading bytes for spreadsheets, cached PDFs, and deferred binary files", () =>
+		Effect.gen(function* () {
+			const byteFetches: string[] = [];
+			const metaById = new Map<string, Files.FileMeta>([
+				["sheet", { id: "sheet", owner: "owner", name: "sales.xlsx", media_type: Files.SPREADSHEET_TYPES.xlsx, size: 5 * MB, text: null }],
+				["cached-pdf", { id: "cached-pdf", owner: "owner", name: "report.pdf", media_type: "application/pdf", size: 8 * MB, text: "Quarterly revenue grew 20%." }],
+				["img1", { id: "img1", owner: "owner", name: "chart.png", media_type: "image/png", size: 20 * MB, text: null }],
+				["img2", { id: "img2", owner: "owner", name: "photo.png", media_type: "image/png", size: 20 * MB, text: null }],
+				["notes", { id: "notes", owner: "owner", name: "notes.txt", media_type: "text/plain", size: 12, text: null }],
+			]);
+			const files = Files.Files.of({
+				migrate: Effect.void,
+				save: () => Effect.die("not used"),
+				store: () => Effect.die("not used"),
+				load: () => Effect.die("load should not be called when loadMetaMany is available"),
+				loadMetaMany: (ids) => Effect.succeed(new Map(ids.flatMap((id) => (metaById.has(id) ? [[id, metaById.get(id)!]] : [])))),
+				loadBytes: (id) =>
+					Effect.sync(() => {
+						byteFetches.push(id);
+						return id === "notes" ? Option.some(Buffer.from("hello notes!")) : Option.none();
+					}),
+				pdfText: () => Effect.die("pdfText should not run when text is already cached"),
+			});
+			const messages: UIMessage[] = [
+				{
+					id: "u1",
+					role: "user",
+					parts: [{ type: "file", url: "/api/files/img1", mediaType: "image/png", filename: "chart.png" }],
+				},
+				{
+					id: "u2",
+					role: "user",
+					parts: [
+						{ type: "file", url: "/api/files/sheet", mediaType: Files.SPREADSHEET_TYPES.xlsx, filename: "sales.xlsx" },
+						{ type: "file", url: "/api/files/cached-pdf", mediaType: "application/pdf", filename: "report.pdf" },
+						{ type: "file", url: "/api/files/img2", mediaType: "image/png", filename: "photo.png" },
+						{ type: "file", url: "/api/files/notes", mediaType: "text/plain", filename: "notes.txt" },
+					],
+				},
+			];
+			const resolved = yield* resolveFileParts(messages, "owner", { pdfAsText: true, deferBinary: true }).pipe(Effect.provideService(Files.Files, files));
+			// Only the text file needed its bytes downloaded.
+			assert.deepStrictEqual(byteFetches, ["notes"]);
+			// Older 20 MB image was dropped by the 30 MB newest-first byte budget without downloading it.
+			assert.strictEqual(resolved[0]!.parts[0]!.type, "text");
+			assert.match(resolved[0]!.parts[0]!.type === "text" ? resolved[0]!.parts[0]!.text : "", /too large to send together/);
+			// Newest 20 MB image is deferred as a ponder-file: link carrying its byte size.
+			const deferredPart = resolved[1]!.parts.find((part) => part.type === "file");
+			assert.isDefined(deferredPart);
+			assert.deepStrictEqual(parseDeferredFileUrl(deferredPart?.type === "file" ? deferredPart.url : undefined), { id: "img2", bytes: 20 * MB });
+			// Spreadsheet hint, cached PDF text, and text file contents are all included.
+			const allText = resolved[1]!.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+			assert.include(allText, "run_python");
+			assert.include(allText, "Quarterly revenue grew 20%.");
+			assert.include(allText, "hello notes!");
 		}),
 	);
 });

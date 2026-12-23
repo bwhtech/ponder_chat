@@ -83,7 +83,17 @@ const make = Effect.gen(function* () {
 		return found.value;
 	});
 
-	const provider = Effect.map(key, (apiKey) => createOpenRouter({ apiKey, baseURL: api.url("v1") }));
+	const baseURL = api.url("v1");
+	const cachedProvider = yield* Ref.make(Option.none<{ apiKey: string; baseURL: string; provider: OpenRouterProvider }>());
+
+	const provider = Effect.gen(function* () {
+		const apiKey = yield* key;
+		const known = yield* Ref.get(cachedProvider);
+		if (Option.isSome(known) && known.value.apiKey === apiKey && known.value.baseURL === baseURL) return known.value.provider;
+		const created = createOpenRouter({ apiKey, baseURL });
+		yield* Ref.set(cachedProvider, Option.some({ apiKey, baseURL, provider: created }));
+		return created;
+	});
 
 	const status = Effect.gen(function* () {
 		const info = yield* secrets.info(NAME);
