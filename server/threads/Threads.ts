@@ -51,11 +51,22 @@ export type ScheduledThread = { id: string; owner: string; title: string; schedu
 
 /** A saved thread's version, for the cache of GET /api/threads/:id: when it was saved, and its workspace. */
 export type ThreadVersion = { updatedAt: Date; workspaceId: string | null };
+/** A saved thread's owner, workspace and trash state, read in one query (workflow/replies.ts). */
+export type ThreadMeta = { owner: string; workspaceId: string | null; deletedAt: Date | null };
+/** A saved thread's metadata together with its messages, read in one query (workflow/replies.ts). */
+export type LoadedThread = ThreadMeta & { messages: UIMessage[] };
 
 /** The AI SDK's messages, as the app saved them. Only that each is an object is checked, as before: the AI SDK owns their shape. */
 const Messages = Schema.mutable(Schema.Array(Schema.declare((value): value is UIMessage => Predicate.isObject(value))));
 
 const MessagesRow = Schema.Struct({ messages: Messages });
+const MetaRow = Schema.Struct({ owner: Schema.String, workspace_id: Schema.NullOr(Schema.String), deleted_at: Schema.NullOr(Schema.Date) });
+const LoadedThreadRow = Schema.Struct({
+	owner: Schema.String,
+	workspace_id: Schema.NullOr(Schema.String),
+	deleted_at: Schema.NullOr(Schema.Date),
+	messages: Messages,
+});
 const VersionRow = Schema.Struct({ updated_at: Schema.Date, workspace_id: Schema.NullOr(Schema.String) });
 const WorkspaceRow = Schema.Struct({ workspace_id: Schema.NullOr(Schema.String) });
 const OwnerRow = Schema.Struct({ owner: Schema.String });
@@ -91,6 +102,10 @@ export class Threads extends Context.Service<
 		readonly version: (id: string, owner: string) => Effect.Effect<Option.Option<ThreadVersion>, SqlError>;
 		/** Whose thread this is, in the trash too; none for a new one. */
 		readonly owner: (id: string) => Effect.Effect<Option.Option<string>, SqlError>;
+		/** The thread's owner, workspace and trash state in one query; none for a new one. */
+		readonly meta?: (id: string) => Effect.Effect<Option.Option<ThreadMeta>, SqlError>;
+		/** The thread's metadata and messages in one query; none for a new one. */
+		readonly loadWithMeta?: (id: string) => Effect.Effect<Option.Option<LoadedThread>, SqlError>;
 		/** The workspace the thread is in; none for a thread in no workspace, or not saved yet. */
 		readonly workspaceOf: (id: string) => Effect.Effect<Option.Option<string>, SqlError>;
 		/**
@@ -177,6 +192,8 @@ const make = Effect.gen(function* () {
 		// A chat in the trash: when it went there. TRASH_DAYS later the sweep deletes it for good.
 		yield* sql`alter table threads add column if not exists deleted_at timestamptz`;
 		yield* sql`create index if not exists threads_trash on threads (owner, deleted_at desc) where deleted_at is not null`;
+		yield* sql`create index if not exists threads_owner_active_updated on threads (owner, updated_at desc) where deleted_at is null`;
+		yield* sql`create index if not exists threads_owner_workspace_active_updated on threads (owner, workspace_id, updated_at desc) where deleted_at is null and workspace_id is not null`;
 		yield* migrateSearch;
 		yield* migrateSummaryColumns;
 	});
@@ -225,6 +242,16 @@ const make = Effect.gen(function* () {
 		Result: OwnerRow,
 		execute: (id) => sql`select owner from threads where id = ${id}`,
 	});
+	const findMeta = SqlSchema.findOneOption({
+		Request: Schema.String,
+		Result: MetaRow,
+		execute: (id) => sql`select owner, workspace_id, deleted_at from threads where id = ${id}`,
+	});
+	const findWithMeta = SqlSchema.findOneOption({
+		Request: Schema.String,
+		Result: LoadedThreadRow,
+		execute: (id) => sql`select owner, workspace_id, deleted_at, messages from threads where id = ${id}`,
+	});
 	const findSummaries = SqlSchema.findAll({
 		Request: Schema.Struct({ owner: Schema.String, workspaceId: Schema.NullOr(Schema.String) }),
 		Result: SummaryRow,
@@ -257,6 +284,16 @@ const make = Effect.gen(function* () {
 		return Option.map(row, (found) => found.owner);
 	});
 
+	const meta = Effect.fn("Threads.meta")(function* (id: string) {
+		const row = yield* findMeta(id).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		return Option.map(row, (found): ThreadMeta => ({ owner: found.owner, workspaceId: found.workspace_id, deletedAt: found.deleted_at }));
+	});
+
+	const loadWithMeta = Effect.fn("Threads.loadWithMeta")(function* (id: string) {
+		const row = yield* findWithMeta(id).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		return Option.map(row, (found): LoadedThread => ({ owner: found.owner, workspaceId: found.workspace_id, deletedAt: found.deleted_at, messages: found.messages }));
+	});
+
 	const workspaceOf = Effect.fn("Threads.workspaceOf")(function* (id: string) {
 		const row = yield* findWorkspace(id).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		return Option.flatMap(row, (found) => Option.fromNullishOr(found.workspace_id));
@@ -277,17 +314,15 @@ const make = Effect.gen(function* () {
 
 	const list = Effect.fn("Threads.list")(function* (owner: string, workspaceId?: string) {
 		const rows = yield* findSummaries({ owner, workspaceId: workspaceId ?? null }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
-		return rows.map(
-			(row): ThreadSummary => ({
-				id: row.id,
-				title: row.title || nameFromFirstMessage(row.first),
-				updatedAt: row.updated_at.toISOString(),
-				messages: row.messages,
-				...(row.workspace_id && { workspaceId: row.workspace_id }),
-				...(row.schedule_id && { scheduleId: row.schedule_id }),
-				...(row.unread && { unread: true as const }),
-			}),
-		);
+		return rows.map((row): ThreadSummary => ({
+			id: row.id,
+			title: row.title || nameFromFirstMessage(row.first),
+			updatedAt: row.updated_at.toISOString(),
+			messages: row.messages,
+			...(row.workspace_id && { workspaceId: row.workspace_id }),
+			...(row.schedule_id && { scheduleId: row.schedule_id }),
+			...(row.unread && { unread: true as const }),
+		}));
 	});
 
 	const createScheduled = Effect.fn("Threads.createScheduled")(function* (thread: ScheduledThread) {
@@ -359,14 +394,12 @@ const make = Effect.gen(function* () {
 
 	const trashed = Effect.fn("Threads.trashed")(function* (owner: string) {
 		const rows = yield* findTrashed(owner).pipe(Effect.catchTags({ SchemaError: Effect.die }));
-		return rows.map(
-			(row): TrashedThread => ({
-				id: row.id,
-				title: row.title || nameFromFirstMessage(row.first),
-				trashedAt: row.deleted_at.toISOString(),
-				deletesAt: new Date(row.deleted_at.getTime() + TRASH_DAYS * 86_400_000).toISOString(),
-			}),
-		);
+		return rows.map((row): TrashedThread => ({
+			id: row.id,
+			title: row.title || nameFromFirstMessage(row.first),
+			trashedAt: row.deleted_at.toISOString(),
+			deletesAt: new Date(row.deleted_at.getTime() + TRASH_DAYS * 86_400_000).toISOString(),
+		}));
 	});
 
 	const findExpired = SqlSchema.findAll({
@@ -380,7 +413,29 @@ const make = Effect.gen(function* () {
 
 	const expired = findExpired(undefined).pipe(Effect.catchTags({ SchemaError: Effect.die }), Effect.withSpan("Threads.expired"));
 
-	return Threads.of({ migrate, load, loadJson, version, owner, workspaceOf, save, update, list, createScheduled, scheduleOf, markRead, rename, remove, trash, restore, inTrash, trashed, expired });
+	return Threads.of({
+		migrate,
+		load,
+		loadJson,
+		version,
+		owner,
+		meta,
+		loadWithMeta,
+		workspaceOf,
+		save,
+		update,
+		list,
+		createScheduled,
+		scheduleOf,
+		markRead,
+		rename,
+		remove,
+		trash,
+		restore,
+		inTrash,
+		trashed,
+		expired,
+	});
 });
 
 export const layer = Layer.effect(Threads, make);

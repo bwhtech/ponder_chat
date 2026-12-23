@@ -1,7 +1,7 @@
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 
 /** How long a model's small pieces of text may wait to be joined before they are written. */
-export const COALESCE_MS = 30;
+export const COALESCE_MS = 60;
 
 type Delta = { type: "text-delta" | "reasoning-delta"; id: string; text: string } | { type: "tool-input-delta"; id: string; delta: string };
 

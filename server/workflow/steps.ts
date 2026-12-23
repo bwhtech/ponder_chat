@@ -112,7 +112,8 @@ export async function turnContextStep(
 			? gatherContext("workspace", `workspace ${workspaceId}`, null, async () => {
 					const Option = await import("effect/Option");
 					const { workspaceTurn } = await import("../workspaces/documents/turn.ts");
-					return Option.getOrNull(await runStep(workspaceTurn({ owner, workspaceId, threadId, research: turn.web === "research" })));
+					const research = turn.web === "research";
+					return Option.getOrNull(await runStep(workspaceTurn({ owner, workspaceId, threadId, research, ...(research && { messages: await messages() }) })));
 				})
 			: null,
 		gatherContext("branding", "app name", "Ponder Chat", async () => {
@@ -124,16 +125,21 @@ export async function turnContextStep(
 	const { dashboardNote } = await import("../workspaces/prompt.ts");
 	const connectors = [connectorNote(catalog), dashboardNote(turn.dashboard)].filter(Boolean).join("\n\n");
 	const { loadThreadContext } = await import("./thread-messages.ts");
+	const loaded = await messages();
 	const context = await runStep(
-		loadThreadContext(threadId, {
-			owner,
-			modelId: options.modelId,
-			recalled: memory.recalled,
-			skills,
-			connectors,
-			excerpts: workspace?.excerpts ?? "",
-			keepReasoningOf: options.keepReasoningOf,
-		}),
+		loadThreadContext(
+			threadId,
+			{
+				owner,
+				modelId: options.modelId,
+				recalled: memory.recalled,
+				skills,
+				connectors,
+				excerpts: workspace?.excerpts ?? "",
+				keepReasoningOf: options.keepReasoningOf,
+			},
+			loaded,
+		),
 	);
 	if (context.through) await writeCompactionState(writable, { state: "done", through: context.through });
 	const sourcesOnly = Boolean(workspace) && turn.web === "off";

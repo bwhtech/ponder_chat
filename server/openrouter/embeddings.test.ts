@@ -31,7 +31,8 @@ function embedderWith(behaviour: Behaviour) {
 			calls.push(values);
 			if (behaviour.hang) await new Promise((_, reject) => abortSignal?.addEventListener("abort", () => reject(new Error("aborted"))));
 			if (behaviour.batch404 && values.length > 1) throw new APICallError({ message: "No endpoints", url: "u", requestBodyValues: {}, statusCode: 404, isRetryable: false });
-			if (values.some((value) => behaviour.failValues?.has(value))) throw new APICallError({ message: "Bad value", url: "u", requestBodyValues: {}, statusCode: 400, isRetryable: false });
+			if (values.some((value) => behaviour.failValues?.has(value)))
+				throw new APICallError({ message: "Bad value", url: "u", requestBodyValues: {}, statusCode: 400, isRetryable: false });
 			return {
 				embeddings: values.map((value) => [value.length, 1]),
 				usage: { tokens: values.length * 3 },
@@ -44,7 +45,10 @@ function embedderWith(behaviour: Behaviour) {
 	const rows: Runs.RunRow[] = [];
 	const layer = Layer.mergeAll(
 		PonderConfig.layerFromEnv({ PONDER_EMBEDDING_MODEL: "test/embed" }),
-		Layer.succeed(OpenRouterKey.OpenRouterKey, OpenRouterKey.OpenRouterKey.of({ key: Effect.succeed("k"), provider: Effect.succeed(provider), status: unused, check: () => unused, save: () => unused })),
+		Layer.succeed(
+			OpenRouterKey.OpenRouterKey,
+			OpenRouterKey.OpenRouterKey.of({ key: Effect.succeed("k"), provider: Effect.succeed(provider), status: unused, check: () => unused, save: () => unused }),
+		),
 		Layer.succeed(Runs.Runs, Runs.Runs.of({ migrate: unused, insert: (row) => Effect.sync(() => void rows.push(row)), put: () => unused, usageReport: () => unused })),
 	);
 	return { calls, rows, layer };
@@ -58,11 +62,15 @@ describe("makeEmbedder", () => {
 		return Effect.gen(function* () {
 			const embedder = yield* makeEmbedder;
 			assert.strictEqual(embedder.model, "test/embed");
-			assert.deepStrictEqual(yield* embedder.embedMany(["ab", "abc"], run("r1")), [[2, 1], [3, 1]]);
-			assert.deepStrictEqual(fake.calls, [["ab", "abc"]]);
-			assert.deepStrictEqual(fake.rows.map(({ id, steps, inputTokens, costUsd, finishReason }) => ({ id, steps, inputTokens, costUsd, finishReason })), [
-				{ id: "r1", steps: 1, inputTokens: 6, costUsd: 0.5, finishReason: "stop" },
+			assert.deepStrictEqual(yield* embedder.embedMany(["ab", "abc"], run("r1")), [
+				[2, 1],
+				[3, 1],
 			]);
+			assert.deepStrictEqual(fake.calls, [["ab", "abc"]]);
+			assert.deepStrictEqual(
+				fake.rows.map(({ id, steps, inputTokens, costUsd, finishReason }) => ({ id, steps, inputTokens, costUsd, finishReason })),
+				[{ id: "r1", steps: 1, inputTokens: 6, costUsd: 0.5, finishReason: "stop" }],
+			);
 		}).pipe(Effect.provide(fake.layer));
 	});
 
@@ -70,14 +78,24 @@ describe("makeEmbedder", () => {
 		const fake = embedderWith({ batch404: true, noCost: true });
 		return Effect.gen(function* () {
 			const embedder = yield* makeEmbedder;
-			assert.deepStrictEqual(yield* embedder.embedMany(["a", "bb", "a"], run("r1")), [[1, 1], [2, 1], [1, 1]]);
-			// The next batch goes value by value at once.
-			assert.deepStrictEqual(yield* embedder.embedMany(["ccc", "dddd"], run("r2")), [[3, 1], [4, 1]]);
-			assert.deepStrictEqual(fake.calls, [["a", "bb", "a"], ["a"], ["bb"], ["ccc"], ["dddd"]]);
-			assert.deepStrictEqual(fake.rows.map(({ id, steps, costUsd }) => ({ id, steps, costUsd })), [
-				{ id: "r1", steps: 2, costUsd: null },
-				{ id: "r2", steps: 2, costUsd: null },
+			assert.deepStrictEqual(yield* embedder.embedMany(["a", "bb", "a"], run("r1")), [
+				[1, 1],
+				[2, 1],
+				[1, 1],
 			]);
+			// The next batch goes value by value at once.
+			assert.deepStrictEqual(yield* embedder.embedMany(["ccc", "dddd"], run("r2")), [
+				[3, 1],
+				[4, 1],
+			]);
+			assert.deepStrictEqual(fake.calls, [["a", "bb", "a"], ["a"], ["bb"], ["ccc"], ["dddd"]]);
+			assert.deepStrictEqual(
+				fake.rows.map(({ id, steps, costUsd }) => ({ id, steps, costUsd })),
+				[
+					{ id: "r1", steps: 2, costUsd: null },
+					{ id: "r2", steps: 2, costUsd: null },
+				],
+			);
 		}).pipe(Effect.provide(fake.layer));
 	});
 
@@ -94,7 +112,10 @@ describe("makeEmbedder", () => {
 			for (const id of ["r2", "r3", "r4", "r5"]) yield* Effect.exit(embedder.embedMany(["fine", "bad"], run(id)));
 			failValues.clear();
 			fake.calls.length = 0;
-			assert.deepStrictEqual(yield* embedder.embedMany(["fine", "bad"], run("r5")), [[4, 1], [3, 1]]);
+			assert.deepStrictEqual(yield* embedder.embedMany(["fine", "bad"], run("r5")), [
+				[4, 1],
+				[3, 1],
+			]);
 			assert.deepStrictEqual(fake.calls, [["bad"]], "only the value that failed is paid for again");
 			fake.calls.length = 0;
 			yield* embedder.embedMany(["good", "bad"], run("r1"));
@@ -112,12 +133,14 @@ describe("makeEmbedder", () => {
 		}).pipe(Effect.provide(fake.layer));
 	});
 
-	it.live("aborts a call that takes longer than its timeout", () => {
+	it.live("aborts a call that takes longer than its timeout and honours options objects", () => {
 		const fake = embedderWith({ hang: true });
 		return Effect.gen(function* () {
 			const embedder = yield* makeEmbedder;
 			const error = yield* Effect.flip(embedder.embedMany(["slow"], run("r1"), "20 millis"));
 			assert.strictEqual(error._tag, "EmbeddingTimedOut");
+			const errorWithOptions = yield* Effect.flip(embedder.embedMany(["slow"], run("r2"), { timeout: "20 millis", maxRetries: 0 }));
+			assert.strictEqual(errorWithOptions._tag, "EmbeddingTimedOut");
 		}).pipe(Effect.provide(fake.layer));
 	});
 
@@ -131,13 +154,19 @@ describe("OpenRouterKey", () => {
 	const keyLayer = (fake: SecretsFake, env: Record<string, string> = {}) => {
 		const secrets = Secrets.Secrets.of({
 			migrate: unused,
-			read: () => (fake.unreadable ? Effect.fail(new Secrets.UnreadableSecret({ problem: "decrypt", secret: "openrouter_api_key", key: "BETTER_AUTH_SECRET" })) : Effect.succeed(Option.fromNullishOr(fake.saved))),
+			read: () =>
+				fake.unreadable
+					? Effect.fail(new Secrets.UnreadableSecret({ problem: "decrypt", secret: "openrouter_api_key", key: "BETTER_AUTH_SECRET" }))
+					: Effect.succeed(Option.fromNullishOr(fake.saved)),
 			info: () => Effect.succeed(Option.fromNullishOr(fake.info)),
 			save: (_name, value) => Effect.sync(() => void (fake.saved = value)),
 			seal: () => unused,
 			unseal: () => unused,
 		});
-		const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make(() => Effect.die("no requests")));
+		const http = Layer.succeed(
+			HttpClient.HttpClient,
+			HttpClient.make(() => Effect.die("no requests")),
+		);
 		return OpenRouterKey.layer.pipe(
 			Layer.provide(OpenRouter.layer),
 			Layer.provide(Layer.mergeAll(Layer.succeed(Secrets.Secrets, secrets), http, PonderConfig.layerFromEnv({ OPENROUTER_BASE_URL: "http://fake.test/api", ...env }))),
@@ -179,9 +208,14 @@ describe("OpenRouterKey", () => {
 			const keys = yield* OpenRouterKey.OpenRouterKey;
 			assert.deepStrictEqual(yield* keys.status, { source: "environment", unreadable: false, updatedAt: null, updatedBy: null });
 			assert.strictEqual(yield* keys.key, "sk-env");
+			const envProviderA = yield* keys.provider;
+			const envProviderB = yield* keys.provider;
+			assert.strictEqual(envProviderA, envProviderB, "memoizes provider while key is unchanged");
 			yield* keys.save("sk-saved", "admin-1");
 			assert.strictEqual(fake.saved, "sk-saved");
 			assert.strictEqual(yield* keys.key, "sk-saved");
+			const savedProvider = yield* keys.provider;
+			assert.notStrictEqual(savedProvider, envProviderA, "creates a new provider after key change");
 			fake.info = info;
 			assert.deepStrictEqual(yield* keys.status, { source: "settings", unreadable: false, ...info });
 		}).pipe(Effect.provide(keyLayer(fake, { OPENROUTER_API_KEY: "sk-env" })));

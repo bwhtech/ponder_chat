@@ -24,6 +24,8 @@ import * as OpenRouterKey from "./OpenRouterKey.ts";
 /** Who and what one call is for. The id is the `runs` row's: a second call with the same id keeps the first row. */
 export type SystemRun = { id: string; functionId: Runs.SystemFunctionId; user: string | null; threadId: string | null };
 
+export type EmbedOptions = { timeout?: Duration.Input; maxRetries?: number };
+
 export type Embedder = {
 	readonly model: string;
 	/**
@@ -31,7 +33,7 @@ export type Embedder = {
 	 * included) may take `timeout` at most; then it is aborted, and the batch fails with
 	 * EmbeddingTimedOut.
 	 */
-	readonly embedMany: (values: ReadonlyArray<string>, run: SystemRun, timeout?: Duration.Input) => Effect.Effect<number[][], EmbeddingError>;
+	readonly embedMany: (values: ReadonlyArray<string>, run: SystemRun, options?: Duration.Input | EmbedOptions) => Effect.Effect<number[][], EmbeddingError>;
 };
 
 export type EmbeddingError = EmbeddingFailed | EmbeddingTimedOut | OpenRouterKey.NoOpenRouterKey | UnreadableSecret | SqlError;
@@ -52,9 +54,15 @@ export const makeEmbedder = Effect.gen(function* () {
 	const oneAtATime = yield* Ref.make(false);
 
 	// The AI SDK sets no deadline of its own: the timeout interrupts the call, which aborts the request.
-	const call = (provider: OpenRouterProvider, values: ReadonlyArray<string>, timeout: Duration.Input) =>
+	const call = (provider: OpenRouterProvider, values: ReadonlyArray<string>, timeout: Duration.Input, maxRetries?: number) =>
 		Effect.tryPromise({
-			try: (signal) => embedMany({ model: provider.textEmbeddingModel(model, { provider: privateRouting }), values: [...values], abortSignal: signal }),
+			try: (signal) =>
+				embedMany({
+					model: provider.textEmbeddingModel(model, { provider: privateRouting }),
+					values: [...values],
+					abortSignal: signal,
+					...(maxRetries !== undefined && { maxRetries }),
+				}),
 			catch: embeddingFailed,
 		}).pipe(
 			Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(new EmbeddingTimedOut({ model })) }),
@@ -70,10 +78,10 @@ export const makeEmbedder = Effect.gen(function* () {
 	 * fails fails the batch, but only once every call has ended, so the ones that worked are
 	 * counted and kept.
 	 */
-	const eachAlone = Effect.fnUntraced(function* (provider: OpenRouterProvider, values: ReadonlyArray<string>, runId: string, timeout: Duration.Input) {
+	const eachAlone = Effect.fnUntraced(function* (provider: OpenRouterProvider, values: ReadonlyArray<string>, runId: string, timeout: Duration.Input, maxRetries?: number) {
 		const vectors = kept.get(runId) ?? new Map<string, number[]>();
 		const todo = [...new Set(values)].filter((value) => !vectors.has(value));
-		const tries = yield* Effect.forEach(todo, (value) => Effect.result(call(provider, [value], timeout)), { concurrency: CALLS_AT_ONCE });
+		const tries = yield* Effect.forEach(todo, (value) => Effect.result(call(provider, [value], timeout, maxRetries)), { concurrency: CALLS_AT_ONCE });
 		const done = tries.flatMap((tried, index) => (tried._tag === "Success" ? [[todo[index], tried.success] as const] : []));
 		for (const [value, usage] of done) vectors.set(value, usage.embeddings[0]);
 		const usage = addUp(done.map(([, usage]) => usage));
@@ -92,23 +100,24 @@ export const makeEmbedder = Effect.gen(function* () {
 		for (const oldest of kept.keys()) if (kept.size > KEPT_RUNS) kept.delete(oldest);
 	};
 
-	const embedValues = Effect.fnUntraced(function* (provider: OpenRouterProvider, values: ReadonlyArray<string>, runId: string, timeout: Duration.Input) {
-		if (values.length > 1 && (yield* Ref.get(oneAtATime))) return yield* eachAlone(provider, values, runId, timeout);
-		return yield* call(provider, values, timeout).pipe(
+	const embedValues = Effect.fnUntraced(function* (provider: OpenRouterProvider, values: ReadonlyArray<string>, runId: string, timeout: Duration.Input, maxRetries?: number) {
+		if (values.length > 1 && (yield* Ref.get(oneAtATime))) return yield* eachAlone(provider, values, runId, timeout, maxRetries);
+		return yield* call(provider, values, timeout, maxRetries).pipe(
 			Effect.map((usage): Outcome => ({ usage, failure: null })),
 			Effect.catchTags({
 				EmbeddingFailed: (error) =>
-					error.status === 404 && values.length > 1 ? Effect.andThen(Ref.set(oneAtATime, true), eachAlone(provider, values, runId, timeout)) : Effect.fail(error),
+					error.status === 404 && values.length > 1 ? Effect.andThen(Ref.set(oneAtATime, true), eachAlone(provider, values, runId, timeout, maxRetries)) : Effect.fail(error),
 			}),
 		);
 	});
 
 	// No span of its own: memory.recall, memory.save and the indexing steps say enough.
-	const embedAll = Effect.fnUntraced(function* (values: ReadonlyArray<string>, run: SystemRun, timeout: Duration.Input = EMBED_TIMEOUT) {
+	const embedAll = Effect.fnUntraced(function* (values: ReadonlyArray<string>, run: SystemRun, options?: Duration.Input | EmbedOptions) {
+		const { timeout, maxRetries } = normalizeOptions(options);
 		// Made for each call, because the key can change (OpenRouterKey.ts).
 		const provider = yield* keys.provider;
 		const started = yield* Clock.currentTimeMillis;
-		const { usage, failure } = yield* embedValues(provider, values, run.id, timeout);
+		const { usage, failure } = yield* embedValues(provider, values, run.id, timeout, maxRetries);
 		const durationMs = (yield* Clock.currentTimeMillis) - started;
 		// A batch that failed still paid for the calls that worked. Its row has an id of its own:
 		// the batch's next try saves its row under the run's id.
@@ -164,3 +173,13 @@ function costOf(metadata: unknown): number | null {
 
 /** "[0.1,0.2]": a vector as pgvector reads it from text. */
 export const vectorLiteral = (vector: ReadonlyArray<number>) => `[${vector.join(",")}]`;
+
+function isEmbedOptions(value: Duration.Input | EmbedOptions): value is EmbedOptions {
+	return typeof value === "object" && value !== null && !Duration.isDuration(value) && !Array.isArray(value) && ("timeout" in value || "maxRetries" in value);
+}
+
+function normalizeOptions(options?: Duration.Input | EmbedOptions): { timeout: Duration.Input; maxRetries?: number } {
+	if (options === undefined) return { timeout: EMBED_TIMEOUT };
+	if (isEmbedOptions(options)) return { timeout: options.timeout ?? EMBED_TIMEOUT, maxRetries: options.maxRetries };
+	return { timeout: options };
+}

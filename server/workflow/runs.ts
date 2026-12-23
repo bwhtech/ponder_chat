@@ -1,6 +1,9 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -69,6 +72,8 @@ export class ThreadRuns extends Context.Service<
 		readonly superseded: (threadId: string, runId: string) => Effect.Effect<boolean, SqlError>;
 		/** For a deleted thread. */
 		readonly forget: (threadId: string) => Effect.Effect<void, SqlError>;
+		/** Waits until the thread has no active run, notified immediately when `finish` or `forget` runs. */
+		readonly awaitFinished?: (threadId: string, timeout?: number) => Effect.Effect<void, SqlError>;
 		/**
 		 * Runs `work` after the thread's earlier work ends, so two requests (a double submit, two
 		 * tabs) never stop and start its runs at once. In this process only: one server runs at a
@@ -133,13 +138,24 @@ const make = Effect.gen(function* () {
 		return Option.map(row, threadRun);
 	});
 
-	const active = (threadId: string) => Effect.map(latest(threadId), Option.filter((run) => !run.finished));
+	const active = (threadId: string) =>
+		Effect.map(
+			latest(threadId),
+			Option.filter((run) => !run.finished),
+		);
 
 	const unfinished = findUnfinished(undefined).pipe(
 		Effect.catchTags({ SchemaError: Effect.die }),
 		Effect.map((rows) => rows.map(threadRun)),
 		Effect.withSpan("ThreadRuns.unfinished"),
 	);
+
+	const waiters = new Map<string, Set<Deferred.Deferred<void>>>();
+	const notifyWaiters = (threadId: string) => {
+		const set = waiters.get(threadId);
+		if (!set) return;
+		for (const deferred of set) Deferred.doneUnsafe(deferred, Exit.void);
+	};
 
 	const finish = Effect.fn("ThreadRuns.finish")(function* (threadId: string, runId: string, model: string, { cancelled = false, failed = false, continued = null }: RunEnd = {}) {
 		// `returning` tells whether this marked the row: postgres.js gave the count.
@@ -153,7 +169,10 @@ const make = Effect.gen(function* () {
 			where (thread_runs.run_id = excluded.run_id and thread_runs.finished_at is null)
 				or excluded.run_id collate "C" > thread_runs.run_id collate "C"
 			returning thread_id`;
-		if (marked.length) endReplyTrace({ runId, threadId, model, outcome: cancelled ? "cancelled" : failed ? "failed" : "saved", continued: Boolean(continued) });
+		if (marked.length) {
+			notifyWaiters(threadId);
+			endReplyTrace({ runId, threadId, model, outcome: cancelled ? "cancelled" : failed ? "failed" : "saved", continued: Boolean(continued) });
+		}
 	});
 
 	const superseded = Effect.fn("ThreadRuns.superseded")(function* (threadId: string, runId: string) {
@@ -164,6 +183,42 @@ const make = Effect.gen(function* () {
 
 	const forget = Effect.fn("ThreadRuns.forget")(function* (threadId: string) {
 		yield* sql`delete from thread_runs where thread_id = ${threadId}`;
+		notifyWaiters(threadId);
+	});
+
+	const awaitFinished = Effect.fn("ThreadRuns.awaitFinished")(function* (threadId: string, timeout: number = 10_000) {
+		const deadline = (yield* Clock.currentTimeMillis) + timeout;
+		while (true) {
+			const done = yield* Effect.acquireUseRelease(
+				Effect.sync(() => {
+					const deferred = Deferred.makeUnsafe<void>();
+					let set = waiters.get(threadId);
+					if (!set) {
+						set = new Set();
+						waiters.set(threadId, set);
+					}
+					set.add(deferred);
+					return deferred;
+				}),
+				(deferred) =>
+					Effect.gen(function* () {
+						// Check DB after registering the waiter so a finish in between can't be missed.
+						if (Option.isNone(yield* active(threadId))) return true;
+						const remaining = deadline - (yield* Clock.currentTimeMillis);
+						if (remaining <= 0) return true;
+						const woke = yield* Deferred.await(deferred).pipe(Effect.timeoutOption(remaining));
+						return Option.isNone(woke);
+					}),
+				(deferred) =>
+					Effect.sync(() => {
+						const set = waiters.get(threadId);
+						if (!set) return;
+						set.delete(deferred);
+						if (set.size === 0) waiters.delete(threadId);
+					}),
+			);
+			if (done) return;
+		}
 	});
 
 	const findInFlight = SqlSchema.findOne({
@@ -184,7 +239,7 @@ const make = Effect.gen(function* () {
 		return row.count;
 	});
 
-	return ThreadRuns.of({ migrate, setActive, active, latest, unfinished, finish, superseded, forget, withLock: keyedLock(), withPersonLock: keyedLock(), inFlight });
+	return ThreadRuns.of({ migrate, setActive, active, latest, unfinished, finish, superseded, forget, awaitFinished, withLock: keyedLock(), withPersonLock: keyedLock(), inFlight });
 });
 
 export const layer = Layer.effect(ThreadRuns, make);

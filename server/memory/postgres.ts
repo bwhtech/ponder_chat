@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -11,7 +12,7 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import * as PonderConfig from "../config.ts";
 import { problem, recoverAll } from "./errors.ts";
 import { KINDS, makeLlmExtractor, quotedIn, type Decision, type ExistingMemory, type Extractor, type MemoryKind, type Operation } from "./extract.ts";
-import { makePgvectorIndex, type IndexError } from "./pgvector-index.ts";
+import { makePgvectorIndex, type IndexError, type PgvectorIndex, type SearchOptions } from "./pgvector-index.ts";
 import { saveLog, type AppliedOperation, type MemorySave } from "./save-log.ts";
 import type { IndexedMemory, IndexEntry, MemoryAdapter, MemoryFact, MemoryIndex, MemoryScope, MemorySnapshot, MemoryTurn, RecallResult, SaveReceipt } from "./types.ts";
 
@@ -40,9 +41,14 @@ export type StoredMemory = {
 	updatedAt: string;
 };
 
+/** Tight TTFT budget for live recall so slow embeddings fall back to Postgres FTS immediately. */
+const RECALL_SEARCH_OPTIONS: SearchOptions = { timeout: Duration.millis(700), maxRetries: 0 };
+
+const MEMORY_COLUMNS = "id, owner, kind, text, reason, source_thread, source_message, created_at, updated_at, forgotten_at";
+
 export type MemoryStoreOptions = {
 	extract: Extractor;
-	index?: MemoryIndex<IndexError>;
+	index?: MemoryIndex<IndexError> | PgvectorIndex;
 	/** Up to this many memories, recall gives all of them. Defaults to 30. */
 	recallAll?: number;
 	/** Above that, how many recall finds. Defaults to 8. */
@@ -104,7 +110,7 @@ export const makeWith = Effect.fnUntraced(function* ({ extract, index, recallAll
 	const findScoped = SqlSchema.findAll({
 		Request: Schema.String,
 		Result: MemoryRow,
-		execute: (owner) => sql`select * from memories where owner = ${owner} and forgotten_at is null order by updated_at desc`,
+		execute: (owner) => sql`select ${sql.literal(MEMORY_COLUMNS)} from memories where owner = ${owner} and forgotten_at is null order by updated_at desc`,
 	});
 	/** The memories in use: the person's, not forgotten. */
 	const scoped = (scope: MemoryScope) => findScoped(ownerOf(scope)).pipe(Effect.catchTags({ SchemaError: Effect.die }));
@@ -126,16 +132,17 @@ export const makeWith = Effect.fnUntraced(function* ({ extract, index, recallAll
 		Result: IdRow,
 		execute: ({ owner, query, limit }) => sql`
 			select id from memories
-			where owner = ${owner} and forgotten_at is null and to_tsvector('simple', text) @@ websearch_to_tsquery('simple', ${query})
-			order by ts_rank(to_tsvector('simple', text), websearch_to_tsquery('simple', ${query})) desc, updated_at desc
+			where owner = ${owner} and forgotten_at is null and search @@ websearch_to_tsquery('simple', ${query})
+			order by ts_rank(search, websearch_to_tsquery('simple', ${query})) desc, updated_at desc
 			limit ${limit}`,
 	});
 
-	const search = Effect.fnUntraced(function* (scope: MemoryScope, query: string, rows: ReadonlyArray<Row>, limit: number = topK) {
+	const search = Effect.fnUntraced(function* (scope: MemoryScope, query: string, rows: ReadonlyArray<Row>, limit: number = topK, options?: SearchOptions) {
 		const byId = new Map(rows.map((row) => [row.id, row]));
 		const known = (ids: ReadonlyArray<string>) => ids.map((id) => byId.get(id)).filter((row): row is Row => !!row);
 		if (index) {
-			const found = yield* index.search(ownerOf(scope), query, limit).pipe(
+			const callSearch = index.search as (owner: string, query: string, limit: number, options?: SearchOptions) => Effect.Effect<string[], IndexError>;
+			const found = yield* callSearch(ownerOf(scope), query, limit, options).pipe(
 				Effect.map(known),
 				Effect.catch((error) => Effect.as(Effect.logError("memory: index search failed, using Postgres:", problem(error)), [])),
 			);
@@ -149,7 +156,7 @@ export const makeWith = Effect.fnUntraced(function* ({ extract, index, recallAll
 	const findByIds = SqlSchema.findAll({
 		Request: Schema.Array(Schema.String),
 		Result: MemoryRow,
-		execute: (ids) => sql`select * from memories where id = any(${ids})`,
+		execute: (ids) => sql`select ${sql.literal(MEMORY_COLUMNS)} from memories where id = any(${ids})`,
 	});
 
 	/** Brings the index up to date with applied operations. Gives the error, if any; the memories are saved either way. */
@@ -216,7 +223,7 @@ export const makeWith = Effect.fnUntraced(function* ({ extract, index, recallAll
 	const recall = Effect.fn("MemoryStore.recall")(function* (scope: MemoryScope, query: string) {
 		const rows = yield* scoped(scope);
 		if (!rows.length) return { systemPrompt: "", fragments: [] };
-		const hits = rows.length <= recallAll ? rows : yield* search(scope, query, rows);
+		const hits = rows.length <= recallAll ? rows : yield* search(scope, query, rows, topK, RECALL_SEARCH_OPTIONS);
 		return { systemPrompt: render(hits, rows.length), fragments: hits.map((row) => ({ text: row.text, source: row.id })) };
 	});
 
@@ -265,7 +272,7 @@ export const makeWith = Effect.fnUntraced(function* ({ extract, index, recallAll
 			update memories m set text = ${text}, updated_at = now()
 			from (select id, text as previous from memories where id = ${id} for update) old
 			where m.id = old.id and m.owner = ${owner} and m.forgotten_at is null
-			returning m.*, old.previous`,
+			returning m.id, m.owner, m.kind, m.text, m.reason, m.source_thread, m.source_message, m.created_at, m.updated_at, m.forgotten_at, old.previous`,
 	});
 
 	const update = Effect.fn("MemoryStore.update")(function* (scope: MemoryScope, id: string, text: string) {
@@ -273,7 +280,14 @@ export const makeWith = Effect.fnUntraced(function* ({ extract, index, recallAll
 		if (Option.isNone(edited)) return false;
 		if (index) yield* index.upsert([toIndexed(edited.value)]).pipe(Effect.catch(logIndexError));
 		yield* log.edit(scope, "Edited on the Memory page", {
-			op: "update", id, text, quote: "", reason: "Edited by the person", memoryId: id, status: "applied", previousText: edited.value.previous,
+			op: "update",
+			id,
+			text,
+			quote: "",
+			reason: "Edited by the person",
+			memoryId: id,
+			status: "applied",
+			previousText: edited.value.previous,
 		});
 		return true;
 	});
@@ -282,7 +296,8 @@ export const makeWith = Effect.fnUntraced(function* ({ extract, index, recallAll
 		Request: Schema.Struct({ id: Schema.String, owner: Schema.String }),
 		Result: MemoryRow,
 		execute: ({ id, owner }) => sql`
-			update memories set forgotten_at = now() where id = ${id} and owner = ${owner} and forgotten_at is null returning *`,
+			update memories set forgotten_at = now() where id = ${id} and owner = ${owner} and forgotten_at is null
+			returning ${sql.literal(MEMORY_COLUMNS)}`,
 	});
 
 	const forget = Effect.fn("MemoryStore.forget")(function* (scope: MemoryScope, id: string) {
@@ -308,13 +323,16 @@ export const makeWith = Effect.fnUntraced(function* ({ extract, index, recallAll
 				forgotten_at timestamptz
 			)`;
 		yield* sql`create index if not exists memories_owner on memories (owner, updated_at desc)`;
+		yield* sql`create index if not exists memories_owner_active on memories (owner, updated_at desc) where forgotten_at is null`;
+		yield* sql.unsafe(`alter table memories add column if not exists search tsvector generated always as (to_tsvector('simple'::regconfig, text)) stored`);
+		yield* sql`create index if not exists memories_search on memories using gin (search)`;
 		yield* log.migrate;
 	});
 
 	const findInUse = SqlSchema.findAll({
 		Request: Schema.Void,
 		Result: MemoryRow,
-		execute: () => sql`select * from memories where forgotten_at is null`,
+		execute: () => sql`select ${sql.literal(MEMORY_COLUMNS)} from memories where forgotten_at is null`,
 	});
 
 	/** One pass: embeds again each memory whose row is missing, another model's or of other text, and removes the rows of memories not in use. */
