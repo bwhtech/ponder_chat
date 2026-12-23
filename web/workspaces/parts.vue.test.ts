@@ -278,6 +278,20 @@ describe("SourcePage", () => {
 		expect(wrapper.findAll("[data-slot=quote-mark]")).toHaveLength(0);
 		await wrapper.get("img").trigger("load");
 	});
+
+	it("reuses cached quote marks when revisiting the same cited page", async () => {
+		quoteMarks.mockResolvedValue([{ x: 0.2, y: 0.3, w: 0.4, h: 0.05 }]);
+		const first = mount(SourcePage, { props: { page: page(["cached-quote"], 7) } });
+		await flushPromises();
+		expect(first.findAll("[data-slot=quote-mark]")).toHaveLength(1);
+		first.unmount();
+
+		const second = mount(SourcePage, { props: { page: page(["cached-quote"], 7) } });
+		await flushPromises();
+		expect(second.findAll("[data-slot=quote-mark]")).toHaveLength(1);
+		expect(quoteMarks).toHaveBeenCalledTimes(1);
+		second.unmount();
+	});
 });
 
 describe("WorkspaceTitle", () => {

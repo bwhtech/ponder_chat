@@ -1,6 +1,7 @@
 import type { UIMessage } from "ai";
 import { computed, ref } from "vue";
 import { keptMode, latestWebChoice, webChoiceOf, type KeptWebMode, type WebChoice } from "../shared/web-mode";
+import { OFFER_WEB_SEARCH } from "../shared/web-tools";
 import { isRecord } from "./json";
 
 /**
@@ -41,8 +42,9 @@ export function useWebTools(inWorkspace: () => boolean, saved?: WebChoice) {
 export const savedWebChoice = (messages: UIMessage[]) => latestWebChoice(messages);
 
 /** The choice of the message that `reply` answers, or none for a reply from before the choice existed. */
-export function askedWith(messages: UIMessage[], reply: UIMessage) {
-	for (let index = messages.indexOf(reply) - 1; index >= 0; index--) {
+export function askedWith(messages: UIMessage[], reply: UIMessage, replyIndex?: number) {
+	const start = replyIndex ?? messages.indexOf(reply);
+	for (let index = start - 1; index >= 0; index--) {
 		const message = messages[index]!;
 		if (message.role === "user") return webChoiceOf(message.metadata);
 	}
@@ -67,8 +69,8 @@ export function withWebOnce(messages: UIMessage[], keep: KeptWebMode): UIMessage
 	return messages.map((message, index) => (index === at ? { ...message, metadata: { ...(isRecord(message.metadata) ? message.metadata : {}), ...choice } } : message));
 }
 
-/** The tool a reply calls when the Sources do not have the answer (server/search/schema.ts). */
-export const OFFER_WEB_SEARCH = "offer_web_search";
+/** The tool a reply calls when the Sources do not have the answer (shared/web-tools.ts). */
+export { OFFER_WEB_SEARCH };
 
 /** The reply offers a web search: it called offer_web_search. */
 export function offersWebSearch(message: UIMessage) {

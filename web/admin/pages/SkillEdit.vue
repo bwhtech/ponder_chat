@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { Alert, Breadcrumbs, Button, Dropdown, FormControl, PageHeader, PageHeaderMobile, Skeleton, Switch, TabButtons, dialog, toast } from "frappe-ui";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
 import { checkSkill, MAX_DESCRIPTION, parseSkillFile, skillTitle, toSkillName, type SkillFields } from "../../../shared/skill-file";
-import { Response } from "frappe-ui-ai-elements";
 import { brandName } from "../../brand";
 import { admin, ApiError, unwrap, type SkillDetail } from "../api";
 import NewSkillDialog from "../components/NewSkillDialog.vue";
@@ -19,6 +18,8 @@ import EmptyState from "../../EmptyState.vue";
  */
 const props = defineProps<{ id: string }>();
 const router = useRouter();
+// KaTeX, highlight.js and marked load only when the person switches to the Preview tab.
+const Response = defineAsyncComponent(() => import("../../markdown-response").then((module) => module.Response));
 
 type Form = SkillFields & { enabled: boolean };
 const skill = ref<SkillDetail | null>(null);

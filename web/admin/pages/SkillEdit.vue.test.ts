@@ -36,17 +36,26 @@ const kit = vi.hoisted(() => {
 			defineComponent({
 				name,
 				inheritAttrs: false,
-				setup: (_, { attrs, slots }) => () => {
-					const given = both(attrs);
-					seen.set(name, given);
-					return render(given, slots);
-				},
+				setup:
+					(_, { attrs, slots }) =>
+					() => {
+						const given = both(attrs);
+						seen.set(name, given);
+						return render(given, slots);
+					},
 			});
 		const generic = (name: string) =>
 			component(name, (attrs, slots) =>
 				h(
 					"div",
-					{ ...data(attrs), class: attrs.class, "data-stub": name, "data-route": text(attrs.route), "aria-label": text(attrs["aria-label"]), onClick: (event: Event) => invoke(attrs.onClick, event) },
+					{
+						...data(attrs),
+						class: attrs.class,
+						"data-stub": name,
+						"data-route": text(attrs.route),
+						"aria-label": text(attrs["aria-label"]),
+						onClick: (event: Event) => invoke(attrs.onClick, event),
+					},
 					[...texts(attrs), ...list(attrs.items).map((item) => h("span", { "data-item": "" }, text(item.label))), ...all(slots)],
 				),
 			);
@@ -111,7 +120,13 @@ const kit = vi.hoisted(() => {
 				action ? h("button", { "data-action": "primary", onClick: () => invoke(action.onClick) }, text(action.label)) : null,
 			]);
 		});
-		const ListRows = component("ListRows", (attrs, slots) => h("div", { "data-stub": "ListRows" }, list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? [])));
+		const ListRows = component("ListRows", (attrs, slots) =>
+			h(
+				"div",
+				{ "data-stub": "ListRows" },
+				list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? []),
+			),
+		);
 		return {
 			generic,
 			input,
@@ -284,7 +299,14 @@ describe("SkillEdit page", () => {
 		await flushPromises();
 		expect(api.put).toHaveBeenCalledWith({
 			param: { id: "7" },
-			json: { name: "meeting-notes-2", description: "Notes from a meeting", automatic: true, body: "Write the notes as a list.", enabled: true, expectedUpdatedAt: "2026-12-01T10:00:00.000Z" },
+			json: {
+				name: "meeting-notes-2",
+				description: "Notes from a meeting",
+				automatic: true,
+				body: "Write the notes as a list.",
+				enabled: true,
+				expectedUpdatedAt: "2026-12-01T10:00:00.000Z",
+			},
 		});
 		expect(kit.toast.success).toHaveBeenCalledWith("Saved. New replies use it now.");
 		expect(w.text()).not.toContain("Not saved");
@@ -367,7 +389,7 @@ describe("SkillEdit page", () => {
 		const w = open();
 		await flushPromises();
 		await w.find('[data-tab="preview"]').trigger("click");
-		expect(attr("Response", "content")).toBe("Write the notes as a list.");
+		await vi.waitFor(() => expect(attr("Response", "content")).toBe("Write the notes as a list."));
 		await w.find('[data-tab="edit"]').trigger("click");
 		await body(w).setValue("   ");
 		await w.find('[data-tab="preview"]').trigger("click");

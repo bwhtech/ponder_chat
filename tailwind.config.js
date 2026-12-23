@@ -25,6 +25,7 @@ const chatContent = [
 	`!${frappeUI}**/docs/**`,
 	...aiElements,
 	`${here}web/**/*.{html,vue,ts}`,
+	`!${here}web/**/*.test.ts`,
 	`!${here}web/admin/**`,
 	// admin.html draws /admin's first screen with the admin's classes, which the chat never uses.
 	`!${here}web/admin.html`,
@@ -50,6 +51,6 @@ const canHover = plugin(({ addVariant }) => addVariant("can-hover", "@media (hov
 /** @type {import('tailwindcss').Config} */
 export default {
 	presets: [preset],
-	content: chatOnly ? chatContent : [...content, ...aiElements, `${here}web/**/*.{html,vue,ts}`],
+	content: chatOnly ? chatContent : [...content, ...aiElements, `${here}web/**/*.{html,vue,ts}`, `!${here}web/**/*.test.ts`],
 	plugins: [pose, canHover],
 };

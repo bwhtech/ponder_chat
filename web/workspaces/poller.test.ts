@@ -91,4 +91,38 @@ describe("Poller", () => {
 		release();
 		assert.isFalse(current());
 	});
+
+	it("pauses while the tab is hidden and catches up on visibilitychange", async () => {
+		let hidden = false;
+		const listeners = new Set<() => void>();
+		vi.stubGlobal("document", {
+			get hidden() {
+				return hidden;
+			},
+			addEventListener: (_event: string, fn: () => void) => listeners.add(fn),
+			removeEventListener: (_event: string, fn: () => void) => listeners.delete(fn),
+		});
+		try {
+			const { poller, answer, started } = polls(1000);
+			poller.start(0);
+			await vi.advanceTimersByTimeAsync(0);
+			assert.strictEqual(started(), 1);
+			await answer();
+
+			hidden = true;
+			for (const fn of listeners) fn();
+			await vi.advanceTimersByTimeAsync(10_000);
+			assert.strictEqual(started(), 1, "does not poll while hidden");
+
+			hidden = false;
+			for (const fn of listeners) fn();
+			await vi.advanceTimersByTimeAsync(0);
+			assert.strictEqual(started(), 2, "catches up immediately when visible");
+
+			poller.stop();
+			assert.strictEqual(listeners.size, 0, "removes listener on stop");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
 });
