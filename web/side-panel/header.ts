@@ -16,11 +16,11 @@ export type PanelHeader = {
 	inset: boolean;
 };
 
-export function panelHeader(item: PanelItem | null, rows: number | null, sourcesCount?: number): PanelHeader {
+export function panelHeader(item: PanelItem | null, rows: number | null): PanelHeader {
 	if (item?.type === "artifact") return artifactHeader(item.artifact.value);
 	if (item?.type === "file") return fileHeader(item.file, rows);
 	if (item?.type === "details") return detailsHeader(item.details.document.name, item.details.document.mediaType);
-	if (item?.type === "sources") return sourcesHeader(item.sources.workspaceName, sourcesCount ?? item.sources.documents().length);
+	if (item?.type === "sources") return sourcesHeader(item.sources.workspaceName);
 	if (item?.type === "chats") return chatsHeader(item.chats.workspaceName, item.chats.chats().length);
 	if (item?.type === "page")
 		return {
@@ -35,14 +35,14 @@ export function panelHeader(item: PanelItem | null, rows: number | null, sources
 	return { title: "", label: "", icon: "", ink: "", meta: "", copyLabel: "", download: null, inset: false };
 }
 
-/** A workspace's Sources list in the side panel. */
-function sourcesHeader(workspaceName: string, total: number): PanelHeader {
+/** A workspace's Sources list in the side panel. The panel itself says how many there are. */
+function sourcesHeader(workspaceName: string): PanelHeader {
 	return {
 		title: "Sources",
 		label: workspaceName ? `Sources in “${workspaceName}”` : "Sources",
 		icon: "lucide-files",
 		ink: "text-ink-gray-6",
-		meta: total > 0 ? total.toLocaleString() : "",
+		meta: "",
 		copyLabel: "",
 		download: null,
 		inset: false,

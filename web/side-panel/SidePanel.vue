@@ -39,9 +39,8 @@ const item = panelItem;
 const details = computed(() => (item.value?.type === "details" ? item.value.details : null));
 const sources = computed(() => (item.value?.type === "sources" ? item.value.sources : null));
 const chats = computed(() => (item.value?.type === "chats" ? item.value.chats : null));
-const sourcesPanel = ref<{ pick: () => void }>();
+const sourcesPanel = ref<{ pick: () => void; stopSelecting: () => boolean }>();
 const sourcesUploads = workspaceUploadQueue(() => sources.value?.workspaceId ?? "");
-const sourcesTotal = computed(() => (sources.value ? sources.value.documents().length + sourcesUploads.activeCount.value : undefined));
 // Details show their log when the Log button in the header is on; each item starts with it off.
 const logOpen = ref(false);
 const artifact = computed(() => (item.value?.type === "artifact" ? item.value.artifact.value : null));
@@ -74,7 +73,7 @@ watch(item, () => {
 });
 const canPresent = computed(() => artifact.value?.kind === "slides" && !artifact.value.writing && slideCount(artifact.value.content) > 0);
 
-const header = computed(() => panelHeader(item.value, rows.value, sourcesTotal.value));
+const header = computed(() => panelHeader(item.value, rows.value));
 const copied = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -86,11 +85,12 @@ async function copy() {
 	copiedTimer = setTimeout(() => (copied.value = false), 2000);
 }
 
-/** Escape closes the panel, unless something else uses the key: a field, a menu or a dialog. */
+/** Escape closes the panel, unless something else uses the key: a field, a menu, a dialog, or Sources while selecting. */
 function onKeydown(event: KeyboardEvent) {
 	if (event.key !== "Escape" || event.defaultPrevented || !item.value || presenting.value) return;
 	const target = event.target as HTMLElement | null;
 	if (target?.closest("input, textarea, select, [contenteditable], dialog, [role=dialog], [role=menu]")) return;
+	if (sources.value && sourcesPanel.value?.stopSelecting()) return;
 	closePanel();
 }
 // Immediate: the panel's code first loads after its first item is set.
