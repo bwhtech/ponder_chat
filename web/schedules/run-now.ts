@@ -14,7 +14,6 @@ export async function runNow(schedule: ScheduleView) {
 	try {
 		const threadId = await runSchedule(schedule.id);
 		toast.success(`Running “${schedule.title}”`, {
-			description: "The answer opens in a new chat.",
 			action: {
 				label: "Open chat",
 				onClick: () => {

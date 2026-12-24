@@ -165,3 +165,31 @@ html {
 [data-sonner-toast][data-type='success'] [data-icon] {
   color: var(--ink-green-4);
 }
+
+/* A long toast: the icon and the close button stay on the first line (21px), the text takes the whole
+   width, and a button with no room left beside it goes under the text, starting where the text does. */
+[data-sonner-toast] {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: 4px;
+  padding-inline-end: 44px;
+}
+[data-sonner-toast] [data-icon] {
+  display: grid;
+  place-items: center;
+  height: 21px;
+}
+[data-sonner-toast] [data-content] {
+  max-width: calc(100% - 24px);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+[data-sonner-toast] [data-action] {
+  margin-block: -3.5px;
+  margin-inline: 16px 0;
+}
+[data-sonner-toast] [data-close-button] {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 16px;
+}
