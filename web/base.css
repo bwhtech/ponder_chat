@@ -75,12 +75,22 @@ html {
   color: var(--ink-gray-6);
 }
 
-/* frappe-ui's dialogs leave on ease-in, which starts slowly. They leave quickly on ease-out instead,
-   and with reduced motion they only appear. */
-.dialog-overlay[data-state='closed'],
-.dialog-content[data-state='closed'] {
+/* frappe-ui's dialogs leave on ease-in, which starts slowly, and their box fades only to half, then
+   is gone at once. They leave quickly on ease-out instead, and fade out in full. With reduced motion
+   they only appear. :root lifts this over frappe-ui's rules, which load later in the chat. */
+@keyframes dialog-content-leave {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+:root .dialog-overlay[data-state='closed'],
+:root .dialog-content[data-state='closed'] {
   animation-duration: 120ms;
   animation-timing-function: var(--ease-out-strong);
+}
+:root .dialog-content[data-state='closed'] {
+  animation-name: dialog-content-leave;
 }
 @media (prefers-reduced-motion: reduce) {
   .dialog-overlay[data-state],
