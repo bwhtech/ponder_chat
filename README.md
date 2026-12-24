@@ -399,6 +399,7 @@ A team is a named group of people under the org, such as HR. The plan is in `doc
 - The calls that write chat names are recorded in `runs` but are not charged to credits. The view `charged_runs` (`server/telemetry/Runs.ts`) holds this rule, and which run ends a reply (`is_reply`). Credits, `/admin` and `deploy/sentinel.sh` all read it.
 - A model call that did not finish is also recorded in `runs` but not charged: a call that a crash cut short (`finish_reason` "interrupted", or "started" until the reply settles it), a call that failed and was tried again ("retried"), and the last failed attempt ("failed"). OpenRouter can bill them, so `deploy/sentinel.sh`'s daily cost, which reads `runs`, includes them. A call that Stop cut short ("stopped") is charged what OpenRouter billed.
 - Each web search is a `runs` row (`function_id` `web-search`) and is charged: about $0.007, so 7 credits.
+- Each dictation is a `runs` row (`function_id` `dictation`) and is charged: under one credit for a minute of speech. See "Dictation" below.
 - Each summary of a long chat is a `runs` row (`function_id` `compaction`) and is charged. With DeepSeek V4.1 Flash, a summary of 200,000 tokens costs about $0.01, so 10 credits. See "Long chats".
 - The count starts again at midnight UTC.
 - Before each reply, the server adds up today's cost. When nothing is left, it answers 402 and the page shows when credits refill.
@@ -616,6 +617,17 @@ The model sees two tools of our own (`server/search/schema.ts`), whatever runs t
 - Deep research: the reply is one call to Perplexity's `perplexity/sonar-deep-research` through OpenRouter (`RESEARCH_MODEL`, `shared/web-mode.ts`), on its Zero Data Retention endpoint like every model call. It takes no tools: in a workspace, the documents and the excerpts for the message go in its prompt, as for any reply. It searches for minutes before its first word, so the call may stay quiet for 30 minutes (`server/workflow/model-errors.ts`), and the page says "Researching". It sends the pages it used as sources; frappe-ui-ai-elements' `MessageParts` links its [1], [2] to them. One test report took about 4 minutes and cost $0.32, so 320 credits. A version that plans and runs several researchers of our own is in a GitHub issue.
 - Sources only: in a workspace chat with the web off, the workspace's guidance (`WORKSPACE_ONLY_GUIDANCE` in `server/workspaces/prompt.ts`) makes the documents the only source of facts. The model calls `offer_web_search` when they do not have the answer; the tool runs nothing, and the page draws it as "Search the web for this". That button sets the person's message to one search and asks again; the chat's own switch stays off.
 - Citations: the model cites with a Markdown link right after each fact. In the page, a link to a page that a search returned or `web_fetch` read shows as a small chip; hovering or focusing it shows the page's title and an excerpt.
+
+### Dictation
+
+The microphone in the message box (`web/Dictation.vue`) records a message, and its words go into the box to edit before sending. The browser sends the recording to `POST /api/dictation` (`server/dictation/transcribe.ts`), which asks `PONDER_SPEECH_MODEL` (default `openai/whisper-large-v3-turbo`) for the text through OpenRouter.
+
+- The call goes to a Zero Data Retention endpoint, like every model call. A model with no such endpoint is refused.
+- Holding Ctrl+Shift+Space records too (`web/dictation-keys.ts`), and letting go ends the recording. A short press leaves it on until the next press; Esc cancels it.
+- The person's name and the names of their workspaces and connectors go with the recording, as far as 224 bytes, so the model spells them right. Groq is asked first, as the default model's other endpoints ignore them.
+- The recording stays in memory for the call only. It is never stored, and neither it nor its text is logged.
+- A recording can be 15 MB at most. The model finds the language on its own.
+- Browsers record only on HTTPS or `localhost`.
 
 ### Prompt injection
 

@@ -39,6 +39,8 @@ export const SCHEDULED_FUNCTION_ID = "scheduled-chat";
 export const REPLY_FUNCTION_IDS = ["chat", SCHEDULED_FUNCTION_ID] as const;
 /** The calls that summarize a long chat (compaction/summarize.ts). The person's reply needs them, so they cost credits. */
 export const COMPACTION_FUNCTION_ID = "compaction";
+/** The calls that turn a recording into text for the message box (dictation/transcribe.ts). The person asks for each, so they cost credits. */
+export const DICTATION_FUNCTION_ID = "dictation";
 /**
  * An answer from a workspace's documents (ask_sources): one row for each answer, with what all of RAG Max's
  * model calls for it cost (workspaces/documents/source-tools.ts). It is the person's reply, so it costs credits.

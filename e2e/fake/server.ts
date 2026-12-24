@@ -21,6 +21,7 @@ import { SMALL_WINDOW, SMALL_WINDOW_MODEL, type ChatScript, type MemoryScript, t
  * - in a workspace chat, the first line of its instructions, so a test sees that they reached the model;
  * - the list of models with private (ZDR) endpoints: every model Ponder lists, with
  *   a 1M-token window, except GLM 5.3's small one (SMALL_WINDOW).
+ * - speech to text: DICTATED, whatever the recording;
  * - what a streamed reply cost, by its generation id (`GET /api/v1/generation`).
  *
  * It also takes the traces that Ponder sends with OTLP over HTTP (server/tracing/), in
@@ -121,6 +122,12 @@ export function fakeApp() {
 		const generation = generations.get(c.req.query("id") ?? "");
 		if (!generation) return c.json({ error: { code: 404, message: "Generation not found" } }, 404);
 		return c.json({ data: { id: c.req.query("id"), total_cost: generation.cost, tokens_prompt: 500, tokens_completion: generation.tokens } });
+	});
+
+	app.post("/api/v1/audio/transcriptions", async (c) => {
+		const body = await jsonBody<{ input_audio?: { data?: string; format?: string }; provider?: { zdr?: boolean } }>(c.req);
+		if (!body.input_audio?.data || !body.input_audio.format || !body.provider?.zdr) return c.json({ error: { code: 400, message: "Bad transcription request" } }, 400);
+		return c.json({ text: ` ${DICTATED}`, usage: { seconds: 2, cost: 0.000007 } });
 	});
 
 	app.post("/api/v1/embeddings", async (c) => {
@@ -294,6 +301,9 @@ function jsonReply(model: string, value: unknown) {
 
 /** What to ask next under every reply (server/reply-suggestions.ts): words no test's own message has. */
 export const SUGGESTIONS = ["Give me a worked example", "What are the trade-offs?", "Explain it more simply"];
+
+/** What every recording says. */
+export const DICTATED = "Remind the team about the ward meeting on Friday.";
 
 /** The first five words of the person's message, which thread-title.ts quotes after its first line. */
 function titleOf(prompt: string) {

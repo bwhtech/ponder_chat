@@ -254,6 +254,9 @@ use POST    /api/files  [middleware]
 use POST    /api/files  uploadLimit
     POST    /api/files  [handler]
     GET     /api/files/:id  [handler]
+use POST    /api/dictation  [middleware]
+use POST    /api/dictation  bodyLimit
+    POST    /api/dictation  [handler]
 use GET     /api/usage  [middleware]
     GET     /api/usage  [handler]
 use GET     /admin  [middleware]

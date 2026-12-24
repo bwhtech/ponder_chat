@@ -31,6 +31,7 @@ import { areas } from "./people/onboarding.ts";
 import { Teams } from "./teams/Teams.ts";
 import * as Credits from "./credits/Credits.ts";
 import { creditUsage } from "./credits/CreditUsage.ts";
+import { MAX_RECORDING_BYTES, transcribe } from "./dictation/transcribe.ts";
 import * as Files from "./files.ts";
 import { admitChat, internalRoutes } from "./internal-routes.ts";
 import { fileHeaders, refusalText } from "./files.ts";
@@ -305,6 +306,11 @@ const feedbackBody = z.object({ rating: z.enum(ReplyFeedback.RATINGS) });
 const chatLimit = bodyLimit({
 	maxSize: 8 * 1024 * 1024,
 	onError: (c) => c.text("This chat is too long to send. Start a new chat.", 413),
+});
+
+const recordingLimit = bodyLimit({
+	maxSize: MAX_RECORDING_BYTES,
+	onError: (c) => c.json({ error: "That recording is too long. Record it in shorter parts." }, 413),
 });
 
 /**
@@ -712,6 +718,21 @@ const api = app
 			),
 		),
 	)
+
+	// Dictation (dictation/transcribe.ts): the body is the recording itself, and the answer is its text.
+	.post("/api/dictation", perPerson("dictation"), recordingLimit, async (c) => {
+		const audio = new Uint8Array(await c.req.arrayBuffer());
+		return route(
+			c,
+			Effect.map(transcribe(c.get("user"), audio), (text) => c.json({ text })),
+			{
+				RecordingRefused: (error, c) => c.json({ error: error.message }, 400),
+				OutOfCredits: (error, c) => c.json({ error: error.message }, 402),
+				DictationFailed: (error, c) => c.json({ error: error.message }, 502),
+				NoOpenRouterKey: (error, c) => c.json({ error: error.message }, 503),
+			},
+		);
+	})
 
 	// Tokens and cost of a person's runs, optionally for one thread.
 	.get("/api/usage", validate("query", usageQuery), (c) =>
