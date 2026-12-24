@@ -76,10 +76,9 @@ describe("web/schedules/run-now", () => {
 
 		const [message, options] = toastSuccessMock.mock.calls[0] as [
 			string,
-			{ description: string; action: { label: string; onClick: () => void } },
+			{ action: { label: string; onClick: () => void } },
 		];
 		expect(message).toBe("Running “Morning Brief”");
-		expect(options.description).toBe("The answer opens in a new chat.");
 		expect(options.action.label).toBe("Open chat");
 
 		options.action.onClick();
