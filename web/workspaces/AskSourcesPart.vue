@@ -127,7 +127,7 @@ function open(place: CitedPlace) {
 
 	<!-- The text so far, before its quotes are checked. -->
 	<section v-else-if="draft?.text" class="space-y-2" data-slot="source-answer" data-writing aria-busy="true" aria-label="Answer from Sources">
-		<Response :content="draft.text" parse-incomplete />
+		<Response :content="draft.text" parse-incomplete :streaming="writing" />
 		<p class="flex items-center gap-1.5 text-p-sm text-ink-gray-6">
 			<span class="lucide-loader-circle size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />Checking the quotes…
 		</p>
