@@ -68,28 +68,22 @@ export function dismissFailedUploads(workspaceId: string) {
 	queue.items.value = queue.items.value.filter((item) => item.status !== "failed");
 }
 
-/** Why uploads failed, one line per reason: files that failed for the same reason share it. */
-function failureLines(items: readonly UploadQueueItem[]) {
-	const files = new Map<string, number>();
-	for (const item of items) if (item.status === "failed" && item.error) files.set(item.error, (files.get(item.error) ?? 0) + 1);
-	return [...files].map(([reason, failed]) => (failed > 1 ? `${count(failed)} files could not be uploaded. ${reason}` : reason));
-}
-
 /** Clears a workspace's queue (used when leaving or resetting tests). */
 export function clearWorkspaceUploads(workspaceId: string) {
 	queues.delete(workspaceId);
 }
 
 export type DocumentUploadOptions = {
-	/** Called immediately when multiple files are queued together, e.g. to open the Sources side panel. */
-	onMultiUpload?: () => void;
+	/** Called as soon as files are queued, to open the Sources side panel, which shows them. */
+	onUpload?: () => void;
 };
 
 /**
  * Uploads documents to a workspace, one at a time and in order (concurrency 1; ready to widen later).
  * Every picked or dropped file enters the workspace's reactive queue as `pending` right away,
  * moves to `uploading` while in flight, leaves the queue when added to `documents` via `changed`,
- * or stays as `failed` with the server's reason (`errors`) until it is dismissed or the next upload.
+ * or stays as `failed` with the server's reason until it is dismissed or the next upload.
+ * Files the workspace already has need nothing from the person: they leave the queue, and one toast says so.
  */
 export function useDocumentUpload(
 	workspaceId: () => string,
@@ -98,8 +92,6 @@ export function useDocumentUpload(
 	options: DocumentUploadOptions = {},
 ) {
 	const uploading = ref(0);
-	const { items } = workspaceUploadQueue(workspaceId);
-	const errors = computed(() => failureLines(items.value));
 
 	async function upload(files: File[]) {
 		if (!files.length) return;
@@ -135,7 +127,7 @@ export function useDocumentUpload(
 		queue.items.value = [...queue.items.value, ...addedItems];
 		uploading.value += files.length;
 
-		if (files.length > 1) options.onMultiUpload?.();
+		options.onUpload?.();
 		void drainQueue(id, queue);
 
 		await Promise.all(batchDone);
@@ -143,7 +135,7 @@ export function useDocumentUpload(
 			toast.info(duplicates.length > 1 ? `${count(duplicates.length)} files are already in this workspace.` : `“${duplicates[0]}” is already in this workspace.`);
 	}
 
-	return { uploading, errors, upload };
+	return { uploading, upload };
 }
 
 /** A file picker's files, with the picker emptied, so the same file can be picked again. */

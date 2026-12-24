@@ -3,12 +3,13 @@ import { Button } from "frappe-ui";
 import { useFileViewer } from "frappe-ui-ai-elements";
 import { computed, ref } from "vue";
 import { dialog } from "../dialogs";
+import { count } from "../numbers";
 import { closeDocumentDetails, closeFile, viewDocumentDetails, type WorkspaceSourcesRequest } from "../side-panel/panel";
 import { toast } from "../toasts";
 import DocumentRow from "./DocumentRow.vue";
 import { deleteDocument, documentFile, DOCUMENT_TYPES, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
 import { useFileDrop } from "./file-drop";
-import { pickedFiles, workspaceUploadQueue } from "./upload";
+import { dismissFailedUploads, pickedFiles, workspaceUploadQueue } from "./upload";
 
 /**
  * All Sources of a workspace in the side panel (SidePanel.vue): shows live multi-file upload
@@ -127,7 +128,7 @@ function askDelete(document: WorkspaceDocument) {
 					v-model="query"
 					type="search"
 					class="h-8 w-full rounded-4 border border-outline-gray-2 bg-surface-gray-1 pl-8 pr-3 text-sm text-ink-gray-9 transition-colors focus:border-outline-gray-4 focus:bg-surface-base focus:outline-none"
-					:placeholder="`Search ${totalCount} ${totalCount === 1 ? 'source' : 'sources'}…`"
+					placeholder="Search sources…"
 					aria-label="Search sources"
 					data-slot="sources-search"
 				/>
@@ -178,6 +179,15 @@ function askDelete(document: WorkspaceDocument) {
 				<span class="min-w-0 flex-1 truncate tabular-nums">
 					{{ uploadingCount > 0 ? `Uploading ${uploadingCount}` : "Preparing upload" }}{{ pendingCount > 0 ? ` · ${pendingCount} pending` : "" }}
 				</span>
+			</div>
+			<div
+				v-else-if="failedUploadCount > 0"
+				class="flex items-center justify-between gap-2 rounded-4 bg-surface-gray-1 py-1 pl-2.5 pr-1 text-xs text-ink-red-6 ring-1 ring-inset ring-outline-gray-1"
+				role="alert"
+				data-slot="upload-failed-summary"
+			>
+				<span class="min-w-0 tabular-nums">{{ count(failedUploadCount) }} {{ failedUploadCount === 1 ? "file" : "files" }} could not be uploaded.</span>
+				<Button variant="ghost" size="sm" label="Dismiss" class="touch-target shrink-0" @click="dismissFailedUploads(request.workspaceId)" />
 			</div>
 		</div>
 
@@ -231,7 +241,7 @@ function askDelete(document: WorkspaceDocument) {
 			</ul>
 
 			<p v-if="!visibleQueue.length && !visibleDocuments.length" class="py-8 text-center text-sm text-ink-gray-6" data-slot="sources-panel-empty">
-				{{ normalizedQuery ? `No sources match “${query.trim()}”.` : "No sources in this view." }}
+				{{ normalizedQuery ? `No sources match “${query.trim()}”.` : filter === "all" ? "No sources yet." : "No sources in this view." }}
 			</p>
 
 			<p v-if="request.editable && documents.length && !normalizedQuery && filter === 'all'" class="mt-4 text-xs tabular-nums text-ink-gray-5">
