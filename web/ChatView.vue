@@ -176,19 +176,26 @@ const { messages, sendMessage, addToolApprovalResponse, addToolOutput, status, e
  * fetch for the transport: reconnecting to a reply (a GET) waits and tries again for up
  * to 30 seconds while the server is unreachable or restarting: 502, 503 and 504 from the
  * proxy, and a 500 from a server that is stopping and has closed its database. Sending a
- * message (a POST) is never repeated, so it cannot start a reply twice.
+ * message (a POST) is never repeated, so it cannot start a reply twice. From the second
+ * failure on, the reply says why it stands still (`unreachable`): one failure is a blink.
  */
+const unreachable = ref(false);
 async function patientFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 	if ((init?.method ?? "GET") !== "GET") return fetch(input, init);
 	const deadline = Date.now() + 30_000;
-	for (let attempt = 0; ; attempt++) {
-		try {
-			const response = await fetch(input, init);
-			if (response.status < 500 || Date.now() > deadline) return response;
-		} catch (error) {
-			if (init?.signal?.aborted || Date.now() > deadline) throw error;
+	try {
+		for (let attempt = 0; ; attempt++) {
+			try {
+				const response = await fetch(input, init);
+				if (response.status < 500 || Date.now() > deadline) return response;
+			} catch (error) {
+				if (init?.signal?.aborted || Date.now() > deadline) throw error;
+			}
+			unreachable.value = attempt > 0;
+			await new Promise((resolve) => setTimeout(resolve, Math.min(500 * 2 ** attempt, 3_000)));
 		}
-		await new Promise((resolve) => setTimeout(resolve, Math.min(500 * 2 ** attempt, 3_000)));
+	} finally {
+		unreachable.value = false;
 	}
 }
 
@@ -546,8 +553,9 @@ onBeforeUnmount(() => {
 // loads neither. The page prefetches them once it has loaded (boot-page.ts).
 const scope = getCurrentScope();
 const replyState = shallowRef<{ thinking: Ref<boolean>; text: Ref<string> }>();
-const thinking = computed(() => replyState.value?.thinking.value ?? false);
-const thinkingText = computed(() => replyState.value?.text.value ?? "Thinking");
+const thinking = computed(() => unreachable.value || (replyState.value?.thinking.value ?? false));
+const thinkingText = computed(() => (unreachable.value ? "Can’t reach the server. Trying again" : (replyState.value?.text.value ?? "Thinking")));
+const thinkingIcon = computed(() => (unreachable.value ? "lucide-wifi-off" : undefined));
 const startReplyHelpers = once(() =>
 	Promise.all([import("./thinking"), import("./attention")]).then(([{ useThinking }, { useAttention }]) => {
 		if (!scope?.active) return;
@@ -865,6 +873,7 @@ function replyModelId(message: UIMessage) {
 								<Loader
 									v-if="thinking && message === lastMessage && message.role === 'assistant'"
 									:text="thinkingText"
+									:icon="thinkingIcon"
 									:class="{ '-mt-1.5 [@media(pointer:coarse)]:mt-0.5': endsInSteps(message) }"
 								/>
 								<div v-if="offersWeb(message)" data-slot="offer-web-search">
@@ -956,7 +965,7 @@ function replyModelId(message: UIMessage) {
 					</ConversationItem>
 					<ConversationItem v-if="thinkingAlone">
 						<Message from="assistant">
-							<MessageContent><Loader :text="thinkingText" /></MessageContent>
+							<MessageContent><Loader :text="thinkingText" :icon="thinkingIcon" /></MessageContent>
 						</Message>
 					</ConversationItem>
 					<ConversationItem v-if="(error || failedBefore) && !outOfCredits && !workspace.lostAccess.value">
