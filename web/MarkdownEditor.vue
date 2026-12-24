@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorView } from "@codemirror/view";
+import { EditorView, type BlockInfo } from "@codemirror/view";
 import { CodeEditor, CodeEditorContent, CodeKit, type CodeEditorExposed } from "frappe-ui/code-editor";
 import { nextTick, onMounted, useTemplateRef } from "vue";
 
@@ -20,9 +20,17 @@ const props = withDefaults(defineProps<{ placeholder: string; label?: string; au
 const body = defineModel<string>({ required: true });
 const code = useTemplateRef<CodeEditorExposed>("code");
 
+/** A click on the line numbers would take the focus from the text: it puts the caret on that line. */
+function caretToLine(view: EditorView, line: BlockInfo, event: Event) {
+	event.preventDefault();
+	view.dispatch({ selection: { anchor: line.from } });
+	view.focus();
+	return true;
+}
+
 const extensions = [
 	CodeKit.configure({
-		lineNumbers: props.plain ? false : {},
+		lineNumbers: props.plain ? false : { domEventHandlers: { mousedown: caretToLine } },
 		foldGutter: false,
 		autocompletion: false,
 		placeholder: props.placeholder,
@@ -66,6 +74,8 @@ onMounted(() => {
 	--code-font-size: 13px;
 	--code-padding-y: 12px;
 	--code-padding-x: 14px;
+	/* The text's area fills the box, so a click below the last line puts the caret there. */
+	--code-min-height: 100%;
 	height: 100%;
 }
 /* A prompt reads as a message: the page's own type, and no band on the line the caret is in. */
@@ -78,6 +88,7 @@ onMounted(() => {
 	--code-bg: var(--surface-gray-2);
 	--code-border: transparent;
 	--code-font-size: 14px;
+	--code-min-height: 7rem;
 }
 .markdown-editor.plain.invalid {
 	--code-border: var(--outline-red-3);

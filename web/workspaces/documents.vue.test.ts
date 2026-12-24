@@ -43,7 +43,16 @@ const stubs = await vi.hoisted(async () => {
 				() =>
 					vue.h("div", { "data-stub": name }, slots.default?.()),
 		});
-	return { Button, Dropdown, slotted };
+	const Checkbox = vue.defineComponent({
+		name: "Checkbox",
+		props: { modelValue: Boolean, label: { type: String, default: "" } },
+		emits: ["update:modelValue"],
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "Checkbox", onClick: () => emit("update:modelValue", !props.modelValue) }, props.label),
+	});
+	return { Button, Checkbox, Dropdown, slotted };
 });
 
 const mocks = vi.hoisted(() => ({
@@ -53,12 +62,13 @@ const mocks = vi.hoisted(() => ({
 	uploadDocument: vi.fn<(workspaceId: string, file: File) => Promise<WorkspaceDocument>>(),
 	toastError: vi.fn<(message: string) => void>(),
 	toastSuccess: vi.fn<(message: string) => void>(),
-	danger: vi.fn<(args: { message: string; onConfirm: () => Promise<void> }) => void>(),
+	danger: vi.fn<(args: { title: string; message: string; onConfirm: () => Promise<void> }) => void>(),
 	viewer: vi.fn<(file: ViewedFile) => boolean>(),
 }));
 
 vi.mock("frappe-ui", () => ({
 	Button: stubs.Button,
+	Checkbox: stubs.Checkbox,
 	Dropdown: stubs.Dropdown,
 	Skeleton: stubs.slotted("Skeleton"),
 	Progress: stubs.slotted("Progress"),
@@ -465,6 +475,33 @@ describe("SourcesPanel", () => {
 		expect(mocks.deleteDocument).toHaveBeenCalledWith("w1", "d1");
 		expect(mocks.toastSuccess).toHaveBeenCalledWith("Deleted “report.pdf”");
 		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(1);
+	});
+
+	it("deletes the selected documents at once, and keeps the ones that fail selected", async () => {
+		const wrapper = list([doc({ name: "one.pdf" }), doc({ id: "d2", name: "two.pdf" }), doc({ id: "d3", name: "three.pdf" })]);
+		await wrapper.get("[data-slot=sources-select]").trigger("click");
+		for (const row of wrapper.findAll("[data-slot=document-name]").slice(0, 2)) await row.trigger("click");
+		expect(mocks.viewer).not.toHaveBeenCalled();
+
+		mocks.deleteDocument.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("No"));
+		await wrapper.get("[data-slot=sources-delete-selected]").trigger("click");
+		const [asked] = mocks.danger.mock.lastCall ?? [];
+		expect(asked).toMatchObject({ title: "Delete 2 documents?", message: "“one.pdf” and “two.pdf” will be deleted." });
+		await asked?.onConfirm();
+		await nextTick();
+
+		expect(mocks.toastError).toHaveBeenCalledWith("1 of 2 documents could not be deleted. No");
+		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(2);
+		expect(wrapper.findAll("[data-selected]").map((row) => row.text())).toEqual([expect.stringContaining("two.pdf")]);
+	});
+
+	it("selects all only among the documents a search shows", async () => {
+		const wrapper = list([doc({ name: "one.pdf" }), doc({ id: "d2", name: "two.pdf" })]);
+		await wrapper.get("[data-slot=sources-select]").trigger("click");
+		await wrapper.get("[data-slot=sources-search]").setValue("two");
+		await wrapper.get("[data-slot=sources-selection] [data-stub=Checkbox]").trigger("click");
+		await wrapper.get("[data-slot=sources-search]").setValue("");
+		expect(wrapper.findAll("[data-selected]").map((row) => row.text())).toEqual([expect.stringContaining("two.pdf")]);
 	});
 
 	it("shows live upload queue (Uploading, Pending, Failed), search, status filters, and document actions", async () => {
