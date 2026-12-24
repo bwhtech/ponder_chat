@@ -24,12 +24,13 @@ import type { StepRules } from "../runtime/step.ts";
 import { callCost } from "../telemetry/cost.ts";
 import * as ModelCalls from "../telemetry/ModelCalls.ts";
 import { tracingState } from "../tracing/state.ts";
-import { CoalescingWriter } from "./coalesce.ts";
+import { CoalescingWriter, type PartWriter } from "./coalesce.ts";
 import { calledToolName } from "./connectors.ts";
 import { deferredRefOfPart } from "./deferred-files.ts";
 import type { ModelCall, ModelResponse, ModelToolCall } from "./model-call.ts";
 import { classifyModelError, FIRST_CHUNK_MS, ModelStalledError, NEXT_CHUNK_MS, RESEARCH_FIRST_CHUNK_MS, RESEARCH_NEXT_CHUNK_MS } from "./model-errors.ts";
 import * as ChatModels from "./model.ts";
+import { gatedWrite } from "./stream-gate.ts";
 import { ANSWERED_BY_MARKER, RESET_STEP, storedPart, timedReasoningEnd, toolCallOf } from "./stream-parts.ts";
 import * as WorkflowRuns from "./WorkflowRuns.ts";
 
@@ -114,10 +115,11 @@ const attemptCall = Effect.fnUntraced(function* (call: ModelCall, writable: Writ
 	const recorded = Effect.gen(function* () {
 		if (yield* Deferred.isDone(generation)) yield* Fiber.join(started);
 	});
-	const writer = yield* Effect.acquireRelease(
+	const rawWriter = yield* Effect.acquireRelease(
 		Effect.sync(() => writable.getWriter()),
 		(writer) => Effect.sync(() => writer.releaseLock()),
 	);
+	const writer: PartWriter = { write: (part) => gatedWrite(call.runId, () => rawWriter.write(part)) };
 
 	/** The error to fail with: another attempt after a wait, or the end of the reply. */
 	const failed = Effect.fnUntraced(function* (error: unknown) {
@@ -154,7 +156,7 @@ const attemptCall = Effect.fnUntraced(function* (call: ModelCall, writable: Writ
  * Streams the model's output to the page, and gives what the model finished with. The
  * request is aborted when this ends, however it ends: a stall, a failure, an interruption.
  */
-const modelStream = Effect.fnUntraced(function* (call: ModelCall, writer: WritableStreamDefaultWriter<ModelCallStreamPart>, generation: Deferred.Deferred<string>) {
+const modelStream = Effect.fnUntraced(function* (call: ModelCall, writer: PartWriter, generation: Deferred.Deferred<string>) {
 	// The first wait counts from here, before the key and the settings are read, as the watchdog's did.
 	const since = yield* Clock.currentTimeMillis;
 	const [model, hydratedMessages] = yield* Effect.all(
@@ -256,8 +258,7 @@ function stallDeadline(since: number, limits: { first: number; next: number }) {
 }
 
 /** Writes a part to the reply's stream. Per part: no span. */
-const write = (writer: WritableStreamDefaultWriter<ModelCallStreamPart>, part: ModelCallStreamPart) =>
-	Effect.tryPromise({ try: () => writer.write(part), catch: (cause) => new AttemptBroke({ cause }) });
+const write = (writer: PartWriter, part: ModelCallStreamPart) => Effect.tryPromise({ try: () => writer.write(part), catch: (cause) => new AttemptBroke({ cause }) });
 
 /**
  * Keeps the thread's measured ratio of the provider's tokens to Ponder's estimate,
