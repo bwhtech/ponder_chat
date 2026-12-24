@@ -447,7 +447,7 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 		body.append("file", new File(["%PDF-1.7"], "handbook.pdf", { type: "application/pdf" }));
 		const answer = await app.request(`/api/workspaces/${priv}/documents`, { method: "POST", headers: { "x-test-user": who.ana }, body });
 		assert.strictEqual(answer.status, 400);
-		assert.deepStrictEqual(await jsonBody<Refusal>(answer), { error: "Reading documents isn't set up. Ask an admin." });
+		assert.deepStrictEqual(await jsonBody<Refusal & { reason: string }>(answer), { error: "Reading documents isn't set up. Ask an admin.", reason: "not-set-up" });
 	});
 
 	it("keeps both of two changes to different fields made at once, and logs each as it was made", async () => {

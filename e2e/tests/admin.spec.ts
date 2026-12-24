@@ -67,9 +67,9 @@ test("an admin sets the largest chat file and workspace PDF, and each refuses a 
 		const { id, slug } = await createWorkspace(page, `Ward manuals ${admin.id.slice(0, 6)}`);
 		await page.goto(`/?w=${slug}`);
 		await page.locator('[data-slot="document-picker"]').first().setInputFiles(pdf("dialysis-manual.pdf", 2 * megabyte + 1));
-		await expect(page.getByRole("alert").filter({ hasText: "“dialysis-manual.pdf” is larger than 2 MB." })).toBeVisible();
+		await expect(page.getByText("“dialysis-manual.pdf” is larger than 2 MB.")).toBeVisible();
 		const refused = await page.request.post(`/api/workspaces/${id}/documents`, { multipart: { file: pdf("dialysis-manual.pdf", 2 * megabyte + 1) }, headers });
-		expect(await jsonOf(refused)).toEqual({ error: "“dialysis-manual.pdf” is larger than 2 MB." });
+		expect(await jsonOf(refused)).toEqual({ error: "“dialysis-manual.pdf” is larger than 2 MB.", reason: "too-large" });
 	} finally {
 		await page.request.put("/api/admin/settings/max-file-size", { data: { mb: 10 }, headers });
 		await page.request.put("/api/admin/settings/max-document-size", { data: { mb: 10 }, headers });

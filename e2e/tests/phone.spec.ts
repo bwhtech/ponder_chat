@@ -27,7 +27,8 @@ test("on a phone, a workspace's document opens from its page, and a question in 
 	await expect(ws.chatRows(page)).toHaveCount(3);
 	await expect(ws.viewAllChats(page)).toHaveText("View all 12 chats");
 
-	await ws.sources(page).getByRole("button", { name: "Night handover.pdf", exact: true }).tap();
+	await ws.openSources(page);
+	await ws.documentRows(page).getByRole("button", { name: "Night handover.pdf", exact: true }).tap();
 	// The PDF opens as its drawn pages.
 	await expect(page.locator('[data-slot="side-panel"]').getByRole("img", { name: "Page 1 of 2" })).toBeVisible();
 	await page.keyboard.press("Escape");

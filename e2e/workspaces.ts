@@ -94,6 +94,8 @@ const section = (name: string) => (page: Page) => view(page).getByRole("region",
 const chats = section("Your chats");
 const instructions = section("Instructions");
 const sources = section("Sources");
+const sourcesPanel = (page: Page) => page.locator('[data-slot="sources-panel"]');
+const browseSources = (page: Page) => sources(page).getByRole("button", { name: /^View (all )?\d+ sources?/ });
 /** Who has access, in the header: their avatars, and a + for a person who can share. Its name says how many. */
 const people = (page: Page) => page.locator('[data-slot="workspace-people-trigger"]');
 const sharing = (page: Page) => page.locator('[data-slot="workspace-sharing"]');
@@ -143,6 +145,16 @@ export const workspacePage = {
 	sources,
 	/** Sources with nothing in it yet: the row that uploads the first files, and takes files dropped on it. */
 	emptySources: (page: Page) => sources(page).locator('[data-slot="document-upload-area"]'),
+	/** The Sources side panel: the one list of a workspace's documents, its uploads and why one failed. */
+	sourcesPanel,
+	/** Opens the Sources side panel from the page's row. */
+	openSources: async (page: Page) => {
+		await browseSources(page).click();
+		await expect(sourcesPanel(page)).toBeVisible();
+	},
+	/** The page's row that opens the Sources side panel: there once the workspace has a document. */
+	browseSources,
+	documentRows: (page: Page) => sourcesPanel(page).locator('[data-slot="workspace-document"]'),
 	connectors: section("Connectors"),
 
 	people,

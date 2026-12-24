@@ -78,7 +78,7 @@ test("while the side panel is open the context goes under the chats, and beside 
 	const [chats, about] = [ws.chats(page), ws.about(page)];
 	await expect.poll(async () => Math.abs((await rect(chats)).y - (await rect(about)).y)).toBeLessThan(1);
 
-	await ws.sources(page).getByRole("button", { name: "Shift roles and duties.pdf", exact: true }).click();
+	await ws.openSources(page);
 	const panel = page.locator('[data-slot="side-panel"]');
 	await expect(panel).toBeVisible();
 	await expect.poll(async () => (await rect(about)).y - (await rect(chats)).y - (await rect(chats)).height).toBeGreaterThan(0);

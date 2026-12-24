@@ -149,6 +149,17 @@ describe("web/side-panel/panel", () => {
 		await nextTick();
 		expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
 
+		// Details from a row in Sources: the row left with the list, so focus goes to what opened the list.
+		const doc = makeDoc("d1");
+		focusSpy.mockClear();
+		const sources = { workspaceId: "w1", workspaceName: "Audit", editable: true, documents: () => [doc], onChanged: () => undefined, onUpload: async () => undefined };
+		viewWorkspaceSources(sources, openerBtn);
+		viewDocumentDetails({ workspaceId: "w1", document: doc, current: () => doc, onChanged: () => undefined }, insidePanelBtn);
+		insidePanelBtn.focus();
+		closePanel();
+		await nextTick();
+		expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+
 		// When focus moved to another element outside side-panel, do not steal focus back
 		focusSpy.mockClear();
 		openerBtn.focus();

@@ -23,7 +23,7 @@ test("on a phone, the page is one column: the message box, then the chats, the D
 	for (const section of [dashboards, about]) expect(Math.abs(section.x - chats.x)).toBeLessThanOrEqual(1);
 
 	await ws.scrollToEnd(page);
-	expect(await ws.reachable(ws.sources(page).getByRole("button", { name: "Tuesday list.pdf", exact: true }))).toBe(true);
+	expect(await ws.reachable(ws.browseSources(page))).toBe(true);
 	const sideways = await ws.view(page).evaluate((view) => view.scrollWidth - view.clientWidth);
 	expect(sideways).toBe(0);
 });
