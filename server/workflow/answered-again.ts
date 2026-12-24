@@ -1,8 +1,9 @@
 import { isToolUIPart, type UIMessage, type UIMessageChunk } from "ai";
+import { ASK_USER_PART } from "../../shared/ask-user.ts";
 import { THREAD_CHANGED } from "../../shared/replies.ts";
 
 /**
- * Approvals answered again: a second tab that still shows the question, the same request
+ * Approvals and questions (ask_user) answered again: a second tab that still shows the question, the same request
  * sent twice, an old card after Stop or after Retry replaced the reply. The page sends
  * its whole thread, so its answers alone can't tell. What decides (replies.ts):
  *
@@ -10,14 +11,36 @@ import { THREAD_CHANGED } from "../../shared/replies.ts";
  * - approval_uses (approval-uses.ts), the durable record that an answer was used.
  */
 
-/** An answer the page sends: the person approved or denied the call, and no result came yet. */
-export type Answer = { approvalId: string; toolCallId: string; approved: boolean };
+/**
+ * An answer the page sends: the person approved or denied the call, and no result came yet.
+ * Or they answered its questions (`question`): the answers are its result already.
+ */
+export type Answer = { approvalId: string; toolCallId: string; approved: boolean; question?: true };
 
-/** The answers in the message the request carries on. */
+/** What an answer to questions is recorded as (approval-uses.ts): they have no approval. */
+const questionId = (toolCallId: string) => `question-${toolCallId}`;
+
+/**
+ * The answers in the message the request carries on. Questions count in its last step only:
+ * a run that carries on their answers starts a new one, so those before it were used.
+ */
 export function answersIn(asked: UIMessage): Answer[] {
-	return asked.parts.flatMap((part) =>
-		isToolUIPart(part) && part.state === "approval-responded" ? [{ approvalId: part.approval.id, toolCallId: part.toolCallId, approved: part.approval.approved }] : [],
-	);
+	const lastStep = asked.parts.map((part) => part.type).lastIndexOf("step-start");
+	return asked.parts.flatMap((part, index): Answer[] => {
+		if (!isToolUIPart(part)) return [];
+		const { toolCallId } = part;
+		if (part.state === "approval-responded") return [{ approvalId: part.approval.id, toolCallId, approved: part.approval.approved }];
+		if (part.type === ASK_USER_PART && part.state === "output-available" && index > lastStep)
+			return [{ approvalId: questionId(toolCallId), toolCallId, approved: true, question: true }];
+		return [];
+	});
+}
+
+/** The id of the answer that a call of the saved message waits for, if it waits for one. */
+function waitsFor(part: UIMessage["parts"][number]): string | undefined {
+	if (!isToolUIPart(part)) return undefined;
+	if (part.state === "approval-requested") return part.approval.id;
+	return part.type === ASK_USER_PART && part.state === "input-available" ? questionId(part.toolCallId) : undefined;
 }
 
 /**
@@ -27,13 +50,16 @@ export function answersIn(asked: UIMessage): Answer[] {
  */
 export function stillAsked(saved: UIMessage | undefined, answers: Answer[]): boolean {
 	if (!saved) return false;
-	const waiting = new Set(saved.parts.flatMap((part) => (isToolUIPart(part) && part.state === "approval-requested" ? [part.approval.id] : [])));
+	const waiting = new Set(saved.parts.map(waitsFor));
 	return answers.every((answer) => waiting.has(answer.approvalId));
 }
 
 /** What the page reads for an approved call whose outcome Ponder can't tell: it was sent, and stopped or lost before its result. */
 export const UNCERTAIN =
 	"This approval was already used, in another tab or an earlier reply, so the call did not run again. It may or may not have taken effect: check before you ask for it again.";
+
+/** What the page reads for questions whose answers were not taken: the reply that asked them is gone, or went on without them. */
+const NOT_ASKED = "These questions no longer wait for an answer, so this answer was not used.";
 
 /**
  * The saved message with an outcome in place of each answer that has none (each of
@@ -71,9 +97,10 @@ export function openAnswersSettled(thread: UIMessage[]): UIMessage[] {
  */
 export function settledChunks(saved: UIMessage | undefined, asked: UIMessage): UIMessageChunk[] {
 	const results = settledResults(saved);
-	const chunks = answersIn(asked).map(({ toolCallId, approved }): UIMessageChunk => {
+	const chunks = answersIn(asked).map(({ toolCallId, approved, question }): UIMessageChunk => {
 		const result = results.get(toolCallId);
 		if (result) return result;
+		if (question) return { type: "tool-output-error", toolCallId, errorText: NOT_ASKED };
 		return approved ? { type: "tool-output-error", toolCallId, errorText: UNCERTAIN } : { type: "tool-output-denied", toolCallId };
 	});
 	return [

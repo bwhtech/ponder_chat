@@ -14,6 +14,7 @@ import { canUndo, MEMORY_LABELS, useRememberedNotes } from "./remembered-notes";
 import { useReplyFeedback } from "./reply-feedback";
 import { useReplySuggestions } from "./reply-suggestions";
 import { closeOpenCalls, useMessageQueue, waitingOnPerson, type Queued } from "./message-queue";
+import { ASK_USER } from "../shared/ask-user";
 import { isAuto } from "../shared/auto-model";
 import type { DashboardContextInput } from "../shared/dashboards";
 import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models, overUploadLimit } from "./models";
@@ -130,8 +131,8 @@ let threadChanged = false;
 /** The text of a message the server did not take, because this page's thread was behind: it goes back in the field. */
 let unsent = "";
 // The AI SDK loads beside the page (lazy-chat.ts); the messages show without it.
-const { messages, sendMessage, addToolApprovalResponse, status, error, stop, regenerate, resumeStream } = useLazyChat(
-	({ WorkflowChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses }) => ({
+const { messages, sendMessage, addToolApprovalResponse, addToolOutput, status, error, stop, regenerate, resumeStream } = useLazyChat(
+	({ WorkflowChatTransport, answeredByPerson }) => ({
 		id: props.threadId,
 		throttle: 32,
 		// Each reply is a durable workflow run on the server. When the connection drops before
@@ -146,8 +147,8 @@ const { messages, sendMessage, addToolApprovalResponse, status, error, stop, reg
 			}),
 			fetch: patientFetch,
 		}),
-		// A connector tool on "Ask first" waits for the person; their answer goes out at once.
-		sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
+		// A connector tool on "Ask first", or the model's questions, wait for the person; their answer goes out at once.
+		sendAutomaticallyWhen: answeredByPerson,
 		// The server answers an approval that was used already with this, and no run (server/workflow/replies.ts):
 		// the saved thread is ahead of this page, so the page loads it once the reply ends. So
 		// it answers a message sent from a page that is behind, such as a second tab: that
@@ -295,6 +296,17 @@ function askedSkills(message: UIMessage, messageIndex: number) {
 /** The person answered a tool that waited for approval. The answer goes out by itself (sendAutomaticallyWhen). */
 function answerApproval(id: string, approved: boolean) {
 	addToolApprovalResponse({ id, approved, reason: approved ? undefined : "The person denied this." });
+}
+
+/** The person answered the model's questions (ask_user). The answers go out by themselves, as an approval does. */
+function answerQuestions({ toolCallId, output }: { toolCallId: string; output: unknown }) {
+	void addToolOutput({ tool: ASK_USER, toolCallId, output });
+}
+
+/** "Not now" on the questions: nothing is sent, and the next message says that they went unanswered. */
+function dismissQuestions(toolCallId: string) {
+	void addToolOutput({ tool: ASK_USER, toolCallId, state: "output-error", errorText: "The person did not want to answer these questions." });
+	composer.value?.querySelector("textarea")?.focus({ preventScroll: true });
 }
 const suggestions = computed(() => [
 	"Explain a concept like I'm new to it",
@@ -843,6 +855,8 @@ function replyModelId(message: UIMessage) {
 										:reasoning-duration="reasoningSeconds"
 										@approve="answerApproval($event, true)"
 										@deny="answerApproval($event, false)"
+										@answer="answerQuestions"
+										@dismiss="dismissQuestions"
 									/>
 								</div>
 								<NamedPages v-if="message.role === 'assistant' && !isStreaming(message) && workspace.chosen.value" :message="message" :workspace-id="workspace.chosen.value" />

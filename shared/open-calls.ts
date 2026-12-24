@@ -1,4 +1,5 @@
 import type { UIMessage } from "ai";
+import { ASK_USER_PART } from "./ask-user.ts";
 
 /**
  * Closing what a reply left open when the person sends a new message instead. The page
@@ -11,23 +12,23 @@ const NOT_ANSWERED = "The person sent a new message instead of answering.";
 
 /**
  * Closes what the last reply left open, before a new message goes out: an approval
- * nobody answered becomes a denial, and a tool call cut off by Stop or Steer becomes
- * an error. Without this the model gets a tool call with no result. ask_user and
- * propose_plan calls are left to ChatView, which closes them with addToolOutput.
+ * nobody answered becomes a denial, and questions nobody answered (ask_user) or a tool
+ * call cut off by Stop or Steer become an error. Without this the model gets a tool call
+ * with no result.
  */
 export function closeOpenCalls(messages: UIMessage[]): UIMessage[] | null {
 	const last = messages[messages.length - 1];
 	if (last?.role !== "assistant") return null;
 	let changed = false;
 	const parts = last.parts.map((part) => {
-		if (!("state" in part) || !("toolCallId" in part) || part.type === "tool-ask_user" || part.type === "tool-propose_plan") return part;
+		if (!("state" in part) || !("toolCallId" in part) || part.type === "tool-propose_plan") return part;
 		if (part.state === "approval-requested") {
 			changed = true;
 			return { ...part, state: "output-denied", approval: { ...part.approval, approved: false, reason: NOT_ANSWERED } } as unknown as typeof part;
 		}
 		if (part.state === "input-streaming" || part.state === "input-available") {
 			changed = true;
-			return { ...part, state: "output-error", errorText: INTERRUPTED } as unknown as typeof part;
+			return { ...part, state: "output-error", errorText: part.type === ASK_USER_PART && part.state === "input-available" ? NOT_ANSWERED : INTERRUPTED } as unknown as typeof part;
 		}
 		return part;
 	});
