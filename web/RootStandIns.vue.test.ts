@@ -6,17 +6,21 @@ import { nextTick } from "vue";
 const uiStubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
 	const slotted = (name: string, tag = "div") =>
-		vue.defineComponent({ name, setup: (_, { slots }) => () => vue.h(tag, { "data-stub": name }, slots.default?.()) });
+		vue.defineComponent({
+			name,
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h(tag, { "data-stub": name }, slots.default?.()),
+		});
 	const Button = vue.defineComponent({
 		name: "Button",
 		props: { variant: String, size: String, iconLeft: String, iconRight: String, label: String },
 		emits: ["click"],
-		setup: (props, { slots, emit, attrs }) => () =>
-			vue.h(
-				"button",
-				{ ...attrs, type: "button", onClick: (event: MouseEvent) => emit("click", event) },
-				slots.default?.() ?? props.label ?? "",
-			),
+		setup:
+			(props, { slots, emit, attrs }) =>
+			() =>
+				vue.h("button", { ...attrs, type: "button", onClick: (event: MouseEvent) => emit("click", event) }, slots.default?.() ?? props.label ?? ""),
 	});
 	const SidebarHeader = vue.defineComponent({
 		name: "SidebarHeader",
@@ -70,13 +74,7 @@ describe("BreadcrumbsStandIn", () => {
 		expect(onClick).toHaveBeenCalledTimes(1);
 
 		// Middle click or modifier clicks do not prevent default or call onClick.
-		for (const init of [
-			{ button: 1 },
-			{ button: 0, metaKey: true },
-			{ button: 0, ctrlKey: true },
-			{ button: 0, shiftKey: true },
-			{ button: 0, altKey: true },
-		]) {
+		for (const init of [{ button: 1 }, { button: 0, metaKey: true }, { button: 0, ctrlKey: true }, { button: 0, shiftKey: true }, { button: 0, altKey: true }]) {
 			const ev = new MouseEvent("click", { ...init, bubbles: true, cancelable: true });
 			link.element.dispatchEvent(ev);
 			expect(ev.defaultPrevented).toBe(false);
@@ -128,7 +126,10 @@ describe("ChatsPanel", () => {
 		await wrapper.get("[data-emit='select']").trigger("click");
 		await wrapper.get("[data-emit='ws-select']").trigger("click");
 		await wrapper.get("[data-emit='ws-create']").trigger("click");
-		await wrapper.findAll("button").find((b) => b.text().includes("New chat"))?.trigger("click");
+		await wrapper
+			.findAll("button")
+			.find((b) => b.text().includes("New chat"))
+			?.trigger("click");
 		wrapper.get("[data-stub='credit-meter']").element.parentElement?.click();
 
 		expect(wrapper.emitted("select")).toEqual([["t1"]]);
@@ -148,7 +149,10 @@ describe("ChatsPanel", () => {
 		await wrapper.get("[data-emit='select']").trigger("click");
 		await wrapper.get("[data-emit='ws-select']").trigger("click");
 		await wrapper.get("[data-emit='ws-create']").trigger("click");
-		await wrapper.findAll("button").find((b) => b.text().includes("New chat"))?.trigger("click");
+		await wrapper
+			.findAll("button")
+			.find((b) => b.text().includes("New chat"))
+			?.trigger("click");
 		wrapper.get("[data-stub='credit-meter']").element.parentElement?.click();
 
 		expect(wrapper.emitted("select")).toEqual([["t1"]]);
@@ -160,62 +164,33 @@ describe("ChatsPanel", () => {
 });
 
 describe("ToastsHost", () => {
-	let callback: (() => void) | undefined;
-	const observe = vi.fn();
-	const disconnect = vi.fn();
-
-	beforeEach(() => {
-		callback = undefined;
-		observe.mockReset();
-		disconnect.mockReset();
-		vi.stubGlobal(
-			"ResizeObserver",
-			class {
-				constructor(cb: () => void) {
-					callback = cb;
-				}
-				observe(el: Element) {
-					observe(el);
-				}
-				disconnect() {
-					disconnect();
-				}
-			},
-		);
-	});
+	const lift = () => document.documentElement.style.getPropertyValue("--toast-offset-bottom");
 
 	afterEach(() => {
 		vi.unstubAllGlobals();
 		document.body.innerHTML = "";
-		document.documentElement.style.removeProperty("--toast-centre-x");
 	});
 
-	it("centres toasts on chat-column, removes property when zero width, and cleans up on unmount", () => {
-		const column = document.createElement("main");
-		column.setAttribute("data-slot", "chat-column");
-		let rect = { left: 256, width: 800 };
-		column.getBoundingClientRect = () =>
-			({ ...rect, top: 0, right: rect.left + rect.width, bottom: 600, height: 600, x: rect.left, y: 0, toJSON: () => ({}) }) as DOMRect;
-		document.body.appendChild(column);
+	it("lifts toasts over a message box in their corner, and leaves them down beside any other", () => {
+		vi.stubGlobal("innerWidth", 1440);
+		vi.stubGlobal("innerHeight", 900);
+		const box = document.createElement("form");
+		box.dataset.slot = "prompt-input";
+		let rect = new DOMRect(508, 790, 680, 90);
+		box.getBoundingClientRect = () => rect;
+		document.body.append(box);
 
 		const wrapper = mount(ToastsHost);
-		expect(observe).toHaveBeenCalledWith(column);
-		expect(document.documentElement.style.getPropertyValue("--toast-centre-x")).toBe("656px");
+		// 8px over the box, less the 24px a toast keeps from the window's edge.
+		expect(lift()).toBe("94px");
 
-		rect = { left: 0, width: 0 };
-		callback?.();
-		expect(document.documentElement.style.getPropertyValue("--toast-centre-x")).toBe("");
-
+		// Clear of the corner, on a wide window; then high on the page, as a workspace's is.
+		for (const elsewhere of [new DOMRect(200, 790, 680, 90), new DOMRect(508, 150, 680, 90)]) {
+			rect = elsewhere;
+			dispatchEvent(new Event("resize"));
+			expect(lift()).toBe("");
+		}
 		wrapper.unmount();
-		expect(disconnect).toHaveBeenCalledTimes(1);
-	});
-
-	it("handles missing chat-column cleanly", () => {
-		const wrapper = mount(ToastsHost);
-		expect(observe).not.toHaveBeenCalled();
-		expect(document.documentElement.style.getPropertyValue("--toast-centre-x")).toBe("");
-		wrapper.unmount();
-		expect(disconnect).toHaveBeenCalledTimes(1);
 	});
 });
 
