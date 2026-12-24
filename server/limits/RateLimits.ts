@@ -60,6 +60,11 @@ export const LIMITS = {
 	/** Each request emails the admins. */
 	creditRequest: [{ max: 3, ms: HOUR }],
 	search: [{ max: 60, ms: MINUTE }],
+	/** Recordings from the message box: each calls a paid model. */
+	dictation: [
+		{ max: 12, ms: MINUTE },
+		{ max: 200, ms: HOUR },
+	],
 	/** Connectors: each probe, add, sign-in and refresh reaches another server. */
 	connector: [
 		{ max: 30, ms: 10 * MINUTE },

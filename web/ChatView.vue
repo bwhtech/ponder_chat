@@ -33,6 +33,7 @@ import { useChatWorkspace, WorkspacePicker } from "./workspaces/chat-workspace";
 import { withoutRecoveredFailures } from "./recovered-steps";
 import { askedWith, offersWebSearch, savedWebChoice, useWebTools, webLabel, withWebOnce } from "./web-tools";
 import WebTools from "./WebTools.vue";
+import Dictation from "./Dictation.vue";
 // The replies, their parts and the quotes are their own chunk (transcript.ts): a new chat draws without them.
 import {
 	CitationChip,
@@ -1040,9 +1041,13 @@ function replyModelId(message: UIMessage) {
 						<span v-if="uploading" class="px-1.5 text-xs text-ink-gray-6">Uploading…</span>
 					</PromptInputTools>
 					<!-- The model by Send: what the message goes to, beside sending it. Its list opens from the right edge.
-					     The tools on the left keep their size; on a narrow phone a long model name is cut short instead. -->
-					<div class="flex min-w-0 items-center justify-end gap-1">
-						<ModelSelector v-if="models.length" v-model="threadModel" :models="models" label="Model" align="end" />
+					     The tools on the left keep their size; on a narrow phone a long model name is cut short instead,
+					     and while dictation records there, its timer and buttons take the menu's place. -->
+					<div class="flex min-w-0 items-center justify-end gap-1 [@media(pointer:coarse)]:gap-3.5 [@media(pointer:coarse)]:pl-1">
+						<div v-if="models.length" class="flex min-w-0 max-sm:[&:has(~*_[data-state=recording])]:hidden">
+							<ModelSelector v-model="threadModel" :models="models" label="Model" align="end" />
+						</div>
+						<Dictation :disabled="outOfCredits || workspace.lostAccess.value" />
 						<PromptInputSubmit />
 					</div>
 				</PromptInputFooter>
