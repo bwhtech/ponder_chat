@@ -59,6 +59,7 @@ const shortcut = sidebarShortcutLabel();
 						@select="emit('selectWorkspace', $event)"
 						@select-dashboard="(workspace, dashboard) => emit('selectDashboard', workspace, dashboard)"
 						@create="emit('newWorkspace')"
+						@open-deleted="emit('newChat')"
 					/>
 				</ThreadList>
 			</div>
@@ -91,6 +92,7 @@ const shortcut = sidebarShortcutLabel();
 				@select="emit('selectWorkspace', $event)"
 				@select-dashboard="(workspace, dashboard) => emit('selectDashboard', workspace, dashboard)"
 				@create="emit('newWorkspace')"
+				@open-deleted="emit('newChat')"
 			/>
 		</ThreadList>
 		<div v-if="me" class="border-t border-outline-gray-1 pt-2">

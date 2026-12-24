@@ -325,7 +325,7 @@ Ponder started as a copy of the Seva platform with its Frappe parts removed. Pyt
 
 A workspace holds a name, instructions and documents for chats. A chat can be in one workspace. The plan is in `docs/workspaces-plan.md`.
 
-- Editing: people who can edit rename a workspace by its title on the workspace page (Enter or leaving the field saves, Escape cancels). "Add" or "Edit" by its Instructions opens a dialog with only the instructions. The ⋯ menu has Delete only.
+- Editing: people who can edit rename a workspace by its title on the workspace page (Enter or leaving the field saves, Escape cancels). "Add" or "Edit" by its Instructions opens a dialog with only the instructions. On a phone the title is not a button: Rename and Change icon are in the header's ⋯ menu. Delete is in the menu of the workspace's sidebar row.
 - A workspace still has a description in the database and the API, but the app does not ask for it or show it for now.
 
 - Sharing: Share works as Google Docs does. Each person added has a role, "Can ask" or "Can edit". General access (`workspaces.org_access`) is "Only people added" (`none`) or "Everyone in the organisation" (`ask`). Every workspace starts private, and only an admin opens it to everyone or closes it. Each change applies at once, as one request: add or change a person, remove a person, or change General access. Opening or closing it asks first. People keep their roles when General access changes.
