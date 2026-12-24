@@ -702,6 +702,26 @@ test("the owner renames a workspace by its title or its menu, and adds and edits
 	});
 });
 
+test("a dialog closed by a click beside it fades out in full", async ({ page, person }) => {
+	const { slug } = await createWorkspace(page, `Ward rota ${person.id.slice(0, 6)}`);
+	await page.goto(`/?w=${slug}`);
+	await ws.instructions(page).getByRole("button", { name: "Add instructions" }).click();
+	const dialog = page.getByRole("dialog", { name: "Instructions" });
+	await expect(dialog.getByRole("textbox", { name: "Instructions" })).toBeFocused();
+
+	// The opacity that the closing animation ends on. frappe-ui's own ends on 0.5, and the box is then gone at once.
+	const closing = await dialog.evaluateHandle((box) => ({
+		end: new Promise((resolve) => {
+			box.addEventListener("animationstart", () => {
+				if (box.matches('[data-state="closed"]')) resolve((box.getAnimations()[0].effect as KeyframeEffect).getKeyframes().at(-1)?.opacity);
+			});
+		}),
+	}));
+	await page.mouse.click(8, 8);
+	expect(await closing.evaluate(({ end }) => end)).toBe("0");
+	await expect(dialog).toHaveCount(0);
+});
+
 test("a question in a workspace's box, with a skill, opens its chat as sent; View all opens every chat in the side panel", async ({ page, admin, db, fake }) => {
 	const tag = admin.id.slice(0, 6);
 	const name = `Renal ward ${tag}`;
