@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Button } from "frappe-ui";
+import { Button, Checkbox } from "frappe-ui";
 import { useFileViewer } from "frappe-ui-ai-elements";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { dialog } from "../dialogs";
 import { count } from "../numbers";
 import { closeDocumentDetails, closeFile, viewDocumentDetails, type WorkspaceSourcesRequest } from "../side-panel/panel";
@@ -15,6 +15,7 @@ import { dismissFailedUploads, pickedFiles, workspaceUploadQueue } from "./uploa
  * All Sources of a workspace in the side panel (SidePanel.vue): shows live multi-file upload
  * progress (Uploading… and Pending rows at the top as soon as files are chosen), failed uploads
  * with their reason, search, status filters, drag-and-drop upload, and every document row.
+ * Select turns the rows into checkboxes, to delete several documents at once.
  */
 const props = defineProps<{ request: WorkspaceSourcesRequest }>();
 
@@ -57,6 +58,40 @@ const visibleDocuments = computed(() => {
 });
 
 const totalCount = computed(() => documents.value.length + queue.value.length);
+const selecting = ref(false);
+const selectedIds = ref(new Set<string>());
+/** Only what is still here: a document someone else deleted meanwhile leaves the selection. */
+const selected = computed(() => documents.value.filter((doc) => selectedIds.value.has(doc.id)));
+const allSelected = computed(() => visibleDocuments.value.length > 0 && visibleDocuments.value.every((doc) => selectedIds.value.has(doc.id)));
+
+function toggle(id: string) {
+	const next = new Set(selectedIds.value);
+	if (!next.delete(id)) next.add(id);
+	selectedIds.value = next;
+}
+
+/** Selects every document in view, or none of them: a search or a filter leaves the others as they are. */
+function toggleAll(on: boolean) {
+	const next = new Set(selectedIds.value);
+	for (const { id } of visibleDocuments.value) {
+		if (on) next.add(id);
+		else next.delete(id);
+	}
+	selectedIds.value = next;
+}
+
+/** Ends selecting. False when there was nothing to end, so Escape can close the panel instead (SidePanel.vue). */
+function stopSelecting() {
+	const was = selecting.value;
+	selecting.value = false;
+	selectedIds.value = new Set();
+	return was;
+}
+watch(
+	() => props.request.editable && documents.value.length > 0,
+	(selectable) => !selectable && stopSelecting(),
+);
+
 const totalBytes = computed(() => documents.value.reduce((sum, doc) => sum + doc.size, 0));
 
 const drop = useFileDrop(
@@ -65,7 +100,7 @@ const drop = useFileDrop(
 );
 
 const picked = (event: Event) => void props.request.onUpload(pickedFiles(event));
-defineExpose({ pick: () => picker.value?.click() });
+defineExpose({ pick: () => picker.value?.click(), stopSelecting });
 
 function open(document: WorkspaceDocument) {
 	const file = documentFile(props.request.workspaceId, document);
@@ -97,13 +132,53 @@ function askDelete(document: WorkspaceDocument) {
 		title: "Delete this document?",
 		message: `“${document.name}” will be deleted.`,
 		onConfirm: async () => {
-			await deleteDocument(props.request.workspaceId, document.id);
-			closeFile(documentFile(props.request.workspaceId, document).url);
-			closeDocumentDetails(document.id);
-			props.request.onChanged(documents.value.filter((other) => other.id !== document.id));
+			await remove(document);
 			toast.success(`Deleted “${document.name}”`);
 		},
 	});
+}
+
+async function remove(document: WorkspaceDocument) {
+	await deleteDocument(props.request.workspaceId, document.id);
+	closeFile(documentFile(props.request.workspaceId, document).url);
+	closeDocumentDetails(document.id);
+	props.request.onChanged(documents.value.filter((other) => other.id !== document.id));
+}
+
+const NAMES_SHOWN = 3;
+
+/** Names the first few: a search may hide some of what is selected. */
+function askDeleteSelected() {
+	const chosen = selected.value;
+	const [only] = chosen;
+	if (!only) return;
+	if (chosen.length === 1) return askDelete(only);
+	const names = chosen.slice(0, NAMES_SHOWN).map((doc) => `“${doc.name}”`);
+	const more = chosen.length - names.length;
+	const list = more ? `${names.join(", ")} and ${count(more)} more` : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+	dialog.danger({
+		title: `Delete ${count(chosen.length)} documents?`,
+		message: `${list} will be deleted.`,
+		onConfirm: () => removeAll(chosen),
+	});
+}
+
+/** One at a time, as uploads go. What could not be deleted stays selected, to try again. */
+async function removeAll(chosen: WorkspaceDocument[]) {
+	let deleted = 0;
+	let failure = "";
+	for (const document of chosen) {
+		try {
+			await remove(document);
+			deleted++;
+		} catch (error) {
+			failure = (error as Error).message;
+		}
+	}
+	const failed = chosen.length - deleted;
+	if (failed) return void toast.error(`${count(failed)} of ${count(chosen.length)} documents could not be deleted. ${failure}`);
+	stopSelecting();
+	toast.success(`Deleted ${count(deleted)} documents`);
 }
 </script>
 
@@ -189,6 +264,42 @@ function askDelete(document: WorkspaceDocument) {
 				<span class="min-w-0 tabular-nums">{{ count(failedUploadCount) }} {{ failedUploadCount === 1 ? "file" : "files" }} could not be uploaded.</span>
 				<Button variant="ghost" size="sm" label="Dismiss" class="touch-target shrink-0" @click="dismissFailedUploads(request.workspaceId)" />
 			</div>
+
+			<div v-if="documents.length" class="flex h-7 items-center gap-1 [@media(pointer:coarse)]:gap-4" data-slot="sources-selection">
+				<Checkbox
+					v-if="selecting"
+					:model-value="allSelected"
+					:indeterminate="selected.length > 0 && !allSelected"
+					:disabled="!visibleDocuments.length"
+					size="md"
+					:label="selected.length ? `${count(selected.length)} selected` : 'Select all'"
+					class="touch-target ml-0.5 min-w-0 tabular-nums"
+					@update:model-value="toggleAll(Boolean($event))"
+				/>
+				<p v-else class="min-w-0 truncate text-xs tabular-nums text-ink-gray-6" data-slot="sources-total">
+					{{ count(documents.length) }} {{ documents.length === 1 ? "source" : "sources" }}<template v-if="request.editable"> · {{ fileSize(totalBytes) }}</template>
+				</p>
+				<Button
+					v-if="selecting"
+					variant="ghost"
+					theme="red"
+					label="Delete"
+					class="touch-target ml-auto shrink-0"
+					:disabled="!selected.length"
+					data-slot="sources-delete-selected"
+					@click="askDeleteSelected"
+				/>
+				<!-- One button for both, so the keyboard's focus stays on it. -->
+				<Button
+					v-if="request.editable"
+					variant="ghost"
+					:label="selecting ? 'Cancel' : 'Select'"
+					class="touch-target -mr-2 shrink-0"
+					:class="{ 'ml-auto': !selecting }"
+					data-slot="sources-select"
+					@click="selecting ? stopSelecting() : (selecting = true)"
+				/>
+			</div>
 		</div>
 
 		<div class="flex-1 px-4 py-3 sm:px-5">
@@ -233,6 +344,9 @@ function askDelete(document: WorkspaceDocument) {
 					:document="document"
 					:editable="request.editable"
 					:retrying="retrying.has(document.id)"
+					:selecting="selecting"
+					:selected="selectedIds.has(document.id)"
+					@select="toggle(document.id)"
 					@open="open(document)"
 					@details="details(document, $event)"
 					@retry="retry(document)"
@@ -242,10 +356,6 @@ function askDelete(document: WorkspaceDocument) {
 
 			<p v-if="!visibleQueue.length && !visibleDocuments.length" class="py-8 text-center text-sm text-ink-gray-6" data-slot="sources-panel-empty">
 				{{ normalizedQuery ? `No sources match “${query.trim()}”.` : filter === "all" ? "No sources yet." : "No sources in this view." }}
-			</p>
-
-			<p v-if="request.editable && documents.length && !normalizedQuery && filter === 'all'" class="mt-4 text-xs tabular-nums text-ink-gray-5">
-				{{ documents.length }} {{ documents.length === 1 ? "source" : "sources" }} · {{ fileSize(totalBytes) }} total
 			</p>
 		</div>
 
