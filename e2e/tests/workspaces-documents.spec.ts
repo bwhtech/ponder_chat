@@ -626,3 +626,28 @@ test("the Sources side panel lists every source with search, and multi-file uplo
 	await expect(panel.locator('[data-slot="upload-queue-item"]')).toHaveCount(0, { timeout: 30_000 });
 	await expect(panel.locator('[data-slot="sources-panel-list"] [data-slot="workspace-document"]')).toHaveCount(9);
 });
+
+test("several sources are selected and deleted at once, and Escape leaves selecting before it closes the panel", async ({ page, person }) => {
+	test.setTimeout(60_000);
+	const { id, slug } = await createWorkspace(page, `Policies ${person.id.slice(0, 6)}`);
+	await Promise.all(["leave.pdf", "travel.pdf", "expenses.pdf"].map((name) => uploadReady(page, id, pdfFile(name, `Notes for ${name}`))));
+	await page.goto(`/?w=${slug}`);
+	await ws.openSources(page);
+	const panel = page.locator('[data-slot="side-panel"]');
+
+	await panel.getByRole("button", { name: "Select", exact: true }).click();
+	await panel.getByRole("checkbox", { name: "leave.pdf" }).click();
+	await page.keyboard.press("Escape");
+	await expect(panel.getByRole("checkbox")).toHaveCount(0);
+
+	await panel.getByRole("button", { name: "Select", exact: true }).click();
+	await panel.getByRole("checkbox", { name: "leave.pdf" }).click();
+	await panel.getByRole("checkbox", { name: "travel.pdf" }).click();
+	await panel.getByRole("button", { name: "Delete", exact: true }).click();
+	const confirm = page.getByRole("dialog", { name: "Delete 2 documents?" });
+	await confirm.getByRole("button", { name: "Delete" }).click();
+	await expect(confirm).toHaveCount(0);
+	await expect(panel.locator('[data-slot="workspace-document"]')).toHaveCount(1);
+	await page.reload();
+	await expect(documents(page).getByRole("button", { name: "View 1 source" })).toBeVisible();
+});
