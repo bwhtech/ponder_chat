@@ -442,6 +442,14 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 		assert.deepStrictEqual(await auditedActions(org), ["share-workspace", "update-workspace"]);
 	});
 
+	it("says an upload can't be read when the server has no RAG Max, not that it is out of reach for now", async () => {
+		const body = new FormData();
+		body.append("file", new File(["%PDF-1.7"], "handbook.pdf", { type: "application/pdf" }));
+		const answer = await app.request(`/api/workspaces/${priv}/documents`, { method: "POST", headers: { "x-test-user": who.ana }, body });
+		assert.strictEqual(answer.status, 400);
+		assert.deepStrictEqual(await jsonBody<Refusal>(answer), { error: "Reading documents isn't set up. Ask an admin." });
+	});
+
 	it("keeps both of two changes to different fields made at once, and logs each as it was made", async () => {
 		for (const round of [1, 2, 3]) {
 			const [named, described] = await Promise.all([

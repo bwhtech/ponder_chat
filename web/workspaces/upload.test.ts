@@ -8,7 +8,7 @@ vi.mock("./documents", () => ({
 	uploadDocument: (...args: unknown[]) => uploadDocumentMock(...args),
 }));
 
-import { clearWorkspaceUploads, dismissUploadItem, pickedFiles, useDocumentUpload, workspaceUploadQueue } from "./upload";
+import { clearWorkspaceUploads, dismissFailedUploads, dismissUploadItem, pickedFiles, useDocumentUpload, workspaceUploadQueue } from "./upload";
 
 function makeDoc(id: string): WorkspaceDocument {
 	return {
@@ -113,6 +113,21 @@ describe("web/workspaces/upload", () => {
 		queue.dismiss(queue.items.value[0]!.id);
 		expect(queue.items.value).toEqual([]);
 		dismissUploadItem("unknown", "nope");
+	});
+
+	it("names a reason shared by many files once, and drops it when the failures are dismissed", async () => {
+		const uploader = useDocumentUpload(
+			() => "ws-1",
+			() => [],
+			vi.fn(),
+		);
+		uploadDocumentMock.mockRejectedValue(new Error("Not set up."));
+		await uploader.upload([new File(["1"], "a.pdf"), new File(["2"], "b.pdf")]);
+		expect(uploader.errors.value).toEqual(["2 files could not be uploaded. Not set up."]);
+
+		dismissFailedUploads("ws-1");
+		expect(uploader.errors.value).toEqual([]);
+		expect(workspaceUploadQueue(() => "ws-1").items.value).toEqual([]);
 	});
 
 	it("does not trigger onMultiUpload for a single file", async () => {
