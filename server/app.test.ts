@@ -26,6 +26,7 @@ import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
 import * as PonderConfig from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
+import { MAX_RECORDING_BYTES } from "./dictation/transcribe.ts";
 import type * as EmailSettings from "./email/EmailSettings.ts";
 import * as Files from "./files.ts";
 import { fileBytes } from "../shared/file-size.ts";
@@ -48,6 +49,7 @@ import { WEB_BUILD } from "./web-build.ts";
 import * as WebBuild from "./web-build.ts";
 import * as Replies from "./workflow/replies.ts";
 import * as ThreadRuns from "./workflow/runs.ts";
+import * as ConnectorStore from "./mcp/ConnectorStore.ts";
 import * as Workspaces from "./workspaces/Workspaces.ts";
 
 /** A service with only the methods a test needs: a call to any other is a defect, a 500. */
@@ -178,6 +180,7 @@ function install(stubs: Stubs = {}) {
 		stub(Runs.Runs, { usageReport: (query) => Effect.as(called("usageReport", query), expected<Runs.UsageReport>({ runs: 0 })) }),
 		stub(WebBuild.WebBuild, { template: Effect.fail(new WebBuild.NoWebBuild({ cause: new Error("no build") })), ...stubs.webBuild }),
 		stub(Workspaces.Workspaces, { list: () => Effect.succeed([]) }),
+		stub(ConnectorStore.ConnectorStore, { connectionsForReply: () => Effect.succeed([]) }),
 		// The server is not draining: every chat is admitted (internal-routes.ts, admitChat).
 		stub(InternalControl.InternalControl, { admitChat: Effect.succeed(true), releaseChat: Effect.void }),
 	] as const;
@@ -592,6 +595,30 @@ describe("the app", () => {
 			// The API's files set their own policy, if any: the page policy is not added.
 			assert.notInclude(answer.headers.get("Content-Security-Policy") ?? "", "frame-src");
 			assert.strictEqual((await app.request("/api/files/f9")).status, 404);
+		});
+	});
+
+	describe("dictation", () => {
+		const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]);
+		const dictate = async (audio: Uint8Array<ArrayBuffer>) => app.request("/api/dictation", { method: "POST", body: audio, headers: { Origin: ORIGIN } });
+
+		it("answers 402 to a person with no credits left", async () => {
+			install({ credits: { status: () => Effect.succeed({ ...CREDITS, remaining: 0 }) } });
+			const answer = await dictate(webm);
+			assert.strictEqual(answer.status, 402);
+			assert.match(await answer.text(), /You have used today's credits/);
+		});
+
+		it("answers 400 to what is not a recording, and 413 to one over the limit", async () => {
+			install();
+			assert.strictEqual((await dictate(new Uint8Array([1]))).status, 400);
+			const answer = await dictate(new Uint8Array(MAX_RECORDING_BYTES + 1));
+			assert.deepStrictEqual([answer.status, await answer.json()], [413, { error: "That recording is too long. Record it in shorter parts." }]);
+		});
+
+		it("answers 429 to too many recordings", async () => {
+			install({ limits: { dictation: 60 } });
+			assert.strictEqual((await dictate(webm)).status, 429);
 		});
 	});
 
