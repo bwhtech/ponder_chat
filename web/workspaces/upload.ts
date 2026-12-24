@@ -1,5 +1,6 @@
 import { computed, ref, type Ref } from "vue";
 import { count } from "../numbers";
+import { toast } from "../toasts";
 import { uploadDocument, type WorkspaceDocument } from "./documents";
 
 export type UploadItemStatus = "pending" | "uploading" | "failed";
@@ -19,6 +20,8 @@ type QueuedJob = {
 	file: File;
 	documents: () => readonly WorkspaceDocument[];
 	changed: (documents: WorkspaceDocument[]) => void;
+	/** The workspace already has the file. */
+	duplicate: () => void;
 	done: () => void;
 };
 
@@ -107,6 +110,7 @@ export function useDocumentUpload(
 
 		const addedItems: UploadQueueItem[] = [];
 		const batchDone: Promise<void>[] = [];
+		const duplicates: string[] = [];
 		for (const file of files) {
 			const itemId = `upload-${++nextId}`;
 			addedItems.push({ id: itemId, name: file.name, size: file.size, mediaType: file.type, status: "pending", error: null });
@@ -124,6 +128,7 @@ export function useDocumentUpload(
 				file,
 				documents,
 				changed,
+				duplicate: () => duplicates.push(file.name),
 				done: resolveDone,
 			});
 		}
@@ -134,6 +139,8 @@ export function useDocumentUpload(
 		void drainQueue(id, queue);
 
 		await Promise.all(batchDone);
+		if (duplicates.length)
+			toast.info(duplicates.length > 1 ? `${count(duplicates.length)} files are already in this workspace.` : `“${duplicates[0]}” is already in this workspace.`);
 	}
 
 	return { uploading, errors, upload };
@@ -157,7 +164,8 @@ async function drainQueue(workspaceId: string, queue: WorkspaceQueue) {
 			try {
 				const document = await uploadDocument(workspaceId, job.file);
 				removeItem(queue, job.id);
-				job.changed([...job.documents(), document]);
+				if (document === "duplicate") job.duplicate();
+				else job.changed([...job.documents(), document]);
 			} catch (error) {
 				updateItem(queue, job.id, { status: "failed", error: (error as Error).message });
 			} finally {

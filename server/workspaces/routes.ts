@@ -273,7 +273,7 @@ export const workspacesApi = new Hono<Env>()
 			{
 				WorkspaceNotFound: notFound,
 				WorkspaceRefused: refused,
-				DocumentRefused: (error, c) => c.json({ error: Documents.refusalText(file.name, error) }, 400),
+				DocumentRefused: (error, c) => c.json({ error: Documents.refusalText(file.name, error), reason: error.reason }, 400),
 				RagFailed: ragFailed,
 			},
 		);
