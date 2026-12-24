@@ -1,10 +1,11 @@
 import { lookup, type LookupAddress } from "node:dns";
 import { BlockList, isIP, type LookupFunction } from "node:net";
+import { Readable } from "node:stream";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Agent, fetch as undiciFetch } from "undici";
+import { Agent, type Dispatcher, fetch as undiciFetch, request as undiciRequest } from "undici";
 import * as PonderConfig from "../config.ts";
 
 /**
@@ -55,25 +56,100 @@ export function assertPublicHost(url: URL) {
 }
 
 const INVALID_DOMAIN = /(?:^|\.)invalid\.?$/i;
+const DNS_CACHE_TTL_MS = 30_000;
+const DNS_CACHE_MAX_ENTRIES = 500;
+const KEEP_ALIVE_TIMEOUT_MS = 30_000;
 
-/** dns.lookup, without the private addresses, for every connection the agent opens. */
-function publicLookup(hostname: string, options: Parameters<LookupFunction>[1], callback: Parameters<LookupFunction>[2]) {
-	// RFC 6761 §6.4: .invalid never resolves. Short-circuit so slow resolvers don't stall for 10s.
-	if (INVALID_DOMAIN.test(hostname)) {
-		const error: NodeJS.ErrnoException = Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: "ENOTFOUND" });
-		queueMicrotask(() => callback(error, ""));
-		return;
+type DnsEntry = { readonly addresses: ReadonlyArray<LookupAddress>; readonly until: number };
+type DnsWaiter = { readonly all: boolean; readonly callback: Parameters<LookupFunction>[2] };
+type DnsResolver = (hostname: string, options: Parameters<LookupFunction>[1], callback: (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void) => void;
+
+const defaultResolver: DnsResolver = (hostname, options, callback) => {
+	lookup(hostname, { ...options, all: true }, (error, addresses) => callback(error, addresses));
+};
+
+/** Short-lived cache of validated public DNS answers, with singleflight coalescing. Never caches private IPs or errors. */
+export class PublicDnsCache {
+	private entries = new Map<string, DnsEntry>();
+	private pending = new Map<string, DnsWaiter[]>();
+
+	constructor(
+		private readonly resolve: DnsResolver = defaultResolver,
+		private readonly ttlMs: number = DNS_CACHE_TTL_MS,
+		private readonly now: () => number = () => Date.now(),
+	) {}
+
+	lookup(hostname: string, options: Parameters<LookupFunction>[1], callback: Parameters<LookupFunction>[2]) {
+		// RFC 6761 §6.4: .invalid never resolves. Short-circuit so slow resolvers don't stall for 10s.
+		if (INVALID_DOMAIN.test(hostname)) {
+			const error: NodeJS.ErrnoException = Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: "ENOTFOUND" });
+			queueMicrotask(() => callback(error, ""));
+			return;
+		}
+		const key = `${hostname.toLowerCase()}:${String(options.family ?? 0)}:${String(options.hints ?? 0)}`;
+		const cached = this.entries.get(key);
+		if (cached && cached.until > this.now()) {
+			const addresses = cached.addresses;
+			queueMicrotask(() => deliverDns(addresses, Boolean(options.all), callback));
+			return;
+		}
+		if (cached) this.entries.delete(key);
+
+		const waiters = this.pending.get(key);
+		if (waiters) {
+			waiters.push({ all: Boolean(options.all), callback });
+			return;
+		}
+		const group: DnsWaiter[] = [{ all: Boolean(options.all), callback }];
+		this.pending.set(key, group);
+
+		this.resolve(hostname, { ...options, all: true }, (error, addresses) => {
+			this.pending.delete(key);
+			if (error) {
+				for (const waiter of group) waiter.callback(error, "");
+				return;
+			}
+			const allowed = addresses.filter((entry) => !isPrivate(entry.address));
+			if (!allowed.length) {
+				const refused = new Error(`${hostname} is on a private network.`);
+				for (const waiter of group) waiter.callback(refused, "");
+				return;
+			}
+			this.remember(key, allowed, this.now() + this.ttlMs);
+			for (const waiter of group) deliverDns(allowed, waiter.all, waiter.callback);
+		});
 	}
-	lookup(hostname, { ...options, all: true }, (error, addresses: LookupAddress[]) => {
-		if (error) return callback(error, "");
-		const allowed = addresses.filter((entry) => !isPrivate(entry.address));
-		if (!allowed.length) return callback(new Error(`${hostname} is on a private network.`), "");
-		if (options.all) return callback(null, allowed);
-		callback(null, allowed[0]!.address, allowed[0]!.family);
-	});
+
+	private remember(key: string, addresses: ReadonlyArray<LookupAddress>, until: number) {
+		this.entries.delete(key);
+		if (this.entries.size >= DNS_CACHE_MAX_ENTRIES) {
+			const oldest = this.entries.keys().next().value;
+			if (oldest !== undefined) this.entries.delete(oldest);
+		}
+		this.entries.set(key, { addresses, until });
+	}
+}
+
+function deliverDns(addresses: ReadonlyArray<LookupAddress>, all: boolean, callback: Parameters<LookupFunction>[2]) {
+	if (all) return callback(null, [...addresses]);
+	callback(null, addresses[0]!.address, addresses[0]!.family);
 }
 
 const MAX_REDIRECTS = 3;
+
+export type GuardedRequestInit = {
+	readonly method: string;
+	readonly headers: Headers;
+	readonly body?: Uint8Array | ReadableStream<Uint8Array> | null;
+	readonly signal?: AbortSignal;
+};
+
+export type GuardedResponse = {
+	readonly status: number;
+	readonly headers: Headers;
+	/** Raw upstream body stream (not decompressed by undici). */
+	readonly body: Dispatcher.ResponseData["body"];
+};
 
 export class NetGuard extends Context.Service<
 	NetGuard,
@@ -97,12 +173,62 @@ export class NetGuard extends Context.Service<
 	}
 >()("ponder/net/NetGuard") {}
 
+/**
+ * Low-level undici request with the same public-network and https guards as `NetGuard.fetch`,
+ * never following redirects and never decompressing response bodies. Used by the Dashboard
+ * embed proxy for compressed asset passthrough (server/embed/).
+ */
+export async function guardedRequest(guard: Pick<NetGuard["Service"], "privateNetworksAllowed" | "publicAgent">, url: URL, init: GuardedRequestInit): Promise<GuardedResponse> {
+	if (!guard.privateNetworksAllowed) {
+		if (url.protocol !== "https:") throw new Error("Only https addresses can be used.");
+		assertPublicHost(url);
+	}
+	const body = init.body == null ? undefined : init.body instanceof Uint8Array ? init.body : Readable.from(webStreamChunks(init.body));
+	const flatHeaders: string[] = [];
+	init.headers.forEach((value, name) => {
+		flatHeaders.push(name, value);
+	});
+	const response = await undiciRequest(url, {
+		method: init.method,
+		headers: flatHeaders,
+		body,
+		signal: init.signal,
+		dispatcher: guard.privateNetworksAllowed ? undefined : guard.publicAgent,
+	});
+	const headers = new Headers();
+	for (const [name, value] of Object.entries(response.headers)) {
+		if (value === undefined) continue;
+		if (Array.isArray(value)) {
+			for (const item of value) headers.append(name, item);
+		} else {
+			headers.append(name, value);
+		}
+	}
+	return { status: response.statusCode, headers, body: response.body };
+}
+
+/** Iterates a Web ReadableStream for Node's `Readable.from` without relying on DOM AsyncIterable lib types. */
+async function* webStreamChunks(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+	const reader = stream.getReader();
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return;
+			yield value;
+		}
+	} finally {
+		reader.releaseLock();
+	}
+}
+
 const make = Effect.gen(function* () {
 	const config = yield* PonderConfig.PonderConfig;
 	const local = config.allowPrivateNetworks;
+	const dnsCache = new PublicDnsCache();
+	const publicLookup: LookupFunction = (hostname, options, callback) => dnsCache.lookup(hostname, options, callback);
 	// Closed with the runtime. destroy, not close: close would wait for requests still in flight.
 	const publicAgent = yield* Effect.acquireRelease(
-		Effect.sync(() => new Agent({ connect: { lookup: publicLookup } })),
+		Effect.sync(() => new Agent({ allowH2: true, keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS, connect: { lookup: publicLookup } })),
 		(agent) => Effect.promise(() => agent.destroy()),
 	);
 

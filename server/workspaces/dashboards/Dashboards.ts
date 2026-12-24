@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as PgClient from "@effect/sql-pg/PgClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -18,19 +20,24 @@ import {
 	type WorkspaceDashboardView,
 } from "../../../shared/dashboards.ts";
 import * as AdminEvents from "../../admin/AdminEvents.ts";
+import * as Auth from "../../auth/Auth.ts";
 import * as Branding from "../../branding/Branding.ts";
 import * as PonderConfig from "../../config.ts";
 import { embedOriginOf } from "../../config.ts";
+import { EmbedAuthzCache, embedAuthzKey, matchesAuthzInvalidation, type EmbedAuthzInvalidation } from "../../embed/session.ts";
+import * as ConnectorOAuth from "../../mcp/ConnectorOAuth.ts";
 import * as ConnectorStore from "../../mcp/ConnectorStore.ts";
+import { type Connection, type Credentials, tokenExpiry } from "../../mcp/ConnectorStore.ts";
 import { describeError } from "../../mcp/errors.ts";
 import * as McpClients from "../../mcp/McpClients.ts";
 import { offersFrappeSiteSignIn } from "../../mcp/probe.ts";
 import * as SharedConnectorStore from "../../mcp/SharedConnectorStore.ts";
 import { type SharedConnector, workspaceScope } from "../../mcp/SharedConnectorStore.ts";
 import * as NetGuard from "../../net/NetGuard.ts";
+import { roleFrom } from "../../people/Accounts.ts";
 import { decodeRows, pgCode } from "../../runtime/Database.ts";
 import { withPeer } from "../../tracing/http.ts";
-import { atLeast } from "../access.ts";
+import { accessFrom, atLeast } from "../access.ts";
 import type { DashboardNote } from "../prompt.ts";
 import { claimSlug } from "../slug.ts";
 import * as Workspaces from "../Workspaces.ts";
@@ -153,12 +160,18 @@ export class Dashboards extends Context.Service<
 		readonly openLaunch: (token: string) => Effect.Effect<OpenedLaunch, SqlError>;
 		/** Checks an embed session again, for one request, and gives the person's fresh token. */
 		readonly authorizeSession: (session: EmbedSession) => Effect.Effect<SessionAccess, SqlError>;
+		/** Evicts cached embed authorizations immediately (upstream 401, sign-out, revoke, ban, access/dashboard/connector change). */
+		readonly invalidateAuthz: (filter: EmbedAuthzInvalidation) => Effect.Effect<void>;
 	}
 >()("ponder/workspaces/Dashboards") {}
+
+export type { EmbedAuthzInvalidation };
 
 const LAUNCH_SECONDS = 60;
 const PROBE_TIMEOUT = "5 seconds";
 const IDENTITY_TIMEOUT = "30 seconds";
+const AUTHZ_CACHE_TTL_MS = 30_000;
+const TOKEN_REFRESH_EARLY_MS = 60_000;
 
 const LaunchRow = Schema.Struct({
 	user_id: Schema.String,
@@ -169,7 +182,41 @@ const LaunchRow = Schema.Struct({
 	path: Schema.String,
 	parent_origin: Schema.String,
 	ponder_session_id: Schema.String,
+	frappe_user: Schema.NullOr(Schema.String),
+	system_user: Schema.NullOr(Schema.Boolean),
 });
+
+/** Single-query authorization projection: only the columns needed to verify session, user, access, dashboard, connector, and OAuth token. */
+const AuthzRow = Schema.Struct({
+	session_expires_at: Schema.Date,
+	user_id: Schema.NullOr(Schema.String),
+	user_banned: Schema.NullOr(Schema.Boolean),
+	user_role: Schema.NullOr(Schema.String),
+	workspace_org_access: Schema.NullOr(Schema.Literals(["none", "ask"])),
+	workspace_owner_id: Schema.NullOr(Schema.String),
+	member_access: Schema.NullOr(Schema.Literals(["ask", "edit"])),
+	team_access: Schema.NullOr(Schema.Literals(["ask", "edit"])),
+	dashboard_id: Schema.NullOr(Schema.String),
+	dashboard_connector_id: Schema.NullOr(Schema.String),
+	connector_id: Schema.NullOr(Schema.String),
+	connector_url: Schema.NullOr(Schema.String),
+	connector_auth: Schema.NullOr(Schema.String),
+	connector_credentials: Schema.NullOr(Schema.String),
+	connection_id: Schema.NullOr(Schema.String),
+	connection_url: Schema.NullOr(Schema.String),
+	connection_transport: Schema.NullOr(Schema.Literals(["http", "sse"])),
+	connection_auth: Schema.NullOr(Schema.Literals(["none", "headers", "oauth"])),
+	connection_status: Schema.NullOr(Schema.Literals(["connected", "needs_sign_in", "error"])),
+	connection_enabled: Schema.NullOr(Schema.Boolean),
+	connection_credentials: Schema.NullOr(Schema.String),
+});
+type AuthzRow = typeof AuthzRow.Type;
+
+type VerifiedSessionToken =
+	| { kind: "ok"; accessToken: string; scope?: string; siteResource?: boolean; connectionId: string; sessionExpiresAt: number; tokenExpiresAt: number | null; connectorUrl: string }
+	| { kind: "blocked"; reason: DashboardLaunchBlockReason }
+	| { kind: "gone" }
+	| { kind: "signed_out" };
 
 /** What the Frappe site says of the person's token: who they are, or why it refused. */
 type Identity = { kind: "user"; user: string; systemUser: boolean } | { kind: "blocked"; reason: DashboardLaunchBlockReason };
@@ -202,12 +249,48 @@ const make = Effect.gen(function* () {
 	const workspaces = yield* Workspaces.Workspaces;
 	const store = yield* ConnectorStore.ConnectorStore;
 	const sharedStore = yield* SharedConnectorStore.SharedConnectorStore;
+	const oauth = yield* ConnectorOAuth.ConnectorOAuth;
 	const clients = yield* McpClients.McpClients;
+	const auth = yield* Effect.serviceOption(Auth.Auth);
 	const guard = yield* NetGuard.NetGuard;
 	const events = yield* AdminEvents.AdminEvents;
+	const scope = yield* Effect.scope;
 	const rows = dashboardStore(sql);
 	const enabled = Option.isSome(config.embedHost);
 	const embedOrigin = Option.match(config.embedHost, { onNone: () => null, onSome: embedOriginOf });
+
+	const authzCache = new EmbedAuthzCache();
+	const inFlight = new Map<string, { session: EmbedSession; fiber: Fiber.Fiber<SessionAccess, SqlError> }>();
+
+	const evictAuthz = (filter: EmbedAuthzInvalidation) => {
+		authzCache.invalidate(filter);
+		if (filter.all) {
+			inFlight.clear();
+			return;
+		}
+		for (const [key, entry] of inFlight) {
+			if (matchesAuthzInvalidation(entry.session, filter)) inFlight.delete(key);
+		}
+	};
+
+	const invalidateAuthz = (filter: EmbedAuthzInvalidation) => Effect.sync(() => evictAuthz(filter));
+
+	const unsubscribers: Array<() => void> = [];
+	const subscribe = (off: (() => void) | undefined) => {
+		if (off) unsubscribers.push(off);
+	};
+	if (Option.isSome(auth)) subscribe(auth.value.onInvalidate?.(evictAuthz));
+	subscribe(workspaces.onAccessChange?.(evictAuthz));
+	subscribe(clients.onForget?.((connectionId) => evictAuthz({ connectionId })));
+	subscribe(sharedStore.onChange?.(evictAuthz));
+	yield* Effect.addFinalizer(() =>
+		Effect.sync(() => {
+			for (const off of unsubscribers) off();
+			unsubscribers.length = 0;
+			authzCache.invalidate({ all: true });
+			inFlight.clear();
+		}),
+	);
 
 	const whenOn = enabled ? Effect.void : Effect.fail(new DashboardNotFound());
 
@@ -270,7 +353,7 @@ const make = Effect.gen(function* () {
 	 * User without the role to read User gets a 403 from `get_value`, and still uses Desk.
 	 * Nothing the site says is kept or logged.
 	 */
-	const identity = Effect.fn("Dashboards.identity")(function* (connector: SharedConnector, { accessToken, scope, siteResource }: DashboardToken) {
+	const identity = Effect.fn("Dashboards.identity")(function* (connector: Pick<SharedConnector, "url">, { accessToken, scope, siteResource }: DashboardToken) {
 		const origin = frappeOriginOf(connector.url);
 		const answer = yield* Effect.tryPromise({
 			try: async (signal): Promise<Identity> => {
@@ -452,6 +535,7 @@ const make = Effect.gen(function* () {
 			pathChanged: before.path !== after.path,
 			descriptionChanged: before.description !== after.description,
 		});
+		evictAuthz({ dashboardId: existing.id });
 		return yield* viewOf(actor.id, workspaceId, existing.id);
 	});
 
@@ -468,6 +552,7 @@ const make = Effect.gen(function* () {
 				return row ?? (yield* new DashboardNotFound());
 			}),
 		);
+		evictAuthz({ dashboardId: existing.id });
 		yield* auditIfOpen(actor, workspaceId, "remove-workspace-dashboard", yield* auditFields(removed), null);
 	});
 
@@ -490,8 +575,8 @@ const make = Effect.gen(function* () {
 				// Launches that nobody took: they are good for a minute only.
 				yield* sql`delete from dashboard_embed_launches where expires_at < now() - interval '1 minute'`;
 				yield* sql`
-					insert into dashboard_embed_launches (token_hash, user_id, workspace_id, dashboard_id, shared_connector_id, frappe_origin, path, parent_origin, ponder_session_id, expires_at)
-					values (${hashLaunchToken(raw)}, ${userId}, ${workspaceId}, ${row.id}, ${row.shared_connector_id}, ${frappeOrigin}, ${row.path}, ${parentOrigin}, ${sessionId},
+					insert into dashboard_embed_launches (token_hash, user_id, workspace_id, dashboard_id, shared_connector_id, frappe_origin, path, parent_origin, ponder_session_id, frappe_user, "system_user", expires_at)
+					values (${hashLaunchToken(raw)}, ${userId}, ${workspaceId}, ${row.id}, ${row.shared_connector_id}, ${frappeOrigin}, ${row.path}, ${parentOrigin}, ${sessionId}, ${who.user}, ${who.systemUser},
 						now() + make_interval(secs => ${LAUNCH_SECONDS}))`;
 			}),
 		);
@@ -518,29 +603,153 @@ const make = Effect.gen(function* () {
 	});
 
 	/**
-	 * The Ponder session that launched the frame is still there, is the person's, and has not
-	 * ended. Read from Better Auth's `sessions` table each time, never from a cache
-	 * (auth/session-cache.ts), so a sign-out ends the frame on its next request.
+	 * Verifies session, active user, workspace access, dashboard, shared connector, and member
+	 * connection in 1 SQL query, selecting only the minimal authz/credential columns (no tools,
+	 * skills, server_info, or icon JSONB). Avoids decrypting shared connector credentials unless
+	 * the OAuth access token is within its refresh window.
 	 */
-	const signedIn = Effect.fnUntraced(function* (session: Pick<EmbedSession, "userId" | "sessionId">) {
-		if (!session.sessionId) return false;
-		const live = yield* sql`select 1 from sessions where id = ${session.sessionId} and "userId" = ${session.userId} and "expiresAt" > now()`;
-		return live.length > 0;
+	const verifySessionFromDb = Effect.fnUntraced(function* (session: EmbedSession) {
+		if (!session.sessionId) return { kind: "signed_out" } satisfies VerifiedSessionToken;
+		const [row] = yield* sql`
+			select
+				s."expiresAt" as session_expires_at,
+				u.id as user_id,
+				u.banned as user_banned,
+				u.role as user_role,
+				w.org_access as workspace_org_access,
+				w.owner_id as workspace_owner_id,
+				wm.access as member_access,
+				(
+					select max(wt.access)
+					from team_members tm
+						join teams t on t.id = tm.team_id and t.archived_at is null
+						join workspace_teams wt on wt.team_id = tm.team_id
+					where tm.user_id = ${session.userId} and wt.workspace_id = w.id
+				) as team_access,
+				d.id as dashboard_id,
+				d.shared_connector_id as dashboard_connector_id,
+				sc.id as connector_id,
+				sc.url as connector_url,
+				sc.auth as connector_auth,
+				sc.credentials as connector_credentials,
+				c.id as connection_id,
+				c.url as connection_url,
+				c.transport as connection_transport,
+				c.auth as connection_auth,
+				c.status as connection_status,
+				c.enabled as connection_enabled,
+				c.credentials as connection_credentials
+			from sessions s
+				left join users u on u.id = s."userId"
+				left join workspaces w on w.id = ${session.workspaceId} and w.deleted_at is null
+				left join workspace_members wm on wm.workspace_id = w.id and wm.user_id = s."userId"
+				left join workspace_dashboards d on d.id = ${session.dashboardId} and d.workspace_id = w.id
+				left join shared_connectors sc on sc.id = d.shared_connector_id and sc.workspace_id = w.id
+				left join mcp_connections c on c.shared_connector_id = sc.id and c.user_id = s."userId"
+			where s.id = ${session.sessionId} and s."userId" = ${session.userId} and s."expiresAt" > now()`.pipe(decodeRows(AuthzRow));
+		if (!row) return { kind: "signed_out" } satisfies VerifiedSessionToken;
+		if (!row.user_id || row.user_banned === true) return { kind: "gone" } satisfies VerifiedSessionToken;
+		if (!row.workspace_org_access || !row.workspace_owner_id) return { kind: "gone" } satisfies VerifiedSessionToken;
+		const admin = roleFrom(row.user_role) === "admin";
+		const access = accessFrom({ orgAccess: row.workspace_org_access, ownerId: row.workspace_owner_id, member: row.member_access, team: row.team_access }, session.userId, admin);
+		if (!atLeast(access, "ask")) return { kind: "gone" } satisfies VerifiedSessionToken;
+		if (row.dashboard_id !== session.dashboardId || row.dashboard_connector_id !== session.sharedConnectorId) return { kind: "gone" } satisfies VerifiedSessionToken;
+		if (!row.connector_id || !row.connector_url || frappeOriginOf(row.connector_url) !== session.frappeOrigin) return { kind: "gone" } satisfies VerifiedSessionToken;
+		if (row.connector_auth !== "oauth") return { kind: "blocked", reason: "error" } satisfies VerifiedSessionToken;
+		if (!row.connection_id) return { kind: "blocked", reason: "not_connected" } satisfies VerifiedSessionToken;
+		if (!row.connection_enabled) return { kind: "blocked", reason: "disabled" } satisfies VerifiedSessionToken;
+		if (row.connection_status === "needs_sign_in") return { kind: "blocked", reason: "needs_sign_in" } satisfies VerifiedSessionToken;
+		if (!row.connection_url || frappeOriginOf(row.connection_url) !== session.frappeOrigin) return { kind: "blocked", reason: "error" } satisfies VerifiedSessionToken;
+		return yield* resolveRowToken(session, row);
 	});
 
-	/**
-	 * The person may still open the Dashboard of this session: their account is active, they
-	 * can ask in its Workspace, it is still there on the same Connector, on the same site.
-	 */
-	const stillOpen = Effect.fnUntraced(function* (session: Omit<EmbedSession, "parentOrigin" | "sessionId">) {
-		const active = yield* sql`select id from users where id = ${session.userId} and banned is not true`;
-		if (active.length === 0) return Option.none<SharedConnector>();
-		if (!atLeast(yield* workspaces.accessOf(session.userId, session.workspaceId), "ask")) return Option.none<SharedConnector>();
-		const row = yield* rows.find(session.workspaceId, session.dashboardId);
-		if (!row || row.id !== session.dashboardId || row.shared_connector_id !== session.sharedConnectorId) return Option.none<SharedConnector>();
-		const connector = yield* sharedStore.get(workspaceScope(session.workspaceId), row.shared_connector_id);
-		if (Option.isNone(connector) || frappeOriginOf(connector.value.url) !== session.frappeOrigin) return Option.none<SharedConnector>();
-		return connector;
+	/** Decrypts the member's token and refreshes it via ConnectorOAuth only when within the refresh window. */
+	const resolveRowToken = Effect.fnUntraced(function* (session: EmbedSession, row: AuthzRow) {
+		const connectionId = row.connection_id!;
+		const connectorId = row.connector_id!;
+		const connectorUrl = row.connector_url!;
+		const savedResult = yield* store.readCredentials({ id: connectionId, sealed: row.connection_credentials }).pipe(Effect.result);
+		if (Result.isFailure(savedResult)) {
+			yield* store.setStatus(connectionId, "needs_sign_in", "This connector's sign-in can no longer be read. Sign in again.");
+			return { kind: "blocked", reason: "needs_sign_in" } satisfies VerifiedSessionToken;
+		}
+		const saved = savedResult.success;
+		if (!saved.tokens?.access_token) return { kind: "blocked", reason: "needs_sign_in" } satisfies VerifiedSessionToken;
+
+		const now = yield* Clock.currentTimeMillis;
+		const expiresAt = tokenExpiry(saved);
+		if (!expiresAt || expiresAt.getTime() - now > TOKEN_REFRESH_EARLY_MS) {
+			return {
+				kind: "ok",
+				accessToken: saved.tokens.access_token,
+				scope: saved.tokens.scope,
+				siteResource: saved.frappeSiteResource,
+				connectionId,
+				sessionExpiresAt: row.session_expires_at.getTime(),
+				tokenExpiresAt: expiresAt ? expiresAt.getTime() : null,
+				connectorUrl,
+			} satisfies VerifiedSessionToken;
+		}
+
+		// Token is within its refresh window: decrypt template OAuth client credentials if present and refresh.
+		const sharedCredsResult = yield* sharedStore.readCredentials({ id: connectorId, sealed: row.connector_credentials }).pipe(Effect.result);
+		if (Result.isFailure(sharedCredsResult)) return { kind: "blocked", reason: "error" } satisfies VerifiedSessionToken;
+		const sharedCreds = sharedCredsResult.success;
+		const clientPatch = sharedCreds.client
+			? { client: sharedCreds.client, clientIsDynamic: false }
+			: saved.clientIsDynamic && saved.client
+				? { client: saved.client, clientIsDynamic: true }
+				: { client: undefined, clientIsDynamic: undefined };
+		const resolved: Credentials = { ...saved, headers: sharedCreds.headers, ...clientPatch };
+		const minimalConnection: Connection = {
+			id: connectionId,
+			userId: session.userId,
+			sharedConnectorId: connectorId,
+			name: "",
+			slug: "",
+			url: row.connection_url!,
+			transport: row.connection_transport ?? "http",
+			auth: row.connection_auth ?? "oauth",
+			status: row.connection_status ?? "connected",
+			enabled: true,
+			headerNames: [],
+			oauthClientId: null,
+			expiresAt,
+			serverInfo: null,
+			tools: [],
+			skills: [],
+			toolsCheckedAt: null,
+			toolRules: {},
+			lastError: null,
+			lastUsedAt: null,
+			icon: null,
+			createdAt: row.session_expires_at,
+			updatedAt: row.session_expires_at,
+			sealed: row.connection_credentials,
+		};
+		const refreshed = yield* oauth.freshCredentials(minimalConnection, resolved).pipe(
+			Effect.catchTags({
+				NeedsSignIn: () => store.setStatus(connectionId, "needs_sign_in", "The sign-in ended. Sign in again.").pipe(Effect.as(Option.none<Credentials>())),
+				ConnectorProblem: () => Effect.fail("error" as const),
+				ConnectorFailed: () => Effect.fail("error" as const),
+			}),
+			Effect.map((value) => (Option.isOption(value) ? value : Option.some(value))),
+			Effect.result,
+		);
+		if (Result.isFailure(refreshed)) return { kind: "blocked", reason: "error" } satisfies VerifiedSessionToken;
+		if (Option.isNone(refreshed.success) || !refreshed.success.value.tokens?.access_token) return { kind: "blocked", reason: "needs_sign_in" } satisfies VerifiedSessionToken;
+		const nextCreds = refreshed.success.value;
+		const nextExpiry = tokenExpiry(nextCreds);
+		return {
+			kind: "ok",
+			accessToken: nextCreds.tokens!.access_token,
+			scope: nextCreds.tokens!.scope,
+			siteResource: nextCreds.frappeSiteResource,
+			connectionId,
+			sessionExpiresAt: row.session_expires_at.getTime(),
+			tokenExpiresAt: nextExpiry ? nextExpiry.getTime() : null,
+			connectorUrl,
+		} satisfies VerifiedSessionToken;
 	});
 
 	const openLaunch = Effect.fn("Dashboards.openLaunch")(function* (token: string) {
@@ -548,7 +757,7 @@ const make = Effect.gen(function* () {
 		// Taken in one statement: a second request with the same token finds nothing.
 		const [launched] = yield* sql`
 			delete from dashboard_embed_launches where token_hash = ${hashLaunchToken(token)} and expires_at > now()
-			returning user_id, workspace_id, dashboard_id, shared_connector_id, frappe_origin, path, parent_origin, ponder_session_id`.pipe(decodeRows(LaunchRow));
+			returning user_id, workspace_id, dashboard_id, shared_connector_id, frappe_origin, path, parent_origin, ponder_session_id, frappe_user, "system_user"`.pipe(decodeRows(LaunchRow));
 		if (!launched) return { kind: "invalid" } satisfies OpenedLaunch;
 		const session: EmbedSession = {
 			userId: launched.user_id,
@@ -559,25 +768,69 @@ const make = Effect.gen(function* () {
 			parentOrigin: launched.parent_origin,
 			sessionId: launched.ponder_session_id,
 		};
-		if (!(yield* signedIn(session))) return { kind: "invalid" } satisfies OpenedLaunch;
-		const connector = yield* stillOpen(session);
-		if (Option.isNone(connector)) return { kind: "invalid" } satisfies OpenedLaunch;
-		const fresh = yield* tokenFor(session.userId, connector.value);
-		if (fresh.kind === "blocked") return { kind: "blocked", reason: fresh.reason, parentOrigin: session.parentOrigin } satisfies OpenedLaunch;
-		const who = yield* identity(connector.value, fresh);
+		const verified = yield* verifySessionFromDb(session);
+		if (verified.kind === "signed_out" || verified.kind === "gone") return { kind: "invalid" } satisfies OpenedLaunch;
+		if (verified.kind === "blocked") return { kind: "blocked", reason: verified.reason, parentOrigin: session.parentOrigin } satisfies OpenedLaunch;
+
+		// Reuse the Frappe identity persisted by launch() moments earlier; fall back to identity() for legacy rows.
+		if (launched.frappe_user !== null && launched.system_user !== null) {
+			return { kind: "ok", session, path: launched.path, user: launched.frappe_user, systemUser: launched.system_user } satisfies OpenedLaunch;
+		}
+		const who = yield* identity({ url: verified.connectorUrl }, { accessToken: verified.accessToken, scope: verified.scope, siteResource: verified.siteResource });
 		if (who.kind === "blocked") return { kind: "blocked", reason: who.reason, parentOrigin: session.parentOrigin } satisfies OpenedLaunch;
 		return { kind: "ok", session, path: launched.path, user: who.user, systemUser: who.systemUser } satisfies OpenedLaunch;
 	});
 
 	const authorizeSession = Effect.fn("Dashboards.authorizeSession")(function* (session: EmbedSession) {
 		if (!enabled) return { kind: "gone" } satisfies SessionAccess;
-		if (!(yield* signedIn(session))) return { kind: "signed_out" } satisfies SessionAccess;
-		const connector = yield* stillOpen(session);
-		if (Option.isNone(connector)) return { kind: "gone" } satisfies SessionAccess;
-		return yield* tokenFor(session.userId, connector.value);
+		if (!session.sessionId) return { kind: "signed_out" } satisfies SessionAccess;
+		const key = embedAuthzKey(session);
+		const now = yield* Clock.currentTimeMillis;
+		const cached = authzCache.get(key, now);
+		if (cached !== undefined) return { kind: "ok", accessToken: cached } satisfies SessionAccess;
+
+		const existing = inFlight.get(key);
+		if (existing) return yield* Fiber.join(existing.fiber);
+
+		const startEpoch = authzCache.currentEpoch;
+		let handle: Fiber.Fiber<SessionAccess, SqlError> | undefined;
+		const work: Effect.Effect<SessionAccess, SqlError> = Effect.gen(function* () {
+			const verified = yield* verifySessionFromDb(session);
+			if (verified.kind !== "ok") return verified;
+			const settledAt = yield* Clock.currentTimeMillis;
+			const refreshLimit = verified.tokenExpiresAt !== null ? verified.tokenExpiresAt - TOKEN_REFRESH_EARLY_MS : Number.POSITIVE_INFINITY;
+			const until = Math.min(settledAt + AUTHZ_CACHE_TTL_MS, verified.sessionExpiresAt, refreshLimit);
+			authzCache.set(
+				key,
+				{
+					sessionId: session.sessionId,
+					dashboardId: session.dashboardId,
+					userId: session.userId,
+					workspaceId: session.workspaceId,
+					sharedConnectorId: session.sharedConnectorId,
+					connectionId: verified.connectionId,
+					frappeOrigin: session.frappeOrigin,
+					accessToken: verified.accessToken,
+					until,
+				},
+				startEpoch,
+				settledAt,
+			);
+			return { kind: "ok", accessToken: verified.accessToken } satisfies SessionAccess;
+		}).pipe(
+			Effect.ensuring(
+				Effect.sync(() => {
+					if (handle && inFlight.get(key)?.fiber === handle) inFlight.delete(key);
+				}),
+			),
+		);
+		const fiber = yield* Effect.forkIn(work, scope);
+		handle = fiber;
+		inFlight.set(key, { session, fiber });
+		return yield* Fiber.join(fiber);
 	});
 
-	return Dashboards.of({ enabled, embedOrigin, get, create, update, remove, launch, contextFor, openLaunch, authorizeSession });
+	return Dashboards.of({ enabled, embedOrigin, get, create, update, remove, launch, contextFor, openLaunch, authorizeSession, invalidateAuthz });
 });
 
 export const layer = Layer.effect(Dashboards, make);

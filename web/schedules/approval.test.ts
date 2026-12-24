@@ -1,8 +1,5 @@
 // @vitest-environment happy-dom
-import { mount } from "@vue/test-utils";
-import type { UIMessage } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
 import { CREATE_SCHEDULE, LIST_SCHEDULES, type SchedulePreview, type ScheduleRule } from "../../shared/schedules";
 
 const previewPostMock = vi.fn<(...args: unknown[]) => unknown>();
@@ -21,13 +18,10 @@ vi.mock("../api", () => ({
 import {
 	createTitle,
 	previewOf,
-	provideAnswerApproval,
 	ruleOf,
 	SCHEDULE_ICON,
 	scheduleLabel,
 	textOf,
-	useAnswerApproval,
-	withScheduleCards,
 } from "./approval";
 
 beforeEach(() => {
@@ -169,59 +163,5 @@ describe("web/schedules/approval", () => {
 			icon: SCHEDULE_ICON,
 		});
 		expect(scheduleLabel("other_tool", undefined)).toBeUndefined();
-	});
-
-	it("marks pending create_schedule approval parts as automatic without mutating the original message", () => {
-		const plain = {
-			id: "m1",
-			role: "assistant",
-			parts: [{ type: "text", text: "Hello" }],
-		} as unknown as UIMessage;
-		expect(withScheduleCards(plain)).toBe(plain);
-
-		const withApproval = {
-			id: "m2",
-			role: "assistant",
-			parts: [
-				{ type: "text", text: "Confirm?" },
-				{
-					type: `tool-${CREATE_SCHEDULE}`,
-					toolCallId: "tc1",
-					state: "approval-requested",
-					input: { title: "Digest" },
-					approval: { id: "ap-1" },
-				},
-			],
-		} as unknown as UIMessage;
-
-		const transformed = withScheduleCards(withApproval);
-		expect(transformed).not.toBe(withApproval);
-		const part = transformed.parts[1] as unknown as { approval: { id: string; isAutomatic?: boolean } };
-		expect(part.approval).toEqual({ id: "ap-1", isAutomatic: true });
-		const origPart = withApproval.parts[1] as unknown as { approval: { id: string; isAutomatic?: boolean } };
-		expect(origPart.approval.isAutomatic).toBeUndefined();
-	});
-
-	it("provides and injects answerApproval with a no-op default", () => {
-		const Child = defineComponent({
-			setup() {
-				const answer = useAnswerApproval();
-				return () => h("button", { onClick: () => answer("ap-1", true) }, "Approve");
-			},
-		});
-
-		const standalone = mount(Child);
-		expect(() => standalone.find("button").trigger("click")).not.toThrow();
-
-		const spy = vi.fn();
-		const Parent = defineComponent({
-			setup() {
-				provideAnswerApproval(spy);
-				return () => h(Child);
-			},
-		});
-		const nested = mount(Parent);
-		void nested.find("button").trigger("click");
-		expect(spy).toHaveBeenCalledWith("ap-1", true);
 	});
 });

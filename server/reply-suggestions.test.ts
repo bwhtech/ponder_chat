@@ -9,7 +9,6 @@ import * as Option from "effect/Option";
 import * as OpenRouterKey from "./openrouter/OpenRouterKey.ts";
 import { ReplySuggestions, layer as replySuggestionsLayer, sanitizeSuggestions, turnToSuggestFor } from "./reply-suggestions.ts";
 import * as Settings from "./settings/Settings.ts";
-import * as Threads from "./threads/Threads.ts";
 import * as ThreadRuns from "./workflow/runs.ts";
 
 const message = (role: "user" | "assistant", parts: UIMessage["parts"], metadata?: unknown): UIMessage => ({
@@ -48,6 +47,40 @@ describe("turnToSuggestFor", () => {
 	});
 });
 
+describe("a workspace chat on Sources only", () => {
+	it.effect("gets no suggestions, not even ones saved before", () => {
+		const saved = Object.assign(
+			() =>
+				Effect.succeed([
+					{
+						workspace_id: "w1",
+						schedule_id: null,
+						prev_message: message("user", text("Tell me about tides"), { web: "off" }),
+						last_message: message("assistant", text("Tides follow the moon.")),
+						saved_message_id: "assistant-1",
+						saved_suggestions: ["Ask about spring tides"],
+					},
+				]),
+			{},
+		) as unknown as PgClient.PgClient;
+		const testLayer = replySuggestionsLayer.pipe(
+			Layer.provide(
+				Layer.mergeAll(
+					Layer.succeed(PgClient.PgClient, saved),
+					Layer.succeed(ThreadRuns.ThreadRuns, {} as ThreadRuns.ThreadRuns["Service"]),
+					Layer.succeed(Settings.Settings, {} as Settings.Settings["Service"]),
+					Layer.succeed(OpenRouterKey.OpenRouterKey, {} as OpenRouterKey.OpenRouterKey["Service"]),
+				),
+			),
+		);
+		return Effect.gen(function* () {
+			const service = yield* ReplySuggestions;
+			assert.isTrue(Option.isNone(yield* service.latest("t1", "u1")));
+			assert.isTrue(Option.isNone(yield* service.suggest("t1", "u1")));
+		}).pipe(Effect.provide(testLayer));
+	});
+});
+
 describe("ReplySuggestions.suggest", () => {
 	it.effect("retries without disabling reasoning when the endpoint says reasoning is mandatory", () => {
 		const optionsSeen: Array<{ reasoning?: unknown }> = [];
@@ -69,13 +102,24 @@ describe("ReplySuggestions.suggest", () => {
 				},
 			});
 		}) as unknown as OpenRouterProvider;
-		const sql = Object.assign(() => Effect.succeed([]), {}) as unknown as PgClient.PgClient;
-		const threads = Threads.Threads.of({
-			version: () => Effect.succeed(Option.some("v1")),
-			load: () =>
-				Effect.succeed([message("user", text("Tell me about tides")), message("assistant", text("Tides follow the moon."), { model: "test/mandatory-reasoning-suggest" })]),
-			scheduleOf: () => Effect.succeed(Option.none()),
-		} as unknown as Threads.Threads["Service"]);
+		const sql = Object.assign(
+			(strings: TemplateStringsArray) =>
+				Effect.succeed(
+					strings[0]?.includes("select")
+						? [
+								{
+									workspace_id: null,
+									schedule_id: null,
+									prev_message: message("user", text("Tell me about tides")),
+									last_message: message("assistant", text("Tides follow the moon."), { model: "test/mandatory-reasoning-suggest" }),
+									saved_message_id: null,
+									saved_suggestions: null,
+								},
+							]
+						: [],
+				),
+			{},
+		) as unknown as PgClient.PgClient;
 		const runs = ThreadRuns.ThreadRuns.of({
 			latest: () =>
 				Effect.succeed(Option.some({ threadId: "t1", runId: "r1", model: "test/mandatory-reasoning-suggest", finished: true, cancelled: false, failed: false, continued: null })),
@@ -90,7 +134,6 @@ describe("ReplySuggestions.suggest", () => {
 			Layer.provide(
 				Layer.mergeAll(
 					Layer.succeed(PgClient.PgClient, sql),
-					Layer.succeed(Threads.Threads, threads),
 					Layer.succeed(ThreadRuns.ThreadRuns, runs),
 					Layer.succeed(Settings.Settings, settings),
 					Layer.succeed(OpenRouterKey.OpenRouterKey, keys),

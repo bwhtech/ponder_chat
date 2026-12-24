@@ -56,13 +56,13 @@ const stubs = await vi.hoisted(async () => {
 });
 
 vi.mock("frappe-ui", () => ({ Button: stubs.Button, TabButtons: stubs.TabButtons, Skeleton: stubs.named("Skeleton") }));
-vi.mock("../artifacts/DocumentView.vue", () => ({ default: stubs.named("DocumentView") }));
-vi.mock("../artifacts/HtmlView.vue", () => ({ default: stubs.named("HtmlView") }));
-vi.mock("../artifacts/PresentMode.vue", () => ({ default: stubs.PresentMode }));
-vi.mock("../artifacts/SlidesView.vue", () => ({ default: stubs.named("SlidesView") }));
+vi.mock("../artifacts/DocumentView.vue", () => ({ __esModule: true, default: stubs.named("DocumentView") }));
+vi.mock("../artifacts/HtmlView.vue", () => ({ __esModule: true, default: stubs.named("HtmlView") }));
+vi.mock("../artifacts/PresentMode.vue", () => ({ __esModule: true, default: stubs.PresentMode }));
+vi.mock("../artifacts/SlidesView.vue", () => ({ __esModule: true, default: stubs.named("SlidesView") }));
 vi.mock("./PdfPages.vue", () => ({ __esModule: true, default: stubs.named("PdfPages") }));
-vi.mock("./TableView.vue", () => ({ default: stubs.TableView }));
-vi.mock("./TextView.vue", () => ({ default: stubs.named("TextView") }));
+vi.mock("./TableView.vue", () => ({ __esModule: true, default: stubs.TableView }));
+vi.mock("./TextView.vue", () => ({ __esModule: true, default: stubs.named("TextView") }));
 vi.mock("../workspaces/DocumentDetails.vue", () => ({ __esModule: true, default: stubs.named("DocumentDetails") }));
 vi.mock("../workspaces/SourcesPanel.vue", () => ({ __esModule: true, default: stubs.named("SourcesPanel") }));
 vi.mock("../workspaces/WorkspaceChatsPanel.vue", () => ({ __esModule: true, default: stubs.named("WorkspaceChatsPanel") }));
@@ -206,6 +206,7 @@ describe("SidePanel", () => {
 
 		const present = wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "Present");
 		await present?.trigger("click");
+		await flushPromises();
 		expect(wrapper.find("[data-stub=PresentMode]").exists()).toBe(true);
 		// Escape is Present mode's while it shows.
 		document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

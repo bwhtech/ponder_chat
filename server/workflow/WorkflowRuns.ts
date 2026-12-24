@@ -7,6 +7,7 @@ import type { Run, WorkflowReadableStream } from "workflow/api";
 import { getRun, start } from "workflow/api";
 import { WorkflowRunNotFoundError } from "workflow/errors";
 import { chatTurn, type ChatTurn } from "./chat.ts";
+import { closeRunStream } from "./stream-gate.ts";
 
 /**
  * Workflow DevKit's runtime, as the reply engine uses it (replies.ts, reply.ts,
@@ -57,16 +58,17 @@ const make = WorkflowRuns.of({
 	readable: (runId) => Effect.sync(() => getRun(runId).getReadable<ModelCallStreamPart>({ startIndex: 0 })),
 	endStream: (runId, error) =>
 		Effect.tryPromise({
-			try: async () => {
-				const writable = getRun(runId).getWritable<ModelCallStreamPart>();
-				const writer = writable.getWriter();
-				try {
-					if (error) await writer.write({ type: "error", error });
-				} finally {
-					writer.releaseLock();
-				}
-				await writable.close();
-			},
+			try: () =>
+				closeRunStream(runId, async () => {
+					const writable = getRun(runId).getWritable<ModelCallStreamPart>();
+					const writer = writable.getWriter();
+					try {
+						if (error) await writer.write({ type: "error", error });
+					} finally {
+						writer.releaseLock();
+					}
+					await writable.close();
+				}),
 			catch: (cause) => new WorkflowFailed({ operation: "end the stream of", runId, cause }),
 		}),
 });

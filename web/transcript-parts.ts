@@ -41,6 +41,7 @@ export const MessageAction = part("MessageAction");
 export const MessageActions = part("MessageActions");
 export const MessageContent = part("MessageContent");
 export const MessageCopyAction = part("MessageCopyAction");
+export const MessageEdit = part("MessageEdit");
 export const MessageParts = part("MessageParts");
 export const CitationChip = part("CitationChip");
 export const CiteSelection = part("CiteSelection");

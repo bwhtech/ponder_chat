@@ -1,7 +1,7 @@
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 
 /** How long a model's small pieces of text may wait to be joined before they are written. */
-export const COALESCE_MS = 30;
+export const COALESCE_MS = 60;
 
 type Delta = { type: "text-delta" | "reasoning-delta"; id: string; text: string } | { type: "tool-input-delta"; id: string; delta: string };
 
@@ -20,6 +20,8 @@ type Delta = { type: "text-delta" | "reasoning-delta"; id: string; text: string 
  * failed write fails the next `write` and `flush`. `flush` writes what waits, and must
  * be called when the stream ends.
  */
+export type PartWriter = Pick<WritableStreamDefaultWriter<ModelCallStreamPart>, "write">;
+
 export class CoalescingWriter {
 	private pending: Delta | undefined;
 	private timer: ReturnType<typeof setTimeout> | undefined;
@@ -27,7 +29,7 @@ export class CoalescingWriter {
 	private readonly started = new Set<string>();
 
 	constructor(
-		private readonly writer: WritableStreamDefaultWriter<ModelCallStreamPart>,
+		private readonly writer: PartWriter,
 		private readonly windowMs = COALESCE_MS,
 	) {}
 

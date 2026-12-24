@@ -7,8 +7,8 @@ export type EmptyArtKind = SetupStepKey | "chats";
 /**
  * Monochromatic empty-state scenes drawn with semantic gray tokens so they follow light and
  * dark mode cleanly. On card hover (the `pose:` variant) each scene subtly moves toward its
- * action: the pencil writes, the files lift, the connector plugs in, the bars grow, the faces
- * make room, and the chat cards float.
+ * action: the pencil writes, the files lift, the connector plugs in, the bars grow, and the
+ * faces make room. The empty chat row has no action, so its bubbles stay still.
  */
 const props = defineProps<{ kind: EmptyArtKind; compact?: boolean; size?: "sm" | "md" | "card" }>();
 
@@ -31,13 +31,6 @@ const FACES = [
 	{ initial: "J", tone: "z-[1] bg-surface-gray-2 text-ink-gray-6 dark:bg-surface-gray-3 dark:text-ink-gray-7", place: "-ms-4" },
 ];
 
-const BARS = [
-	{ height: "h-4", pose: "pose:h-5" },
-	{ height: "h-7", pose: "pose:h-8" },
-	{ height: "h-5", pose: "pose:h-7" },
-	{ height: "h-8", pose: "pose:h-9" },
-];
-
 const dashed = computed(() =>
 	isCompact.value
 		? "border-2 border-outline-gray-4 text-ink-gray-6 dark:border-outline-gray-5 dark:text-ink-gray-7"
@@ -56,7 +49,7 @@ const TILE_SCALE: Record<EmptyArtKind, { sm: string; md: string }> = {
 	connectors: { sm: "scale-[0.32]", md: "scale-[0.38]" },
 	people: { sm: "scale-[0.34]", md: "scale-[0.40]" },
 	dashboards: { sm: "scale-[0.34]", md: "scale-[0.40]" },
-	chats: { sm: "scale-[0.35]", md: "scale-[0.41]" },
+	chats: { sm: "scale-[0.34]", md: "scale-[0.40]" },
 };
 
 const scaleClass = computed(() => (resolvedSize.value === "card" ? "" : TILE_SCALE[props.kind][resolvedSize.value]));
@@ -162,51 +155,30 @@ const faces = computed(() => (isCompact.value ? FACES.slice(0, 2) : FACES));
 				</div>
 			</div>
 
-			<div v-else-if="kind === 'dashboards'" class="relative flex items-end">
-				<div :class="[MOVE, PAPER, 'relative flex h-[5.25rem] w-[7.5rem] flex-col gap-1.5 rounded-4 p-2.5 shadow-lg pose:-translate-y-1']">
-					<div class="flex items-center gap-1">
-						<span class="size-1.5 rounded-full bg-surface-gray-5 dark:bg-surface-gray-6" />
-						<span class="w-10 rounded-full" :class="isCompact ? 'h-2 bg-surface-gray-6 dark:bg-surface-gray-7' : 'h-1.5 bg-surface-gray-5 dark:bg-surface-gray-6'" />
-					</div>
-					<div class="flex flex-1 items-end gap-1.5 border-b border-outline-gray-2 pb-0.5 dark:border-outline-gray-4">
-						<span
-							v-for="(bar, index) in BARS"
-							:key="index"
-							:class="[bar.height, bar.pose, isCompact ? 'bg-surface-gray-6 dark:bg-surface-gray-7' : 'bg-surface-gray-4 dark:bg-surface-gray-6']"
-							class="w-3.5 rounded-t-1 transition-[height] duration-300 ease-out-strong motion-reduce:transition-none"
-						/>
-					</div>
-					<span v-if="!isCompact" :class="[line, 'w-3/4']" />
+			<div v-else-if="kind === 'dashboards'" :class="[PAPER, 'grid grid-cols-[29px_42px] grid-rows-[25px_34px] gap-[7px] rounded-4 p-2.5 shadow-lg']">
+				<span class="rounded-2 bg-surface-gray-6 dark:bg-surface-gray-7" />
+				<span class="rounded-2 bg-surface-gray-4 dark:bg-surface-gray-5" />
+				<span class="rounded-2 bg-surface-gray-4 dark:bg-surface-gray-5" />
+				<div class="flex origin-bottom items-end justify-between transition-transform duration-200 ease-out-strong pose:scale-y-[1.17] motion-reduce:transition-none">
+					<span v-for="height in ['h-[13px]', 'h-[25px]', 'h-[19px]']" :key="height" :class="height" class="w-2.5 rounded-t-2 bg-surface-gray-5 dark:bg-surface-gray-6" />
 				</div>
-				<span
-					v-if="!isCompact"
-					:class="[
-						MOVE,
-						'absolute -bottom-2 -right-5 flex size-8 items-center justify-center rounded-full bg-surface-base text-ink-gray-7 shadow-md ring-1 ring-outline-gray-1 dark:bg-surface-gray-4 dark:text-ink-gray-8 dark:ring-outline-gray-4 pose:-translate-x-1 pose:-translate-y-1',
-					]"
-				>
-					<span class="lucide-message-square size-3.5" />
-				</span>
 			</div>
 
-			<div v-else-if="kind === 'chats'" class="relative flex flex-col items-center justify-center gap-2">
-				<div :class="[MOVE, PAPER, 'flex w-[7.25rem] -translate-x-2 items-center gap-2 rounded-4 px-2.5 py-2 shadow-sm pose:-translate-y-0.5']">
-					<span class="size-4 shrink-0 rounded-full bg-surface-gray-3 dark:bg-surface-gray-5" />
-					<div class="flex flex-1 flex-col gap-1">
-						<span class="h-1.5 w-4/5 rounded-full bg-surface-gray-5 dark:bg-surface-gray-6" />
-						<span class="h-1 w-3/5 rounded-full bg-surface-gray-3 dark:bg-surface-gray-5" />
-					</div>
-				</div>
-				<div :class="[MOVE, PAPER, 'flex w-[7.25rem] translate-x-2 items-center gap-2 rounded-4 px-2.5 py-2 shadow-sm pose:translate-y-0.5']">
-					<div class="flex flex-1 flex-col items-end gap-1">
-						<span class="h-1.5 w-3/4 rounded-full bg-surface-gray-5 dark:bg-surface-gray-6" />
-						<span class="h-1 w-1/2 rounded-full bg-surface-gray-3 dark:bg-surface-gray-5" />
-					</div>
-					<span class="flex size-4 shrink-0 items-center justify-center rounded-full bg-surface-gray-5 text-ink-gray-1 dark:bg-surface-gray-6 dark:text-ink-gray-9">
-						<span class="lucide-sparkles size-2.5" />
-					</span>
-				</div>
-			</div>
+			<svg v-else-if="kind === 'chats'" viewBox="0 0 140 140" class="size-[140px] shrink-0" stroke-width="1.6" stroke-linejoin="round">
+				<path
+					d="M36 28H81Q96 28 96 43V65Q96 80 81 80H44L25 90Q22 91 22 87V43Q22 28 36 28Z"
+					class="fill-surface-gray-4 [stroke:var(--outline-gray-2)] dark:fill-surface-gray-5 dark:[stroke:var(--outline-gray-4)]"
+				/>
+				<g class="fill-surface-gray-5 dark:fill-surface-gray-6">
+					<rect x="34" y="41" width="46" height="6" rx="3" />
+					<rect x="34" y="54" width="27" height="6" rx="3" />
+				</g>
+				<path
+					d="M61 61H104Q118 61 118 75V112Q118 116 114 114L98 105H61Q47 105 47 91V75Q47 61 61 61Z"
+					class="fill-surface-base [stroke:var(--outline-gray-1)] drop-shadow-sm dark:fill-surface-gray-3 dark:[stroke:var(--outline-gray-3)]"
+				/>
+				<circle v-for="x in [68.5, 82.5, 96.5]" :key="x" :cx="x" cy="83" r="4.4" class="fill-surface-gray-6 dark:fill-surface-gray-7" />
+			</svg>
 
 			<div v-else class="flex">
 				<span

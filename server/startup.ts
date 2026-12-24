@@ -1,18 +1,24 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import { Client } from "pg";
 import * as AdminEvents from "./admin/AdminEvents.ts";
 import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
 import * as Branding from "./branding/Branding.ts";
+import * as PonderConfig from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
 import * as EmailSettings from "./email/EmailSettings.ts";
 import * as Files from "./files.ts";
 import * as InternalControl from "./internal-control.ts";
 import * as Invites from "./people/Invites.ts";
+import { migrateOnboarding } from "./people/onboarding.ts";
 import * as Memory from "./memory.ts";
 import * as Sandbox from "./python/pyodide.ts";
 import * as PythonState from "./python/state.ts";
@@ -70,10 +76,12 @@ export async function startup() {
 		stopSweeps: () => runPromise(Fiber.interrupt(sweeping)),
 		releaseLock: () => runPromise(markWorkerLock(false).pipe(Effect.andThen(Scope.close(lock, Exit.void)))),
 	});
-	await runPromise(Effect.gen(function* () {
-		const python = yield* Sandbox.Sandbox.use((sandbox) => sandbox.ready);
-		yield* Effect.log(`Ponder Chat is ready. Python is ${python ? "on" : "off"}.`);
-	}));
+	await runPromise(
+		Effect.gen(function* () {
+			const python = yield* Sandbox.Sandbox.use((sandbox) => sandbox.ready);
+			yield* Effect.log(`Ponder Chat is ready. Python is ${python ? "on" : "off"}.`);
+		}),
+	);
 }
 
 const markWorkerLock = (held: boolean) => InternalControl.InternalControl.use((control) => control.markWorkerLockHeld(held));
@@ -105,6 +113,7 @@ const migrateAll = Effect.gen(function* () {
 	yield* Invites.Invites.use((invites) => invites.migrate);
 	// After Auth, Workspaces and Invites: its tables reference users and workspaces, and it adds a column to allowed_emails.
 	yield* Teams.Teams.use((teams) => teams.migrate);
+	yield* migrateOnboarding(yield* PgClient.PgClient);
 	yield* AdminEvents.AdminEvents.use((events) => events.migrate);
 	yield* Secrets.Secrets.use((secrets) => secrets.migrate);
 	yield* EmailSettings.EmailSettings.use((email) => email.migrate);
@@ -124,25 +133,38 @@ const migrateAll = Effect.gen(function* () {
 });
 
 /**
- * Waits until no other Ponder Chat server runs workflow workers on this database, and then
- * holds a lock that says so for as long as this process lives. Postgres frees the lock
- * when the process's connection closes, even after a crash. A new server started while
- * the old one is still stopping waits here, so the two never run the same step at once,
- * and releaseDeadWorkers below can only release the jobs of stopped servers.
+ * Waits until no other server runs workflow workers on this database, and then holds a lock
+ * that says so for as long as this process lives. Postgres frees the lock when the process's
+ * connection closes, even after a crash. A new server started while the old one is still
+ * stopping waits here, so the two never run the same step at once, and releaseDeadWorkers
+ * below can only release the jobs of stopped servers.
  *
- * The connection is reserved from the pool for as long as the scope is open: one of its 10.
+ * Uses a dedicated 1-connection pg.Client so the lock never steals a slot from PgClient's
+ * shared query pool.
  */
+const WORKER_LOCK_KEY = 7_316_420_901;
 const LockRow = Schema.Struct({ locked: Schema.Boolean });
 
-const becomeTheOnlyWorker = Effect.gen(function* () {
-	const sql = yield* PgClient.PgClient;
-	const connection = yield* sql.reserve;
-	const key = 7_316_420_901;
-	const rows = yield* connection.execute("select pg_try_advisory_lock($1) as locked", [key], undefined);
-	const { locked } = yield* Schema.decodeUnknownEffect(LockRow)(rows[0]).pipe(Effect.orDie);
+export const becomeTheOnlyWorker = Effect.gen(function* () {
+	const config = yield* PonderConfig.PonderConfig;
+	const connectionString = Option.getOrUndefined(Option.map(config.databaseUrl, Redacted.value));
+	const client = yield* Effect.acquireRelease(
+		Effect.tryPromise(async () => {
+			const dedicated = new Client(connectionString ? { connectionString } : {});
+			// An idle client emits 'error' if Postgres restarts or drops the socket.
+			dedicated.on("error", (error) => {
+				console.error("workflow: advisory lock connection error:", error.message);
+			});
+			await dedicated.connect();
+			return dedicated;
+		}),
+		(dedicated) => Effect.tryPromise(() => dedicated.end()).pipe(Effect.timeout(Duration.seconds(3)), Effect.ignore),
+	);
+	const result = yield* Effect.tryPromise(() => client.query("select pg_try_advisory_lock($1) as locked", [WORKER_LOCK_KEY]));
+	const { locked } = yield* Schema.decodeUnknownEffect(LockRow)(result.rows[0]).pipe(Effect.orDie);
 	if (locked) return;
 	yield* Effect.log("workflow: waiting for the previous server to stop");
-	yield* connection.execute("select pg_advisory_lock($1)", [key], undefined);
+	yield* Effect.tryPromise(() => client.query("select pg_advisory_lock($1)", [WORKER_LOCK_KEY]));
 });
 
 /**
@@ -199,7 +221,7 @@ function stopCleanly(world: { close?: () => Promise<void> }, { stopSweeps, relea
 			// The sweep needs the database, which closes below.
 			await stopSweeps();
 			await world.close?.();
-			// The worker's lock goes back to the pool, then the runtime closes the pool, and with it the lock (runtime/runtime.ts).
+			// Close the dedicated advisory-lock connection, then dispose the runtime and its pool (runtime/runtime.ts).
 			await releaseLock();
 			await dispose();
 			// The spans of the steps that just stopped, and any still waiting in the batch.

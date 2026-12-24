@@ -179,7 +179,7 @@ test("a launch for another Frappe site clears what the last one left on the embe
 	await test.step("The first launch, with no session yet, clears the origin's storage", async () => {
 		const launch = launched();
 		await page.goto(dashboardHref(workspace.slug, sales.slug));
-		expect((await (await launch).allHeaders())["clear-site-data"]).toBe('"storage"');
+		expect((await (await launch).allHeaders())["clear-site-data"]).toBe('"cache", "storage"');
 		await dashboardPage.signedIn(page);
 		await embedFrame().evaluate(() => localStorage.setItem("left-by", "the first site"));
 		expect(await siteAsset()).toBe(new URL(e2e.mcpOAuthUrl).host);
@@ -196,7 +196,7 @@ test("a launch for another Frappe site clears what the last one left on the embe
 	await test.step("A launch of another site clears it, and its cookies and page still work", async () => {
 		const launch = launched();
 		await page.goto(dashboardHref(workspace.slug, branch.slug));
-		expect((await (await launch).allHeaders())["clear-site-data"]).toBe('"storage"');
+		expect((await (await launch).allHeaders())["clear-site-data"]).toBe('"cache", "storage"');
 		expect(await dashboardPage.signedIn(page)).toMatch(/@second\.frappe\.test$/);
 		expect(await siteAsset()).toBe(new URL(e2e.mcpOAuth2Url).host);
 		// The page's own call through the proxy needs ponder_embed, which the same answer set.

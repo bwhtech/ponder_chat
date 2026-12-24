@@ -621,14 +621,16 @@ describe("WorkspaceRows", () => {
 		workspacesLoaded.value = true;
 		workspaces.value = [summary("a", true), summary("b")];
 		const wrapper = mount(WorkspaceRows, { props: { highlight: true } });
+		const rows = wrapper.findAll("[data-stub=SidebarItem]");
+		await rows[0]?.trigger("pointerenter");
 		await wrapper.get("[data-option=Unpin]").trigger("click");
+		await rows[1]?.trigger("pointerenter");
 		await wrapper.get("[data-option=Pin]").trigger("click");
 		expect(mocks.pinWorkspace.mock.calls).toEqual([
 			["a", false],
 			["b", true],
 		]);
-		const row = wrapper.findAll("[data-stub=SidebarItem]")[0];
-		await row?.trigger("pointerenter");
+		const row = rows[0];
 		expect(mocks.prefetchWorkspace).toHaveBeenCalled();
 		expect(mocks.prefetchWorkspaceChats).toHaveBeenCalledWith("a");
 		await row?.trigger("click");

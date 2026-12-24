@@ -64,18 +64,19 @@ function install({ build = true, person = { id: "ana", role: "user" }, microsoft
 	const layer = Layer.mergeAll(
 		stub(WebBuild.WebBuild, { template: build ? Effect.succeed(TEMPLATE) : Effect.fail(new WebBuild.NoWebBuild({ cause: new Error("no dist") })) }),
 		stub(Auth.Auth, {
-			session: () =>
-				Effect.succeed(person ? Option.some(expected<Auth.Session>({ user: { id: person.id, email: `${person.id}@example.invalid`, name: "Ana" } })) : Option.none()),
+			session: () => Effect.succeed(person ? Option.some(expected<Auth.Session>({ user: { id: person.id, email: `${person.id}@example.invalid`, name: "Ana" } })) : Option.none()),
 		}),
 		stub(Branding.Branding, { versions: Effect.succeed(LOGOS), appName: Effect.succeed("Ponder Chat") }),
 		stub(SignInProviders.SignInProviders, { active: Effect.succeed({ version: 1, microsoft: microsoft ? Option.some(MICROSOFT) : Option.none(), email: !microsoft }) }),
-		stub(Accounts.Accounts, { roleOf: () => Effect.succeed(person?.role ?? "user") }),
+		stub(Accounts.Accounts, {
+			onboarding: { seen: () => Effect.succeed(["chat", "org", "team"]), dismiss: () => Effect.void },
+			roleOf: () => Effect.succeed(person?.role ?? "user"),
+		}),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.fromNullishOr(person?.scope)) }),
 		stub(Credits.Credits, { status: () => Effect.succeed(CREDITS) }),
 		stub(PonderConfig.PonderConfig, { embedHost: Option.none() }),
 		stub(Threads.Threads, {
-			list: () =>
-				threadsFail ? Effect.die(new Error("the database is gone")) : Effect.succeed(expected<Threads.ThreadSummary[]>([{ id: "t1", title: threadTitle }])),
+			list: () => (threadsFail ? Effect.die(new Error("the database is gone")) : Effect.succeed(expected<Threads.ThreadSummary[]>([{ id: "t1", title: threadTitle }]))),
 		}),
 		stub(Workspaces.Workspaces, { list: () => Effect.succeed(expected<Workspaces.WorkspaceSummary[]>([{ id: "w1", name: "Research" }])) }),
 		stub(Skills.Skills, { active: Effect.succeed([{ name: "tone", description: "Write plainly.", automatic: true, body: "Secret instructions." }]) }),

@@ -10,6 +10,7 @@ Type=simple
 User=ponder-chat
 Group=ponder-chat
 WorkingDirectory=/srv/ponder-chat/current
+Environment=UV_THREADPOOL_SIZE=16
 EnvironmentFile=/etc/ponder-chat/env
 ExecStart=/usr/bin/node .output/server/index.mjs
 # A crash restarts it in 2 seconds; replies in progress go on (durable workflow runs).

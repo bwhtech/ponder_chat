@@ -19,8 +19,11 @@ const mocks = vi.hoisted(() => {
 		loadLogos: vi.fn(() => Promise.resolve()),
 		askViewer: vi.fn(() => Promise.resolve()),
 		viewer: { value: undefined as unknown },
+		scope: { value: "org" as "org" | "team" | null },
 		viewerError: { value: false },
+		isMobile: { value: false },
 		pages: [vi.fn(() => Promise.resolve({})), vi.fn(() => Promise.reject(new Error("offline")))],
+		warmablePages: vi.fn<(...args: unknown[]) => (() => Promise<unknown>)[]>(),
 	};
 });
 vi.mock("vue", async (importOriginal) => ({ ...(await importOriginal<typeof import("vue")>()), createApp: mocks.createApp }));
@@ -29,8 +32,9 @@ vi.mock("./App.vue", () => ({ default: { name: "AdminApp" } }));
 vi.mock("../brand", () => ({ loadLogos: mocks.loadLogos }));
 vi.mock("../option-highlight", () => ({}));
 vi.mock("./style.css", () => ({}));
-vi.mock("./router", () => ({ pages: mocks.pages, routes: [{ path: "/" }] }));
-vi.mock("./store", () => ({ askViewer: mocks.askViewer, viewer: mocks.viewer, viewerError: mocks.viewerError }));
+vi.mock("./lib/viewport", () => ({ isMobile: mocks.isMobile }));
+vi.mock("./router", () => ({ pages: mocks.pages, warmablePages: mocks.warmablePages, routes: [{ path: "/" }] }));
+vi.mock("./store", () => ({ askViewer: mocks.askViewer, scope: mocks.scope, viewer: mocks.viewer, viewerError: mocks.viewerError }));
 
 class FakeAnimation {
 	startTime: number | null = 500;
@@ -43,7 +47,10 @@ const reload = vi.fn(() => undefined);
 beforeEach(() => {
 	vi.resetModules();
 	mocks.viewer.value = { user: { id: "u" } };
+	mocks.scope.value = "org";
+	mocks.isMobile.value = false;
 	mocks.viewerError.value = false;
+	mocks.warmablePages.mockReturnValue(mocks.pages);
 	mocks.router.isReady.mockResolvedValue(undefined);
 	vi.stubGlobal("location", { assign, reload });
 	vi.stubGlobal("CSSAnimation", FakeAnimation);

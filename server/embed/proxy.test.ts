@@ -9,10 +9,12 @@ import {
 	fromEmbedHost,
 	isDocumentRequest,
 	isServiceWorkerRequest,
+	isStaticAsset,
 	launchPage,
 	readBounded,
 	readPage,
 	routeScript,
+	sanitizeAcceptEncoding,
 	takesRouteScript,
 	upstreamHeaders,
 	upstreamUrl,
@@ -104,6 +106,48 @@ describe("downstreamHeaders", () => {
 			"surrogate-control": "max-age=86400",
 		});
 		assert.deepStrictEqual([...downstreamHeaders(upstream)], [["cache-control", "no-store"]]);
+	});
+
+	it("preserves encoding/length on passthrough and allows conditional revalidation for static assets", () => {
+		const upstream = new Headers({
+			"content-type": "application/javascript",
+			"content-encoding": "gzip",
+			"content-length": "1234",
+			etag: '"v1"',
+			"last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+			"cache-control": "public, max-age=31536000",
+			"cdn-cache-control": "public, max-age=86400",
+			"set-cookie": "sid=secret",
+		});
+		const headers = downstreamHeaders(upstream, { passthrough: true, staticAsset: true });
+		assert.strictEqual(headers.get("content-encoding"), "gzip");
+		assert.strictEqual(headers.get("content-length"), "1234");
+		assert.strictEqual(headers.get("etag"), '"v1"');
+		assert.strictEqual(headers.get("last-modified"), "Wed, 21 Oct 2015 07:28:00 GMT");
+		assert.strictEqual(headers.get("cache-control"), "private, no-cache");
+		assert.isNull(headers.get("cdn-cache-control"));
+		assert.isNull(headers.get("set-cookie"));
+	});
+});
+
+describe("sanitizeAcceptEncoding & isStaticAsset", () => {
+	it("forwards only supported encodings (br, gzip, deflate) and respects q=0", () => {
+		assert.strictEqual(sanitizeAcceptEncoding("gzip, deflate, br, zstd"), "gzip, deflate, br");
+		assert.strictEqual(sanitizeAcceptEncoding("BR;q=1.0, gzip;q=0, deflate;q=0.5, identity"), "br, deflate");
+		assert.isNull(sanitizeAcceptEncoding("zstd, identity"));
+		assert.isNull(sanitizeAcceptEncoding(null));
+		const forwarded = upstreamHeaders(new Headers({ "accept-encoding": "gzip, zstd, br" }), "at-1", "erp.example.org");
+		assert.strictEqual(forwarded.get("accept-encoding"), "gzip, br");
+	});
+
+	it("classifies non-HTML /assets/ files as static assets and excludes HTML, API, and attachments", () => {
+		assert.isTrue(isStaticAsset("/assets/frappe/js/desk.bundle.js", "application/javascript"));
+		assert.isTrue(isStaticAsset("/assets/frappe/css/desk.bundle.css", "text/css"));
+		assert.isTrue(isStaticAsset("/assets/frappe/js/desk.bundle.js", null));
+		assert.isFalse(isStaticAsset("/assets/page.html", "text/html; charset=utf-8"));
+		assert.isFalse(isStaticAsset("/assets/file.js", "application/javascript", 'attachment; filename="file.js"'));
+		assert.isFalse(isStaticAsset("/app/home", "text/html"));
+		assert.isFalse(isStaticAsset("/api/method/whoami", "application/json"));
 	});
 });
 

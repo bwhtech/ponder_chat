@@ -40,4 +40,13 @@ describe("withoutRecoveredFailures", () => {
 		const message = reply(failedRead("https://deskreviews.example/uplift-v3"), { type: "step-start" });
 		expect(withoutRecoveredFailures(message, asked("How steady is the Uplift V3?"))).toBe(message);
 	});
+
+	it("returns the same object reference for repeated non-streaming calls", () => {
+		const message = reply(failedRead("https://deskreviews.example/uplift-v3"), answer);
+		const prompt = asked("How steady is the Uplift V3?");
+		const first = withoutRecoveredFailures(message, prompt, false);
+		const second = withoutRecoveredFailures(message, prompt, false);
+		expect(first).toBe(second);
+		expect(first.parts).toEqual([answer]);
+	});
 });

@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import { onboarding } from "./onboarding.ts";
 
 /**
  * People with an account: Better Auth's `users` (auth/Auth.ts), read and changed here
@@ -32,6 +33,7 @@ export type PersonRow = typeof PersonRow.Type;
 export class Accounts extends Context.Service<
 	Accounts,
 	{
+		readonly onboarding: ReturnType<typeof onboarding>;
 		/** The person's role, read from the database: the session in the cookie can be five minutes old. */
 		readonly roleOf: (userId: string) => Effect.Effect<Role, SqlError>;
 		readonly isAdmin: (userId: string) => Effect.Effect<boolean, SqlError>;
@@ -131,7 +133,7 @@ const make = Effect.gen(function* () {
 		return yield* findPeople(containsPattern(text)).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 	});
 
-	return Accounts.of({ roleOf, isAdmin, setRole, listAdmins, hasAccount, emailOf, idOfEmail, search });
+	return Accounts.of({ onboarding: onboarding(sql), roleOf, isAdmin, setRole, listAdmins, hasAccount, emailOf, idOfEmail, search });
 });
 
 export const layer = Layer.effect(Accounts, make);

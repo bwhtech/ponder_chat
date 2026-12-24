@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -53,6 +54,7 @@ export function fileHeaders(name: string, mediaType: string): Record<string, str
 
 export type StoredFile = { id: string; url: string; name: string; mediaType: string; size: number };
 export type LoadedFile = { name: string; media_type: string; data: Buffer; text: string | null };
+export type FileMeta = { id: string; owner: string; name: string; media_type: string; size: number; text: string | null };
 
 /**
  * An upload that can't be used. The reason only: the answer to the person names the file
@@ -83,7 +85,20 @@ const FileRow = Schema.Struct({
 	data: Schema.NullOr(Schema.Uint8Array),
 	text: Schema.NullOr(Schema.String),
 });
+const FileMetaRow = Schema.Struct({
+	id: Schema.String,
+	owner: Schema.String,
+	name: Schema.String,
+	media_type: Schema.String,
+	size: Schema.Number,
+	text: Schema.NullOr(Schema.String),
+});
+const FileBytesRow = Schema.Struct({
+	owner: Schema.String,
+	data: Schema.NullOr(Schema.Uint8Array),
+});
 const FileOfOwner = Schema.Struct({ id: Schema.String, owner: Schema.String });
+const FilesOfOwner = Schema.Struct({ ids: Schema.Array(Schema.String), owner: Schema.String });
 
 export class Files extends Context.Service<
 	Files,
@@ -96,6 +111,12 @@ export class Files extends Context.Service<
 		readonly store: (owner: string, name: string, mediaType: string, data: Buffer) => Effect.Effect<StoredFile, SqlError | ObjectStore.ObjectStoreError>;
 		/** A file by id, only if `owner` uploaded it (or Python wrote it for them). Files are private to their owner. */
 		readonly load: (id: string, owner: string) => Effect.Effect<Option.Option<LoadedFile>, SqlError | ObjectStore.ObjectStoreError>;
+		/** Metadata and cached PDF text for many files in one query, without reading R2 or bytea blobs. */
+		readonly loadMetaMany?: (ids: ReadonlyArray<string>, owner: string) => Effect.Effect<Map<string, FileMeta>, SqlError>;
+		/** Just a file's bytes, only if `owner` uploaded it. */
+		readonly loadBytes?: (id: string, owner: string) => Effect.Effect<Option.Option<Buffer>, SqlError | ObjectStore.ObjectStoreError>;
+		/** Awaits an already running PDF extraction for `id`, or none if none is in flight. */
+		readonly pendingPdfText?: (id: string) => Effect.Effect<Option.Option<string>, SqlError>;
 		/** A PDF's text, read the first time it is asked for and kept. "" for a PDF with no text, or one that can't be read. */
 		readonly pdfText: (id: string, file: Pick<LoadedFile, "data" | "text">) => Effect.Effect<string, SqlError>;
 	}
@@ -132,6 +153,18 @@ const make = Effect.gen(function* () {
 		Result: FileRow,
 		execute: ({ id, owner }) => sql`select owner, name, media_type, data, text from files where id = ${id} and owner = ${owner}`,
 	});
+	const findMetaMany = SqlSchema.findAll({
+		Request: FilesOfOwner,
+		Result: FileMetaRow,
+		execute: ({ ids, owner }) => sql`select id, owner, name, media_type, size, text from files where id = any(${ids}) and owner = ${owner}`,
+	});
+	const findBytes = SqlSchema.findOneOption({
+		Request: FileOfOwner,
+		Result: FileBytesRow,
+		execute: ({ id, owner }) => sql`select owner, data from files where id = ${id} and owner = ${owner}`,
+	});
+	// Deduplicates concurrent PDF extractions (e.g. upload background task vs immediate send).
+	const inFlightPdf = new Map<string, Deferred.Deferred<string, SqlError>>();
 
 	const store = Effect.fn("Files.store")(function* (owner: string, name: string, mediaType: string, data: Buffer) {
 		const id = randomBytes(12).toString("base64url");
@@ -146,26 +179,58 @@ const make = Effect.gen(function* () {
 		const found = yield* findFile({ id, owner }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		if (Option.isNone(found)) return Option.none<LoadedFile>();
 		const row = found.value;
-		const data = row.data
-			? Option.some(Buffer.from(row.data))
-			: objects.enabled
-				? yield* objects.get(objectKey(row.owner, id))
-				: Option.none<Buffer>();
+		const data = row.data ? Option.some(Buffer.from(row.data)) : objects.enabled ? yield* objects.get(objectKey(row.owner, id)) : Option.none<Buffer>();
 		return Option.map(data, (bytes): LoadedFile => ({ name: row.name, media_type: row.media_type, data: bytes, text: row.text }));
+	});
+
+	const loadMetaMany = Effect.fn("Files.loadMetaMany")(function* (ids: ReadonlyArray<string>, owner: string) {
+		const unique = [...new Set(ids)];
+		if (!unique.length) return new Map<string, FileMeta>();
+		const rows = yield* findMetaMany({ ids: unique, owner }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		return new Map(rows.map((row): [string, FileMeta] => [row.id, row]));
+	});
+
+	const loadBytes = Effect.fn("Files.loadBytes")(function* (id: string, owner: string) {
+		const found = yield* findBytes({ id, owner }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		if (Option.isNone(found)) return Option.none<Buffer>();
+		const row = found.value;
+		return row.data ? Option.some(Buffer.from(row.data)) : objects.enabled ? yield* objects.get(objectKey(row.owner, id)) : Option.none<Buffer>();
+	});
+
+	const pendingPdfText = Effect.fnUntraced(function* (id: string) {
+		const running = inFlightPdf.get(id);
+		if (!running) return Option.none<string>();
+		return Option.some(yield* Deferred.await(running));
 	});
 
 	const pdfText = Effect.fn("Files.pdfText")(function* (id: string, file: Pick<LoadedFile, "data" | "text">) {
 		if (file.text !== null) return file.text;
-		const read = yield* pdf.extract(file.data).pipe(
-			Effect.catchTags({
-				PdfTextError: (error) =>
-					Effect.as(Effect.logWarning(`files: could not read the text of PDF ${id}:`, error.cause instanceof Error ? error.cause.message : error.message), ""),
-			}),
+		const existing = inFlightPdf.get(id);
+		if (existing) return yield* Deferred.await(existing);
+		const deferred = Deferred.makeUnsafe<string, SqlError>();
+		inFlightPdf.set(id, deferred);
+		const extract = Effect.gen(function* () {
+			const read = yield* pdf.extract(file.data).pipe(
+				Effect.catchTags({
+					PdfTextError: (error) =>
+						Effect.as(Effect.logWarning(`files: could not read the text of PDF ${id}:`, error.cause instanceof Error ? error.cause.message : error.message), ""),
+				}),
+			);
+			// Postgres text can't hold a NUL character.
+			const text = read.replaceAll("\0", "");
+			yield* sql`update files set text = ${text} where id = ${id}`;
+			return text;
+		}).pipe(
+			Deferred.into(deferred),
+			Effect.ensuring(
+				Effect.sync(() => {
+					if (inFlightPdf.get(id) === deferred) inFlightPdf.delete(id);
+				}),
+			),
 		);
-		// Postgres text can't hold a NUL character.
-		const text = read.replaceAll("\0", "");
-		yield* sql`update files set text = ${text} where id = ${id}`;
-		return text;
+		// Fork in the service scope so one caller cancelling does not abort another waiter.
+		yield* Effect.forkIn(extract, scope);
+		return yield* Deferred.await(deferred);
 	});
 
 	/** Images are checked and made smaller (image-resize.ts), PDFs checked by their first bytes. Text is taken as it is. */
@@ -204,7 +269,7 @@ const make = Effect.gen(function* () {
 		return stored;
 	});
 
-	return Files.of({ migrate, save, store, load, pdfText });
+	return Files.of({ migrate, save, store, load, loadMetaMany, loadBytes, pendingPdfText, pdfText });
 });
 
 export const layer = Layer.effect(Files, make);

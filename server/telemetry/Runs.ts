@@ -192,6 +192,11 @@ const make = Effect.gen(function* () {
 		// How often the sweep asked OpenRouter for that cost, and when it asks next (ModelCalls.ts).
 		yield* sql`alter table runs add column if not exists cost_tries integer not null default 0`;
 		yield* sql`alter table runs add column if not exists cost_next_at timestamptz`;
+		const chargedPredicate = `coalesce(function_id, '') not in (${quoted(SYSTEM_FUNCTION_IDS)}) and finish_reason not in (${quoted(UNCHARGED_CALLS)})`;
+		yield* sql.unsafe(`create index if not exists runs_charged_user_created_idx on runs ("user", created_at) include (cost_usd) where ${chargedPredicate}`);
+		yield* sql.unsafe(`create index if not exists runs_charged_created_idx on runs (created_at) include (cost_usd) where ${chargedPredicate}`);
+		yield* sql`create index if not exists runs_stopped_unpriced_idx on runs ("user", created_at) where finish_reason = 'stopped' and cost_usd is null`;
+		yield* sql`create index if not exists runs_fill_costs_idx on runs (created_at) where generation_id is not null and cost_usd is null`;
 		yield* migrateChargedRuns;
 	});
 

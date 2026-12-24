@@ -4,6 +4,8 @@ import DOMPurify from "dompurify";
  * Slides are HTML that a reply wrote: one <section> per slide on a 1280×720 canvas.
  * The panel draws them in a sandboxed frame with no scripts, and a content policy that
  * loads nothing from other addresses, so a deck cannot run code or send data anywhere.
+ * Its links open a new tab, which the frame does not allow: a click there does nothing, and
+ * the deck stays. In the downloaded file they work.
  */
 export const SLIDE_WIDTH = 1280;
 export const SLIDE_HEIGHT = 720;
@@ -44,6 +46,7 @@ function page(html: string, style: string, title = "Slides") {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${POLICY}">
 <title>${escapeText(title)}</title>
+<base target="_blank">
 <style>${BASE_STYLE}${style}</style>
 </head><body>${body}</body></html>`;
 }

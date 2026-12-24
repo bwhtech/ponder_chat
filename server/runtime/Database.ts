@@ -14,20 +14,20 @@ import * as PonderConfig from "../config.ts";
  * through @effect/sql-pg's own Postgres protocol. docs/effect.md, "Database", says why
  * this client and what differs from postgres.js.
  *
- * The same size as postgres.js's pool (10) and the same connect timeout (30 seconds).
- * Connections open when a query needs one, so the layer builds with Postgres down, as the
- * old pool did. Notices ("already exists, skipping" from the migrations) are dropped by
- * the client, as `onnotice: () => {}` did.
+ * A 25-connection pool with a 30-second connect timeout (leaving headroom under Postgres's
+ * max_connections = 100 alongside Workflow's 35, Better Auth's 5, and the dedicated worker
+ * advisory-lock connection in startup.ts). Connections open when a query needs one, so the
+ * layer builds with Postgres down, as the old pool did. Notices ("already exists, skipping"
+ * from the migrations) are dropped by the client, as `onnotice: () => {}` did.
  *
- * The only pool of the server's own code (better-auth and Workflow keep theirs). The
- * workflow worker's lock holds one of its connections for as long as the server runs (startup.ts).
+ * The only pool of the server's own code (better-auth and Workflow keep theirs).
  */
 export const layer = Layer.unwrap(
 	Effect.gen(function* () {
 		const config = yield* PonderConfig.PonderConfig;
 		return PgClient.layer({
 			url: Option.getOrUndefined(config.databaseUrl),
-			maxConnections: 10,
+			maxConnections: 25,
 			connectTimeout: Duration.seconds(30),
 			// postgres.js read a row of any size, and a thread's messages are one jsonb value
 			// that can pass the client's default of 16 MiB. Postgres caps a value at 1 GiB.

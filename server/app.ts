@@ -26,6 +26,9 @@ import * as PonderConfig from "./config.ts";
 import { embedOriginOf, isSameHost } from "./config.ts";
 import { embedApp } from "./embed/app.ts";
 import { bootPage, meOf, skillOptions } from "./boot-page.ts";
+import { Accounts } from "./people/Accounts.ts";
+import { areas } from "./people/onboarding.ts";
+import { Teams } from "./teams/Teams.ts";
 import * as Credits from "./credits/Credits.ts";
 import { creditUsage } from "./credits/CreditUsage.ts";
 import * as Files from "./files.ts";
@@ -42,6 +45,7 @@ import * as Settings from "./settings/Settings.ts";
 import { searchThreads } from "./thread-search.ts";
 import * as Database from "./runtime/Database.ts";
 import { route } from "./runtime/route.ts";
+import { runtime } from "./runtime/runtime.ts";
 import { threadResponse } from "./thread-cache.ts";
 import * as ReplySuggestions from "./reply-suggestions.ts";
 import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
@@ -62,14 +66,26 @@ import { peopleApi, workspacesApi } from "./workspaces/routes.ts";
 type Env = { Variables: SignedInEnv["Variables"] & RequestIdVariables & { frameSrc: string } };
 const app = new Hono<Env>();
 
+// Immutable process config values cached per Effect runtime so hot middleware avoids
+// allocating an Effect fiber on every request while tests that swap runtimes stay isolated.
+const embedHostCache = new WeakMap<object, string | undefined>();
+const trustedOriginsCache = new WeakMap<object, string[]>();
+
 // The embed host (PONDER_EMBED_HOST) serves Dashboards' frames and nothing else (embed/app.ts): first of
 // all, so none of the app's routes, headers or pages answers on it. On every other host, the page policy
 // below lets frames load from it.
 const embedHostFirst: MiddlewareHandler<Env> = async (c, next) => {
-	const embedHost = await route(
-		c,
-		PonderConfig.PonderConfig.useSync((config) => Option.getOrUndefined(config.embedHost)),
-	);
+	const current = runtime();
+	let embedHost: string | undefined;
+	if (embedHostCache.has(current)) {
+		embedHost = embedHostCache.get(current);
+	} else {
+		embedHost = await route(
+			c,
+			PonderConfig.PonderConfig.useSync((config) => Option.getOrUndefined(config.embedHost)),
+		);
+		embedHostCache.set(current, embedHost);
+	}
 	if (embedHost && isSameHost(new URL(c.req.url).host, embedHost)) return embedApp.fetch(c.req.raw);
 	c.set("frameSrc", embedHost ? embedOriginOf(embedHost) : "'none'");
 	await next();
@@ -187,7 +203,13 @@ app.get("/api/brand/logo/:theme", async (c) => {
 // Which ways to sign in the sign-in page offers: Microsoft, when an admin set it up (auth/microsoft.ts), and email unless it is off.
 // Before the session check: the page asks before anyone is signed in. The chat page has it in its boot data.
 app.get("/api/sign-in", (c) =>
-	route(c, Effect.map(SignInProviders.SignInProviders.use((providers) => providers.active), (active) => c.json({ microsoft: Option.isSome(active.microsoft), email: active.email }))),
+	route(
+		c,
+		Effect.map(
+			SignInProviders.SignInProviders.use((providers) => providers.active),
+			(active) => c.json({ microsoft: Option.isSome(active.microsoft), email: active.email }),
+		),
+	),
 );
 
 // Server-Timing, for the network panel to tell server time from network time. Before the session check, so the
@@ -198,12 +220,28 @@ app.use("/api/threads", timing());
 app.use("/api/threads/:id", timing());
 
 // Sign-in (auth.ts): magic links, sessions. Every other /api route needs a signed-in person.
-app.on(["GET", "POST"], "/api/auth/*", (c) => route(c, Auth.Auth.use((auth) => auth.handler(c.req.raw))));
+app.on(["GET", "POST"], "/api/auth/*", (c) =>
+	route(
+		c,
+		Auth.Auth.use((auth) => auth.handler(c.req.raw)),
+	),
+);
 // The session cookie is SameSite=Lax, which a sibling subdomain still counts as same-site, so a change comes only from Ponder's own pages.
 app.use(
 	"/api/*",
 	csrf({
-		origin: (origin, c) => route(c, PonderConfig.PonderConfig.useSync((config) => Auth.trustedOrigins(config.hosts).includes(origin))),
+		origin: (origin, c) => {
+			const current = runtime();
+			const cached = trustedOriginsCache.get(current);
+			if (cached) return cached.includes(origin);
+			return route(
+				c,
+				PonderConfig.PonderConfig.useSync((config) => Auth.trustedOrigins(config.hosts)),
+			).then((origins) => {
+				trustedOriginsCache.set(current, origins);
+				return origins.includes(origin);
+			});
+		},
 		secFetchSite: "same-origin",
 	}),
 	createMiddleware<Env>(async (c, next) => {
@@ -216,7 +254,10 @@ app.use(
 app.use(
 	"/api/*",
 	createMiddleware<Env>(async (c, next) => {
-		const session = await route(c, Auth.Auth.use((auth) => auth.session(c.req.raw.headers)));
+		const session = await route(
+			c,
+			Auth.Auth.use((auth) => auth.session(c.req.raw.headers)),
+		);
 		if (Option.isNone(session)) return c.json({ error: "Sign in first." }, 401);
 		c.set("user", session.value.user);
 		c.set("sessionId", session.value.session.id);
@@ -229,8 +270,19 @@ const perPerson = (limit: LimitName, options?: { plain?: boolean }) => limitPerP
 
 // A repeated or odd query value is ignored, not refused.
 const threadListQuery = z.object({ workspace: z.string().max(100).optional() });
-const searchQuery = z.object({ q: z.string().default("").catch("").transform((q) => q.slice(0, 200)) });
-const threadTitle = z.object({ title: z.string().optional().transform((title) => (title ?? "").slice(0, 120)) });
+const searchQuery = z.object({
+	q: z
+		.string()
+		.default("")
+		.catch("")
+		.transform((q) => q.slice(0, 200)),
+});
+const threadTitle = z.object({
+	title: z
+		.string()
+		.optional()
+		.transform((title) => (title ?? "").slice(0, 120)),
+});
 // The messages are the AI SDK's UIMessages, which the workflow reads; only the shape is checked here.
 // workspaceId is read on a new chat's first message only (workflow/replies.ts). dashboardContext: the Dashboard the
 // person writes from, which the server reads itself (workspaces/dashboards/Dashboards.ts contextFor); only for this turn.
@@ -261,7 +313,29 @@ const chatLimit = bodyLimit({
  */
 const api = app
 	// Who is signed in, their role (read from the database, not the cookie), and their credits for today.
-	.get("/api/me", (c) => route(c, Effect.map(meOf(c.get("user")), (me) => c.json(me))))
+	.get("/api/me", (c) =>
+		route(
+			c,
+			Effect.map(meOf(c.get("user")), (me) => c.json(me)),
+		),
+	)
+
+	.put("/api/me/onboarding", validate("json", z.object({ area: z.enum(areas) })), async (c) => {
+		const { area } = c.req.valid("json");
+		const id = userOf(c);
+		if (area !== "chat") {
+			const scope = await route(
+				c,
+				Teams.use((teams) => teams.adminScope(id)),
+			);
+			if (Option.getOrNull(scope) !== area) return c.json({ error: "You don’t have access to this guide." }, 403);
+		}
+		await route(
+			c,
+			Accounts.use((accounts) => accounts.onboarding.dismiss(id, area)),
+		);
+		return c.json({ ok: true });
+	})
 
 	// The admin pages' API (admin/routes.ts). Every route there needs the admin role.
 	.route("/api/admin", adminApi)
@@ -279,9 +353,8 @@ const api = app
 	.get("/api/features", (c) =>
 		route(
 			c,
-			Effect.map(
-				Effect.all({ python: Sandbox.Sandbox.use((sandbox) => sandbox.ready), settings: Settings.Settings.use((settings) => settings.get) }),
-				({ python, settings }) => c.json({ python, maxFileMb: settings.maxFileMb, maxDocumentMb: settings.maxDocumentMb }),
+			Effect.map(Effect.all({ python: Sandbox.Sandbox.use((sandbox) => sandbox.ready), settings: Settings.Settings.use((settings) => settings.get) }), ({ python, settings }) =>
+				c.json({ python, maxFileMb: settings.maxFileMb, maxDocumentMb: settings.maxDocumentMb }),
 			),
 		),
 	)
@@ -298,19 +371,40 @@ const api = app
 	)
 
 	// The skills that are on, for the $ menu: names and descriptions, not the instructions.
-	.get("/api/skills", (c) => route(c, Effect.map(skillOptions, (skills) => c.json({ skills }))))
+	.get("/api/skills", (c) =>
+		route(
+			c,
+			Effect.map(skillOptions, (skills) => c.json({ skills })),
+		),
+	)
 
-	.get("/api/credits", (c) => route(c, Effect.map(Credits.Credits.use((credits) => credits.status(userOf(c))), (status) => c.json(status))))
+	.get("/api/credits", (c) =>
+		route(
+			c,
+			Effect.map(
+				Credits.Credits.use((credits) => credits.status(userOf(c))),
+				(status) => c.json(status),
+			),
+		),
+	)
 
 	// Settings, Usage: the signed-in person's own credits per day and what used them (credits/CreditUsage.ts).
-	.get("/api/credits/usage", (c) => route(c, Effect.map(creditUsage(userOf(c)), (usage) => c.json(usage))))
+	.get("/api/credits/usage", (c) =>
+		route(
+			c,
+			Effect.map(creditUsage(userOf(c)), (usage) => c.json(usage)),
+		),
+	)
 
 	// Out of credits: ask the admins for more (credits/ExtraCredits.ts). One request waits at a time.
 	.post("/api/credits/request", perPerson("creditRequest"), (c) =>
 		route(
 			c,
 			Effect.flatMap(Auth.appOrigin(c.req.raw.headers), (origin) =>
-				Effect.map(Credits.Credits.use((credits) => credits.request(c.get("user"), origin)), (status) => c.json(status)),
+				Effect.map(
+					Credits.Credits.use((credits) => credits.request(c.get("user"), origin)),
+					(status) => c.json(status),
+				),
 			),
 			{
 				AlreadyAsked: (error, c) => c.json({ error: error.message }, 409),
@@ -465,8 +559,14 @@ const api = app
 	.get("/api/threads/:id/suggestions", (c) =>
 		route(
 			c,
-			Effect.map(ReplySuggestions.ReplySuggestions.use((suggestions) => suggestions.latest(c.req.param("id"), userOf(c))), (found) =>
-				c.json(Option.getOrElse(found, (): ReplySuggestions.Suggestions => ({ messageId: "", suggestions: [] })), 200, { "Cache-Control": "no-store" }),
+			Effect.map(
+				ReplySuggestions.ReplySuggestions.use((suggestions) => suggestions.latest(c.req.param("id"), userOf(c))),
+				(found) =>
+					c.json(
+						Option.getOrElse(found, (): ReplySuggestions.Suggestions => ({ messageId: "", suggestions: [] })),
+						200,
+						{ "Cache-Control": "no-store" },
+					),
 			),
 		),
 	)
@@ -630,7 +730,7 @@ export type AppType = typeof api;
 export type ApiClient = ReturnType<typeof hc<AppType>>;
 
 // The admin pages are their own app (web/admin.html) with its own routes under /admin/.
-const adminPage = serveStatic({ path: join(WEB_BUILD, "admin.html") });
+const adminPage = serveStatic({ path: join(WEB_BUILD, "admin.html"), precompressed: true });
 app.get("/admin", adminPage);
 app.get("/admin/*", adminPage);
 

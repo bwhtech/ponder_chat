@@ -138,6 +138,10 @@ effective_cache_size = $((MEM_MB * 3 / 4))MB
 work_mem = 16MB
 maintenance_work_mem = 256MB
 max_connections = 100
+random_page_cost = 1.1
+wal_compression = lz4
+max_wal_size = 2GB
+jit = off
 timezone = 'UTC'
 CONF
 systemctl restart postgresql
@@ -157,6 +161,10 @@ DATABASE_URL=postgres://$DB:$DB_PASSWORD@127.0.0.1:5432/$DB
 WORKFLOW_TARGET_WORLD=@workflow/world-postgres
 WORKFLOW_POSTGRES_URL=postgres://$DB:$DB_PASSWORD@127.0.0.1:5432/$DB
 WORKFLOW_POSTGRES_APPLICATION_MANAGED_SHUTDOWN=1
+WORKFLOW_POSTGRES_MAX_POOL_SIZE=35
+WORKFLOW_POSTGRES_POLL_INTERVAL_MS=5000
+WORKFLOW_POSTGRES_WORKER_CONCURRENCY=20
+UV_THREADPOOL_SIZE=16
 PONDER_HOSTS=$DOMAIN
 # ponder-ops's key to /_internal/* (drain and status). The same as /etc/ponder-ops/internal-secret.
 PONDER_OPS_INTERNAL_SECRET=$INTERNAL_SECRET

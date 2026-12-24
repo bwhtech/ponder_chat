@@ -21,6 +21,8 @@ use ALL     /api/*  csrf
 use ALL     /api/*  [middleware]
 use ALL     /api/*  [middleware]
     GET     /api/me  [handler]
+use PUT     /api/me/onboarding  checkJson
+    PUT     /api/me/onboarding  [handler]
 use ALL     /api/admin/me  requireAnyAdmin
 use ALL     /api/admin/teams/*  requireAnyAdmin
     GET     /api/admin/me  [handler]

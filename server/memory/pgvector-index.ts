@@ -6,7 +6,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlSchema from "effect/sql/SqlSchema";
-import { makeEmbedder, vectorLiteral, type EmbeddingError } from "../openrouter/embeddings.ts";
+import { makeEmbedder, vectorLiteral, type EmbeddingError, type EmbedOptions } from "../openrouter/embeddings.ts";
 import type { IndexedMemory, MemoryIndex } from "./types.ts";
 
 /**
@@ -33,6 +33,10 @@ const K = 60;
 
 /** How the index can fail: the database, the embeddings, or the OpenRouter key. */
 export type IndexError = EmbeddingError;
+export type SearchOptions = EmbedOptions;
+export type PgvectorIndex = MemoryIndex<IndexError> & {
+	readonly search: (owner: string, query: string, limit: number, options?: SearchOptions) => Effect.Effect<string[], IndexError>;
+};
 
 const IdRow = Schema.Struct({ id: Schema.String });
 const EntryRow = Schema.Struct({ id: Schema.String, text: Schema.String, current: Schema.Boolean });
@@ -69,6 +73,8 @@ export const makePgvectorIndex = Effect.gen(function* () {
 			// Rows from before this column have no model: they count as outdated, and are rebuilt.
 			yield* sql`alter table memory_vectors add column if not exists model text`;
 			yield* sql`create index if not exists memory_vectors_owner on memory_vectors (owner)`;
+			yield* sql.unsafe(`alter table memory_vectors add column if not exists search tsvector generated always as (to_tsvector('simple'::regconfig, text)) stored`);
+			yield* sql`create index if not exists memory_vectors_search on memory_vectors using gin (search)`;
 			yield* Ref.set(migrated, true);
 		}),
 	);
@@ -89,16 +95,16 @@ export const makePgvectorIndex = Effect.gen(function* () {
 		Request: Schema.Struct({ owner: Schema.String, model: Schema.String, query: Schema.String, vector: Schema.String, limit: Schema.Number }),
 		Result: IdRow,
 		execute: ({ owner, model, query, vector, limit }) => sql`
-			with scoped as (select id, text, embedding from memory_vectors where owner = ${owner} and model = ${model}),
+			with scoped as (select id, search, embedding from memory_vectors where owner = ${owner} and model = ${model}),
 			by_meaning as (
 				select id, row_number() over (order by embedding <=> ${vector}::vector) as rank
 				from scoped order by embedding <=> ${vector}::vector limit ${CANDIDATES}
 			),
 			by_words as (
-				select id, row_number() over (order by ts_rank(to_tsvector('simple', text), q) desc) as rank
+				select id, row_number() over (order by ts_rank(search, q) desc) as rank
 				from scoped, plainto_tsquery('simple', ${query}) q
-				where to_tsvector('simple', text) @@ q
-				order by ts_rank(to_tsvector('simple', text), q) desc limit ${CANDIDATES}
+				where search @@ q
+				order by ts_rank(search, q) desc limit ${CANDIDATES}
 			)
 			select id from (
 				select id, 1.0 / (${K} + rank) as score from by_meaning
@@ -114,7 +120,7 @@ export const makePgvectorIndex = Effect.gen(function* () {
 	});
 
 	// No spans of their own: they run inside memory.recall, memory.save and the Memory page's calls.
-	const index: MemoryIndex<IndexError> = {
+	const index: PgvectorIndex = {
 		name: "pgvector",
 		upsert: Effect.fnUntraced(function* (memories: IndexedMemory[]) {
 			yield* migrate;
@@ -124,9 +130,9 @@ export const makePgvectorIndex = Effect.gen(function* () {
 			yield* migrate;
 			if (ids.length) yield* sql`delete from memory_vectors where id in ${sql.in(ids)}`;
 		}),
-		search: Effect.fnUntraced(function* (owner: string, query: string, limit: number) {
+		search: Effect.fnUntraced(function* (owner: string, query: string, limit: number, options?: SearchOptions) {
 			yield* migrate;
-			const [embedding] = yield* embedder.embedMany([query], memoryRun([owner]));
+			const [embedding] = yield* embedder.embedMany([query], memoryRun([owner]), options);
 			const rows = yield* findBest({ owner, model: embedder.model, query, vector: vectorLiteral(embedding), limit }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 			return rows.map((row) => row.id);
 		}),

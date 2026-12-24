@@ -6,6 +6,7 @@
  */
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { gzipSync } from "node:zlib";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -88,6 +89,11 @@ describe("the guarded fetch", () => {
 				return;
 			}
 			if (request.url === "/post") return void response.writeHead(307, { location: "/end" }).end();
+			if (request.url === "/gzip") {
+				const body = gzipSync(Buffer.from("compressed-payload"));
+				response.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip", "content-length": String(body.byteLength) }).end(body);
+				return;
+			}
 			response.writeHead(200, { "content-type": "text/plain" }).end("end");
 		});
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -144,4 +150,96 @@ describe("the guarded fetch", () => {
 			assert.deepStrictEqual(hits, ["POST /post"]);
 		}).pipe(Effect.provide(local)),
 	);
+
+	it.effect("guardedRequest enforces public-host checks, never follows redirects, and streams raw compressed bytes", () =>
+		Effect.gen(function* () {
+			const guard = yield* NetGuard.NetGuard;
+			const raw = yield* Effect.promise(() => NetGuard.guardedRequest(guard, new URL(`${base}/gzip`), { method: "GET", headers: new Headers({ "accept-encoding": "gzip" }) }));
+			assert.strictEqual(raw.status, 200);
+			assert.strictEqual(raw.headers.get("content-encoding"), "gzip");
+			const bytes = Buffer.from(yield* Effect.promise(() => raw.body.bytes()));
+			assert.deepStrictEqual(bytes, gzipSync(Buffer.from("compressed-payload")));
+
+			const redirect = yield* Effect.promise(() => NetGuard.guardedRequest(guard, new URL(`${base}/hop/1`), { method: "GET", headers: new Headers() }));
+			assert.strictEqual(redirect.status, 302);
+			assert.strictEqual(redirect.headers.get("location"), "/hop/0");
+			yield* Effect.promise(() => redirect.body.dump());
+		}).pipe(Effect.provide(local)),
+	);
+
+	it.effect("guardedRequest refuses http and private IP hosts when strict", () =>
+		Effect.gen(function* () {
+			const guard = yield* NetGuard.NetGuard;
+			const refused = (address: string) =>
+				Effect.flip(Effect.tryPromise({ try: () => NetGuard.guardedRequest(guard, new URL(address), { method: "GET", headers: new Headers() }), catch: (e) => e }));
+			assert.match(String(yield* refused(`${base}/gzip`)), /Only https addresses can be used/);
+			assert.match(String(yield* refused("https://127.0.0.1/")), /private network/);
+		}).pipe(Effect.provide(strict)),
+	);
+});
+
+describe("PublicDnsCache", () => {
+	const lookupOf = (cache: NetGuard.PublicDnsCache, host: string, options: { all?: boolean } = {}) =>
+		new Promise<{ address: string | { address: string; family: number }[]; family?: number }>((resolve, reject) => {
+			cache.lookup(host, options, (error, address, family) => {
+				if (error) reject(error);
+				else resolve({ address, family });
+			});
+		});
+
+	it("caches validated public answers within TTL, coalesces concurrent lookups, and never caches private IPs or errors", async () => {
+		let now = 1_000;
+		let calls = 0;
+		let mode: "public" | "private" | "error" = "public";
+		const cache = new NetGuard.PublicDnsCache(
+			(_host, _options, callback) => {
+				calls++;
+				setTimeout(() => {
+					if (mode === "error") return callback(Object.assign(new Error("EAI_AGAIN"), { code: "EAI_AGAIN" }), []);
+					if (mode === "private") return callback(null, [{ address: "10.0.0.5", family: 4 }]);
+					callback(null, [
+						{ address: "127.0.0.1", family: 4 },
+						{ address: "93.184.215.14", family: 4 },
+					]);
+				}, 5);
+			},
+			30_000,
+			() => now,
+		);
+
+		// Concurrent burst coalesces into a single underlying lookup and strips private entries.
+		const [a, b] = await Promise.all([lookupOf(cache, "erp.example.org"), lookupOf(cache, "erp.example.org")]);
+		assert.strictEqual(a.address, "93.184.215.14");
+		assert.strictEqual(b.address, "93.184.215.14");
+		assert.strictEqual(calls, 1);
+
+		// Subsequent lookup within TTL hits cache.
+		now += 10_000;
+		const cached = await lookupOf(cache, "ERP.EXAMPLE.ORG");
+		assert.strictEqual(cached.address, "93.184.215.14");
+		assert.strictEqual(calls, 1);
+
+		// Past TTL re-resolves; private-only result is rejected and never cached.
+		now += 25_000;
+		mode = "private";
+		await lookupOf(cache, "erp.example.org").then(
+			() => assert.fail("expected private rejection"),
+			(error: Error) => assert.match(error.message, /private network/),
+		);
+		assert.strictEqual(calls, 2);
+
+		// Errors are never cached either.
+		mode = "error";
+		await lookupOf(cache, "erp.example.org").then(
+			() => assert.fail("expected dns error"),
+			(error: Error) => assert.match(error.message, /EAI_AGAIN/),
+		);
+		assert.strictEqual(calls, 3);
+
+		// Recovery succeeds immediately on next lookup.
+		mode = "public";
+		const recovered = await lookupOf(cache, "erp.example.org");
+		assert.strictEqual(recovered.address, "93.184.215.14");
+		assert.strictEqual(calls, 4);
+	});
 });

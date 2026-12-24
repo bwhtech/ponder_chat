@@ -71,7 +71,10 @@ vi.mock("./components/SettingsModal.vue", async () => {
 		default: defineComponent({
 			props: { open: Boolean },
 			emits: ["update:open"],
-			setup: (props, { emit }) => () => h("aside", { "data-settings": String(props.open), onClick: () => emit("update:open", false) }),
+			setup:
+				(props, { emit }) =>
+				() =>
+					h("aside", { "data-settings": String(props.open), onClick: () => emit("update:open", false) }),
 		}),
 	};
 });
@@ -178,7 +181,7 @@ describe("App", () => {
 		expect(wrapper.get("[data-no-access]").attributes("data-no-access")).toBe("teams");
 	});
 
-	it("gives an org admin every page with the counts, refreshed on each page and every minute", async () => {
+	it("gives an org admin every page with the counts, throttled on route changes, paused when hidden, and refreshed every minute", async () => {
 		vi.useFakeTimers();
 		viewer.value = viewerOf("org");
 		Object.assign(counts, { pendingRequests: 3, invited: 2 });
@@ -188,12 +191,32 @@ describe("App", () => {
 		expect(wrapper.text()).toContain("2 invited");
 		expect(mocks.refreshCounts).toHaveBeenCalledTimes(1);
 
+		// Within the 15s TTL, a quick page switch reuses the fresh counts.
 		mocks.route.path = "/requests";
+		await nextTick();
+		expect(mocks.refreshCounts).toHaveBeenCalledTimes(1);
+
+		// After the 15s TTL, a page switch refreshes counts again.
+		vi.advanceTimersByTime(15_000);
+		mocks.route.path = "/people";
 		await nextTick();
 		expect(mocks.refreshCounts).toHaveBeenCalledTimes(2);
 
 		vi.advanceTimersByTime(60_000);
 		expect(mocks.refreshCounts).toHaveBeenCalledTimes(3);
+
+		// Hidden tabs pause the minute timer and catch up on visibilitychange.
+		let hidden = true;
+		Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+		try {
+			vi.advanceTimersByTime(60_000);
+			expect(mocks.refreshCounts).toHaveBeenCalledTimes(3);
+			hidden = false;
+			document.dispatchEvent(new Event("visibilitychange"));
+			expect(mocks.refreshCounts).toHaveBeenCalledTimes(4);
+		} finally {
+			Reflect.deleteProperty(document, "hidden");
+		}
 
 		await vi.waitFor(() => expect(wrapper.find("[data-settings]").exists()).toBe(true));
 		settingsOpen.value = true;

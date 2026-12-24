@@ -144,6 +144,9 @@ export class UnknownPerson extends Schema.TaggedError<UnknownPerson>()("UnknownP
 	}
 }
 
+/** Event emitted after a workspace's access rules or lifecycle change. */
+export type WorkspaceAccessChange = { readonly workspaceId: string; readonly userId?: string };
+
 export class Workspaces extends Context.Service<
 	Workspaces,
 	{
@@ -198,6 +201,8 @@ export class Workspaces extends Context.Service<
 		readonly remove: (actor: Actor, workspaceId: string) => Effect.Effect<string[], WorkspaceNotFound | WorkspaceRefused | SqlError>;
 		/** The name and instructions for a chat turn (workflow/steps.ts), when the person can still ask in it. */
 		readonly instructionsFor: (userId: string, workspaceId: string) => Effect.Effect<Option.Option<{ name: string; instructions: string }>, SqlError>;
+		/** Subscribes to workspace access/membership/deletion changes (used to invalidate embed authz cache). */
+		readonly onAccessChange?: (listener: (event: WorkspaceAccessChange) => void) => () => void;
 	}
 >()("ponder/workspaces/Workspaces") {}
 
@@ -215,6 +220,10 @@ const make = Effect.gen(function* () {
 	const dashboards = dashboardStore(sql);
 	const rows: Rows = rowsOf(sql);
 	const documents = documentStore(sql, yield* ObjectStore.ObjectStore);
+	const accessListeners = new Set<(event: WorkspaceAccessChange) => void>();
+	const notifyAccessChange = (event: WorkspaceAccessChange) => {
+		for (const listener of accessListeners) listener(event);
+	};
 
 	const migrate = Effect.gen(function* () {
 		yield* sql`
@@ -322,16 +331,26 @@ const make = Effect.gen(function* () {
 
 	/** The detail as this person sees it. */
 	const detail = Effect.fnUntraced(function* (workspaceId: string, userId: string, access: Access, admin: boolean) {
-		const row = Option.getOrThrow(yield* rows.detail(workspaceId));
+		const share = canShare(access);
+		const { rowOption, members, teams, connectorEntries, views, docs } = yield* Effect.all(
+			{
+				rowOption: rows.detail(workspaceId),
+				members: share ? rows.members(workspaceId) : Effect.succeed<Member[] | null>(null),
+				teams: share ? rows.teams(workspaceId) : Effect.succeed<WorkspaceTeam[] | null>(null),
+				connectorEntries: sharedConnectors.listForUser(workspaceScope(workspaceId), userId),
+				views: dashboardsOn ? dashboards.views(workspaceId, userId) : Effect.succeed<WorkspaceDashboardView[]>([]),
+				docs: documents.list(workspaceId),
+			},
+			{ concurrency: "unbounded" },
+		);
+		const row = Option.getOrThrow(rowOption);
 		const rights = {
-			canShare: canShare(access),
+			canShare: share,
 			canDelete: canDelete(row.org_access, access, admin),
 			canChangeOrgAccess: canChangeOrgAccess(row.org_access, access, admin),
 		};
-		const people = rights.canShare ? { members: yield* rows.members(workspaceId), teams: yield* rows.teams(workspaceId) } : { members: null, teams: null };
-		const connectors = (yield* sharedConnectors.listForUser(workspaceScope(workspaceId), userId)).map(({ connector, connection }) => sharedConnectorView(connector, connection));
-		const views = dashboardsOn ? yield* dashboards.views(workspaceId, userId) : [];
-		return detailFrom(row, access, rights, people, yield* documents.list(workspaceId), connectors, views);
+		const connectors = connectorEntries.map(({ connector, connection }) => sharedConnectorView(connector, connection));
+		return detailFrom(row, access, rights, { members, teams }, docs, connectors, views);
 	});
 
 	/** A workspace open to everyone is organisation content, so its changes go to the activity log: open before or after. */
@@ -466,8 +485,9 @@ const make = Effect.gen(function* () {
 	 * (lockLive). Answers the workspace as the person sees it after the change: they may have
 	 * removed themselves.
 	 */
-	const changeSharing = <E>(actor: Actor, workspaceId: string, change: (found: Resolved) => Effect.Effect<void, E | SqlError>) =>
+	const changeSharing = <E>(actor: Actor, workspaceId: string, change: (found: Resolved) => Effect.Effect<void, E | SqlError>, affectedUserId?: string) =>
 		Effect.gen(function* () {
+			let changed = false;
 			yield* sql.withTransaction(
 				Effect.gen(function* () {
 					yield* lockLive(workspaceId, "change");
@@ -480,33 +500,43 @@ const make = Effect.gen(function* () {
 					yield* change(found);
 					const after = yield* sharingView(workspaceId);
 					if (JSON.stringify(before) === JSON.stringify(after)) return;
+					changed = true;
 					yield* sql`update workspaces set updated_at = now() where id = ${workspaceId}`;
 					yield* audit(actor, "share-workspace", before.orgAccess !== "none" || after.orgAccess !== "none", before, after);
 				}),
 			);
+			if (changed) notifyAccessChange({ workspaceId, ...(affectedUserId !== undefined && { userId: affectedUserId }) });
 			const now = yield* resolve(actor.id, workspaceId);
 			return yield* detail(workspaceId, actor.id, now.access, now.admin);
 		});
 
 	const setMember = Effect.fn("Workspaces.setMember")(function* (actor: Actor, workspaceId: string, userId: string, access: MemberAccess) {
-		return yield* changeSharing(actor, workspaceId, (found) =>
-			Effect.gen(function* () {
-				if (userId === found.ownerId) return yield* new WorkspaceRefused({ reason: "owner-fixed" });
-				if ((yield* rows.existing([userId])).length === 0) return yield* new UnknownPerson({ userId });
-				// A member who stays keeps when and by whom they were added.
-				yield* sql`
-					insert into workspace_members (workspace_id, user_id, access, added_by) values (${workspaceId}, ${userId}, ${access}, ${actor.id})
-					on conflict (workspace_id, user_id) do update set access = excluded.access`;
-			}),
+		return yield* changeSharing(
+			actor,
+			workspaceId,
+			(found) =>
+				Effect.gen(function* () {
+					if (userId === found.ownerId) return yield* new WorkspaceRefused({ reason: "owner-fixed" });
+					if ((yield* rows.existing([userId])).length === 0) return yield* new UnknownPerson({ userId });
+					// A member who stays keeps when and by whom they were added.
+					yield* sql`
+						insert into workspace_members (workspace_id, user_id, access, added_by) values (${workspaceId}, ${userId}, ${access}, ${actor.id})
+						on conflict (workspace_id, user_id) do update set access = excluded.access`;
+				}),
+			userId,
 		);
 	});
 
 	const removeMember = Effect.fn("Workspaces.removeMember")(function* (actor: Actor, workspaceId: string, userId: string) {
-		return yield* changeSharing(actor, workspaceId, (found) =>
-			Effect.gen(function* () {
-				if (userId === found.ownerId) return yield* new WorkspaceRefused({ reason: "owner-fixed" });
-				yield* sql`delete from workspace_members where workspace_id = ${workspaceId} and user_id = ${userId}`;
-			}),
+		return yield* changeSharing(
+			actor,
+			workspaceId,
+			(found) =>
+				Effect.gen(function* () {
+					if (userId === found.ownerId) return yield* new WorkspaceRefused({ reason: "owner-fixed" });
+					yield* sql`delete from workspace_members where workspace_id = ${workspaceId} and user_id = ${userId}`;
+				}),
+			userId,
 		);
 	});
 
@@ -571,6 +601,7 @@ const make = Effect.gen(function* () {
 			}),
 		);
 		// The bytes in the bucket only once the rows are gone for good: no bucket call holds the transaction open.
+		notifyAccessChange({ workspaceId });
 		yield* documents.removeObjects(keys);
 		yield* audit(actor, "delete-workspace", before.orgAccess !== "none", auditView(before), null);
 		return connectionIds;
@@ -582,7 +613,32 @@ const make = Effect.gen(function* () {
 		return Option.map(yield* rows.detail(workspaceId), (row) => ({ name: row.name, instructions: row.instructions }));
 	});
 
-	return Workspaces.of({ migrate, accessOf, check, admit, list, pin, get, create, update, setMember, removeMember, setTeam, removeTeam, setOrgAccess, remove, instructionsFor });
+	const onAccessChange = (listener: (event: WorkspaceAccessChange) => void) => {
+		accessListeners.add(listener);
+		return () => {
+			accessListeners.delete(listener);
+		};
+	};
+
+	return Workspaces.of({
+		migrate,
+		accessOf,
+		check,
+		admit,
+		list,
+		pin,
+		get,
+		create,
+		update,
+		setMember,
+		removeMember,
+		setTeam,
+		removeTeam,
+		setOrgAccess,
+		remove,
+		instructionsFor,
+		onAccessChange,
+	});
 });
 
 export const layer = Layer.effect(Workspaces, make);

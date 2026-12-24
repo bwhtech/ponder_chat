@@ -226,7 +226,9 @@ test("9. a document that fails shows its error, and Try again makes it Ready", a
 	await test.step("an editor deletes it, and its Details close", async () => {
 		await scan.getByRole("button", { name: "Actions for “scan.pdf”" }).click();
 		await page.getByRole("menuitem", { name: "Delete" }).click();
-		await page.getByRole("dialog", { name: "Delete this document?" }).getByRole("button", { name: "Delete" }).click();
+		const confirm = page.getByRole("dialog", { name: "Delete this document?" });
+		await confirm.getByRole("button", { name: "Delete" }).click();
+		await expect(confirm).toHaveCount(0);
 		await expect(rows(page)).toHaveCount(0);
 		await expect(details).toHaveCount(0);
 		expect(await documentOf(page, id, "scan.pdf")).toBeUndefined();
@@ -533,7 +535,9 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 		await expect(ownerPanel.getByRole("heading", { name: "report.pdf" })).toBeVisible();
 		await report.getByRole("button", { name: "Actions for “report.pdf”" }).click();
 		await page.getByRole("menuitem", { name: "Delete" }).click();
-		await page.getByRole("dialog", { name: "Delete this document?" }).getByRole("button", { name: "Delete" }).click();
+		const confirm = page.getByRole("dialog", { name: "Delete this document?" });
+		await confirm.getByRole("button", { name: "Delete" }).click();
+		await expect(confirm).toHaveCount(0);
 		await expect(report).toHaveCount(0);
 		await expect(ownerPanel).toHaveCount(0);
 	});

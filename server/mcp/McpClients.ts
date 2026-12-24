@@ -181,6 +181,8 @@ export class McpClients extends Context.Service<
 		 * removal. It closes now, or when the calls using it end.
 		 */
 		readonly forget: (id: string) => Effect.Effect<void>;
+		/** Subscribes to connection invalidations (forget or auth refusal), used by the Dashboard embed cache. */
+		readonly onForget?: (listener: (connectionId: string) => void) => () => void;
 	}
 >()("ponder/mcp/McpClients") {}
 
@@ -284,6 +286,10 @@ const make = Effect.gen(function* () {
 		RcMap.keys(pool).pipe(Effect.flatMap((keys) => Effect.forEach(keys, (key) => RcMap.invalidate(pool, key), { concurrency: "unbounded", discard: true }))),
 	);
 	const generations = new Map<string, number>();
+	const forgetListeners = new Set<(connectionId: string) => void>();
+	const notifyForget = (id: string) => {
+		for (const listener of forgetListeners) listener(id);
+	};
 	const keyFor = (id: string, connection?: Connection) => new ClientKey(id, generations.get(id) ?? 0, connection);
 
 	/** Takes this client out of the pool. A newer client of the same connection stays. */
@@ -293,10 +299,15 @@ const make = Effect.gen(function* () {
 			return RcMap.invalidate(pool, key);
 		});
 
-	const forget = (id: string) => Effect.suspend(() => retire(keyFor(id)));
+	const forget = (id: string) =>
+		Effect.suspend(() => {
+			notifyForget(id);
+			return retire(keyFor(id));
+		});
 
 	/** The server refused the sign-in or the key: saved as the connection's status. */
 	const refused = (connection: Connection): Effect.Effect<never, NeedsSignIn | ConnectorProblem | SqlError> => {
+		notifyForget(connection.id);
 		if (connection.auth === "oauth")
 			return store.setStatus(connection.id, "needs_sign_in", "The server refused the sign-in. Sign in again.").pipe(Effect.andThen(Effect.fail(new NeedsSignIn())));
 		const reason = connection.auth === "headers" ? "key-refused" : "asks-sign-in";
@@ -334,7 +345,14 @@ const make = Effect.gen(function* () {
 		);
 	});
 
-	return McpClients.of({ open, listTools, inspect, targetFor, call, readSkill, forget });
+	const onForget = (listener: (connectionId: string) => void) => {
+		forgetListeners.add(listener);
+		return () => {
+			forgetListeners.delete(listener);
+		};
+	};
+
+	return McpClients.of({ open, listTools, inspect, targetFor, call, readSkill, forget, onForget });
 });
 
 export const layer = Layer.effect(McpClients, make);

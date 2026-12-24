@@ -3,8 +3,9 @@ import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
 import { loadLogos } from "../brand";
 import "../option-highlight";
-import { pages, routes } from "./router";
-import { askViewer, viewer, viewerError } from "./store";
+import { isMobile } from "./lib/viewport";
+import { routes, warmablePages } from "./router";
+import { askViewer, scope, viewer, viewerError } from "./store";
 import "./style.css";
 
 // The admin pages: their own app, with routes under /admin/ (server/app.ts serves admin.html for all of them).
@@ -17,7 +18,14 @@ const app = createApp(App).use(router);
 // The logo waits 1.5 seconds at most: a request that hangs must not keep the page from drawing.
 // A later answer still shows the logo (brand.ts is reactive).
 const logoOrTimeout = Promise.race([loadLogos(), new Promise<void>((resolve) => setTimeout(resolve, 1500))]);
-void Promise.all([askViewer(), logoOrTimeout, router.isReady().then(() => true, () => false)]).then(([, , ready]) => {
+void Promise.all([
+	askViewer(),
+	logoOrTimeout,
+	router.isReady().then(
+		() => true,
+		() => false,
+	),
+]).then(([, , ready]) => {
 	if (viewer.value === undefined && !viewerError.value) return;
 	// Without its code the page would mount empty inside the frame. The frame stays, and says so.
 	if (!ready) return showLoadError();
@@ -58,14 +66,19 @@ function alignPulses() {
 	for (const animation of document.getAnimations()) if (animation instanceof CSSAnimation && animation.animationName === "pulse") animation.startTime = 0;
 }
 
-/** The other pages' code, while the browser is idle. Safari has no requestIdleCallback. */
+/** The other reachable pages' code, while the browser is idle. Skips when Data Saver is on. */
 function warmPages() {
+	const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+	if (connection?.saveData) return;
+	const list = warmablePages(scope.value, isMobile.value);
+	if (!list.length) return;
 	const later = window.requestIdleCallback ?? ((run: () => void) => setTimeout(run, 1000));
-	later(() => pages.forEach((page) => void page().catch(() => {})));
+	later(() => list.forEach((page) => void page().catch(() => {})));
 }
 
 // A page's code that fails to load on a tap, such as after a deploy replaced it, loads with a
 // fresh page. Not for the first page: the fresh page would fail the same way, again and again.
 router.onError((error, to, from) => {
-	if (from.matched.length && /dynamically imported module|Importing a module script failed|error loading dynamically|Unable to preload CSS/i.test(String(error))) location.assign(router.resolve(to).href);
+	if (from.matched.length && /dynamically imported module|Importing a module script failed|error loading dynamically|Unable to preload CSS/i.test(String(error)))
+		location.assign(router.resolve(to).href);
 });
