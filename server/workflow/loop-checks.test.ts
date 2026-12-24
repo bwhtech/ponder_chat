@@ -337,6 +337,12 @@ describe("the reply loop", () => {
 		const savedNext: UIMessage = { id: "m1", role: "assistant", parts: [...doneSaved.parts, toolPart("c2", "approval-requested", { approval: { id: "approval-c2" } })] };
 		assert.deepEqual(answersIn(askedNext).map((answer) => answer.approvalId), ["approval-c2"], "a call with its result is no longer an answer");
 		assert.equal(stillAsked(savedNext, answersIn(askedNext)), true);
+
+		// Questions (ask_user) answered in an earlier step were used by the run that wrote the next one.
+		const questions = (id: string, state: string) => ({ type: "tool-ask_user", toolCallId: id, state, input: {}, output: { answers: {} } });
+		const twice = { id: "m1", role: "assistant", parts: [{ type: "step-start" }, questions("q1", "output-available"), { type: "step-start" }, questions("q2", "output-available")] } as UIMessage;
+		assert.deepEqual(answersIn(twice).map((answer) => answer.toolCallId), ["q2"]);
+		assert.equal(settledChunks(undefined, twice).at(3)?.type, "tool-output-error", "the reply that asked is gone");
 		// A stopped call may or may not have taken effect: the saved message says so, and never runs it again.
 		const uncertain = withUncertainOutcomes(stoppedSaved, answers);
 		assert.deepEqual(uncertain?.parts[1], { ...(stoppedSaved.parts[1] as object), state: "output-error", errorText: UNCERTAIN });
