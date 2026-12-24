@@ -943,6 +943,20 @@ describe("ChatView", () => {
 		expect((await retryPromise).status).toBe(200);
 		vi.useRealTimers();
 
+		// From the second failure on, the page says that it cannot reach the server.
+		vi.useFakeTimers();
+		fetchMock.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(new Response("ok"));
+		const reconnecting = opts.transport.options.fetch("/api/chat/stream");
+		await vi.advanceTimersByTimeAsync(400);
+		expect(wrapper.html()).not.toContain("reach the server");
+		await vi.advanceTimersByTimeAsync(200);
+		expect(wrapper.html()).toContain("Can’t reach the server. Trying again");
+		await vi.advanceTimersByTimeAsync(1_000);
+		await reconnecting;
+		vi.useRealTimers();
+		await nextTick();
+		expect(wrapper.html()).not.toContain("reach the server");
+
 		const ac = new AbortController();
 		ac.abort();
 		fetchMock.mockRejectedValueOnce(new Error("aborted"));
