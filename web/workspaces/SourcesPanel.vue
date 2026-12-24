@@ -55,7 +55,7 @@ const visibleDocuments = computed(() => {
 	});
 });
 
-const totalCount = computed(() => documents.value.length + activeCount.value);
+const totalCount = computed(() => documents.value.length + queue.value.length);
 const totalBytes = computed(() => documents.value.reduce((sum, doc) => sum + doc.size, 0));
 
 const drop = useFileDrop(
@@ -199,7 +199,7 @@ function askDelete(document: WorkspaceDocument) {
 					</span>
 					<div class="min-w-0">
 						<p class="truncate text-sm font-medium text-ink-gray-8" :title="item.name">{{ item.name }}</p>
-						<p class="truncate text-xs tabular-nums" :class="item.status === 'failed' ? 'text-ink-red-6' : 'text-ink-gray-6'" data-slot="upload-queue-status">
+						<p class="text-xs tabular-nums" :class="item.status === 'failed' ? 'break-words text-ink-red-6' : 'truncate text-ink-gray-6'" data-slot="upload-queue-status">
 							<template v-if="item.status === 'uploading'">{{ fileSize(item.size) }} · Uploading…</template>
 							<template v-else-if="item.status === 'pending'">{{ fileSize(item.size) }} · Pending</template>
 							<template v-else>{{ item.error || "Upload failed" }}</template>

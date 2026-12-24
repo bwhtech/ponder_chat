@@ -2,7 +2,7 @@
 import { Button } from "frappe-ui";
 import { useFileViewer } from "frappe-ui-ai-elements";
 import { closeDocumentDetails, closeFile, viewDocumentDetails } from "../side-panel/panel";
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { dialog } from "../dialogs";
 import { phone } from "../phone";
 import { toast } from "../toasts";
@@ -10,7 +10,7 @@ import DocumentRow from "./DocumentRow.vue";
 import { deleteDocument, documentFile, DOCUMENT_TYPES, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
 import type { DocumentsHandle } from "./handles";
 import { setupStep } from "./onboarding";
-import { pickedFiles, useDocumentUpload, workspaceUploadQueue } from "./upload";
+import { dismissFailedUploads, pickedFiles, useDocumentUpload, workspaceUploadQueue } from "./upload";
 import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
 
 /** Maximum sources shown inline before progressive disclosure opens the Sources side panel. */
@@ -41,6 +41,8 @@ const { uploading, errors, upload } = useDocumentUpload(
 	{ onMultiUpload: () => emit("browse", browseButton.value ?? null) },
 );
 const picked = (event: Event) => void upload(pickedFiles(event));
+// Coming back to the workspace does not show an old failure again.
+onBeforeUnmount(() => dismissFailedUploads(props.workspaceId));
 const retrying = ref(new Set<string>());
 const viewFile = useFileViewer();
 const UPLOAD = computed(() => setupStep("documents"));
@@ -194,8 +196,11 @@ function askDelete(document: WorkspaceDocument) {
 			</div>
 		</div>
 
-		<ul v-if="errors.length" class="space-y-1" role="alert" data-slot="document-upload-errors">
-			<li v-for="error in errors" :key="error" class="break-words text-p-sm text-ink-red-6">{{ error }}</li>
-		</ul>
+		<div v-if="errors.length" class="flex items-start justify-between gap-2" role="alert">
+			<ul class="min-w-0 space-y-1" data-slot="document-upload-errors">
+				<li v-for="error in errors" :key="error" class="break-words text-p-sm text-ink-red-6">{{ error }}</li>
+			</ul>
+			<Button variant="ghost" size="sm" icon="lucide-x" aria-label="Dismiss upload errors" class="touch-target -mr-1 -mt-1 shrink-0" @click="dismissFailedUploads(workspaceId)" />
+		</div>
 	</section>
 </template>

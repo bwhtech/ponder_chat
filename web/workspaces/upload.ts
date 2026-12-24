@@ -1,4 +1,5 @@
 import { computed, ref, type Ref } from "vue";
+import { count } from "../numbers";
 import { uploadDocument, type WorkspaceDocument } from "./documents";
 
 export type UploadItemStatus = "pending" | "uploading" | "failed";
@@ -18,7 +19,6 @@ type QueuedJob = {
 	file: File;
 	documents: () => readonly WorkspaceDocument[];
 	changed: (documents: WorkspaceDocument[]) => void;
-	onError: (message: string) => void;
 	done: () => void;
 };
 
@@ -58,6 +58,20 @@ export function dismissUploadItem(workspaceId: string, itemId: string) {
 	queue.items.value = queue.items.value.filter((item) => item.id !== itemId);
 }
 
+/** Removes every failed upload entry from a workspace's queue. */
+export function dismissFailedUploads(workspaceId: string) {
+	const queue = queues.get(workspaceId);
+	if (!queue) return;
+	queue.items.value = queue.items.value.filter((item) => item.status !== "failed");
+}
+
+/** Why uploads failed, one line per reason: files that failed for the same reason share it. */
+function failureLines(items: readonly UploadQueueItem[]) {
+	const files = new Map<string, number>();
+	for (const item of items) if (item.status === "failed" && item.error) files.set(item.error, (files.get(item.error) ?? 0) + 1);
+	return [...files].map(([reason, failed]) => (failed > 1 ? `${count(failed)} files could not be uploaded. ${reason}` : reason));
+}
+
 /** Clears a workspace's queue (used when leaving or resetting tests). */
 export function clearWorkspaceUploads(workspaceId: string) {
 	queues.delete(workspaceId);
@@ -72,7 +86,7 @@ export type DocumentUploadOptions = {
  * Uploads documents to a workspace, one at a time and in order (concurrency 1; ready to widen later).
  * Every picked or dropped file enters the workspace's reactive queue as `pending` right away,
  * moves to `uploading` while in flight, leaves the queue when added to `documents` via `changed`,
- * or stays as `failed` with the server's reason (also collected in `errors`).
+ * or stays as `failed` with the server's reason (`errors`) until it is dismissed or the next upload.
  */
 export function useDocumentUpload(
 	workspaceId: () => string,
@@ -81,15 +95,15 @@ export function useDocumentUpload(
 	options: DocumentUploadOptions = {},
 ) {
 	const uploading = ref(0);
-	const errors = ref<string[]>([]);
+	const { items } = workspaceUploadQueue(workspaceId);
+	const errors = computed(() => failureLines(items.value));
 
 	async function upload(files: File[]) {
 		if (!files.length) return;
 		const id = workspaceId();
 		const queue = queueFor(id);
-		errors.value = [];
 		// Clear older refused entries when starting a fresh upload batch.
-		queue.items.value = queue.items.value.filter((item) => item.status !== "failed");
+		dismissFailedUploads(id);
 
 		const addedItems: UploadQueueItem[] = [];
 		const batchDone: Promise<void>[] = [];
@@ -110,7 +124,6 @@ export function useDocumentUpload(
 				file,
 				documents,
 				changed,
-				onError: (message) => (errors.value = [...errors.value, message]),
 				done: resolveDone,
 			});
 		}
@@ -146,9 +159,7 @@ async function drainQueue(workspaceId: string, queue: WorkspaceQueue) {
 				removeItem(queue, job.id);
 				job.changed([...job.documents(), document]);
 			} catch (error) {
-				const message = (error as Error).message;
-				updateItem(queue, job.id, { status: "failed", error: message });
-				job.onError(message);
+				updateItem(queue, job.id, { status: "failed", error: (error as Error).message });
 			} finally {
 				job.done();
 			}
