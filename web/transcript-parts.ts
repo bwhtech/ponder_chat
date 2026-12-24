@@ -49,6 +49,7 @@ export const CompactionDivider = part("CompactionDivider");
 export const NamedPages = part("NamedPages");
 export const PromptRail = part("PromptRail");
 export const ReplyFeedback = part("ReplyFeedback");
+export const ReplySourcesButton = part("ReplySourcesButton");
 export const SkillChip = part("SkillChip");
 export const ToolContext = part("ToolContext");
 

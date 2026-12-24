@@ -54,6 +54,7 @@ import {
 	loadTranscript,
 	PromptRail,
 	ReplyFeedback,
+	ReplySourcesButton,
 	SkillChip,
 	ToolContext,
 	transcriptReady,
@@ -870,33 +871,35 @@ function replyModelId(message: UIMessage) {
 									/>
 									<MessageCopyAction :value="textOf(message)" />
 								</MessageActions>
-								<MessageActions v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)" :show-on-hover="message.id !== lastReplyId" data-reply-actions>
+								<MessageActions v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)" :show-on-hover="message.id !== lastReplyId" data-reply-actions class="flex-wrap">
 									<!-- The newest reply keeps its row in view; older ones show it on hover or focus, and always on touch. -->
 									<span data-slot="reply-buttons" class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2">
 										<MessageCopyAction :value="replyText(message)" />
 										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
 										<MessageAction v-if="canRetry(message)" label="Retry" icon="lucide-refresh-cw" data-slot="reply-retry" @click="regenerate()" />
 									</span>
-									<span v-if="replyModel(message, firstShown + index)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{
-										replyModel(message, firstShown + index)
-									}}</span>
-									<span
-										v-if="replyWeb(message, firstShown + index)"
-										class="pr-1 text-p-sm text-ink-gray-6"
-										:class="{ 'ml-1': !replyModel(message, firstShown + index) }"
-										data-slot="reply-web"
-										><span v-if="replyModel(message, firstShown + index)" aria-hidden="true">· </span>{{ replyWeb(message, firstShown + index) }}</span
-									>
-									<time
-										v-if="sentAt(message)"
-										:datetime="sentAt(message)"
-										:title="dayAndTime(sentAt(message)!)"
-										class="pr-1 text-p-sm text-ink-gray-6"
-										:class="{ 'ml-1': !replyModel(message, firstShown + index) && !replyWeb(message, firstShown + index) }"
-										data-slot="reply-time"
-										><span v-if="replyModel(message, firstShown + index) || replyWeb(message, firstShown + index)" aria-hidden="true">· </span
-										>{{ clockTime(sentAt(message)!) }}</time
-									>
+									<ReplySourcesButton :message="message" :workspace-id="workspace.chosen.value" />
+									<!-- One unit: on a phone, beside the sources, it goes to a line of its own. -->
+									<span class="ml-1.5 inline-flex items-center whitespace-nowrap" data-slot="reply-meta">
+										<span v-if="replyModel(message, firstShown + index)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{
+											replyModel(message, firstShown + index)
+										}}</span>
+										<span
+											v-if="replyWeb(message, firstShown + index)"
+											class="pr-1 text-p-sm text-ink-gray-6"
+											data-slot="reply-web"
+											><span v-if="replyModel(message, firstShown + index)" aria-hidden="true">· </span>{{ replyWeb(message, firstShown + index) }}</span
+										>
+										<time
+											v-if="sentAt(message)"
+											:datetime="sentAt(message)"
+											:title="dayAndTime(sentAt(message)!)"
+											class="pr-1 text-p-sm text-ink-gray-6"
+											data-slot="reply-time"
+											><span v-if="replyModel(message, firstShown + index) || replyWeb(message, firstShown + index)" aria-hidden="true">· </span
+											>{{ clockTime(sentAt(message)!) }}</time
+										>
+									</span>
 								</MessageActions>
 								<div
 									v-for="{ save, operations } in remembered.get(message.id) ?? []"

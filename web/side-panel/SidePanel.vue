@@ -34,11 +34,13 @@ const DocumentDetails = defineAsyncComponent({ loader: () => import("../workspac
 const SourcesPanel = defineAsyncComponent(() => import("../workspaces/SourcesPanel.vue"));
 const WorkspaceChatsPanel = defineAsyncComponent(() => import("../workspaces/WorkspaceChatsPanel.vue"));
 const SourcePage = defineAsyncComponent(() => import("../workspaces/SourcePage.vue"));
+const ReplySourcesPanel = defineAsyncComponent(() => import("./ReplySourcesPanel.vue"));
 
 const item = panelItem;
 const details = computed(() => (item.value?.type === "details" ? item.value.details : null));
 const sources = computed(() => (item.value?.type === "sources" ? item.value.sources : null));
 const chats = computed(() => (item.value?.type === "chats" ? item.value.chats : null));
+const replySources = computed(() => (item.value?.type === "reply-sources" ? item.value.reply : null));
 const sourcesPanel = ref<{ pick: () => void; stopSelecting: () => boolean }>();
 const sourcesUploads = workspaceUploadQueue(() => sources.value?.workspaceId ?? "");
 // Details show their log when the Log button in the header is on; each item starts with it off.
@@ -200,6 +202,7 @@ onBeforeUnmount(() => {
 				<DocumentDetails v-if="details" :request="details" :log-open="logOpen" />
 				<SourcesPanel v-else-if="sources" ref="sourcesPanel" :request="sources" />
 				<WorkspaceChatsPanel v-else-if="chats" :request="chats" />
+				<ReplySourcesPanel v-else-if="replySources" :request="replySources" />
 				<SourcePage v-else-if="citedPage" :page="citedPage" />
 				<DocumentView v-else-if="artifact?.kind === 'document'" :artifact="artifact" />
 				<SlidesView v-else-if="artifact?.kind === 'slides'" :artifact="artifact" class="p-4 sm:p-6" />
