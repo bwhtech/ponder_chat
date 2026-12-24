@@ -4,8 +4,22 @@ import { Button, Dropdown, SidebarItem, SidebarLabel } from "frappe-ui";
 import { computed, nextTick, ref, TransitionGroup } from "vue";
 import type { WorkspaceDashboardSidebarItem } from "../../shared/dashboards";
 import { dashboardsFeature } from "../account";
-import { prefetchWorkspaceChats } from "../threads";
-import { accessIcon, openDashboardKey, openWorkspace, pinWorkspace, prefetchWorkspace, sharedWith, workspaces, workspacesLoaded, type WorkspaceSummary } from "./store";
+import { dialog } from "../dialogs";
+import { prefetchWorkspaceChats, useThreads } from "../threads";
+import { toast } from "../toasts";
+import {
+	accessIcon,
+	canDelete,
+	deleteWorkspace,
+	openDashboardKey,
+	openWorkspace,
+	pinWorkspace,
+	prefetchWorkspace,
+	sharedWith,
+	workspaces,
+	workspacesLoaded,
+	type WorkspaceSummary,
+} from "./store";
 import { dashboardsUnfolded, unfoldDashboards } from "./tree";
 import { hideIntro, introHidden } from "./intro";
 import WorkspaceIntro from "./WorkspaceIntro.vue";
@@ -14,8 +28,10 @@ import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
 /**
  * The sidebar's workspaces, above the chats (ChatsPanel.vue): the ones the person pinned
  * first, then the newest made first, each with the icon of its kind. Each row has a menu,
- * as a chat row has (ThreadList.vue), with Pin or Unpin; a pinned row moves to the top as
- * a chat does when it is active again, and shows a pin after its name. The + makes a new one.
+ * as a chat row has (ThreadList.vue), with Pin or Unpin, and Delete for who can delete it; a
+ * pinned row moves to the top as a chat does when it is active again, and shows a pin after its
+ * name. Delete is only here: the workspace's page has the actions on what is in it
+ * (WorkspaceHeading.vue). Deleting the open workspace emits `openDeleted`. The + makes a new one.
  * With no workspace yet, a card says what one is for (WorkspaceIntro.vue), under its own
  * "Workspaces" title, so the section's label is not shown; once its × hides it, the label and
  * a "New workspace" row take its place. When the card leaves, it folds up, so what is under
@@ -31,12 +47,35 @@ import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
  * chevron and looks as it always did. `highlightDashboard` marks the open Dashboard's row.
  */
 const props = defineProps<{ highlight: boolean; highlightDashboard?: boolean }>();
-const emit = defineEmits<{ select: [slug: string]; selectDashboard: [workspaceSlug: string, dashboardSlug: string]; create: [] }>();
+const emit = defineEmits<{ select: [slug: string]; selectDashboard: [workspaceSlug: string, dashboardSlug: string]; create: []; openDeleted: [] }>();
+const { refresh: refreshThreads } = useThreads();
 
+/** Delete sits apart, under a line, so a tap meant for Pin does not land on it. */
 function menu(workspace: WorkspaceSummary) {
-	return workspace.pinned
-		? [{ label: "Unpin", icon: "lucide-pin-off", onClick: () => void pinWorkspace(workspace.id, false) }]
-		: [{ label: "Pin", icon: "lucide-pin", onClick: () => void pinWorkspace(workspace.id, true) }];
+	const pin = workspace.pinned
+		? { label: "Unpin", icon: "lucide-pin-off", onClick: () => void pinWorkspace(workspace.id, false) }
+		: { label: "Pin", icon: "lucide-pin", onClick: () => void pinWorkspace(workspace.id, true) };
+	return [
+		{ group: "Workspace", hideLabel: true, options: [pin] },
+		...(canDelete(workspace)
+			? [{ group: "Danger", hideLabel: true, options: [{ label: "Delete", icon: "lucide-trash-2", theme: "red" as const, onClick: () => askDelete(workspace) }] }]
+			: []),
+	];
+}
+
+function askDelete(workspace: WorkspaceSummary) {
+	dialog.danger({
+		title: "Delete this workspace?",
+		message: `“${workspace.name}”, its instructions and its sources will be deleted. Chats in it are kept.`,
+		onConfirm: async () => {
+			// Asked before the delete: the list has no such workspace after it.
+			const open = workspace.id === openWorkspace.value?.id;
+			await deleteWorkspace(workspace.id);
+			void refreshThreads();
+			toast.success(`Deleted “${workspace.name}”`);
+			if (open) emit("openDeleted");
+		},
+	});
 }
 
 const intro = computed(() => !workspaces.value.length && !introHidden.value);

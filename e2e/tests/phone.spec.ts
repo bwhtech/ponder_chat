@@ -110,9 +110,7 @@ test("on a phone, Share puts each role on its own line under the name, every con
 	const { id, slug } = await createWorkspace(page, name);
 	await share(page, id, [{ userId: member.person.id, access: "edit" }]);
 	await page.goto(`/?w=${slug}`);
-	// On a phone Share is in the header's menu.
-	await page.getByRole("button", { name: "Workspace actions" }).tap();
-	await page.getByRole("menuitem", { name: "Share" }).tap();
+	await ws.openShare(page);
 	const dialog = page.getByRole("dialog", { name: `Share “${name}”` });
 	const row = dialog.locator('[data-slot="workspace-member"]');
 	const role = row.getByRole("button", { name: /^What / });
@@ -138,8 +136,7 @@ test("on a phone, in dark mode, Share finds a team and adds it, its role can be 
 
 	await page.emulateMedia({ colorScheme: "dark" });
 	await page.goto(`/?w=${slug}`);
-	await page.getByRole("button", { name: "Workspace actions" }).tap();
-	await page.getByRole("menuitem", { name: "Share" }).tap();
+	await ws.openShare(page);
 	const dialog = page.getByRole("dialog", { name: /^Share “Phone teams/ });
 	await dialog.getByRole("combobox", { name: "Add people or teams" }).fill(name);
 	await page.getByRole("option", { name: new RegExp(`${name}.*1 member`) }).tap();

@@ -592,7 +592,7 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 	});
 });
 
-test("the owner renames a workspace by its title or its menu, and adds and edits its instructions on their own", async ({ page, person, fake }) => {
+test("the owner renames a workspace by its title, and adds and edits its instructions on their own", async ({ page, person, fake }) => {
 	const tag = person.id.slice(0, 6);
 	const name = `Ward rota ${tag}`;
 	const renamed = `Night rota ${tag}`;
@@ -621,9 +621,8 @@ test("the owner renames a workspace by its title or its menu, and adds and edits
 		await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 	});
 
-	await test.step("Rename in the ⋯ menu opens the same field; Enter renames it, the sidebar follows, and the address keeps its slug", async () => {
-		await page.getByRole("button", { name: "Workspace actions" }).click();
-		await page.getByRole("menuitem", { name: "Rename" }).click();
+	await test.step("Enter renames it, the sidebar follows, and the address keeps its slug", async () => {
+		await page.getByRole("button", { name: "Rename", exact: true }).click();
 		await expect(field).toBeFocused();
 		await expect(field).toHaveValue(name);
 		await field.fill(renamed);
@@ -716,9 +715,10 @@ test("a dialog closed by a click beside it fades out in full", async ({ page, pe
 	// The opacity that the closing animation ends on. frappe-ui's own ends on 0.5, and the box is then gone at once.
 	const closing = await dialog.evaluateHandle((box) => ({
 		end: new Promise((resolve) => {
-			box.addEventListener("animationstart", () => {
+			// Read as it starts to close: on a slow page, the animation is over before its "animationstart" arrives.
+			new MutationObserver(() => {
 				if (box.matches('[data-state="closed"]')) resolve((box.getAnimations()[0].effect as KeyframeEffect).getKeyframes().at(-1)?.opacity);
-			});
+			}).observe(box, { attributeFilter: ["data-state"] });
 		}),
 	}));
 	await page.mouse.click(8, 8);
@@ -974,7 +974,7 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 		await row(oldest).hover();
 		await expect(menuButton(oldest)).toHaveCSS("opacity", "1");
 		await menuButton(oldest).click();
-		await expect(page.getByRole("menuitem")).toHaveText(["Pin"]);
+		await expect(page.getByRole("menuitem")).toHaveText(["Pin", "Delete"]);
 		await expect(page).not.toHaveURL(/[?&]w=/);
 	});
 
@@ -996,7 +996,7 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 	await test.step("Unpin puts it back in the order the workspaces were made", async () => {
 		await row(oldest).hover();
 		await menuButton(oldest).click();
-		await expect(page.getByRole("menuitem")).toHaveText(["Unpin"]);
+		await expect(page.getByRole("menuitem")).toHaveText(["Unpin", "Delete"]);
 		const unpinSaved = page.waitForResponse((response) => response.url().endsWith("/pin") && response.request().method() === "DELETE" && response.ok());
 		await page.getByRole("menuitem", { name: "Unpin" }).click();
 		await expect.poll(mine).toEqual([newest, middle, oldest]);
@@ -1012,6 +1012,28 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 		await expect(page.getByRole("heading", { name: middle, level: 1 })).toBeVisible();
 		await expect(workspaceRows(page).locator('[data-state="active"]')).toHaveText(middle);
 	});
+});
+
+test("the owner deletes a workspace from its sidebar row: the open one gives way to a new chat, another leaves the page as it is", async ({ page, person }) => {
+	const tag = person.id.slice(0, 6);
+	const [open, other] = [`Ward rota ${tag}`, `Ward minutes ${tag}`];
+	const { slug } = await createWorkspace(page, open);
+	await createWorkspace(page, other);
+	await page.goto(`/?w=${slug}`);
+	await expect(page.getByRole("heading", { name: open, level: 1 })).toBeVisible();
+	const confirm = page.getByRole("dialog", { name: "Delete this workspace?" });
+
+	await chooseFromMenu(page, other, "Delete");
+	await expect(confirm).toContainText(`“${other}”`);
+	await confirm.getByRole("button", { name: "Delete" }).click();
+	await expect.poll(() => mine(page, tag)).toEqual([open]);
+	await expect(page.getByRole("heading", { name: open, level: 1 })).toBeVisible();
+
+	await chooseFromMenu(page, open, "Delete");
+	await confirm.getByRole("button", { name: "Delete" }).click();
+	await expect.poll(() => mine(page, tag)).toEqual([]);
+	await expect(page).not.toHaveURL(/[?&]w=/);
+	await expect(page.getByText("No workspace here")).toHaveCount(0);
 });
 
 test("a failed pin puts the row back where it was, and says so", async ({ page, person }) => {
@@ -1223,7 +1245,7 @@ async function expectPinned(page: Page, name: string, pinned: boolean) {
 }
 
 /** Opens a sidebar row's menu with the pointer, and chooses an item. */
-async function chooseFromMenu(page: Page, name: string, item: "Pin" | "Unpin") {
+async function chooseFromMenu(page: Page, name: string, item: "Pin" | "Unpin" | "Delete") {
 	const row = rowOf(page, name);
 	await row.hover();
 	await row.getByRole("button", { name: `Actions for “${name}”` }).click();
