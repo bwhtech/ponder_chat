@@ -50,6 +50,7 @@ import {
 	MessageCopyAction,
 	MessageEdit,
 	MessageParts,
+	NamedPages,
 	loadTranscript,
 	PromptRail,
 	ReplyFeedback,
@@ -844,6 +845,7 @@ function replyModelId(message: UIMessage) {
 										@deny="answerApproval($event, false)"
 									/>
 								</div>
+								<NamedPages v-if="message.role === 'assistant' && !isStreaming(message) && workspace.chosen.value" :message="message" :workspace-id="workspace.chosen.value" />
 								<MessageEdit v-if="editing?.id === message.id" v-model="editing.text" data-slot="prompt-edit" @submit="sendEdited" @cancel="editing = undefined" />
 								<!-- After steps, "Thinking" is one more step line, so it takes their pitch, not the 10px between blocks. -->
 								<Loader

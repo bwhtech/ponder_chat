@@ -107,6 +107,25 @@ test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question 
 		await expect(panel).toHaveCount(0);
 	});
 
+	await test.step("a summary the model writes shows the pages it names as chips, which open them", async () => {
+		const summary = `Sum up the leave policy, ${tag}.`;
+		const documentId = (await documentOf(page, id, "leave-policy.pdf"))!.id;
+		const [source] = await db<{ source_id: string }[]>`select source_id from workspace_documents where id = ${documentId}`;
+		await fake.chat({
+			match: summary,
+			steps: [{ toolCalls: [{ name: "read_pages", input: { source_id: source!.source_id, from: 1, to: 2 } }] }, { text: "Staff get 27 days (*leave-policy.pdf*, p. 2)." }],
+		});
+		await chat.send(page, summary);
+		await chat.idle(page);
+		const chip = chat.reply(page).locator('[data-slot="source-citation"]');
+		await expect(chip).toHaveText(["p. 2"]);
+		await chip.click();
+		const panel = page.getByRole("complementary", { name: "Page 2 of “leave-policy.pdf”" });
+		await expect(panel.getByRole("img", { name: "Page 2 of leave-policy.pdf" })).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(panel).toHaveCount(0);
+	});
+
 	await test.step("a question that the Sources do not answer goes back to the model, which says so", async () => {
 		const missing = `What is the parking code, ${AUTO_NOT_FOUND} ${tag}?`;
 		await fake.chat({ match: missing, steps: [{ toolCalls: [{ name: "ask_sources", input: { question: missing } }] }, { text: `The Sources do not say, ${tag}.` }] });
