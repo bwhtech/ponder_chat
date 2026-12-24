@@ -57,11 +57,12 @@ const pageViews = [
 	{ value: "code", label: "Code" },
 ];
 // Below lg the panel covers the page, and the page behind it is inert (Shell.vue): focus moves
-// into the panel, so the keyboard and screen readers start there. Beside the chat it stays put.
+// into the panel, so the keyboard and screen readers start there, also when an item opens from a
+// row in the panel, which leaves with its list. Beside the chat it stays put.
 const aside = ref<HTMLElement>();
 const covers = matchMedia("(max-width: 1023.98px)");
 watch(
-	() => Boolean(item.value),
+	() => item.value?.key,
 	(open) => open && (props.embedded || covers.matches) && void nextTick(() => aside.value?.focus({ preventScroll: true })),
 	{ immediate: true },
 );
@@ -146,12 +147,14 @@ onBeforeUnmount(() => {
 				<div class="ml-auto flex shrink-0 items-center gap-0.5 pl-2 [@media(pointer:coarse)]:gap-4">
 					<TabButtons v-if="artifact?.kind === 'html' && !artifact.writing" v-model="pageView" :options="pageViews" class="mr-1" />
 					<Button v-if="canPresent" variant="ghost" icon-left="lucide-play" label="Present" class="mr-1" @click="presenting = true" />
+					<!-- Beside a page with no sources yet, the page's own Upload files card is the one that shows. -->
 					<Button
 						v-if="sources?.editable"
 						variant="ghost"
 						icon-left="lucide-upload"
 						label="Upload"
 						class="touch-target mr-1"
+						:class="{ 'lg:hidden': !sources.documents().length && !sourcesUploads.items.value.length }"
 						:loading="sourcesUploads.activeCount.value > 0"
 						data-slot="sources-panel-upload"
 						@click="sourcesPanel?.pick()"

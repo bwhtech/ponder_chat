@@ -1,4 +1,6 @@
 import { computed, ref, type Ref } from "vue";
+import { count } from "../numbers";
+import { toast } from "../toasts";
 import { uploadDocument, type WorkspaceDocument } from "./documents";
 
 export type UploadItemStatus = "pending" | "uploading" | "failed";
@@ -18,7 +20,8 @@ type QueuedJob = {
 	file: File;
 	documents: () => readonly WorkspaceDocument[];
 	changed: (documents: WorkspaceDocument[]) => void;
-	onError: (message: string) => void;
+	/** The workspace already has the file. */
+	duplicate: () => void;
 	done: () => void;
 };
 
@@ -58,21 +61,29 @@ export function dismissUploadItem(workspaceId: string, itemId: string) {
 	queue.items.value = queue.items.value.filter((item) => item.id !== itemId);
 }
 
+/** Removes every failed upload entry from a workspace's queue. */
+export function dismissFailedUploads(workspaceId: string) {
+	const queue = queues.get(workspaceId);
+	if (!queue) return;
+	queue.items.value = queue.items.value.filter((item) => item.status !== "failed");
+}
+
 /** Clears a workspace's queue (used when leaving or resetting tests). */
 export function clearWorkspaceUploads(workspaceId: string) {
 	queues.delete(workspaceId);
 }
 
 export type DocumentUploadOptions = {
-	/** Called immediately when multiple files are queued together, e.g. to open the Sources side panel. */
-	onMultiUpload?: () => void;
+	/** Called as soon as files are queued, to open the Sources side panel, which shows them. */
+	onUpload?: () => void;
 };
 
 /**
  * Uploads documents to a workspace, one at a time and in order (concurrency 1; ready to widen later).
  * Every picked or dropped file enters the workspace's reactive queue as `pending` right away,
  * moves to `uploading` while in flight, leaves the queue when added to `documents` via `changed`,
- * or stays as `failed` with the server's reason (also collected in `errors`).
+ * or stays as `failed` with the server's reason until it is dismissed or the next upload.
+ * Files the workspace already has need nothing from the person: they leave the queue, and one toast says so.
  */
 export function useDocumentUpload(
 	workspaceId: () => string,
@@ -81,18 +92,17 @@ export function useDocumentUpload(
 	options: DocumentUploadOptions = {},
 ) {
 	const uploading = ref(0);
-	const errors = ref<string[]>([]);
 
 	async function upload(files: File[]) {
 		if (!files.length) return;
 		const id = workspaceId();
 		const queue = queueFor(id);
-		errors.value = [];
 		// Clear older refused entries when starting a fresh upload batch.
-		queue.items.value = queue.items.value.filter((item) => item.status !== "failed");
+		dismissFailedUploads(id);
 
 		const addedItems: UploadQueueItem[] = [];
 		const batchDone: Promise<void>[] = [];
+		const duplicates: string[] = [];
 		for (const file of files) {
 			const itemId = `upload-${++nextId}`;
 			addedItems.push({ id: itemId, name: file.name, size: file.size, mediaType: file.type, status: "pending", error: null });
@@ -110,20 +120,22 @@ export function useDocumentUpload(
 				file,
 				documents,
 				changed,
-				onError: (message) => (errors.value = [...errors.value, message]),
+				duplicate: () => duplicates.push(file.name),
 				done: resolveDone,
 			});
 		}
 		queue.items.value = [...queue.items.value, ...addedItems];
 		uploading.value += files.length;
 
-		if (files.length > 1) options.onMultiUpload?.();
+		options.onUpload?.();
 		void drainQueue(id, queue);
 
 		await Promise.all(batchDone);
+		if (duplicates.length)
+			toast.info(duplicates.length > 1 ? `${count(duplicates.length)} files are already in this workspace.` : `“${duplicates[0]}” is already in this workspace.`);
 	}
 
-	return { uploading, errors, upload };
+	return { uploading, upload };
 }
 
 /** A file picker's files, with the picker emptied, so the same file can be picked again. */
@@ -144,11 +156,10 @@ async function drainQueue(workspaceId: string, queue: WorkspaceQueue) {
 			try {
 				const document = await uploadDocument(workspaceId, job.file);
 				removeItem(queue, job.id);
-				job.changed([...job.documents(), document]);
+				if (document === "duplicate") job.duplicate();
+				else job.changed([...job.documents(), document]);
 			} catch (error) {
-				const message = (error as Error).message;
-				updateItem(queue, job.id, { status: "failed", error: message });
-				job.onError(message);
+				updateItem(queue, job.id, { status: "failed", error: (error as Error).message });
 			} finally {
 				job.done();
 			}

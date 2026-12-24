@@ -82,10 +82,12 @@ let opener: HTMLElement | null = null;
 
 /** `from` is where focus goes back on close, when that is not what has focus now, such as a menu's button. */
 function show(item: PanelItem, from?: HTMLElement | null) {
-	if (from) opener = from;
+	const list = current.value?.type === "sources" && (item.type === "file" || item.type === "details") ? current.value : null;
+	// A row's menu in the Sources list leaves with the list: focus goes back to what opened the list.
+	if (from && !list) opener = from;
 	else if (!current.value) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-	if (current.value?.type === "sources" && (item.type === "file" || item.type === "details")) {
-		backItem.value = current.value;
+	if (list) {
+		backItem.value = list;
 	} else if (item.type !== "file" && item.type !== "details") {
 		backItem.value = null;
 	}

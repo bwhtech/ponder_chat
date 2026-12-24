@@ -91,7 +91,8 @@ watch(covered, (now) => emit("coveredChange", now), { immediate: true });
 				:style="{ minWidth: `${minWidth}px`, maxWidth: `${maxWidth}px` }"
 				@resize="rememberWidth"
 			>
-				<div ref="panelHost" class="flex h-full min-w-0" />
+				<!-- isolate: a sticky bar in the panel never paints over the divider. -->
+				<div ref="panelHost" class="isolate flex h-full min-w-0" />
 			</SplitterPanel>
 			<Teleport :to="panelHost ?? 'body'" :disabled="!panelHost">
 				<slot name="panel" />

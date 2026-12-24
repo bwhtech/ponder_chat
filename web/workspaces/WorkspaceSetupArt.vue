@@ -8,9 +8,10 @@ export type EmptyArtKind = SetupStepKey | "chats";
  * Monochromatic empty-state scenes drawn with semantic gray tokens so they follow light and
  * dark mode cleanly. On card hover (the `pose:` variant) each scene subtly moves toward its
  * action: the pencil writes, the files lift, the connector plugs in, the bars grow, and the
- * faces make room. The empty chat row has no action, so its bubbles stay still.
+ * faces make room. `filled`: the files alone, without the tile that adds one.
+ * The empty chat row has no action, so its bubbles stay still.
  */
-const props = defineProps<{ kind: EmptyArtKind; compact?: boolean; size?: "sm" | "md" | "card" }>();
+const props = defineProps<{ kind: EmptyArtKind; compact?: boolean; size?: "sm" | "md" | "card"; filled?: boolean }>();
 
 const resolvedSize = computed<"sm" | "md" | "card">(() => props.size ?? (props.compact ? "md" : "card"));
 const isCompact = computed(() => resolvedSize.value !== "card");
@@ -53,7 +54,7 @@ const TILE_SCALE: Record<EmptyArtKind, { sm: string; md: string }> = {
 };
 
 const scaleClass = computed(() => (resolvedSize.value === "card" ? "" : TILE_SCALE[props.kind][resolvedSize.value]));
-const files = computed(() => (isCompact.value ? FILES.filter((file) => file.type === "MD") : FILES));
+const files = computed(() => (isCompact.value && !props.filled ? FILES.filter((file) => file.type === "MD") : FILES));
 const faces = computed(() => (isCompact.value ? FACES.slice(0, 2) : FACES));
 </script>
 
@@ -94,11 +95,11 @@ const faces = computed(() => (isCompact.value ? FACES.slice(0, 2) : FACES));
 			</div>
 
 			<div v-else-if="kind === 'documents'" class="flex items-end">
-				<div class="relative h-[4.5rem]" :class="isCompact ? 'w-12' : 'ms-2.5 w-24'">
+				<div class="relative h-[4.5rem]" :class="filled ? 'w-24' : isCompact ? 'w-12' : 'ms-2.5 w-24'">
 					<div
 						v-for="file in files"
 						:key="file.type"
-						:class="[MOVE, PAPER, isCompact ? 'left-0 z-10' : file.place, 'absolute bottom-0 flex h-[4.25rem] w-12 flex-col gap-1 rounded-3 p-1.5 shadow-sm']"
+						:class="[MOVE, PAPER, isCompact && !filled ? 'left-0 z-10' : file.place, 'absolute bottom-0 flex h-[4.25rem] w-12 flex-col gap-1 rounded-3 p-1.5 shadow-sm']"
 					>
 						<span
 							v-if="!isCompact"
@@ -114,6 +115,7 @@ const faces = computed(() => (isCompact.value ? FACES.slice(0, 2) : FACES));
 					</div>
 				</div>
 				<div
+					v-if="!filled"
 					class="ms-[18px] flex h-[4.25rem] w-10 items-center justify-center rounded-3 border-dashed transition-[border-color,color,transform] duration-300 ease-out-strong pose:-translate-y-1"
 					:class="dashed"
 				>

@@ -12,11 +12,7 @@ import { documentIcon, failureReason, fileSize, statusLabel, type WorkspaceDocum
  * The icon and the menu sit in the middle of the name and the line under it: one grid row, with
  * Try again in a row of its own under the text.
  */
-/**
- * `previewed`: one of the page's first few, with "View all" under them, where each has the same
- * menu: a phone leaves this row's ⋯ to that list, unless it failed and needs it now.
- */
-const props = defineProps<{ document: WorkspaceDocument; editable: boolean; retrying: boolean; previewed?: boolean }>();
+const props = defineProps<{ document: WorkspaceDocument; editable: boolean; retrying: boolean }>();
 /** `details` gives the menu's button: focus goes back to it when Details close. */
 const emit = defineEmits<{ open: []; details: [menu: HTMLElement | null]; retry: []; delete: [] }>();
 const row = useTemplateRef<HTMLLIElement>("row");
@@ -70,7 +66,7 @@ const menu = computed(() => [
 				{{ size && status !== "ready" ? `${size} · ` : size }}<span v-if="status !== 'ready'" :class="{ 'text-ink-red-6': status === 'failed' && editable }">{{ statusText }}</span>
 			</p>
 		</div>
-		<div v-if="editable" class="relative flex shrink-0 items-center gap-1 [@media(pointer:coarse)]:gap-4" :class="{ 'max-sm:hidden': previewed && status !== 'failed' }">
+		<div v-if="editable" class="relative flex shrink-0 items-center gap-1 [@media(pointer:coarse)]:gap-4">
 			<Button v-if="status === 'failed'" variant="outline" size="sm" label="Try again" class="touch-target shrink-0" :loading="retrying" @click="emit('retry')" />
 			<Dropdown :options="menu" align="end">
 				<Button variant="ghost" icon="lucide-ellipsis" :aria-label="`Actions for “${document.name}”`" class="touch-target -mr-1 shrink-0 max-sm:-mr-2" data-slot="document-menu" />

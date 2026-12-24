@@ -71,7 +71,6 @@ defineExpose<AboutHandle>({
 				:editable="editable"
 				:dropping="drop.active.value || Boolean(dragging)"
 				compact
-				wide
 				:folded="folded"
 				@changed="emit('documents', $event)"
 				@browse="emit('browseSources', $event)"

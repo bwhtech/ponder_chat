@@ -20,19 +20,19 @@ import { addChats, createWorkspace, documentOf, newPerson, pdfFile, share, uploa
  * first ready source.
  */
 const documents = ws.sources;
-const rows = (page: Page) => documents(page).locator('[data-slot="workspace-document"]');
+const rows = ws.documentRows;
 const row = (page: Page, name: string) => rows(page).filter({ has: page.locator('[data-slot="document-name"]', { hasText: name }) });
 const picker = (page: Page) => page.locator('[data-slot="document-picker"]');
 const dropState = (page: Page) => ws.about(page).locator('[data-slot="document-drop"]');
 
-/** Opens a document's Details from its row's menu: they show in the side panel. */
+/** Opens a document's Details from its row's menu: they take the Sources list's place in the side panel. */
 async function openDetails(page: Page, name: string) {
 	const menu = row(page, name).getByRole("button", { name: `Actions for “${name}”` });
 	await menu.click();
 	await page.getByRole("menuitem", { name: "Details" }).click();
 	const details = page.getByRole("complementary", { name: `Details of “${name}”` });
 	await expect(details).toBeVisible();
-	return { details, menu };
+	return { details };
 }
 
 test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question is answered from them, with its pages", async ({ page, person, fake, db }) => {
@@ -49,7 +49,7 @@ test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question 
 
 	await test.step("a file that is not a PDF, picked from the empty area, shows why", async () => {
 		await choose(page, documents(page).getByRole("button", { name: "Upload files" }), { name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Notes") });
-		await expect(documents(page).getByRole("alert")).toHaveText("“notes.md” can't be read. Upload a PDF.");
+		await expect(ws.sourcesPanel(page).locator('[data-upload-status="failed"]')).toContainText("“notes.md” can't be read. Upload a PDF.");
 		await expect(rows(page)).toHaveCount(0);
 	});
 
@@ -62,8 +62,8 @@ test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question 
 		await expect(leaveRow).toContainText("Indexing…");
 		await expect(leaveRow).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
 		await expect(leaveRow).not.toContainText("Indexing…");
-		await expect(documents(page).getByRole("alert")).toHaveCount(0);
-		// One document: its row, and Upload in place of the empty area.
+		await expect(ws.sourcesPanel(page).getByRole("alert")).toHaveCount(0);
+		// One document: its row, and no empty area.
 		await expect(rows(page)).toHaveCount(1);
 		await expect(documents(page).getByRole("button", { name: "Upload files" })).toHaveCount(0);
 	});
@@ -144,7 +144,7 @@ test("8. an editor sees a document's steps in Details; a person who can only ask
 		const manual = row(page, "manual.pdf");
 		await expect(manual).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
 
-		const { details, menu } = await openDetails(page, "manual.pdf");
+		const { details } = await openDetails(page, "manual.pdf");
 		// The summary: what the file is, and its status.
 		await expect(details.locator('[data-slot="document-facts"]')).toHaveText(/^PDF · 2 pages · [\d.,]+ (bytes|KB|MB)$/);
 		await expect(details.locator('[data-slot="document-progress"]')).toHaveText(/^Ready · /);
@@ -161,21 +161,22 @@ test("8. an editor sees a document's steps in Details; a person who can only ask
 		await expect(details).not.toContainText("Exit site care");
 		await details.getByRole("button", { name: "Close" }).click();
 		await expect(details).toHaveCount(0);
-		await expect(menu).toBeFocused();
+		await expect(ws.browseSources(page)).toBeVisible();
 	});
 
 	await test.step("a person who can only ask sees the name and status, and no Details, upload or delete", async () => {
 		await asker.page.goto(`/?w=${slug}`);
+		await ws.openSources(asker.page);
 		const manual = row(asker.page, "manual.pdf");
 		await expect(manual).toHaveAttribute("data-status", "ready");
 		// Ready needs no word, and the size is for editors.
 		await expect(manual).toHaveText("manual.pdf");
 		// Its one button is the name, which opens the file (test 11).
-		await expect(documents(asker.page).getByRole("button")).toHaveText(["manual.pdf"]);
+		await expect(ws.sourcesPanel(asker.page).getByRole("button")).toHaveText(["manual.pdf"]);
 		await expect(rows(asker.page)).toHaveCount(1);
 		// No instructions, and nothing to add them with: no Instructions.
 		await expect(asker.page.getByRole("region", { name: "Instructions" })).toHaveCount(0);
-		await expect(asker.page.locator('[data-slot="document-picker"]')).toHaveCount(0);
+		await expect(asker.page.locator('[data-slot="document-picker"], [data-slot="sources-panel-picker"], [data-slot="sources-panel-upload"]')).toHaveCount(0);
 		// They can only ask: nothing to add with.
 		await expect(asker.page.locator('[data-slot="workspace-add-connector"]')).toHaveCount(0);
 
@@ -212,25 +213,25 @@ test("9. a document that fails shows its error, and Try again makes it Ready", a
 
 	await test.step("Try again in Details reads it again; the row and Details follow it to Ready", async () => {
 		await details.getByRole("button", { name: "Try again" }).click();
-		await expect(scan).not.toHaveAttribute("data-status", "failed");
-		await expect(scan).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
-		await expect(scan.locator('[data-slot="document-status"]')).not.toContainText("Could not read");
-
-		await expect(details.locator('[data-slot="document-progress"]')).toHaveText(/^Ready/, { timeout: 15_000 });
+		await expect(details.locator('[data-slot="document-progress"]')).toHaveText(/^Ready/, { timeout: 60_000 });
 		await expect(details.getByRole("button", { name: "Try again" })).toHaveCount(0);
 		// The log stays open, with the new reading under the old one.
 		await expect(details.locator('[data-step="reindexed"]')).toContainText("An editor asked to try again");
 		await expect(details.locator('[data-slot="document-step"]').last()).toContainText("Ready");
+
+		await page.getByRole("button", { name: "Back to Sources" }).click();
+		await expect(scan).toHaveAttribute("data-status", "ready");
+		await expect(scan.locator('[data-slot="document-status"]')).not.toContainText("Could not read");
 	});
 
-	await test.step("an editor deletes it, and its Details close", async () => {
+	await test.step("an editor deletes it, and the empty Sources come back", async () => {
 		await scan.getByRole("button", { name: "Actions for “scan.pdf”" }).click();
 		await page.getByRole("menuitem", { name: "Delete" }).click();
 		const confirm = page.getByRole("dialog", { name: "Delete this document?" });
 		await confirm.getByRole("button", { name: "Delete" }).click();
 		await expect(confirm).toHaveCount(0);
 		await expect(rows(page)).toHaveCount(0);
-		await expect(details).toHaveCount(0);
+		await expect(ws.emptySources(page)).toBeVisible();
 		expect(await documentOf(page, id, "scan.pdf")).toBeUndefined();
 	});
 });
@@ -250,14 +251,14 @@ test("9b. while RAG Max reads a PDF, its row and its Details show how far it is 
 	});
 
 	await test.step("Details show the same, with a bar and what is done now", async () => {
-		const { details, menu } = await openDetails(page, "forms.pdf");
+		const { details } = await openDetails(page, "forms.pdf");
 		await expect(details.locator('[data-slot="document-progress"]')).toHaveText("Indexing… 40%");
 		await expect(details.getByRole("progressbar")).toBeVisible();
 		await expect(details.locator('[data-slot="document-stage"]')).toHaveText("Reading pages");
 		await expect(details.locator('[data-slot="document-facts"]')).toContainText("PDF · 3 pages · ");
 		await page.keyboard.press("Escape");
 		await expect(details).toHaveCount(0);
-		await expect(menu).toBeFocused();
+		await expect(ws.browseSources(page)).toBeVisible();
 	});
 });
 
@@ -305,6 +306,7 @@ async function indexingDocument(page: Page, tag: string) {
 	};
 	const notes = row(page, "notes.pdf");
 	await page.goto(`/?w=${id}`);
+	await ws.openSources(page);
 	await expect(notes).toHaveAttribute("data-status", "reading");
 
 	return { id, documentId, logPath, sent, quiet };
@@ -373,6 +375,7 @@ test("10c. a person removed while a document is Indexing: the next read of the w
 		},
 	);
 	await editor.page.goto(`/?w=${slug}`);
+	await ws.openSources(editor.page);
 	await expect(row(editor.page, "notes.pdf")).toHaveAttribute("data-status", "reading");
 	const { details } = await openDetails(editor.page, "notes.pdf");
 
@@ -388,7 +391,7 @@ test("10c. a person removed while a document is Indexing: the next read of the w
 	await editor.context.close();
 });
 
-test("10b. Details closed while Try again is on its way do not read the log again, and an older log never undoes the row's Ready", async ({ page, person }) => {
+test("10b. Details closed while Try again is on its way do not read the log again, and an older log never undoes Ready", async ({ page, person }) => {
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
 	const { id } = await createWorkspace(page, `Races ${tag}`);
@@ -429,6 +432,7 @@ test("10b. Details closed while Try again is on its way do not read the log agai
 	page.on("request", (request) => new URL(request.url()).pathname === logPath && logs++);
 
 	await page.goto(`/?w=${id}`);
+	await ws.openSources(page);
 	await expect(notes).toHaveAttribute("data-status", "failed");
 
 	await test.step("Try again, then Details close before its answer: no more reads of the log", async () => {
@@ -450,13 +454,14 @@ test("10b. Details closed while Try again is on its way do not read the log agai
 		await expect(details).toHaveCount(0);
 		const before = logs;
 		answerRetry();
+		await ws.openSources(page);
 		await expect(notes).toHaveAttribute("data-status", "reading");
 		await page.waitForTimeout(5000);
 		expect(logs, "log reads after Details closed").toBe(before);
 		await page.unroute((url) => url.pathname === retryPath);
 	});
 
-	await test.step("a log read on its way when the row sees Ready does not turn it back to Indexing", async () => {
+	await test.step("a log read on its way when the page sees Ready does not turn it back to Indexing", async () => {
 		Object.assign(told, { status: "reading", error: null });
 		const { details } = await openDetails(page, "notes.pdf");
 		const progress = details.locator('[data-slot="document-progress"]');
@@ -466,12 +471,14 @@ test("10b. Details closed while Try again is on its way do not read the log agai
 		holdLog = new Promise<void>((resolve) => (releaseLog = resolve));
 		await expect.poll(() => logHeld, { timeout: 10_000 }).toBe(true);
 		told.status = "ready";
-		await expect(notes).toHaveAttribute("data-status", "ready", { timeout: 15_000 });
+		// Details have the list's place in the panel: the page's own count says what its poll said.
+		const indexing = documents(page).locator('[data-slot="sources-reading-count"]');
+		await expect(indexing).toHaveCount(0, { timeout: 15_000 });
 		await expect(progress).toHaveText(/^Ready/, { timeout: 10_000 });
 		releaseLog();
 		// Not even for a moment: the next poll would put Ready back, so look often.
 		for (let elapsed = 0; elapsed < 3000; elapsed += 100) {
-			expect(await notes.getAttribute("data-status"), "the row's status after the older log came").toBe("ready");
+			expect(await indexing.count(), "documents still indexing after the older log came").toBe(0);
 			expect(await progress.textContent(), "Details after the older log came").toMatch(/^\s*Ready/);
 			await page.waitForTimeout(100);
 		}
@@ -489,6 +496,7 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 	const panel = asker.page.locator('[data-slot="side-panel"]');
 
 	await test.step("a PDF opens as its drawn pages", async () => {
+		await ws.openSources(asker.page);
 		await row(asker.page, "report.pdf").getByRole("button", { name: "report.pdf" }).click();
 		await expect(panel.getByRole("heading", { name: "report.pdf" })).toBeVisible();
 		const first = panel.getByRole("img", { name: "Page 1 of 2" });
@@ -501,8 +509,8 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 
 	await test.step("on a phone the viewer covers the page: focus moves into it, the page behind takes none, and comes back on close", async () => {
 		await asker.page.setViewportSize({ width: 390, height: 844 });
-		const opener = row(asker.page, "report.pdf").getByRole("button", { name: "report.pdf" });
-		await opener.click();
+		await ws.openSources(asker.page);
+		await row(asker.page, "report.pdf").getByRole("button", { name: "report.pdf" }).click();
 		await expect(panel.getByRole("img", { name: "Page 1 of 2" })).toBeVisible();
 		await expect(panel).toBeFocused();
 		await expect(asker.page.locator('[data-slot="chat-column"]')).toHaveAttribute("inert", "");
@@ -517,7 +525,7 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 		await asker.page.keyboard.press("Escape");
 		await expect(panel).toHaveCount(0);
 		await expect(asker.page.locator('[data-slot="chat-column"]')).not.toHaveAttribute("inert");
-		await expect(opener).toBeFocused();
+		await expect(ws.browseSources(asker.page)).toBeFocused();
 		await asker.page.setViewportSize({ width: 1280, height: 720 });
 	});
 
@@ -527,19 +535,20 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 		await outsider.context.close();
 	});
 
-	await test.step("an editor deletes the document that is open: the viewer closes", async () => {
+	await test.step("an editor opens the document, goes back to Sources and deletes it there", async () => {
 		await page.goto(`/?w=${slug}`);
 		const ownerPanel = page.locator('[data-slot="side-panel"]');
+		await ws.openSources(page);
 		const report = row(page, "report.pdf");
 		await report.getByRole("button", { name: "report.pdf", exact: true }).click();
 		await expect(ownerPanel.getByRole("heading", { name: "report.pdf" })).toBeVisible();
+		await page.getByRole("button", { name: "Back to Sources" }).click();
 		await report.getByRole("button", { name: "Actions for “report.pdf”" }).click();
 		await page.getByRole("menuitem", { name: "Delete" }).click();
 		const confirm = page.getByRole("dialog", { name: "Delete this document?" });
 		await confirm.getByRole("button", { name: "Delete" }).click();
 		await expect(confirm).toHaveCount(0);
 		await expect(report).toHaveCount(0);
-		await expect(ownerPanel).toHaveCount(0);
 	});
 
 	await asker.context.close();
@@ -566,7 +575,7 @@ async function drag(page: Page, type: "dragenter" | "drop", file = { name: "note
 	);
 }
 
-test("more than five sources disclose into the Sources side panel with search, and multi-file upload opens it with Uploading and Pending states", async ({ page, person }) => {
+test("the Sources side panel lists every source with search, and multi-file upload opens it with Uploading and Pending states", async ({ page, person }) => {
 	test.setTimeout(90_000);
 	const tag = person.id.slice(0, 6);
 	const { id, slug } = await createWorkspace(page, `Audit pack ${tag}`);
@@ -575,8 +584,8 @@ test("more than five sources disclose into the Sources side panel with search, a
 	}
 	await page.goto(`/?w=${slug}`);
 
-	// Inline preview caps at 5 rows and surfaces View all 6 sources.
-	await expect(rows(page)).toHaveCount(5);
+	// The page has one row for them, which opens the panel.
+	await expect(rows(page)).toHaveCount(0);
 	const browse = documents(page).getByRole("button", { name: /^View all 6 sources/ });
 	await expect(browse).toBeVisible();
 	await browse.click();
@@ -605,8 +614,9 @@ test("more than five sources disclose into the Sources side panel with search, a
 		await route.continue();
 	});
 
-	await documents(page)
-		.locator('[data-slot="document-picker"]')
+	await ws.openSources(page);
+	await panel
+		.locator('[data-slot="sources-panel-picker"]')
 		.setInputFiles([pdfFile("07-batch-one.pdf", "Batch one"), pdfFile("08-batch-two.pdf", "Batch two"), pdfFile("09-batch-three.pdf", "Batch three")]);
 
 	await expect(panel.locator('[data-slot="sources-panel"]')).toBeVisible();

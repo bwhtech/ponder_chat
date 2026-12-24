@@ -359,7 +359,7 @@ describe("WorkspaceDocuments", () => {
 		return wrapper;
 	}
 
-	it("uploads from the card or the picker, and lists the server's refusals", async () => {
+	it("uploads from the card or the picker, which opens the panel, and counts what failed", async () => {
 		const wrapper = list([]);
 		const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
 		await wrapper.get("[data-slot=document-upload-area] button").trigger("click");
@@ -370,20 +370,56 @@ describe("WorkspaceDocuments", () => {
 		Object.defineProperty(picker.element, "files", { configurable: true, value: [new File(["a"], "a.pdf"), new File(["b"], "b.pdf")] });
 		await picker.trigger("change");
 		await flushPromises();
-		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(1);
-		expect(wrapper.get("[data-slot=document-upload-errors]").text()).toBe("Too big");
+		expect(wrapper.emitted("browse")).toHaveLength(1);
+		expect(wrapper.get("[data-slot=sources-browse-all]").text()).toContain("View 1 source");
+		expect(wrapper.get("[data-slot=sources-failed-count]").text()).toBe("1 failed");
 
-		await wrapper
-			.findAll("[data-stub=Button]")
-			.find((button) => button.text() === "Upload")
-			?.trigger("click");
-		expect(click).toHaveBeenCalledTimes(2);
+		// From here on, Upload is in the panel.
+		expect(wrapper.find("[data-slot=document-picker]").exists()).toBe(false);
 		await wrapper.setProps({ dropping: true });
 		expect(wrapper.find("[data-slot=document-drop]").exists()).toBe(true);
 		const handle = wrapper.vm as unknown as { upload: (files: File[]) => Promise<void> };
 		await handle.upload([]);
 		click.mockRestore();
 	});
+
+	it("shows no upload to someone who can only ask", () => {
+		const wrapper = list([doc()], false);
+		expect(wrapper.find("[data-slot=document-picker]").exists()).toBe(false);
+	});
+
+	it("is one row that opens the panel, with what failed or is indexing by the heading", async () => {
+		const wrapper = list([doc(), doc({ id: "d2", name: "slow.pdf", status: "reading" }), doc({ id: "d3", name: "broken.pdf", status: "failed" })]);
+		expect(wrapper.find("[data-slot=workspace-document]").exists()).toBe(false);
+		expect(wrapper.get("[data-slot=sources-failed-count]").text()).toBe("1 failed");
+		expect(wrapper.get("[data-slot=sources-reading-count]").text()).toBe("1 indexing");
+		const browse = wrapper.get("[data-slot=sources-browse-all]");
+		expect(browse.text()).toContain("View all 3 sources");
+		await browse.get("button").trigger("click");
+		expect(wrapper.emitted("browse")).toHaveLength(1);
+	});
+
+	it("keeps a way to the reasons when every first upload failed", async () => {
+		const wrapper = list([]);
+		mocks.uploadDocument.mockRejectedValueOnce(new Error("Too big"));
+		await (wrapper.vm as unknown as { upload: (files: File[]) => Promise<void> }).upload([new File(["a"], "a.pdf")]);
+		expect(wrapper.get("[data-slot=sources-browse-all]").text()).toContain("View failed uploads");
+	});
+});
+
+describe("SourcesPanel", () => {
+	function list(documents: WorkspaceDocument[]) {
+		const docs = shallowRef(documents);
+		const request = {
+			workspaceId: "w1",
+			workspaceName: "Audit",
+			editable: true,
+			documents: () => docs.value,
+			onChanged: (next: WorkspaceDocument[]) => (docs.value = next),
+			onUpload: async () => undefined,
+		};
+		return mount(SourcesPanel, { props: { request } });
+	}
 
 	it("opens a file in the viewer, or in a new tab, and opens Details that follow the list", async () => {
 		const wrapper = list([doc(), doc({ id: "d2", name: "data.zip", mediaType: "application/zip" })]);
@@ -431,34 +467,6 @@ describe("WorkspaceDocuments", () => {
 		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(1);
 	});
 
-	it("shows no upload to someone who can only ask", () => {
-		const wrapper = list([doc()], false);
-		expect(wrapper.find("[data-slot=document-picker]").exists()).toBe(false);
-	});
-
-	it("caps inline preview at 5 documents, puts failed/indexing first, hides total count pill, and emits browse", async () => {
-		const many = [
-			doc({ id: "d1", name: "a.pdf", status: "ready" }),
-			doc({ id: "d2", name: "b.pdf", status: "ready" }),
-			doc({ id: "d3", name: "c.pdf", status: "ready" }),
-			doc({ id: "d4", name: "d.pdf", status: "ready" }),
-			doc({ id: "d5", name: "slow.pdf", status: "reading" }),
-			doc({ id: "d6", name: "broken.pdf", status: "failed" }),
-		];
-		const wrapper = list(many, true);
-		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(5);
-		expect(wrapper.findAll("[data-slot=document-name]").map((el) => el.text())).toEqual(["broken.pdf", "slow.pdf", "a.pdf", "b.pdf", "c.pdf"]);
-		expect(wrapper.find("[data-slot=sources-count]").exists()).toBe(false);
-		expect(wrapper.get("[data-slot=sources-failed-count]").text()).toBe("1 failed");
-		expect(wrapper.get("[data-slot=sources-reading-count]").text()).toBe("1 indexing");
-		const browse = wrapper.get("[data-slot=sources-browse-all]");
-		expect(browse.text()).toContain("View all 6 sources");
-		await browse.trigger("click");
-		expect(wrapper.emitted("browse")).toHaveLength(1);
-	});
-});
-
-describe("SourcesPanel", () => {
 	it("shows live upload queue (Uploading, Pending, Failed), search, status filters, and document actions", async () => {
 		const docs = shallowRef<WorkspaceDocument[]>([doc({ id: "d1", name: "alpha.pdf", status: "ready" }), doc({ id: "d2", name: "broken.pdf", status: "failed" })]);
 		const uploader = useDocumentUpload(
@@ -515,8 +523,9 @@ describe("SourcesPanel", () => {
 
 		expect(wrapper.findAll("[data-slot=upload-queue-item]")).toHaveLength(1);
 		expect(wrapper.get("[data-slot=upload-queue-status]").text()).toBe("Bad PDF");
-		// Dismiss failed upload
-		await wrapper.get("[data-slot=upload-queue-item] [data-stub=Button]").trigger("click");
+		// Dismiss failed uploads
+		expect(wrapper.get("[data-slot=upload-failed-summary]").text()).toContain("1 file could not be uploaded.");
+		await wrapper.get("[data-slot=upload-failed-summary] [data-stub=Button]").trigger("click");
 		expect(wrapper.findAll("[data-slot=upload-queue-item]")).toHaveLength(0);
 	});
 });
