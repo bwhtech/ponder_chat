@@ -2,6 +2,7 @@ import type { UIMessage } from "ai";
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { compacting } from "./compaction";
 import { waitingOnPerson } from "./message-queue";
+import { STANDING_TOOLS } from "./tool-lines";
 import { latestWebChoice } from "../shared/web-mode";
 
 /**
@@ -64,18 +65,31 @@ function duration(seconds: number) {
  * The last message shows movement itself: text or reasoning that streams, or a tool that runs.
  * A tool whose output is still preliminary runs too: ask_sources shows "Searching Sources" and
  * then its draft while RAG Max writes (AskSourcesPart.vue), so "Thinking" under it is a second
- * line for the same work.
+ * line for the same work. A step inside a fold ("Looked up 2 things") does not count: its own
+ * line is hidden, so "Thinking" stays under the fold, and does not come and go with each step.
  */
 function moving(last: UIMessage | undefined) {
 	if (last?.role !== "assistant") return false;
 	const part = last.parts.at(-1);
-	if (!part) return false;
+	if (!part || endsInFold(last)) return false;
 	if (part.type === "text" || part.type === "reasoning") return part.state === "streaming";
 	if (part.type.startsWith("tool-") || part.type === "dynamic-tool") {
 		const { state, preliminary } = part as { state?: string; preliminary?: boolean };
 		return state === "input-streaming" || state === "input-available" || (state === "output-available" && preliminary === true);
 	}
 	return false;
+}
+
+const standing = new Set<string>(STANDING_TOOLS.map((name) => `tool-${name}`));
+
+/** The reply's last two steps are plain lines with no text between them, which MessageParts folds into one. */
+function endsInFold({ parts }: UIMessage) {
+	const shown = parts.filter((part) => part.type === "text" || part.type === "file" || isStep(part));
+	return shown.length > 1 && shown.slice(-2).every((part) => isStep(part) && !standing.has(part.type));
+}
+
+function isStep(part: UIMessage["parts"][number]) {
+	return part.type === "reasoning" || part.type === "dynamic-tool" || part.type.startsWith("tool-");
 }
 
 const STALL_MS = 1_500;

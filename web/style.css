@@ -263,6 +263,12 @@ html {
 	color: inherit;
 }
 
+/* One live line at a time: while "Thinking" shows under folded steps (thinking.ts), the fold's own line stays still. */
+.contents:has(+ [data-slot="loader"]) > [data-slot="message-steps"]:last-child > [data-slot="tool-group"] {
+	--shimmer-image: none;
+	--shimmer-text-fill: currentColor;
+}
+
 /* A chat or workspace row's menu (ThreadList.vue, WorkspaceRows.vue) takes no width of its own: the title runs to the row's end,
    and while the dots show they sit over its last letters, which fade out under them. */
 .menu-over-title {
