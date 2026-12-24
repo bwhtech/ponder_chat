@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button } from "frappe-ui";
 import { useFileViewer } from "frappe-ui-ai-elements";
-import { closeDocumentDetails, closeFile, viewDocumentDetails } from "../side-panel/panel";
+import { closeDocumentDetails, closeFile, panelItem, viewDocumentDetails } from "../side-panel/panel";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { dialog } from "../dialogs";
 import { phone } from "../phone";
@@ -46,6 +46,8 @@ onBeforeUnmount(() => dismissFailedUploads(props.workspaceId));
 const retrying = ref(new Set<string>());
 const viewFile = useFileViewer();
 const UPLOAD = computed(() => setupStep("documents"));
+/** The Sources panel is open: beside the page, its own Upload is the one that shows. */
+const sourcesOpen = computed(() => panelItem.value?.type === "sources");
 
 const sortedDocuments = computed(() => sortDocumentsForDisplay(props.documents));
 const limit = computed(() => (phone.value ? PHONE_PREVIEW_LIMIT : PREVIEW_LIMIT));
@@ -133,7 +135,7 @@ function askDelete(document: WorkspaceDocument) {
 					:label="phone ? undefined : 'Upload'"
 					aria-label="Upload"
 					class="touch-target shrink-0 max-sm:!text-ink-gray-7"
-					:class="{ '-mr-2': wide || compact }"
+					:class="{ '-mr-2': wide || compact, 'lg:hidden': sourcesOpen }"
 					:loading="uploading > 0 || activeCount > 0"
 					@click="picker?.click()"
 				/>

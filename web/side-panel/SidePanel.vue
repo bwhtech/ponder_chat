@@ -146,12 +146,14 @@ onBeforeUnmount(() => {
 				<div class="ml-auto flex shrink-0 items-center gap-0.5 pl-2 [@media(pointer:coarse)]:gap-4">
 					<TabButtons v-if="artifact?.kind === 'html' && !artifact.writing" v-model="pageView" :options="pageViews" class="mr-1" />
 					<Button v-if="canPresent" variant="ghost" icon-left="lucide-play" label="Present" class="mr-1" @click="presenting = true" />
+					<!-- Beside a page with no sources yet, the page's own Upload files card is the one that shows. -->
 					<Button
 						v-if="sources?.editable"
 						variant="ghost"
 						icon-left="lucide-upload"
 						label="Upload"
 						class="touch-target mr-1"
+						:class="{ 'lg:hidden': !sources.documents().length }"
 						:loading="sourcesUploads.activeCount.value > 0"
 						data-slot="sources-panel-upload"
 						@click="sourcesPanel?.pick()"
