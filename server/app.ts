@@ -45,6 +45,7 @@ import * as Settings from "./settings/Settings.ts";
 import { searchThreads } from "./thread-search.ts";
 import * as Database from "./runtime/Database.ts";
 import { route } from "./runtime/route.ts";
+import { runtime } from "./runtime/runtime.ts";
 import { threadResponse } from "./thread-cache.ts";
 import * as ReplySuggestions from "./reply-suggestions.ts";
 import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
@@ -65,14 +66,26 @@ import { peopleApi, workspacesApi } from "./workspaces/routes.ts";
 type Env = { Variables: SignedInEnv["Variables"] & RequestIdVariables & { frameSrc: string } };
 const app = new Hono<Env>();
 
+// Immutable process config values cached per Effect runtime so hot middleware avoids
+// allocating an Effect fiber on every request while tests that swap runtimes stay isolated.
+const embedHostCache = new WeakMap<object, string | undefined>();
+const trustedOriginsCache = new WeakMap<object, string[]>();
+
 // The embed host (PONDER_EMBED_HOST) serves Dashboards' frames and nothing else (embed/app.ts): first of
 // all, so none of the app's routes, headers or pages answers on it. On every other host, the page policy
 // below lets frames load from it.
 const embedHostFirst: MiddlewareHandler<Env> = async (c, next) => {
-	const embedHost = await route(
-		c,
-		PonderConfig.PonderConfig.useSync((config) => Option.getOrUndefined(config.embedHost)),
-	);
+	const current = runtime();
+	let embedHost: string | undefined;
+	if (embedHostCache.has(current)) {
+		embedHost = embedHostCache.get(current);
+	} else {
+		embedHost = await route(
+			c,
+			PonderConfig.PonderConfig.useSync((config) => Option.getOrUndefined(config.embedHost)),
+		);
+		embedHostCache.set(current, embedHost);
+	}
 	if (embedHost && isSameHost(new URL(c.req.url).host, embedHost)) return embedApp.fetch(c.req.raw);
 	c.set("frameSrc", embedHost ? embedOriginOf(embedHost) : "'none'");
 	await next();
@@ -217,11 +230,18 @@ app.on(["GET", "POST"], "/api/auth/*", (c) =>
 app.use(
 	"/api/*",
 	csrf({
-		origin: (origin, c) =>
-			route(
+		origin: (origin, c) => {
+			const current = runtime();
+			const cached = trustedOriginsCache.get(current);
+			if (cached) return cached.includes(origin);
+			return route(
 				c,
-				PonderConfig.PonderConfig.useSync((config) => Auth.trustedOrigins(config.hosts).includes(origin)),
-			),
+				PonderConfig.PonderConfig.useSync((config) => Auth.trustedOrigins(config.hosts)),
+			).then((origins) => {
+				trustedOriginsCache.set(current, origins);
+				return origins.includes(origin);
+			});
+		},
 		secFetchSite: "same-origin",
 	}),
 	createMiddleware<Env>(async (c, next) => {
@@ -710,7 +730,7 @@ export type AppType = typeof api;
 export type ApiClient = ReturnType<typeof hc<AppType>>;
 
 // The admin pages are their own app (web/admin.html) with its own routes under /admin/.
-const adminPage = serveStatic({ path: join(WEB_BUILD, "admin.html") });
+const adminPage = serveStatic({ path: join(WEB_BUILD, "admin.html"), precompressed: true });
 app.get("/admin", adminPage);
 app.get("/admin/*", adminPage);
 

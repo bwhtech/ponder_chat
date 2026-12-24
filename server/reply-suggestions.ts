@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
@@ -16,7 +17,6 @@ import { sqlMessage } from "./runtime/Database.ts";
 import * as Settings from "./settings/Settings.ts";
 import { SUGGESTIONS_FUNCTION_ID } from "./telemetry/Runs.ts";
 import { runTelemetry } from "./telemetry/Telemetry.ts";
-import * as Threads from "./threads/Threads.ts";
 import * as ThreadRuns from "./workflow/runs.ts";
 
 /**
@@ -51,7 +51,16 @@ export class SuggestionsNotWritten extends Schema.TaggedError<SuggestionsNotWrit
 	}
 }
 
-const SuggestionsRow = Schema.Struct({ message_id: Schema.String, suggestions: Schema.Array(Schema.String) });
+const MessageSchema = Schema.declare((value): value is UIMessage => Predicate.isObject(value));
+const ThreadTailRow = Schema.Struct({
+	workspace_id: Schema.NullOr(Schema.String),
+	schedule_id: Schema.NullOr(Schema.String),
+	prev_message: Schema.NullOr(MessageSchema),
+	last_message: Schema.NullOr(MessageSchema),
+	saved_message_id: Schema.NullOr(Schema.String),
+	saved_suggestions: Schema.NullOr(Schema.Array(Schema.String)),
+});
+const ThreadOfOwner = Schema.Struct({ threadId: Schema.String, owner: Schema.String });
 
 export class ReplySuggestions extends Context.Service<
 	ReplySuggestions,
@@ -72,7 +81,6 @@ export class ReplySuggestions extends Context.Service<
 
 const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
-	const threads = yield* Threads.Threads;
 	const runs = yield* ThreadRuns.ThreadRuns;
 	const settings = yield* Settings.Settings;
 	const keys = yield* OpenRouterKey.OpenRouterKey;
@@ -85,19 +93,31 @@ const make = Effect.gen(function* () {
 			created_at timestamptz not null default now()
 		)`.pipe(Effect.asVoid);
 
-	const findSaved = SqlSchema.findOneOption({
-		Request: Schema.String,
-		Result: SuggestionsRow,
-		execute: (threadId) => sql`select message_id, suggestions from reply_suggestions where thread_id = ${threadId}`,
+	// Reads only the last two messages, workspace/schedule flags and saved row in one query instead of a 1 MB JSONB blob.
+	const findTail = SqlSchema.findOneOption({
+		Request: ThreadOfOwner,
+		Result: ThreadTailRow,
+		execute: ({ threadId, owner }) => sql`
+			select t.workspace_id, t.schedule_id,
+				t.messages -> -2 as prev_message,
+				t.messages -> -1 as last_message,
+				s.message_id as saved_message_id,
+				s.suggestions as saved_suggestions
+			from threads t
+			left join reply_suggestions s on s.thread_id = t.id
+			where t.id = ${threadId} and t.owner = ${owner} and t.deleted_at is null`,
 	});
 
-	/** The person's chat, its messages and its saved row, or none when it is not theirs or stays on Sources only. */
+	/** The person's chat tail (last 2 messages) and saved row, or none when it is not theirs or stays on Sources only. */
 	const load = Effect.fnUntraced(function* (threadId: string, owner: string) {
-		const version = yield* threads.version(threadId, owner);
-		if (Option.isNone(version)) return Option.none();
-		const [messages, saved] = yield* Effect.all([threads.load(threadId), findSaved(threadId).pipe(Effect.catchTags({ SchemaError: Effect.die }))], { concurrency: "unbounded" });
-		if (version.value.workspaceId && staysOnSources(messages)) return Option.none();
-		return Option.some({ messages, saved });
+		const found = yield* findTail({ threadId, owner }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		if (Option.isNone(found)) return Option.none();
+		const row = found.value;
+		const messages: UIMessage[] = [...(row.prev_message ? [row.prev_message] : []), ...(row.last_message ? [row.last_message] : [])];
+		if (row.workspace_id && staysOnSources(messages)) return Option.none();
+		const saved =
+			row.saved_message_id !== null && row.saved_suggestions !== null ? Option.some({ message_id: row.saved_message_id, suggestions: row.saved_suggestions }) : Option.none();
+		return Option.some({ messages, saved, scheduleId: row.schedule_id });
 	});
 
 	const latest = Effect.fn("ReplySuggestions.latest")(function* (threadId: string, owner: string) {
@@ -162,14 +182,14 @@ const make = Effect.gen(function* () {
 	const suggest = Effect.fn("ReplySuggestions.suggest")(function* (threadId: string, owner: string, written?: (found: Suggestions) => void) {
 		const found = yield* load(threadId, owner);
 		if (Option.isNone(found)) return Option.none<Suggestions>();
-		const { messages, saved } = found.value;
+		const { messages, saved, scheduleId } = found.value;
 		const turn = turnToSuggestFor(messages);
 		if (!turn) return Option.none<Suggestions>();
 		if (Option.isSome(saved) && saved.value.message_id === turn.messageId)
 			return Option.some<Suggestions>({ messageId: turn.messageId, suggestions: [...saved.value.suggestions] });
+		if (scheduleId) return Option.none<Suggestions>();
 		const run = yield* runs.latest(threadId);
 		if (Option.isNone(run) || !run.value.finished || run.value.cancelled || run.value.failed) return Option.none<Suggestions>();
-		if (Option.isSome(yield* threads.scheduleOf(threadId))) return Option.none<Suggestions>();
 		const { suggestionsModel, suggestionsUseChatModel } = yield* settings.get;
 		const model = suggestionsUseChatModel ? (turn.chatModel ?? suggestionsModel) : Settings.DEFAULT_SUGGESTIONS_MODEL;
 		const failed = (problem: string) => Effect.as(Effect.logWarning(`reply suggestions (${model}):`, problem), [] as string[]);

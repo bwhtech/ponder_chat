@@ -1,17 +1,11 @@
 <script setup lang="ts">
 import { Button, TabButtons } from "frappe-ui";
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import DocumentView from "../artifacts/DocumentView.vue";
-import HtmlView from "../artifacts/HtmlView.vue";
-import PresentMode from "../artifacts/PresentMode.vue";
-import SlidesView from "../artifacts/SlidesView.vue";
 import { slideCount } from "../artifacts/slides";
 import { panelHeader } from "./header";
 import { panelStandIn } from "./look";
 import { closePanel, fileKind, panelBack, panelItem, returnToSources } from "./panel";
 import PdfPagesPlaceholder from "./PdfPagesPlaceholder.vue";
-import TableView from "./TableView.vue";
-import TextView from "./TextView.vue";
 import DocumentDetailsPlaceholder from "../workspaces/DocumentDetailsPlaceholder.vue";
 import { workspaceUploadQueue } from "../workspaces/upload";
 import "./slide.css";
@@ -19,16 +13,22 @@ import "./slide.css";
 /**
  * The panel at the right of the chat, for a file, an artifact or a workspace document's
  * Details. On a wide screen it sits beside the chat; on a narrower one it covers the page.
- * Mount it once, in the shell's row. pdf.js loads the first time a PDF opens, not with the
- * app, and Details' code the first time they open. The first time, the panel slides in,
- * unless its stand-in (PanelPlaceholder.vue) already has while this code loaded. While pdf.js
- * or Details load, their skeleton shows at once (no delay).
+ * Mount it once, in the shell's row. Each viewer loads on demand when its item type opens,
+ * not with the panel shell. The first time, the panel slides in, unless its stand-in
+ * (PanelPlaceholder.vue) already has while this code loaded. While pdf.js or Details load,
+ * their skeleton shows at once (no delay).
  *
  * `embedded`: inside a Dashboard's chat drawer (DashboardChatDrawer.vue), over its chat. It
  * fills the drawer, takes focus as it opens, and "Back to chat" (or Escape) closes it, in
  * place of ×.
  */
 const props = defineProps<{ embedded?: boolean }>();
+const DocumentView = defineAsyncComponent(() => import("../artifacts/DocumentView.vue"));
+const HtmlView = defineAsyncComponent(() => import("../artifacts/HtmlView.vue"));
+const PresentMode = defineAsyncComponent(() => import("../artifacts/PresentMode.vue"));
+const SlidesView = defineAsyncComponent(() => import("../artifacts/SlidesView.vue"));
+const TableView = defineAsyncComponent(() => import("./TableView.vue"));
+const TextView = defineAsyncComponent(() => import("./TextView.vue"));
 const PdfPages = defineAsyncComponent({ loader: () => import("./PdfPages.vue"), loadingComponent: PdfPagesPlaceholder, delay: 0 });
 const DocumentDetails = defineAsyncComponent({ loader: () => import("../workspaces/DocumentDetails.vue"), loadingComponent: DocumentDetailsPlaceholder, delay: 0 });
 const SourcesPanel = defineAsyncComponent(() => import("../workspaces/SourcesPanel.vue"));

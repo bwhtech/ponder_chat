@@ -54,10 +54,32 @@ export function askForMoreCredits() {
 export function useCreditRequestWatch() {
 	const pending = computed(() => me.value?.credits.request?.status === "pending");
 	let timer: ReturnType<typeof setInterval> | undefined;
-	const onFocus = () => void refreshCredits();
+	let missedPoll = false;
+	const poll = () => {
+		if (document.hidden) {
+			missedPoll = true;
+			return;
+		}
+		missedPoll = false;
+		void refreshCredits();
+	};
+	const onFocus = () => {
+		if (document.hidden) return;
+		missedPoll = false;
+		void refreshCredits();
+	};
+	const onVisibilityChange = () => {
+		if (!document.hidden && missedPoll) {
+			missedPoll = false;
+			void refreshCredits();
+		}
+	};
 	const stop = () => {
 		clearInterval(timer);
+		timer = undefined;
+		missedPoll = false;
 		removeEventListener("focus", onFocus);
+		document.removeEventListener("visibilitychange", onVisibilityChange);
 	};
 
 	watch(
@@ -65,8 +87,9 @@ export function useCreditRequestWatch() {
 		(waiting) => {
 			stop();
 			if (!waiting) return;
-			timer = setInterval(onFocus, POLL_MS);
+			timer = setInterval(poll, POLL_MS);
 			addEventListener("focus", onFocus);
+			document.addEventListener("visibilitychange", onVisibilityChange);
 		},
 		{ immediate: true },
 	);

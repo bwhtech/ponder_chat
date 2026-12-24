@@ -49,6 +49,48 @@ type Reply = {
 };
 
 const VENDOR = new URL("./vendor", import.meta.url).pathname;
+const VENDOR_ZIP = `${VENDOR}/vendor.zip`;
+/** Maximum user stdout/stderr accumulated per run before truncation. */
+const MAX_OUTPUT_CHARS = 256 * 1024;
+/** Vendored packages that another library imports dynamically without appearing in user code. */
+const IMPLICIT_VENDOR_DEPS: Record<string, readonly string[]> = {
+	pandas: ["openpyxl", "et_xmlfile", "tabulate"],
+	openpyxl: ["et_xmlfile"],
+};
+
+type BootedSandbox = {
+	pyodide: PyodideInterface;
+	loadedVendor: Set<string>;
+};
+
+class OutputBuffer {
+	private chunks: string[] = [];
+	private length = 0;
+	private truncated = false;
+
+	push(line: string) {
+		if (this.truncated) return;
+		const sep = this.chunks.length > 0 ? 1 : 0;
+		const remaining = MAX_OUTPUT_CHARS - this.length - sep;
+		if (remaining <= 0) {
+			this.truncated = true;
+			return;
+		}
+		if (line.length > remaining) {
+			this.chunks.push(line.slice(0, remaining));
+			this.length = MAX_OUTPUT_CHARS;
+			this.truncated = true;
+		} else {
+			this.chunks.push(line);
+			this.length += sep + line.length;
+		}
+	}
+
+	toString() {
+		const text = this.chunks.join("\n");
+		return this.truncated ? `${text}\n[output truncated at ${MAX_OUTPUT_CHARS / 1024} KB]` : text;
+	}
+}
 
 const HELPERS = `
 import base64, importlib, sys, types
@@ -104,31 +146,59 @@ def _ponder_package(value):
 `;
 
 async function main() {
-	const request: Request = JSON.parse(await new Response(Deno.stdin.readable).text());
-	const reply = await run(request);
+	// Pyodide logs package loading with console.log; only the reply goes to stdout.
+	console.log = () => {};
+	const stdout = new OutputBuffer();
+	const stderr = new OutputBuffer();
+	// Boot Pyodide and vendored packages BEFORE reading stdin so a pre-warmed worker
+	// is already initialized and executes immediately once a request arrives.
+	let booted: BootedSandbox | undefined;
+	let bootError: unknown;
+	try {
+		booted = await boot(stdout, stderr);
+	} catch (error) {
+		bootError = error;
+	}
+
+	const raw = await new Response(Deno.stdin.readable).text();
+	if (!raw.trim()) return;
+	const request: Request = JSON.parse(raw);
+	const reply = booted
+		? await run(booted, request, stdout, stderr)
+		: {
+				ok: false,
+				stdout: "",
+				stderr: "",
+				error: `The sandbox could not start: ${message(bootError)}`,
+				outputs: [],
+				skippedOutputs: [],
+				packages: [],
+			};
 	Deno.stdout.writeSync(new TextEncoder().encode(`${request.nonce}${JSON.stringify(reply)}\n`));
 }
 
-async function run(request: Request): Promise<Reply> {
+async function boot(stdout: OutputBuffer, stderr: OutputBuffer): Promise<BootedSandbox> {
+	const pyodide = await loadPyodide({
+		stdout: (line) => stdout.push(line),
+		stderr: (line) => stderr.push(line),
+		jsglobals: {},
+		env: { HOME: "/work", MPLBACKEND: "Agg" },
+	});
+	// Pure-Python packages from setup.sh: prefer single-read vendor.zip via zipimport,
+	// falling back to lazy per-package copies when vendor.zip has not been built yet.
+	const loadedVendor = loadVendorAtBoot(pyodide);
+	pyodide.FS.mkdirTree("/work/inputs");
+	pyodide.FS.mkdirTree("/work/outputs");
+	pyodide.FS.chdir("/work");
+	pyodide.runPython(HELPERS);
+	return { pyodide, loadedVendor };
+}
+
+async function run({ pyodide, loadedVendor }: BootedSandbox, request: Request, stdout: OutputBuffer, stderr: OutputBuffer): Promise<Reply> {
 	const limits = { maxOutputFiles: 10, maxOutputBytes: 10 * 1024 * 1024, maxStateBytes: 20 * 1024 * 1024, ...request.limits };
-	const stdout: string[] = [];
-	const stderr: string[] = [];
 	const reply: Reply = { ok: false, stdout: "", stderr: "", outputs: [], skippedOutputs: [], packages: [] };
-	// Pyodide logs package loading with console.log; only the reply goes to stdout.
-	console.log = () => {};
 
-	let pyodide: PyodideInterface;
 	try {
-		pyodide = await loadPyodide({
-			stdout: (line) => stdout.push(line),
-			stderr: (line) => stderr.push(line),
-			jsglobals: {},
-			env: { HOME: "/work", MPLBACKEND: "Agg" },
-		});
-		// Pure-Python packages from setup.sh, copied in: Python gets no path to the host's disk.
-		copyIn(pyodide, VENDOR, "/vendor");
-		pyodide.runPython(`import sys; sys.path.append("/vendor"); sys.setrecursionlimit(1000)`);
-
 		// /work: the state's files, then fresh inputs and an empty outputs folder.
 		for (const file of request.state?.files ?? []) writeFile(pyodide, file);
 		pyodide.FS.mkdirTree("/work/inputs");
@@ -145,6 +215,7 @@ async function run(request: Request): Promise<Reply> {
 		// earlier runs imported, which the state refers to.
 		const earlier = (request.state?.imports ?? []).map((module) => `import ${module}`);
 		const code = [request.code, "import dill", ...earlier].join("\n");
+		copyNeededVendor(pyodide, code, loadedVendor);
 		const imports = [code, ...vendorImports(code)].join("\n");
 		await pyodide.loadPackagesFromImports(imports, {
 			messageCallback: (text) => {
@@ -153,7 +224,6 @@ async function run(request: Request): Promise<Reply> {
 			},
 			errorCallback: (text) => stderr.push(text),
 		});
-		pyodide.runPython(HELPERS);
 		if (request.state?.globals) helpers.get("_ponder_load_globals")(request.state.globals);
 		await pyodide.runPythonAsync(request.code);
 		reply.ok = true;
@@ -179,24 +249,101 @@ async function run(request: Request): Promise<Reply> {
 		reply.stateNote = `Nothing was kept for the next run: ${message(error)}`;
 	}
 
-	reply.stdout = stdout.join("\n");
-	reply.stderr = stderr.join("\n");
+	reply.stdout = stdout.toString();
+	reply.stderr = stderr.toString();
 	return reply;
+}
+
+/** Loads vendor/vendor.zip in one read if present, otherwise preloads dill for state snapshots. */
+function loadVendorAtBoot(pyodide: PyodideInterface): Set<string> {
+	const loaded = new Set<string>();
+	let zipBytes: Uint8Array | undefined;
+	try {
+		zipBytes = Deno.readFileSync(VENDOR_ZIP);
+	} catch {
+		zipBytes = undefined;
+	}
+	if (zipBytes) {
+		pyodide.FS.writeFile("/vendor.zip", zipBytes);
+		const zipped = pyodide
+			.runPython(
+				`(lambda sys, zipfile: (sys.path.extend(["/vendor", "/vendor.zip"]), sys.setrecursionlimit(1000), sorted({n.split("/", 1)[0].removesuffix(".py") for n in zipfile.ZipFile("/vendor.zip").namelist()}))[-1])(__import__("sys"), __import__("zipfile"))`,
+			)
+			.toJs() as string[];
+		for (const name of zipped) loaded.add(name);
+		return loaded;
+	}
+	pyodide.runPython(`import sys; sys.path.append("/vendor"); sys.setrecursionlimit(1000)`);
+	try {
+		copyIn(pyodide, `${VENDOR}/dill`, "/vendor/dill");
+		loaded.add("dill");
+	} catch {
+		// Let run() surface missing vendor directory if setup.sh was never run.
+	}
+	return loaded;
+}
+
+/** Lazily copies any unpacked vendored package referenced by the run (e.g. docx, or all imports when vendor.zip is absent). */
+function copyNeededVendor(pyodide: PyodideInterface, source: string, loadedVendor: Set<string>) {
+	let entries: Deno.DirEntry[];
+	try {
+		entries = [...Deno.readDirSync(VENDOR)];
+	} catch {
+		return;
+	}
+	const available = new Map<string, Deno.DirEntry>();
+	for (const entry of entries) {
+		if (entry.name === "bin" || entry.name === "__pycache__" || entry.name.startsWith(".") || entry.name.endsWith(".dist-info") || entry.name === "vendor.zip") continue;
+		const pkg = entry.isFile && entry.name.endsWith(".py") ? entry.name.slice(0, -3) : entry.name;
+		if (!loadedVendor.has(pkg)) available.set(pkg, entry);
+	}
+	if (available.size === 0) return;
+
+	const needed = new Set<string>();
+	for (const pkg of available.keys()) {
+		if (new RegExp(`\\b${escapeRegExp(pkg)}\\b`).test(source)) needed.add(pkg);
+	}
+	for (const [trigger, deps] of Object.entries(IMPLICIT_VENDOR_DEPS)) {
+		if (new RegExp(`\\b${escapeRegExp(trigger)}\\b`).test(source)) {
+			for (const dep of deps) {
+				if (available.has(dep)) needed.add(dep);
+			}
+		}
+	}
+	for (const pkg of [...needed]) {
+		for (const dep of IMPLICIT_VENDOR_DEPS[pkg] ?? []) {
+			if (available.has(dep)) needed.add(dep);
+		}
+	}
+	for (const pkg of needed) {
+		const entry = available.get(pkg);
+		if (!entry) continue;
+		if (entry.isDirectory) copyIn(pyodide, `${VENDOR}/${entry.name}`, `/vendor/${entry.name}`);
+		else if (entry.isFile) {
+			pyodide.FS.mkdirTree("/vendor");
+			pyodide.FS.writeFile(`/vendor/${entry.name}`, Deno.readFileSync(`${VENDOR}/${entry.name}`));
+		}
+		loadedVendor.add(pkg);
+	}
 }
 
 /** Copies a folder of the host into Pyodide's in-memory file system. */
 function copyIn(pyodide: PyodideInterface, from: string, to: string) {
 	pyodide.FS.mkdirTree(to);
 	for (const entry of Deno.readDirSync(from)) {
-		if (entry.isDirectory) copyIn(pyodide, `${from}/${entry.name}`, `${to}/${entry.name}`);
-		else if (entry.isFile) pyodide.FS.writeFile(`${to}/${entry.name}`, Deno.readFileSync(`${from}/${entry.name}`));
+		if (entry.isDirectory) {
+			if (entry.name === "__pycache__" || entry.name === "tests") continue;
+			copyIn(pyodide, `${from}/${entry.name}`, `${to}/${entry.name}`);
+		} else if (entry.isFile) {
+			pyodide.FS.writeFile(`${to}/${entry.name}`, Deno.readFileSync(`${from}/${entry.name}`));
+		}
 	}
 }
 
 function writeFile(pyodide: PyodideInterface, file: InFile) {
 	const path = file.path.startsWith("/work/") ? file.path : `/work/${file.path}`;
 	pyodide.FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
-	pyodide.FS.writeFile(path, Uint8Array.from(atob(file.base64), (char) => char.charCodeAt(0)));
+	pyodide.FS.writeFile(path, fromBase64(file.base64));
 }
 
 /** The files under `root`, within a count and a total size; the rest by name in `skipped`. */
@@ -205,7 +352,9 @@ function collect(pyodide: PyodideInterface, root: string, maxFiles: number, maxB
 	const skipped: string[] = [];
 	let total = 0;
 	const walk = (dir: string) => {
-		for (const name of pyodide.FS.readdir(dir).filter((entry: string) => entry !== "." && entry !== "..").sort()) {
+		for (const name of pyodide.FS.readdir(dir)
+			.filter((entry: string) => entry !== "." && entry !== "..")
+			.sort()) {
 			const path = `${dir}/${name}`;
 			if (exclude.includes(path)) continue;
 			const { mode, size } = pyodide.FS.stat(path);
@@ -226,10 +375,28 @@ function collect(pyodide: PyodideInterface, root: string, maxFiles: number, maxB
 	return { files, skipped };
 }
 
-function toBase64(bytes: Uint8Array) {
+type Base64Uint8ArrayConstructor = typeof Uint8Array & { fromBase64?: (base64: string) => Uint8Array };
+type Base64Uint8Array = Uint8Array & { toBase64?: () => string };
+
+function fromBase64(base64: string): Uint8Array {
+	const ctor = Uint8Array as Base64Uint8ArrayConstructor;
+	if (typeof ctor.fromBase64 === "function") return ctor.fromBase64(base64);
+	const binary = atob(base64);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
+
+function toBase64(bytes: Uint8Array): string {
+	const withMethod = bytes as Base64Uint8Array;
+	if (typeof withMethod.toBase64 === "function") return withMethod.toBase64();
 	let binary = "";
 	for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
 	return btoa(binary);
+}
+
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /** A Python error is its traceback, without the frames of Pyodide's own code. */

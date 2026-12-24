@@ -43,6 +43,8 @@
 		max_size 12MB
 	}
 
+	encode zstd gzip
+
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
@@ -53,6 +55,10 @@
 	reverse_proxy 127.0.0.1:3500 {
 		# Replies stream as server-sent events: pass each chunk on at once.
 		flush_interval -1
+		# Close idle upstream sockets before Node's 65s keepAliveTimeout (server/entry.ts).
+		transport http {
+			keepalive 55s
+		}
 		# Better Auth keys its sign-in limits on this header (server/auth/Auth.ts). Set it
 		# from {client_ip}, so a request cannot choose its own address.
 		header_up CF-Connecting-IP {client_ip}
@@ -84,6 +90,8 @@
 	request_body {
 		max_size 1MB
 	}
+
+	encode zstd gzip
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -140,6 +148,8 @@
 # 		max_size 12MB
 # 	}
 #
+# 	encode zstd gzip
+#
 # 	header {
 # 		Strict-Transport-Security "max-age=31536000"
 # 		X-Content-Type-Options nosniff
@@ -149,6 +159,10 @@
 # 	reverse_proxy 127.0.0.1:3500 {
 # 		# Frappe's pages stream (realtime, reports): pass each chunk on at once.
 # 		flush_interval -1
+# 		# Close idle upstream sockets before Node's 65s keepAliveTimeout (server/entry.ts).
+# 		transport http {
+# 			keepalive 55s
+# 		}
 # 		header_up CF-Connecting-IP {client_ip}
 # 		lb_try_duration 30s
 # 		lb_try_interval 250ms

@@ -1,4 +1,4 @@
-import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
+import { asSchema, jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { isAuto } from "../../shared/auto-model.ts";
 import type { WebMode } from "../../shared/web-mode.ts";
 import { ARTIFACT_GUIDANCE, artifactTools } from "../artifacts/schema.ts";
@@ -28,7 +28,7 @@ import { workspacePrompt, type WorkspaceTurn } from "../workspaces/prompt.ts";
 import type { ChatTurn } from "./chat.ts";
 import { CONNECTOR_GUIDANCE, connectorTools } from "./connectors.ts";
 import type { ModelToolCall, ToolSpec } from "./model-call.ts";
-import { skillsGuidance, skillTools } from "./skills.ts";
+import { skillsGuidance, skillTools, USE_SKILL } from "./skills.ts";
 import { ToolCalls } from "./tool-calls.ts";
 import type { PlannedCall, StepCall, StepRequest } from "./tool-outcomes.ts";
 
@@ -141,16 +141,51 @@ function searchesBefore(toolCallId: string, messages: ModelMessage[]) {
 	return at === -1 ? ids.length : at;
 }
 
-/** The tools as the workflow keeps them. */
+/** Cached JSON schemas for static built-in tools, computed once per process instead of per turn. */
+const staticSpecs = new Map<string, ToolSpec>();
+const setupCache = new Map<string, ToolSetup>();
+const MAX_SETUP_CACHE = 64;
+
+/** The tools as the workflow keeps them. Static built-in specs and setups are memoized across turns. */
 export async function toolSetup(turn: ToolsTurn): Promise<ToolSetup> {
+	const autoSkills = turn.skills.filter((skill) => skill.automatic).map((skill) => skill.name);
+	const key = JSON.stringify([
+		turn.web,
+		turn.sourcesOnly,
+		turn.python,
+		turn.catalog.connectors.length > 0,
+		Boolean(turn.catalog.skills?.length),
+		Boolean(turn.workspaceId && turn.sources),
+		autoSkills,
+	]);
+	const hit = setupCache.get(key);
+	if (hit) return { specs: [...hit.specs], tokens: hit.tokens, approvable: [...hit.approvable] };
+
 	const tools = replyTools(turn);
 	const calls = new ToolCalls(tools);
-	const specs = await calls.specs();
-	return {
+	const specs: ToolSpec[] = await Promise.all(
+		Object.entries(tools).map(async ([name, item]) => {
+			if (name !== USE_SKILL) {
+				const cached = staticSpecs.get(name);
+				if (cached) return cached;
+			}
+			const spec: ToolSpec = {
+				name,
+				description: typeof item.description === "string" ? item.description : undefined,
+				inputSchema: await asSchema(item.inputSchema).jsonSchema,
+			};
+			if (name !== USE_SKILL) staticSpecs.set(name, spec);
+			return spec;
+		}),
+	);
+	const setup: ToolSetup = {
 		specs,
 		tokens: estimateTokens(specs.map(({ name, description, inputSchema }) => ({ name, description, schema: inputSchema }))),
 		approvable: Object.keys(tools).filter((name) => calls.canApprove(name)),
 	};
+	if (setupCache.size >= MAX_SETUP_CACHE) setupCache.delete(setupCache.keys().next().value!);
+	setupCache.set(key, setup);
+	return { specs: [...setup.specs], tokens: setup.tokens, approvable: [...setup.approvable] };
 }
 
 /** What to do with each call of a response (ToolCalls.plan). */

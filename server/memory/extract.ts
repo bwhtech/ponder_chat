@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { generateText, Output } from "ai";
 import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
@@ -22,8 +22,17 @@ import type { MemoryScope, MemoryTurn } from "./types.ts";
  */
 const PROMPT_PATH = new URL("./extract.md", import.meta.url);
 
+/** Cached by mtime so edits take effect without re-reading from disk on every turn. */
+let cachedPrompt: { mtimeMs: number; text: string } | undefined;
+
 /** The file ships with the code: a failure to read it is a bug, a defect. */
-const readWriterPrompt = Effect.promise(() => readFile(PROMPT_PATH, "utf8"));
+const readWriterPrompt = Effect.promise(async () => {
+	const { mtimeMs } = await stat(PROMPT_PATH);
+	if (cachedPrompt && cachedPrompt.mtimeMs === mtimeMs) return cachedPrompt.text;
+	const text = await readFile(PROMPT_PATH, "utf8");
+	cachedPrompt = { mtimeMs, text };
+	return text;
+});
 
 export const KINDS = ["fact", "project", "preference"] as const;
 export type MemoryKind = (typeof KINDS)[number];
@@ -102,9 +111,7 @@ export const makeLlmWriter = Effect.gen(function* () {
 	const model = config.memoryModel;
 
 	const write: Writer = Effect.fnUntraced(function* ({ gate, ...input }: ExtractInput & { gate: GateVerdict }) {
-		const note = [`The gate said: ${JSON.stringify(gate.reason)}`, gate.refuse.length ? `Never save: ${JSON.stringify(gate.refuse)}` : ""]
-			.filter(Boolean)
-			.join("\n");
+		const note = [`The gate said: ${JSON.stringify(gate.reason)}`, gate.refuse.length ? `Never save: ${JSON.stringify(gate.refuse)}` : ""].filter(Boolean).join("\n");
 		const { scope } = input;
 		const openRouter = yield* keys.provider;
 		const instructions = yield* readWriterPrompt;

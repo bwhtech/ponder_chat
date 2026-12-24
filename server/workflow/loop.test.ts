@@ -64,10 +64,20 @@ vi.mock("./steps.ts", () => ({
 	},
 }));
 
-const { runReply } = await import("./loop.ts");
+const { planContextMessages, runReply } = await import("./loop.ts");
 const { CreditsRanOutError } = await import("./model-call.ts");
 
-const turn: ToolsTurn = { threadId: "t1", owner: "o1", python: true, web: "search", catalog: { connectors: [], tools: [], leftOut: 0 }, skills: [], trustedPages: [], sources: false, sourcesOnly: false };
+const turn: ToolsTurn = {
+	threadId: "t1",
+	owner: "o1",
+	python: true,
+	web: "search",
+	catalog: { connectors: [], tools: [], leftOut: 0 },
+	skills: [],
+	trustedPages: [],
+	sources: false,
+	sourcesOnly: false,
+};
 const setup: ToolSetup = { specs: [{ name: "web_search", inputSchema: { type: "object" } }], tokens: 10, approvable: ["web_fetch", "create_schedule"] };
 const scheduleInput = { title: "Daily", prompt: "Say hi" } as CreateScheduleInput;
 const call = { runId: "r1", threadId: "t1", owner: "o1", modelId: "openrouter/auto", instructions: "Be kind." };
@@ -90,7 +100,17 @@ const types = (parts: ModelCallStreamPart[]) => parts.map((part) => part.type);
 const calledModels = () => fakes.asked.filter(([name]) => name === "model").map(([, model]) => model as { modelId: string; checkCredits: boolean; messages: ModelMessage[] });
 
 beforeEach(() => {
-	Object.assign(fakes, { responses: [], plans: [], asked: [], spans: [], sourceFails: false, sourceCompletes: false, connector: undefined, schedule: undefined, webSearchFails: false });
+	Object.assign(fakes, {
+		responses: [],
+		plans: [],
+		asked: [],
+		spans: [],
+		sourceFails: false,
+		sourceCompletes: false,
+		connector: undefined,
+		schedule: undefined,
+		webSearchFails: false,
+	});
 });
 
 describe("runReply", () => {
@@ -100,7 +120,10 @@ describe("runReply", () => {
 		const guardCalls: unknown[] = [];
 		const guard = {
 			estimate: { text: 5, media: 0 },
-			beforeCall: async (instructions: string, messages: ModelMessage[], options: unknown) => (guardCalls.push([instructions, options]), [...messages, { role: "user" as const, content: "trimmed" }]),
+			beforeCall: async (instructions: string, messages: ModelMessage[], options: unknown) => (
+				guardCalls.push([instructions, options]),
+				[...messages, { role: "user" as const, content: "trimmed" }]
+			),
 		};
 		await runReply({ call, messages: [{ role: "user", content: "Hi" }], tools: { ...setup, turn }, writable, maxSteps: 3, guard });
 		expect(guardCalls).toEqual([["Be kind.", { first: true, measured: 0 }]]);
@@ -138,9 +161,15 @@ describe("runReply", () => {
 		const guard = { estimate: { text: 5, media: 0 }, beforeCall: async (_: string, messages: ModelMessage[], options: unknown) => (guardCalls.push(options), messages) };
 		await runReply({ call, messages: [{ role: "user", content: "Do it all" }], tools: { ...setup, turn }, writable, maxSteps: 5, guard });
 
-		expect(guardCalls).toEqual([{ first: true, measured: 0 }, { first: false, measured: 300 }]);
+		expect(guardCalls).toEqual([
+			{ first: true, measured: 0 },
+			{ first: false, measured: 300 },
+		]);
 		const models = calledModels();
-		expect(models.map((model) => [model.modelId, model.checkCredits])).toEqual([["openrouter/auto", false], ["anthropic/claude", true]]);
+		expect(models.map((model) => [model.modelId, model.checkCredits])).toEqual([
+			["openrouter/auto", false],
+			["anthropic/claude", true],
+		]);
 		const asked = fakes.asked.map(([name]) => name);
 		for (const name of ["web_search", "web_fetch", "run_python", "connector_call", "list_schedules", "create_schedule", "sources"]) expect(asked).toContain(name);
 		expect(fakes.asked.find(([name]) => name === "connector_call")).toEqual(["connector_call", "k1", "x", {}, "o1", false, undefined]);
@@ -233,12 +262,17 @@ describe("runReply", () => {
 		const calls = [toolCall("c1", "write_artifact")];
 		fakes.plans.push([{ call: calls[0]!, ask: false, outcome: { output: "drawn", failed: false } }]);
 		fakes.responses.push(response(calls), { ...response([]), outOfCredits: true, orgLimitReached: true });
-		await expect(runReply({ call, messages: [{ role: "user", content: "More" }], tools: { ...setup, turn }, writable, maxSteps: 3 })).rejects.toThrow("Your organisation has used today's credits, so this reply stopped here.");
+		await expect(runReply({ call, messages: [{ role: "user", content: "More" }], tools: { ...setup, turn }, writable, maxSteps: 3 })).rejects.toThrow(
+			"Your organisation has used today's credits, so this reply stopped here.",
+		);
 	});
 });
 
 describe("runReply after the person answered approvals", () => {
-	const approvalMessages = async (answers: { id: string; toolName: string; approved: boolean; signed?: boolean }[], extraResults: ToolResultPart[] = []): Promise<ModelMessage[]> => {
+	const approvalMessages = async (
+		answers: { id: string; toolName: string; approved: boolean; signed?: boolean }[],
+		extraResults: ToolResultPart[] = [],
+	): Promise<ModelMessage[]> => {
 		const calls: ToolCallPart[] = answers.map(({ id, toolName }) => ({ type: "tool-call", toolCallId: id, toolName, input: { id } }));
 		const requests = await Promise.all(
 			answers.map(async ({ id, toolName, signed = true }) => ({
@@ -290,7 +324,9 @@ describe("runReply after the person answered approvals", () => {
 			["a3", "text"],
 			["a4", "execution-denied"],
 		]);
-		expect(sent.some((message) => message.role === "assistant" && typeof message.content !== "string" && message.content.some((part) => part.type === "tool-approval-request"))).toBe(false);
+		expect(
+			sent.some((message) => message.role === "assistant" && typeof message.content !== "string" && message.content.some((part) => part.type === "tool-approval-request")),
+		).toBe(false);
 	});
 
 	it("adds a new tool message when the approvals left none, and never asks again for an approved call", async () => {
@@ -314,5 +350,52 @@ describe("runReply after the person answered approvals", () => {
 		];
 		await runReply({ call, messages, tools: { ...setup, turn }, writable, maxSteps: 1 });
 		expect(parts).toEqual([]);
+	});
+});
+
+describe("planContextMessages", () => {
+	it("strips bulky history while keeping search URLs, current-turn searches, and connector approvals", () => {
+		const huge = "x".repeat(50_000);
+		const messages: ModelMessage[] = [
+			{ role: "user", content: huge },
+			{ role: "assistant", content: [toolCall("old-search", "web_search", { query: "old" }), { type: "text", text: huge }] },
+			{
+				role: "tool",
+				content: [
+					{
+						type: "tool-result",
+						toolCallId: "old-search",
+						toolName: "web_search",
+						output: { type: "json", value: { results: [{ url: "https://example.com/a", title: "A", text: huge }] } },
+					},
+					{
+						type: "tool-result",
+						toolCallId: "old-py",
+						toolName: "run_python",
+						output: { type: "text", value: huge },
+					},
+				],
+			},
+			{ role: "user", content: "now" },
+			{
+				role: "assistant",
+				content: [
+					toolCall("cur-search", "web_search", { query: "now" }),
+					toolCall("conn-1", "connector_call", { tool: "shop__note", input: { id: 1 } }),
+					{ type: "tool-approval-request", approvalId: "ap-1", toolCallId: "conn-1" },
+				],
+			},
+			{ role: "tool", content: [{ type: "tool-approval-response", approvalId: "ap-1", approved: true }] },
+		];
+		const stripped = planContextMessages(messages);
+		const serialized = JSON.stringify(stripped);
+		expect(serialized.length).toBeLessThan(1_000);
+		expect(serialized).toContain("https://example.com/a");
+		expect(serialized).toContain("cur-search");
+		expect(serialized).not.toContain("old-py");
+		// The earlier turn's assistant tool-call is dropped; only its tool-result URL stays.
+		expect(stripped.some((m) => m.role === "assistant" && Array.isArray(m.content) && m.content.some((p) => p.type === "tool-call" && p.toolCallId === "old-search"))).toBe(false);
+		expect(serialized).toContain("shop__note");
+		expect(serialized).toContain("ap-1");
 	});
 });

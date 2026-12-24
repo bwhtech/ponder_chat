@@ -1,3 +1,5 @@
+import type { Readable } from "node:stream";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { type Context, Hono } from "hono";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -10,6 +12,7 @@ import * as PonderConfig from "../config.ts";
 import { embedOriginOf, embedSameSite } from "../config.ts";
 import { describeError } from "../mcp/errors.ts";
 import * as NetGuard from "../net/NetGuard.ts";
+import { guardedRequest } from "../net/NetGuard.ts";
 import { route } from "../runtime/route.ts";
 import { withPeer } from "../tracing/http.ts";
 import * as Dashboards from "../workspaces/dashboards/Dashboards.ts";
@@ -21,6 +24,7 @@ import {
 	fromEmbedHost,
 	isDocumentRequest,
 	isServiceWorkerRequest,
+	isStaticAsset,
 	launchPage,
 	MAX_REQUEST_BODY_BYTES,
 	MAX_ROUTE_SCRIPT_BYTES,
@@ -90,7 +94,7 @@ export const embedApp = new Hono()
 				const embedHost = Option.getOrElse(config.embedHost, () => new URL(c.req.url).host);
 				const sameSite = embedSameSite(embedHost, opened.session.parentOrigin);
 				// A new session, another person or Ponder session, or another site: what the last page kept on the shared origin goes.
-				// "storage" leaves the launch cookies intact. Proxied responses already use no-store.
+				// "cache", "storage" clears cached static assets and storage while leaving the launch cookies intact.
 				const prior = yield* openSession(cookieValue(c.req.header("cookie"), SESSION_COOKIE));
 				if (
 					Option.isNone(prior) ||
@@ -98,7 +102,7 @@ export const embedApp = new Hono()
 					prior.value.userId !== opened.session.userId ||
 					prior.value.sessionId !== opened.session.sessionId
 				)
-					c.header("Clear-Site-Data", '"storage"');
+					c.header("Clear-Site-Data", '"cache", "storage"');
 				for (const cookie of launchCookies(yield* sealSession(opened.session), opened.user, opened.systemUser, sameSite)) c.header("Set-Cookie", cookie, { append: true });
 				// A path of the site only: the Dashboard's path is checked when it is saved (dashboards/paths.ts).
 				const path = opened.path.startsWith("/") && !/^\/[/\\]/.test(opened.path) ? opened.path : "/";
@@ -135,10 +139,8 @@ export const embedApp = new Hono()
 				if (!target) return c.text("Bad request", 400, policy(parent));
 				const method = c.req.method.toUpperCase();
 				const requestHeaders = upstreamHeaders(c.req.raw.headers, access.accessToken, target.host);
-				let requestInit: RequestInit;
-				if (method === "GET" || method === "HEAD" || !c.req.raw.body) {
-					requestInit = { method, headers: requestHeaders, redirect: "manual" };
-				} else {
+				let requestBody: Uint8Array | ReadableStream<Uint8Array> | null = null;
+				if (method !== "GET" && method !== "HEAD" && c.req.raw.body) {
 					const incoming = c.req.raw.body;
 					const buffered = yield* Effect.tryPromise({ try: (signal) => readBounded(incoming, MAX_REQUEST_BODY_BYTES, signal), catch: (error) => error }).pipe(
 						Effect.timeout(REQUEST_BODY_TIMEOUT),
@@ -148,13 +150,15 @@ export const embedApp = new Hono()
 						const timedOut = Cause.isTimeoutError(buffered.failure);
 						return c.text(timedOut ? "The request took too long." : "The request body could not be read.", timedOut ? 408 : 400, policy(parent));
 					}
-					requestInit =
-						buffered.success.kind === "whole"
-							? { method, headers: requestHeaders, body: buffered.success.bytes, redirect: "manual" }
-							: ({ method, headers: requestHeaders, body: buffered.success.body, redirect: "manual", duplex: "half" } as RequestInit);
+					if (buffered.success.kind === "whole") {
+						requestBody = buffered.success.bytes;
+						requestHeaders.set("content-length", String(buffered.success.bytes.byteLength));
+					} else {
+						requestBody = buffered.success.body;
+					}
 				}
 				const fetched = yield* Effect.tryPromise({
-					try: (signal) => withPeer("mcp", () => guard.fetch(target, { ...requestInit, signal })),
+					try: (signal) => withPeer("mcp", () => guardedRequest(guard, target, { method, headers: requestHeaders, body: requestBody, signal })),
 					catch: (error) => error,
 				}).pipe(Effect.timeout(UPSTREAM_TIMEOUT), Effect.result);
 				if (Result.isFailure(fetched)) {
@@ -162,47 +166,115 @@ export const embedApp = new Hono()
 					return c.text("The site could not be reached. Try again.", 502, policy(parent));
 				}
 				const upstream = fetched.success;
+				const drain = () => Effect.promise(() => upstream.body.dump({ limit: 16_384 }).catch(() => undefined));
 
-				// Revoked, or not allowed for pages (scope "mcp"): the person acts in Ponder first.
+				// Revoked, or not allowed for pages (scope "mcp"): evict cache immediately so the person acts in Ponder first.
 				if (upstream.status === 401) {
-					yield* Effect.promise(() => upstream.body?.cancel() ?? Promise.resolve());
-					if (isDocumentRequest(c.req.raw.headers, requested.pathname)) return c.html(authRequiredPage("needs_sign_in", parent), 401, policy(parent));
+					yield* Dashboards.Dashboards.use((dashboards) => dashboards.invalidateAuthz({ userId: session.userId, sharedConnectorId: session.sharedConnectorId }));
+					yield* drain();
+					if (isDocumentRequest(c.req.raw.headers, requested.pathname)) return c.html(authRequiredPage("needs_sign_in", parent, brand), 401, policy(parent));
 					const headers = downstreamHeaders(upstream.headers);
 					headers.set("Content-Security-Policy", frameAncestors(parent));
 					return new Response(null, { status: 401, headers });
 				}
 
-				const headers = downstreamHeaders(upstream.headers);
-				headers.set("Content-Security-Policy", frameAncestors(parent));
+				const contentType = upstream.headers.get("content-type");
+				const contentDisposition = upstream.headers.get("content-disposition");
+				const rewriteHtml = takesRouteScript(requested.pathname, contentType, contentDisposition);
+				const staticAsset =
+					!rewriteHtml &&
+					(method === "GET" || method === "HEAD") &&
+					(upstream.status === 200 || upstream.status === 304) &&
+					isStaticAsset(requested.pathname, contentType, contentDisposition);
 				const location = upstream.headers.get("location");
 				if (upstream.status >= 300 && upstream.status < 400 && location) {
 					const rewritten = embedLocation(location, target, embedOrigin);
 					if (!rewritten) {
-						yield* Effect.promise(() => upstream.body?.cancel() ?? Promise.resolve());
+						yield* drain();
 						return c.text("This page sends you to another site, which a Dashboard can't open.", 403, policy(parent));
 					}
+					const headers = downstreamHeaders(upstream.headers, { passthrough: !rewriteHtml });
+					headers.set("Content-Security-Policy", frameAncestors(parent));
 					headers.set("location", rewritten);
+					if (NO_BODY.has(upstream.status) || method === "HEAD") {
+						yield* drain();
+						return new Response(null, { status: upstream.status, headers });
+					}
+					return new Response(nodeToWebStream(upstream.body), { status: upstream.status, headers });
 				}
 				if (NO_BODY.has(upstream.status) || method === "HEAD") {
-					yield* Effect.promise(() => upstream.body?.cancel() ?? Promise.resolve());
+					yield* drain();
+					const headers = downstreamHeaders(upstream.headers, { passthrough: !rewriteHtml, staticAsset });
+					headers.set("Content-Security-Policy", frameAncestors(parent));
 					return new Response(null, { status: upstream.status, headers });
 				}
-				if (upstream.body && takesRouteScript(requested.pathname, upstream.headers.get("content-type"), upstream.headers.get("content-disposition"))) {
-					const body = upstream.body;
-					const page = yield* Effect.tryPromise({ try: (signal) => readPage(body, MAX_ROUTE_SCRIPT_BYTES, signal), catch: (error) => error }).pipe(
-						Effect.timeout(PAGE_READ_TIMEOUT),
-						Effect.result,
-					);
-					if (Result.isFailure(page)) {
-						yield* Effect.logWarning("embed: the Frappe site's page did not arrive:", describeError(page.failure));
-						if (Cause.isTimeoutError(page.failure)) return c.text("The site took too long to answer. Try again.", 504, policy(parent));
-						return c.text("The site could not be reached. Try again.", 502, policy(parent));
+				if (rewriteHtml) {
+					const decoded = decodeHtmlStream(upstream.body, upstream.headers.get("content-encoding"));
+					if (decoded) {
+						const headers = downstreamHeaders(upstream.headers, { passthrough: false, staticAsset: false });
+						headers.set("Content-Security-Policy", frameAncestors(parent));
+						const page = yield* Effect.tryPromise({
+							try: (signal) => readPage(nodeToWebStream(decoded), MAX_ROUTE_SCRIPT_BYTES, signal),
+							catch: (error) => error,
+						}).pipe(Effect.timeout(PAGE_READ_TIMEOUT), Effect.result);
+						if (Result.isFailure(page)) {
+							yield* Effect.logWarning("embed: the Frappe site's page did not arrive:", describeError(page.failure));
+							if (Cause.isTimeoutError(page.failure)) return c.text("The site took too long to answer. Try again.", 504, policy(parent));
+							return c.text("The site could not be reached. Try again.", 502, policy(parent));
+						}
+						// Past the limit the page goes on as it came, without the route script: the Ponder page shows the Dashboard's own path.
+						if (page.success.kind === "too_big") return new Response(page.success.body, { status: upstream.status, headers });
+						return new Response(withRouteScript(page.success.html, session.parentOrigin), { status: upstream.status, headers });
 					}
-					// Past the limit the page goes on as it came, without the route script: the Ponder page shows the Dashboard's own path.
-					if (page.success.kind === "too_big") return new Response(page.success.body, { status: upstream.status, headers });
-					return new Response(withRouteScript(page.success.html, session.parentOrigin), { status: upstream.status, headers });
 				}
-				return new Response(upstream.body, { status: upstream.status, headers });
+				const headers = downstreamHeaders(upstream.headers, { passthrough: true, staticAsset });
+				headers.set("Content-Security-Policy", frameAncestors(parent));
+				return new Response(nodeToWebStream(upstream.body), { status: upstream.status, headers });
 			}).pipe(Effect.withSpan("embed.proxy")),
 		);
 	});
+
+/** Wraps a Node Readable (undici body or decompressor) as a Web ReadableStream with backpressure and cancel propagation. */
+function nodeToWebStream(stream: Readable): ReadableStream<Uint8Array> {
+	let settled = false;
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			stream.on("data", (chunk: Uint8Array | string) => {
+				if (settled) return;
+				controller.enqueue(chunk instanceof Uint8Array ? chunk : Buffer.from(chunk));
+				if ((controller.desiredSize ?? 0) <= 0) stream.pause();
+			});
+			stream.once("end", () => {
+				if (settled) return;
+				settled = true;
+				controller.close();
+			});
+			stream.once("error", (error) => {
+				if (settled) return;
+				settled = true;
+				controller.error(error);
+			});
+		},
+		pull() {
+			if (!settled) stream.resume();
+		},
+		cancel() {
+			settled = true;
+			stream.destroy();
+		},
+	});
+}
+
+/** Decompresses an HTML upstream body when the server sent a supported encoding, or returns null for unknown encodings. */
+function decodeHtmlStream(raw: Readable, encoding: string | null): Readable | null {
+	const normalized = (encoding ?? "").trim().toLowerCase();
+	if (!normalized || normalized === "identity") return raw;
+	const transform =
+		normalized === "gzip" || normalized === "x-gzip" ? createGunzip() : normalized === "br" ? createBrotliDecompress() : normalized === "deflate" ? createInflate() : null;
+	if (!transform) return null;
+	raw.on("error", (error) => transform.destroy(error));
+	transform.on("close", () => {
+		if (!raw.destroyed) raw.destroy();
+	});
+	return raw.pipe(transform);
+}

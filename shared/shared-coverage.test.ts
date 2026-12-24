@@ -16,6 +16,7 @@ import { teamRoleName } from "./team-role.ts";
 import { THREAD_CHANGED } from "./replies.ts";
 import { nameFromFirstMessage } from "./thread-name.ts";
 import { keptMode, latestWebChoice, RESEARCH_MODEL, webChoiceOf, webModeFor } from "./web-mode.ts";
+import { OFFER_WEB_SEARCH, WEB_FETCH, WEB_SEARCH } from "./web-tools.ts";
 import { MAX_INSTRUCTIONS } from "./workspaces.ts";
 
 describe("names", () => {
@@ -48,6 +49,7 @@ describe("shared names and limits", () => {
 	it("are the ones both sides use", () => {
 		expect(ARTIFACT_CDNS.every((cdn) => cdn.startsWith("https://"))).toBe(true);
 		expect([CONNECTOR_SEARCH, CONNECTOR_CALL, CONNECTOR_SKILL]).toEqual(["connector_search", "connector_call", "connector_skill"]);
+		expect([WEB_SEARCH, WEB_FETCH, OFFER_WEB_SEARCH]).toEqual(["web_search", "web_fetch", "offer_web_search"]);
 		expect(THREAD_CHANGED).toBe("data-thread-changed");
 		expect(MAX_INSTRUCTIONS).toBe(20_000);
 	});

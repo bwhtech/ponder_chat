@@ -20,6 +20,7 @@ import { SearchFailed, type SearchBackend, type SearchReply, type SearchResult }
 const NAME = "openrouter";
 const MAX_RESULTS = 6;
 const MAX_TEXT = 3_000;
+const MAX_TOKENS = 64;
 const TIMEOUT = "45 seconds";
 
 /** Lenient: a field OpenRouter leaves out, or sends as null, changes nothing. */
@@ -34,7 +35,11 @@ const Completion = Schema.Struct({
 			Schema.Array(
 				Schema.Struct({
 					message: Schema.optional(
-						Schema.NullOr(Schema.Struct({ annotations: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ type: Schema.String, url_citation: Schema.optional(Schema.NullOr(Citation)) })))) })),
+						Schema.NullOr(
+							Schema.Struct({
+								annotations: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ type: Schema.String, url_citation: Schema.optional(Schema.NullOr(Citation)) })))),
+							}),
+						),
 					),
 				}),
 			),
@@ -55,7 +60,7 @@ export const make = Effect.gen(function* () {
 	const model = config.searchModel;
 	const failed = (cause: unknown) => new SearchFailed({ backend: NAME, cause });
 
-	const complete = Effect.fnUntraced(function* (query: string) {
+	const ask = Effect.fnUntraced(function* (query: string, disableReasoning: boolean) {
 		const request = HttpClientRequest.post(openRouter.url("v1/chat/completions")).pipe(
 			HttpClientRequest.bearerToken(yield* keys.key),
 			HttpClientRequest.bodyJsonUnsafe({
@@ -65,18 +70,32 @@ export const make = Effect.gen(function* () {
 					{ role: "user", content: query },
 				],
 				tools: [{ type: "openrouter:web_search", parameters: { engine: "exa", max_results: MAX_RESULTS, max_uses: 1 } }],
-				provider: OpenRouter.privateRoutingBody,
+				max_tokens: MAX_TOKENS,
+				...(disableReasoning ? { reasoning: { effort: "none" } } : {}),
+				provider: { ...OpenRouter.privateRoutingBody, sort: "throughput" },
 				usage: { include: true },
 			}),
 		);
 		// The timeout covers the answer and the reading of its body.
-		const { status, body } = yield* Effect.gen(function* () {
+		return yield* Effect.gen(function* () {
 			const response = yield* client.execute(request);
 			const json = yield* response.json.pipe(Effect.option);
 			return { status: response.status, body: Option.getOrElse(Option.flatMap(json, decodeCompletion), (): Completion => ({})) };
-		}).pipe(Effect.timeout(TIMEOUT), Effect.catchTags({ HttpClientError: (error) => Effect.fail(failed(error.reason.cause)), TimeoutError: (error) => Effect.fail(failed(error)) }));
-		if (status < 200 || status >= 300 || body.error) return yield* new SearchFailed({ backend: NAME, status });
-		return body;
+		}).pipe(
+			Effect.timeout(TIMEOUT),
+			Effect.catchTags({ HttpClientError: (error) => Effect.fail(failed(error.reason.cause)), TimeoutError: (error) => Effect.fail(failed(error)) }),
+		);
+	});
+
+	const complete = Effect.fnUntraced(function* (query: string) {
+		const disableReasoning = OpenRouter.canDisableReasoning(model);
+		let outcome = yield* ask(query, disableReasoning);
+		if (disableReasoning && (outcome.status < 200 || outcome.status >= 300 || outcome.body.error) && OpenRouter.isMandatoryReasoningError(outcome.body.error?.message ?? "")) {
+			OpenRouter.rememberMandatoryReasoning(model);
+			outcome = yield* ask(query, false);
+		}
+		if (outcome.status < 200 || outcome.status >= 300 || outcome.body.error) return yield* new SearchFailed({ backend: NAME, status: outcome.status });
+		return outcome.body;
 	});
 
 	const search = Effect.fn("OpenRouterSearch.search")(function* (query: string) {

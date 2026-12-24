@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown, SidebarItem, SidebarLabel } from "frappe-ui";
-import { computed } from "vue";
+import { computed, nextTick, ref, TransitionGroup } from "vue";
 import type { WorkspaceDashboardSidebarItem } from "../../shared/dashboards";
 import { dashboardsFeature } from "../account";
 import { prefetchWorkspaceChats } from "../threads";
@@ -57,7 +57,48 @@ const treeOf = (workspace: WorkspaceSummary) => (dashboardsFeature.value.enabled
 const isOpenDashboard = (workspace: WorkspaceSummary, dashboard: WorkspaceDashboardSidebarItem) =>
 	Boolean(props.highlightDashboard) && workspace.id === openWorkspace.value?.id && (openDashboardKey.value === dashboard.slug || openDashboardKey.value === dashboard.id);
 
+const FLIP_LIMIT = 20;
+const LIST_TRANSITION = {
+	tag: "div",
+	leaveActiveClass: "absolute inset-x-0 transition-opacity duration-150 ease-out-strong motion-reduce:transition-none",
+	leaveToClass: "opacity-0",
+	enterActiveClass: "transition-[opacity,transform] duration-200 ease-out-strong motion-reduce:transition-none",
+	enterFromClass: "-translate-y-1 opacity-0",
+	moveClass: "transition-transform duration-200 ease-out-strong motion-reduce:transition-none",
+};
+
+const activeMenuId = ref<string | null>(null);
+const openMenuId = ref<string | null>(null);
+const isMenuMounted = (id: string) => activeMenuId.value === id || openMenuId.value === id;
+
+function mountMenu(id: string, focusBack?: HTMLElement | null) {
+	const wasMounted = isMenuMounted(id);
+	activeMenuId.value = id;
+	if (!wasMounted && focusBack) {
+		const row = focusBack.closest('[data-slot="sidebar-item"]');
+		void nextTick(() => row?.querySelector<HTMLButtonElement>('[data-slot="row-menu-trigger"]')?.focus());
+	}
+}
+
+function openMenu(id: string) {
+	activeMenuId.value = id;
+	openMenuId.value = id;
+}
+
+function onMenuOpen(id: string, open: boolean) {
+	if (open) {
+		activeMenuId.value = id;
+		openMenuId.value = id;
+	} else if (openMenuId.value === id) {
+		openMenuId.value = null;
+	}
+}
+
+const TRIGGER_CLASS =
+	"relative flex h-6 w-10 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-[color,opacity] duration-150 ease-out-strong after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:after:-inset-y-2.5 hover:text-ink-gray-8 focus-visible:opacity-100 active:text-ink-gray-9 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100";
+
 function prefetch(workspace: WorkspaceSummary) {
+	mountMenu(workspace.id);
 	prefetchWorkspace(workspace);
 	prefetchWorkspaceChats(workspace.id);
 }
@@ -102,16 +143,12 @@ function prefetch(workspace: WorkspaceSummary) {
 				</div>
 			</div>
 		</Transition>
-		<!-- A new or newly pinned workspace slides in at the top; the others move down: the chat rows' motion. -->
-		<TransitionGroup
+		<!-- A new or newly pinned workspace slides in at the top; skip FLIP on large lists to avoid forced layout reads. -->
+		<component
+			:is="workspaces.length <= FLIP_LIMIT ? TransitionGroup : 'div'"
 			v-if="workspacesLoaded && workspaces.length"
-			tag="div"
+			v-bind="workspaces.length <= FLIP_LIMIT ? LIST_TRANSITION : undefined"
 			class="relative space-y-0.5"
-			leave-active-class="absolute inset-x-0 transition-opacity duration-150 ease-out-strong motion-reduce:transition-none"
-			leave-to-class="opacity-0"
-			enter-active-class="transition-[opacity,transform] duration-200 ease-out-strong motion-reduce:transition-none"
-			enter-from-class="-translate-y-1 opacity-0"
-			move-class="transition-transform duration-200 ease-out-strong motion-reduce:transition-none"
 		>
 			<div v-for="workspace in workspaces" :key="workspace.id" data-slot="workspace-tree-item">
 				<SidebarItem
@@ -150,18 +187,27 @@ function prefetch(workspace: WorkspaceSummary) {
 								aria-hidden="true"
 							/>
 						</button>
-						<Dropdown :options="menu(workspace)" align="end">
+						<Dropdown v-if="isMenuMounted(workspace.id)" :open="openMenuId === workspace.id" :options="menu(workspace)" align="end" @update:open="onMenuOpen(workspace.id, $event)">
 							<template #trigger>
-								<button
-									type="button"
-									class="relative flex h-6 w-10 items-center justify-center rounded-4 text-ink-gray-5 opacity-0 transition-[color,opacity] duration-150 ease-out-strong after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:after:-inset-y-2.5 hover:text-ink-gray-8 focus-visible:opacity-100 active:text-ink-gray-9 aria-expanded:opacity-100 data-[state=open]:opacity-100 group-hover/sidebar-item:opacity-100 group-focus-within/sidebar-item:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100"
-									:class="{ 'opacity-100': isOpen(workspace) }"
-									:aria-label="`Actions for “${workspace.name}”`"
-								>
+								<button type="button" data-slot="row-menu-trigger" :class="[TRIGGER_CLASS, { 'opacity-100': isOpen(workspace) }]" :aria-label="`Actions for “${workspace.name}”`">
 									<span class="lucide-ellipsis size-4" aria-hidden="true" />
 								</button>
 							</template>
 						</Dropdown>
+						<button
+							v-else
+							type="button"
+							data-slot="row-menu-trigger"
+							aria-haspopup="menu"
+							aria-expanded="false"
+							:class="[TRIGGER_CLASS, { 'opacity-100': isOpen(workspace) }]"
+							:aria-label="`Actions for “${workspace.name}”`"
+							@pointerenter="mountMenu(workspace.id)"
+							@focus="mountMenu(workspace.id, $event.currentTarget as HTMLElement)"
+							@click.stop="openMenu(workspace.id)"
+						>
+							<span class="lucide-ellipsis size-4" aria-hidden="true" />
+						</button>
 					</template>
 				</SidebarItem>
 				<!-- The Dashboards fold up and down in a grid row (0fr ↔ 1fr); folded, they take no focus. -->
@@ -194,6 +240,6 @@ function prefetch(workspace: WorkspaceSummary) {
 					</div>
 				</div>
 			</div>
-		</TransitionGroup>
+		</component>
 	</section>
 </template>

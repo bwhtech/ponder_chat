@@ -132,6 +132,7 @@ let unsent = "";
 const { messages, sendMessage, addToolApprovalResponse, status, error, stop, regenerate, resumeStream } = useLazyChat(
 	({ WorkflowChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses }) => ({
 		id: props.threadId,
+		throttle: 32,
 		// Each reply is a durable workflow run on the server. When the connection drops before
 		// the reply ends (a server restart, a flaky network), the transport reconnects to the
 		// run and picks up where it left off. The model goes with every request.
@@ -282,9 +283,9 @@ const askIn = computed(() => workspace.summary.value?.name);
 const placeholder = computed(() => (webTools.research.value ? "Ask a research question" : withSkillsHint(askIn.value ? `Ask in ${askIn.value}` : `Message ${appName.value}`)));
 
 /** The skills the person asked for in the message this reply answers, for the line above the reply. */
-function askedSkills(message: UIMessage) {
+function askedSkills(message: UIMessage, messageIndex: number) {
 	if (message.role !== "assistant") return [];
-	return chosenSkills(messages.value[messages.value.indexOf(message) - 1]);
+	return chosenSkills(messages.value[messageIndex - 1]);
 }
 
 // The replies' tool steps show and label themselves through ToolContext.vue, in the transcript, which
@@ -616,16 +617,18 @@ function textOf(message: UIMessage | undefined) {
 	return (message?.parts ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 }
 
+const EMPTY_PROMPTS: readonly string[] = [];
+
 /** What to ask next, under the newest reply while nothing else is on its way. */
 function nextPromptsFor(message: UIMessage) {
 	const shown = nextPrompts.shown.value;
-	if (shown?.messageId !== message.id || message !== lastMessage.value || busy.value || queue.items.value.length) return [];
-	return outOfCredits.value || workspace.lostAccess.value ? [] : shown.suggestions;
+	if (shown?.messageId !== message.id || message !== lastMessage.value || busy.value || queue.items.value.length) return EMPTY_PROMPTS;
+	return outOfCredits.value || workspace.lostAccess.value ? EMPTY_PROMPTS : shown.suggestions;
 }
 
 /** What a reply used, for the line under it: "Sources only", "Sources + web" or "Deep research". */
-function replyWeb(message: UIMessage) {
-	return webLabel(askedWith(messages.value, message), Boolean(workspace.chosen.value));
+function replyWeb(message: UIMessage, messageIndex: number) {
+	return webLabel(askedWith(messages.value, message, messageIndex), Boolean(workspace.chosen.value));
 }
 
 /**
@@ -752,9 +755,9 @@ function replyText(message: UIMessage) {
  * The chat's model, under a reply it wrote. Under Auto, the model Auto picked, once the server names it (`answeredBy`).
  * Not under deep research's, which Perplexity's research model wrote: its line says "Deep research".
  */
-function replyModel(message: UIMessage) {
+function replyModel(message: UIMessage, messageIndex: number) {
 	const { model: id, answeredBy } = (message.metadata ?? {}) as { model?: string; answeredBy?: string };
-	if (askedWith(messages.value, message)?.web === "research") return undefined;
+	if (askedWith(messages.value, message, messageIndex)?.web === "research") return undefined;
 	if (id && isAuto(id)) return answeredBy ? (modelName(answeredBy) ?? answeredBy) : undefined;
 	return id ? (modelName(id) ?? id) : undefined;
 }
@@ -789,8 +792,27 @@ function replyModelId(message: UIMessage) {
 						<Button variant="ghost" size="sm" icon-left="lucide-chevrons-up" @click="showEarlier"> Show earlier messages ({{ firstShown }}) </Button>
 					</ConversationItem>
 					<ConversationItem
-						v-for="message in shownMessages"
+						v-for="(message, index) in shownMessages"
 						:key="message.id"
+						v-memo="[
+							message,
+							messages[firstShown + index - 1],
+							isStreaming(message),
+							editing?.id === message.id ? editing.text : null,
+							message === lastMessage ? (thinking ? thinkingText : true) : false,
+							message.id === lastReplyId,
+							message.id === lastPromptId,
+							busy && (message === lastMessage || message.id === lastReplyId || message.id === lastPromptId),
+							outOfCredits,
+							workspace.lostAccess.value,
+							workspace.chosen.value,
+							models.length,
+							feedback.byMessage.value.get(message.id),
+							remembered.get(message.id),
+							nextPromptsFor(message),
+							message.id === summarized,
+							Boolean(error || failedBefore) && message === lastMessage,
+						]"
 						:message-id="message.id"
 						:scroll-anchor="message.role === 'user'"
 						:data-new="shownAtStart.has(message.id) ? undefined : message.role"
@@ -803,9 +825,9 @@ function replyModelId(message: UIMessage) {
 									class="flex max-w-full flex-wrap justify-end gap-1.5 self-end"
 								>
 									<SkillChip v-for="name in chosenSkills(message)" :key="name" :name="name" />
-									<CitationChip v-for="(citation, index) in chosenCitations(message)" :key="`quote-${index}`" :citation="citation" @reveal="revealQuote(citation)" />
+									<CitationChip v-for="(citation, citeIndex) in chosenCitations(message)" :key="`quote-${citeIndex}`" :citation="citation" @reveal="revealQuote(citation)" />
 								</div>
-								<p v-for="name in askedSkills(message)" :key="name" data-slot="asked-skill" class="flex items-center gap-1.5 text-p-sm text-ink-gray-6">
+								<p v-for="name in askedSkills(message, firstShown + index)" :key="name" data-slot="asked-skill" class="flex items-center gap-1.5 text-p-sm text-ink-gray-6">
 									<span class="lucide-sparkles size-3.5 shrink-0" aria-hidden="true" />
 									<span
 										>Used skill <span class="text-ink-gray-7">{{ skillTitle(name) }}</span> · You asked for it</span
@@ -815,7 +837,7 @@ function replyModelId(message: UIMessage) {
 								<div class="contents" :data-cite-source="message.role === 'assistant' && !isStreaming(message) ? message.id : undefined">
 									<MessageParts
 										v-if="editing?.id !== message.id"
-										:message="withoutRecoveredFailures(message, messages[messages.indexOf(message) - 1], isStreaming(message))"
+										:message="withoutRecoveredFailures(message, messages[firstShown + index - 1], isStreaming(message))"
 										:streaming="isStreaming(message)"
 										:reasoning-duration="reasoningSeconds"
 										@approve="answerApproval($event, true)"
@@ -833,12 +855,7 @@ function replyModelId(message: UIMessage) {
 									<Button variant="outline" size="sm" icon-left="lucide-globe" class="touch-target" @click="searchWebOnce">Search the web for this</Button>
 								</div>
 								<!-- The person's message: when it was sent, Edit and Copy, on hover or focus, and always on touch. -->
-								<MessageActions
-									v-if="message.role === 'user' && editing?.id !== message.id && textOf(message)"
-									show-on-hover
-									data-slot="prompt-actions"
-									class="!mr-0 self-end"
-								>
+								<MessageActions v-if="message.role === 'user' && editing?.id !== message.id && textOf(message)" show-on-hover data-slot="prompt-actions" class="!mr-0 self-end">
 									<time v-if="sentAt(message)" :datetime="sentAt(message)" :title="dayAndTime(sentAt(message)!)" class="pr-1 text-xs text-ink-gray-5" data-slot="prompt-time">{{
 										clockTime(sentAt(message)!)
 									}}</time>
@@ -851,29 +868,32 @@ function replyModelId(message: UIMessage) {
 									/>
 									<MessageCopyAction :value="textOf(message)" />
 								</MessageActions>
-								<MessageActions
-									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
-									:show-on-hover="message.id !== lastReplyId"
-									data-reply-actions
-								>
+								<MessageActions v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)" :show-on-hover="message.id !== lastReplyId" data-reply-actions>
 									<!-- The newest reply keeps its row in view; older ones show it on hover or focus, and always on touch. -->
 									<span data-slot="reply-buttons" class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2">
 										<MessageCopyAction :value="replyText(message)" />
 										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
 										<MessageAction v-if="canRetry(message)" label="Retry" icon="lucide-refresh-cw" data-slot="reply-retry" @click="regenerate()" />
 									</span>
-									<span v-if="replyModel(message)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{ replyModel(message) }}</span>
-									<span v-if="replyWeb(message)" class="pr-1 text-p-sm text-ink-gray-6" :class="{ 'ml-1': !replyModel(message) }" data-slot="reply-web"
-										><span v-if="replyModel(message)" aria-hidden="true">· </span>{{ replyWeb(message) }}</span
+									<span v-if="replyModel(message, firstShown + index)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{
+										replyModel(message, firstShown + index)
+									}}</span>
+									<span
+										v-if="replyWeb(message, firstShown + index)"
+										class="pr-1 text-p-sm text-ink-gray-6"
+										:class="{ 'ml-1': !replyModel(message, firstShown + index) }"
+										data-slot="reply-web"
+										><span v-if="replyModel(message, firstShown + index)" aria-hidden="true">· </span>{{ replyWeb(message, firstShown + index) }}</span
 									>
 									<time
 										v-if="sentAt(message)"
 										:datetime="sentAt(message)"
 										:title="dayAndTime(sentAt(message)!)"
 										class="pr-1 text-p-sm text-ink-gray-6"
-										:class="{ 'ml-1': !replyModel(message) && !replyWeb(message) }"
+										:class="{ 'ml-1': !replyModel(message, firstShown + index) && !replyWeb(message, firstShown + index) }"
 										data-slot="reply-time"
-										><span v-if="replyModel(message) || replyWeb(message)" aria-hidden="true">· </span>{{ clockTime(sentAt(message)!) }}</time
+										><span v-if="replyModel(message, firstShown + index) || replyWeb(message, firstShown + index)" aria-hidden="true">· </span
+										>{{ clockTime(sentAt(message)!) }}</time
 									>
 								</MessageActions>
 								<div

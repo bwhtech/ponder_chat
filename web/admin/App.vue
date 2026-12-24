@@ -59,10 +59,33 @@ const MORE = [
 ];
 const inMore = computed(() => MORE.some((item) => route.path === item.route || route.path.startsWith(`${item.route}/`)));
 
-// The sidebar's counts: on each page change, and every minute for requests that come in.
-watch([isAdmin, () => route.path], ([admin]) => admin && void refreshCounts(), { immediate: true });
-const timer = setInterval(() => isAdmin.value && void refreshCounts(), 60_000);
-onBeforeUnmount(() => clearInterval(timer));
+// The sidebar's counts: on page changes (throttled to a 15s TTL), every minute while visible,
+// and on visibility catch-up when returning to the tab.
+const COUNTS_TTL_MS = 15_000;
+let lastCountsAt = -Infinity;
+let missedCountsPoll = false;
+function maybeRefreshCounts(force = false) {
+	if (!isAdmin.value) return;
+	if (document.hidden) {
+		missedCountsPoll = true;
+		return;
+	}
+	const now = Date.now();
+	if (!force && now - lastCountsAt < COUNTS_TTL_MS) return;
+	lastCountsAt = now;
+	missedCountsPoll = false;
+	void refreshCounts();
+}
+watch([isAdmin, () => route.path], ([admin]) => admin && maybeRefreshCounts(), { immediate: true });
+const timer = setInterval(() => maybeRefreshCounts(true), 60_000);
+const onVisibilityChange = () => {
+	if (!document.hidden && missedCountsPoll) maybeRefreshCounts(true);
+};
+document.addEventListener("visibilitychange", onVisibilityChange);
+onBeforeUnmount(() => {
+	clearInterval(timer);
+	document.removeEventListener("visibilitychange", onVisibilityChange);
+});
 </script>
 
 <template>
