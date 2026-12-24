@@ -13,6 +13,9 @@ import { toastsListen } from "./toasts";
  * cover Send: `--toast-offset-bottom` is frappe-ui's lift for that, measured as each toast comes.
  * A phone's message box takes the whole width, with the keyboard under it: there they show at
  * the top, 8px under the page's header (48px); vue-sonner adds the safe area itself.
+ *
+ * An open dialog turns off taps on the rest of the page and closes on a tap outside it. Toasts
+ * lie over it, so they take their own taps, and those stay here, as in DialogFrame.vue.
  */
 const PHONE = { position: "top-center", offset: { top: "calc(env(safe-area-inset-top) + 56px)" }, mobileOffset: { top: "56px" } };
 /** frappe-ui's toast: its width, its distance from the window's edges, and a one-line toast's height. */
@@ -50,7 +53,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-	<div ref="host" class="contents">
+	<div ref="host" class="contents [&_[data-sonner-toast]]:pointer-events-auto" @pointerdown.stop>
 		<ToastProvider v-bind="phone ? PHONE : {}" />
 	</div>
 </template>
