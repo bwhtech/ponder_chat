@@ -19,6 +19,7 @@ const parts = vi.hoisted(() => {
 		"CiteSelection",
 		"CompactionDivider",
 		"ReplyFeedback",
+		"ReplySourcesButton",
 		"SkillChip",
 		"ToolContext",
 	];
@@ -59,6 +60,7 @@ describe("transcript-parts", () => {
 			CiteSelection: module.CiteSelection,
 			CompactionDivider: module.CompactionDivider,
 			ReplyFeedback: module.ReplyFeedback,
+			ReplySourcesButton: module.ReplySourcesButton,
 			SkillChip: module.SkillChip,
 			ToolContext: module.ToolContext,
 		};

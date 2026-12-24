@@ -16,6 +16,7 @@ import {
 	viewDocumentDetails,
 	viewFile,
 	viewInPanel,
+	viewReplySources,
 	viewWorkspaceChats,
 	viewWorkspaceSources,
 } from "./panel";
@@ -128,6 +129,19 @@ describe("web/side-panel/panel", () => {
 		expect(panelBack.value).toBeNull();
 		closePanel();
 		expect(panelItem.value).toBeNull();
+	});
+
+	it("returns from a cited page to the reply's sources, and from nothing else", () => {
+		const page = { workspaceId: "w1", sourceId: "s1", sourceName: "Guide.pdf", page: 3, quotes: [] };
+		viewReplySources({ messageId: "m1", sources: { cited: [], found: [], documents: [] }, total: 0, workspaceId: "w1" });
+		viewCitedPage(page);
+		viewCitedPage({ ...page, page: 4 });
+		expect(panelBack.value).toMatchObject({ key: "reply-sources:m1" });
+		returnToSources();
+		expect(panelItem.value).toMatchObject({ key: "reply-sources:m1" });
+
+		viewFile({ url: "/a.pdf", name: "a.pdf", mediaType: "application/pdf" });
+		expect(panelBack.value).toBeNull();
 	});
 
 	it("restores focus to opener when focus was lost or inside side-panel, but not when moved elsewhere", async () => {

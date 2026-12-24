@@ -5,6 +5,7 @@ import TextColumn from "./TextColumn.vue";
 import TextLines from "./TextLines.vue";
 import { computed, onMounted } from "vue";
 import { ARTIFACT_LOOK, FILE_LOOK, panelStandIn } from "./look";
+import { count } from "../numbers";
 import PdfPagesPlaceholder from "./PdfPagesPlaceholder.vue";
 import { closePanel, fileKind, panelItem } from "./panel";
 import DocumentDetailsPlaceholder from "../workspaces/DocumentDetailsPlaceholder.vue";
@@ -60,6 +61,17 @@ const header = computed(() => {
 			ink: "text-ink-gray-6",
 			inset: false,
 			kind: "chats" as const,
+		};
+	}
+	if (item?.type === "reply-sources") {
+		return {
+			title: "Sources of this reply",
+			label: "Sources of this reply",
+			meta: count(item.reply.total),
+			icon: "lucide-globe",
+			ink: "text-ink-gray-6",
+			inset: false,
+			kind: "sources" as const,
 		};
 	}
 	if (item?.type === "page") {

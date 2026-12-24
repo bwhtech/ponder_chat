@@ -1,4 +1,5 @@
 import { slideCount, standaloneDeck } from "../artifacts/slides";
+import { count } from "../numbers";
 import { ARTIFACT_LOOK, FILE_LOOK } from "./look";
 import { fileKind, type Artifact, type PanelItem, type ViewedFile } from "./panel";
 
@@ -22,6 +23,17 @@ export function panelHeader(item: PanelItem | null, rows: number | null): PanelH
 	if (item?.type === "details") return detailsHeader(item.details.document.name, item.details.document.mediaType);
 	if (item?.type === "sources") return sourcesHeader(item.sources.workspaceName);
 	if (item?.type === "chats") return chatsHeader(item.chats.workspaceName, item.chats.chats().length);
+	if (item?.type === "reply-sources")
+		return {
+			title: "Sources of this reply",
+			label: "Sources of this reply",
+			icon: "lucide-globe",
+			ink: "text-ink-gray-6",
+			meta: count(item.reply.total),
+			copyLabel: "",
+			download: null,
+			inset: false,
+		};
 	if (item?.type === "page")
 		return {
 			title: item.page.sourceName,

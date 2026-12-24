@@ -582,6 +582,7 @@ vi.mock("./transcript-parts", () => ({
 	MessageParts: transcriptStubs.MessageParts,
 	NamedPages: transcriptStubs.NamedPages,
 	ReplyFeedback: transcriptStubs.ReplyFeedback,
+	ReplySourcesButton: { render: () => null },
 	SkillChip: transcriptStubs.SkillChip,
 	ToolContext: transcriptStubs.ToolContext,
 	transcriptReady,
