@@ -129,7 +129,9 @@ export class Documents extends Context.Service<
 	}
 >()("ponder/workspaces/Documents") {}
 
-const REFRESH_TTL_MS = 2_000;
+// Short enough to never suppress WorkspacePage's 2s POLL_FIRST_MS or 1s sweeps after a recent refresh;
+// concurrent callers are already coalesced by `refreshInFlight`.
+const REFRESH_TTL_MS = 500;
 const REFRESH_TIMEOUT = "5 seconds";
 const PAGE_CACHE_TTL_MS = 60_000;
 const PAGE_CACHE_MAX_ENTRIES = 20;
