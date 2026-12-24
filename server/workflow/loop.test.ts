@@ -238,6 +238,19 @@ describe("runReply", () => {
 		expect(parts[1]).toEqual({ type: "tool-approval-request", approvalId: "approval-c1", toolCallId: "c1", signature });
 	});
 
+	it("ends the reply at the model's questions, with no approval to sign", async () => {
+		const { parts, writable } = sink();
+		const calls = [toolCall("c1", "ask_user"), toolCall("c2", "write_artifact")];
+		fakes.plans.push([
+			{ call: calls[0]!, ask: true, answers: true },
+			{ call: calls[1]!, ask: false, outcome: { output: "drawn", failed: false } },
+		]);
+		fakes.responses.push(response(calls));
+		await runReply({ call, messages: [{ role: "user", content: "Plan a trip" }], tools: { ...setup, turn }, writable, maxSteps: 3 });
+		expect(types(parts)).toEqual(["tool-result"]);
+		expect(calledModels()).toHaveLength(1);
+	});
+
 	it("stops after maxSteps model calls", async () => {
 		const { writable } = sink();
 		const calls = [toolCall("c1", "write_artifact")];

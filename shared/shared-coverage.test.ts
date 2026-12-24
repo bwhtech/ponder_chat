@@ -85,7 +85,7 @@ describe("the web choice", () => {
 describe("closeOpenCalls", () => {
 	const reply = (parts: unknown[]): UIMessage => ({ id: "a1", role: "assistant", parts: parts as UIMessage["parts"] });
 
-	it("denies unanswered approvals and errors cut-off calls, leaving the rest", () => {
+	it("denies unanswered approvals, and errors unanswered questions and cut-off calls, leaving the rest", () => {
 		const user: UIMessage = { id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] };
 		const messages = [
 			user,
@@ -106,7 +106,8 @@ describe("closeOpenCalls", () => {
 		expect(parts[2]).toMatchObject({ state: "output-error" });
 		expect(JSON.stringify(parts[2])).toMatch(/"errorText":"Stopped before it finished/);
 		expect(parts[3]).toMatchObject({ state: "output-error" });
-		expect(parts.slice(4)).toEqual(messages[1]?.parts.slice(4));
+		expect(parts[5]).toMatchObject({ state: "output-error", errorText: "The person sent a new message instead of answering." });
+		expect([parts[4], parts[6]]).toEqual([messages[1]?.parts[4], messages[1]?.parts[6]]);
 	});
 
 	it("changes nothing when the last message is the person's, or has no open call", () => {

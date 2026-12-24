@@ -1,4 +1,5 @@
 import { isToolUIPart, type UIMessage } from "ai";
+import { ASK_USER_PART } from "../../shared/ask-user.ts";
 import { closeOpenCalls } from "../../shared/open-calls.ts";
 
 /**
@@ -84,7 +85,9 @@ function keep(own: UIMessage, sent: UIMessage, { reply, tail }: { reply: boolean
 		}
 		const answer = answers.get(part.toolCallId);
 		if (!answer && !reply) return undefined;
-		parts.push(answer && OPEN.has(part.state) && answer.type === part.type ? answer : part);
+		const taken = answer && OPEN.has(part.state) && answer.type === part.type ? answer : part;
+		// The questions stay as the model asked them: the page gives the answers only.
+		parts.push(taken.type === ASK_USER_PART && part.state === "input-available" ? ({ ...taken, input: part.input } as typeof part) : taken);
 	}
 	return { ...own, parts };
 }

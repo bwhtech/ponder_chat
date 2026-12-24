@@ -324,7 +324,7 @@ const make = Effect.gen(function* () {
 	 * answers again, and a signal to load the thread as it is saved (THREAD_CHANGED).
 	 */
 	const answeredAgain = Effect.fnUntraced(function* (threadId: string, owner: string, asked: UIMessage, answers: Answer[]) {
-		yield* Effect.logWarning(`replies: thread ${threadId} answered approvals that were used already or are not asked; nothing runs`);
+		yield* Effect.logWarning(`replies: thread ${threadId} answered approvals or questions that were used already or are not asked; nothing runs`);
 		let [messages, latestOpt] = yield* Effect.all([threads.load(threadId), runs.latest(threadId)], { concurrency: "unbounded" });
 		const latest = Option.getOrUndefined(latestOpt);
 		if (!latest || latest.finished) {
@@ -712,7 +712,7 @@ function replyOf(run: ThreadRun | undefined) {
 	return run && (run.continued?.messageId ?? messageIdFor(run.runId));
 }
 
-/** A thread that ends on an assistant message carries on that message (an approval was answered). */
+/** A thread that ends on an assistant message carries on that message (an approval or questions were answered). */
 function continuedFrom(messages: UIMessage[]): Continued | null {
 	const last = messages.at(-1);
 	return last?.role === "assistant" ? { messageId: last.id, baseParts: last.parts.length } : null;

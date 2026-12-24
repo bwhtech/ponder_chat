@@ -43,6 +43,7 @@ vi.mock("workflow", async (importOriginal) => {
 	return { ...workflow, getStepMetadata: () => ({ attempt: fakes.attempt }), getWorkflowMetadata: () => ({ workflowRunId: "wrun_TEST" }) };
 });
 vi.mock("./reply-tools.ts", () => ({
+	isUnattended: () => false,
 	systemPrompt: (turn: ChatTurn, context: { guidance: string; sourcesOnly: boolean }) => `system for ${turn.threadId}: ${context.guidance}; sourcesOnly=${context.sourcesOnly}`,
 	toolSetup: async (turn: unknown) => (record("toolSetup", turn), { specs: [], tokens: 42, approvable: [] }),
 	planToolCalls: async (...args: unknown[]) => (record("planToolCalls", ...args), [{ planned: true }]),

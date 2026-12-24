@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { compacting } from "./compaction";
 import { waitingOnPerson } from "./message-queue";
 import { STANDING_TOOLS } from "./tool-lines";
+import { ASK_USER } from "../shared/ask-user";
 import { latestWebChoice } from "../shared/web-mode";
 
 /**
@@ -80,7 +81,8 @@ function moving(last: UIMessage | undefined) {
 	return false;
 }
 
-const standing = new Set<string>(STANDING_TOOLS.map((name) => `tool-${name}`));
+/** The library draws ask_user as a card, which never folds. */
+const standing = new Set<string>([...STANDING_TOOLS, ASK_USER].map((name) => `tool-${name}`));
 
 /** The reply's last two steps are plain lines with no text between them, which MessageParts folds into one. */
 function endsInFold({ parts }: UIMessage) {

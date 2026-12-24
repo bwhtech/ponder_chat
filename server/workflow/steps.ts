@@ -154,6 +154,7 @@ export async function turnContextStep(
 		trustedPages,
 		sources: Boolean(workspace?.sources.length),
 		sourcesOnly,
+		...(ReplyTools.isUnattended(turn) && { unattended: true }),
 	};
 	const { shortAppName } = await import("../branding/Branding.ts");
 	const system = ReplyTools.systemPrompt(turn, { guidance: memory.guidance, workspace, sourcesOnly, skills, catalog, brandName: shortAppName(appName) });

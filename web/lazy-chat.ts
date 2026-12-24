@@ -53,6 +53,7 @@ export function useLazyChat(options: (sdk: ChatSdk) => UseChatOptions<UIMessage>
 		error: computed(() => chat.value?.error.value),
 		sendMessage: async (...args: Parameters<Chat["sendMessage"]>) => (await start())?.sendMessage(...args),
 		addToolApprovalResponse: async (...args: Parameters<Chat["addToolApprovalResponse"]>) => (await start())?.addToolApprovalResponse(...args),
+		addToolOutput: async (...args: Parameters<Chat["addToolOutput"]>) => (await start())?.addToolOutput(...args),
 		regenerate: async (...args: Parameters<Chat["regenerate"]>) => (await start())?.regenerate(...args),
 		resumeStream: async (...args: Parameters<Chat["resumeStream"]>) => (await start())?.resumeStream(...args),
 		// Nothing to stop before the chat exists.
