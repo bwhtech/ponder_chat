@@ -56,15 +56,18 @@ const stubs = await vi.hoisted(async () => {
 		setup: (props) => () => vue.h("p", { "data-stub": "ErrorMessage" }, props.message),
 	});
 	type Option = { label: string; onClick: () => void };
+	type Group = { group: string; options: Option[] };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
-		props: { options: { type: Array as () => Option[], default: () => [] } },
+		props: { options: { type: Array as () => (Option | Group)[], default: () => [] } },
 		setup:
 			(props, { slots }) =>
 			() =>
 				vue.h("div", { "data-stub": "Dropdown" }, [
 					slots.trigger?.(),
-					...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+					...props.options
+						.flatMap((item) => ("group" in item ? item.options : [item]))
+						.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
 				]),
 	});
 	const SidebarItem = vue.defineComponent({
@@ -134,6 +137,9 @@ const mocks = vi.hoisted(() => ({
 	updateWorkspace: vi.fn<(id: string, changes: { instructions?: string }) => Promise<WorkspaceDetail>>(),
 	uploadDocument: vi.fn<(workspaceId: string, file: File) => Promise<WorkspaceDocument>>(),
 	pinWorkspace: vi.fn<(id: string, pinned: boolean) => Promise<void>>(),
+	deleteWorkspace: vi.fn<(id: string) => Promise<void>>(),
+	refreshThreads: vi.fn<() => Promise<void>>(),
+	danger: vi.fn<(args: { message: string; onConfirm: () => Promise<void> }) => void>(),
 	prefetchWorkspace: vi.fn<(workspace: { id: string; slug: string }) => void>(),
 	prefetchWorkspaceChats: vi.fn<(id: string) => void>(),
 	toastSuccess: vi.fn<(message: string) => void>(),
@@ -213,8 +219,9 @@ vi.mock("../markdown", async () => {
 vi.mock("../toasts", () => ({ toast: { success: mocks.toastSuccess, error: vi.fn<(message: string) => void>() } }));
 vi.mock("../threads", () => ({
 	prefetchWorkspaceChats: (id: string) => mocks.prefetchWorkspaceChats(id),
-	useThreads: () => ({ prefetch: vi.fn() }),
+	useThreads: () => ({ prefetch: vi.fn(), refresh: () => mocks.refreshThreads() }),
 }));
+vi.mock("../dialogs", () => ({ dialog: { danger: mocks.danger } }));
 vi.mock("../preload", () => ({ preloadChat: () => mocks.preloadChat() }));
 vi.mock("../drafts", () => ({ useDraft: () => undefined }));
 vi.mock("../lazy-alert", () => ({ OutOfCredits: stubs.slotted("OutOfCredits") }));
@@ -237,6 +244,7 @@ vi.mock("./store", async (importOriginal) => ({
 	createWorkspace: (input: { name: string; instructions: string }) => mocks.createWorkspace(input),
 	updateWorkspace: (id: string, changes: { instructions?: string }) => mocks.updateWorkspace(id, changes),
 	pinWorkspace: (id: string, pinned: boolean) => mocks.pinWorkspace(id, pinned),
+	deleteWorkspace: (id: string) => mocks.deleteWorkspace(id),
 	prefetchWorkspace: (workspace: { id: string; slug: string }) => mocks.prefetchWorkspace(workspace),
 }));
 
@@ -246,7 +254,7 @@ import { openWorkspaceDialog, workspaceDialog } from "./dialogs";
 import { introHidden } from "./intro";
 import { setupStep } from "./onboarding";
 import { foldedWorkspaces, readFolded } from "./tree";
-import { workspaces, workspacesLoaded } from "./store";
+import { openWorkspaceKey, workspaces, workspacesLoaded } from "./store";
 import type { ThreadSummary } from "../threads";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
 import WorkspaceChats from "./WorkspaceChats.vue";
@@ -614,6 +622,8 @@ describe("WorkspaceRows", () => {
 		workspaces.value = [];
 		workspacesLoaded.value = false;
 		introHidden.value = false;
+		openWorkspaceKey.value = "";
+		me.value = null;
 	});
 
 	it("lists the workspaces with Pin and Unpin, prefetches one, and opens it", async () => {
@@ -637,6 +647,42 @@ describe("WorkspaceRows", () => {
 		expect(wrapper.emitted("select")).toEqual([["s-a"]]);
 		await wrapper.findAll("[data-stub=Button]")[0]?.trigger("click");
 		expect(wrapper.emitted("create")).toHaveLength(1);
+	});
+
+	it("deletes a workspace once confirmed, and says so only when it was the open one", async () => {
+		workspacesLoaded.value = true;
+		workspaces.value = [summary("a"), summary("b")];
+		openWorkspaceKey.value = "s-a";
+		mocks.deleteWorkspace.mockImplementation(async (id) => void (workspaces.value = workspaces.value.filter((workspace) => workspace.id !== id)));
+		const wrapper = mount(WorkspaceRows, { props: { highlight: true } });
+		const remove = async (row: number) => {
+			await wrapper.findAll("[data-stub=SidebarItem]")[row]?.trigger("pointerenter");
+			await wrapper.get("[data-option=Delete]").trigger("click");
+			await mocks.danger.mock.lastCall?.[0].onConfirm();
+		};
+		await remove(1);
+		expect(mocks.danger.mock.lastCall?.[0].message).toContain("“Space b”");
+		expect(mocks.deleteWorkspace).toHaveBeenLastCalledWith("b");
+		expect(mocks.refreshThreads).toHaveBeenCalledTimes(1);
+		expect(wrapper.emitted("openDeleted")).toBeUndefined();
+		await remove(0);
+		expect(mocks.deleteWorkspace).toHaveBeenLastCalledWith("a");
+		expect(wrapper.emitted("openDeleted")).toHaveLength(1);
+	});
+
+	it("offers Delete to an admin only while the workspace is open to everyone", async () => {
+		me.value = { user: { id: "u1", role: "admin" }, credits: { remaining: 5 } } as unknown as Me;
+		workspacesLoaded.value = true;
+		workspaces.value = [
+			{ ...summary("a"), access: "ask", orgAccess: "ask" },
+			{ ...summary("b"), access: "edit" },
+		];
+		const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
+		const rows = wrapper.findAll("[data-stub=SidebarItem]");
+		await rows[0]?.trigger("pointerenter");
+		expect(wrapper.findAll("[data-option]").map((option) => option.text())).toEqual(["Pin", "Delete"]);
+		await rows[1]?.trigger("pointerenter");
+		expect(wrapper.findAll("[data-option]").map((option) => option.text())).toEqual(["Pin"]);
 	});
 
 	describe("its Dashboards", () => {
