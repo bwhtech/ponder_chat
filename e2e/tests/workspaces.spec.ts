@@ -715,9 +715,10 @@ test("a dialog closed by a click beside it fades out in full", async ({ page, pe
 	// The opacity that the closing animation ends on. frappe-ui's own ends on 0.5, and the box is then gone at once.
 	const closing = await dialog.evaluateHandle((box) => ({
 		end: new Promise((resolve) => {
-			box.addEventListener("animationstart", () => {
+			// Read as it starts to close: on a slow page, the animation is over before its "animationstart" arrives.
+			new MutationObserver(() => {
 				if (box.matches('[data-state="closed"]')) resolve((box.getAnimations()[0].effect as KeyframeEffect).getKeyframes().at(-1)?.opacity);
-			});
+			}).observe(box, { attributeFilter: ["data-state"] });
 		}),
 	}));
 	await page.mouse.click(8, 8);
