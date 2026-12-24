@@ -18,8 +18,8 @@ const CARD_QUOTES = 3;
 /**
  * The chip whose card is open: one at a time. Focus also opens a card, so a chip that was
  * clicked would keep its card open while the pointer moves on to the next one. A clicked chip's
- * card stays shut until the pointer leaves it: the page shows its quotes, and the hover delay
- * may run out after the click.
+ * card stays shut until the pointer comes back to it: the page shows its quotes, the hover delay
+ * may run out after the click, and the panel gives the chip focus again when it closes.
  */
 const openCard = ref<string | null>(null);
 const clicked = ref<string | null>(null);
@@ -60,7 +60,7 @@ function open(place: CitedPlace) {
 								:data-main="place.main || undefined"
 								data-slot="source-citation"
 								@click="open(place)"
-								@pointerleave="clicked === place.key && (clicked = null)"
+								@pointerenter="clicked === place.key && (clicked = null)"
 							>
 								p. {{ place.page }}<span v-if="place.quotes.length > 1" class="opacity-60" aria-hidden="true">· {{ place.quotes.length }}</span>
 							</button>
