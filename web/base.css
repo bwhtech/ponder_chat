@@ -157,3 +157,11 @@ html {
     animation: none;
   }
 }
+
+/* A toast's icon has its type's colour. frappe-ui colours only errors (red) and warnings (amber), in the same shade. */
+[data-sonner-toast][data-type='info'] [data-icon] {
+  color: var(--ink-blue-4);
+}
+[data-sonner-toast][data-type='success'] [data-icon] {
+  color: var(--ink-green-4);
+}
