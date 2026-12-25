@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Dropdown, ScrollArea, SidebarItem, SidebarLabel, Skeleton, TextInput } from "frappe-ui";
+import { Dropdown, ScrollArea, SidebarItem, SidebarLabel, Skeleton } from "frappe-ui";
 import { dialog } from "./dialogs";
-import { computed, h, nextTick, ref, TransitionGroup, watch, type SetupContext } from "vue";
+import { computed, h, nextTick, ref, TransitionGroup, useSlots, watch, type SetupContext } from "vue";
 import { excerptPieces, useThreadSearch } from "./thread-search";
 import ThreadRowsSkeleton from "./ThreadRowsSkeleton.vue";
 import { useThreads, type ThreadSummary } from "./threads";
@@ -27,9 +27,41 @@ const emit = defineEmits<{
 }>();
 
 const { threads, listLoaded, current, prefetch, rename, trash, restore } = useThreads();
+const slots = useSlots();
 const query = ref("");
+const searchOpen = ref(false);
+const searchInput = ref<HTMLInputElement>();
 const searching = computed(() => Boolean(query.value.trim()));
 const search = useThreadSearch(query);
+const showingSearch = computed(() => !slots.action || searchOpen.value || Boolean(query.value));
+
+function focusSearch() {
+	searchInput.value?.focus();
+}
+
+async function openSearch() {
+	searchOpen.value = true;
+	await nextTick();
+	focusSearch();
+}
+
+function closeSearch() {
+	query.value = "";
+	searchOpen.value = false;
+}
+
+function clearOrCloseSearch() {
+	if (query.value) {
+		query.value = "";
+		searchInput.value?.focus();
+		return;
+	}
+	searchOpen.value = false;
+}
+
+function onSearchBlur() {
+	if (!query.value.trim()) searchOpen.value = false;
+}
 
 // Desktop sidebar uses frappe-ui's ScrollArea (auto-hiding overlay bar, matching /admin);
 // the phone bottom sheet scrolls as one native surface.
@@ -160,16 +192,77 @@ async function moveToTrash(thread: ThreadSummary) {
 
 <template>
 	<nav data-slot="thread-list" aria-label="Threads" class="flex flex-col gap-4" :class="{ 'min-h-0 flex-1': scroll }">
-		<div class="shrink-0 pt-2">
-			<TextInput v-model="query" type="search" placeholder="Search chats" aria-label="Search chats" class="w-full" @keydown.esc="query = ''">
-				<template #prefix><span class="lucide-search size-4 text-ink-gray-5" aria-hidden="true" /></template>
-			</TextInput>
+		<div class="shrink-0 pt-1.5">
+			<Transition
+				mode="out-in"
+				enter-active-class="transition-[opacity,transform] duration-150 ease-out-strong motion-reduce:transition-none"
+				enter-from-class="opacity-0 scale-[0.98]"
+				leave-active-class="transition-opacity duration-100 ease-out-strong motion-reduce:transition-none"
+				leave-to-class="opacity-0"
+				@enter="focusSearch"
+			>
+				<div v-if="!showingSearch" key="actions" class="flex h-8 items-center gap-1 [@media(pointer:coarse)]:h-11">
+					<slot name="action" />
+					<button
+						type="button"
+						aria-label="Search chats"
+						title="Search chats"
+						class="flex size-8 shrink-0 items-center justify-center rounded-4 text-ink-gray-6 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:bg-surface-gray-3 [@media(pointer:coarse)]:size-11"
+						@click="openSearch"
+					>
+						<span class="lucide-search size-4" aria-hidden="true" />
+					</button>
+				</div>
+				<div
+					v-else
+					key="search"
+					class="group relative flex h-8 w-full origin-right items-center rounded-4 border border-outline-gray-2 bg-surface-base shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow,background-color] duration-150 ease-out-strong focus-within:border-outline-gray-4 focus-within:shadow-sm dark:bg-surface-gray-2 dark:shadow-[0_1px_2px_rgba(0,0,0,0.2)] [@media(pointer:coarse)]:h-11"
+				>
+					<span
+						:class="search.searching.value ? 'lucide-loader-circle animate-spin text-ink-gray-7' : 'lucide-search text-ink-gray-5 group-focus-within:text-ink-gray-7'"
+						class="pointer-events-none absolute start-2 size-4 transition-colors duration-150"
+						aria-hidden="true"
+					/>
+					<input
+						ref="searchInput"
+						v-model="query"
+						type="search"
+						placeholder="Search chats…"
+						aria-label="Search chats"
+						:class="query ? 'pe-8' : slots.action ? 'pe-11' : 'pe-2'"
+						class="h-full w-full border-0 bg-transparent ps-8 text-sm text-ink-gray-9 placeholder:text-ink-gray-5 focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
+						@keydown.esc="closeSearch"
+						@blur="onSearchBlur"
+					/>
+					<button
+						v-if="query"
+						type="button"
+						aria-label="Clear search"
+						class="absolute end-1.5 flex size-5 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6 transition-colors duration-150 hover:bg-surface-gray-3 hover:text-ink-gray-9 dark:bg-surface-gray-3 dark:hover:bg-surface-gray-4 [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-3 [@media(pointer:coarse)]:after:content-['']"
+						@mousedown.prevent
+						@click="clearOrCloseSearch"
+					>
+						<span class="lucide-x size-3" aria-hidden="true" />
+					</button>
+					<button
+						v-else-if="slots.action"
+						type="button"
+						aria-label="Close search"
+						class="absolute end-1.5 flex items-center justify-center rounded-1 border border-outline-gray-2 bg-surface-gray-1 px-1.5 py-0.5 text-[10px] font-medium leading-none text-ink-gray-5 transition-colors duration-150 hover:border-outline-gray-3 hover:text-ink-gray-8 dark:bg-surface-gray-3 [@media(pointer:coarse)]:size-5 [@media(pointer:coarse)]:rounded-full [@media(pointer:coarse)]:border-0 [@media(pointer:coarse)]:p-0 [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-3 [@media(pointer:coarse)]:after:content-['']"
+						@mousedown.prevent
+						@click="clearOrCloseSearch"
+					>
+						<span class="[@media(pointer:coarse)]:hidden">Esc</span>
+						<span class="lucide-x hidden size-3 [@media(pointer:coarse)]:inline-block" aria-hidden="true" />
+					</button>
+				</div>
+			</Transition>
 		</div>
 		<ScrollWrap :enabled="scroll">
 			<div ref="list" class="flex flex-col gap-4">
 				<!-- What scrolls with the chats, above them: the workspaces (ChatsPanel.vue). The search finds chats only, so it hides them. -->
 				<slot v-if="!searching" />
-				<div v-if="searching" data-slot="thread-search-results" class="space-y-0.5" :aria-busy="search.searching.value">
+				<div v-if="searching" data-slot="thread-search-results" class="space-y-1" :aria-busy="search.searching.value">
 					<!-- The first answer: rows shaped like results. A newer search over results already shown dims them instead. -->
 					<div v-if="search.searching.value && !search.hits.value.length" aria-label="Searching chats" class="space-y-0.5">
 						<div v-for="width in ['w-36', 'w-44', 'w-28']" :key="width" class="flex flex-col gap-1.5 px-2 py-2">
@@ -178,25 +271,35 @@ async function moveToTrash(thread: ThreadSummary) {
 							<Skeleton class="h-2.5 w-3/4 rounded-4" />
 						</div>
 					</div>
-					<button
-						v-for="hit in search.hits.value"
-						:key="hit.id"
-						type="button"
-						class="flex w-full flex-col gap-0.5 rounded-4 px-2 py-1.5 text-left transition-opacity duration-150 ease-out-strong motion-reduce:transition-none hover:bg-surface-gray-2 active:bg-surface-gray-3"
-						:class="{ 'bg-surface-elevation-3 shadow-sm': props.highlight && hit.id === current, 'opacity-50': search.searching.value }"
-						@click="emit('select', hit.id)"
-						@pointerenter="prefetch(hit.id)"
-					>
-						<span class="truncate text-sm text-ink-gray-8">{{ hit.title }}</span>
-						<span v-if="hit.excerpt" class="line-clamp-2 text-p-xs text-ink-gray-5">
-							<template v-for="(piece, index) in excerptPieces(hit.excerpt)" :key="index">
-								<mark v-if="piece.match" class="bg-transparent font-semibold text-ink-gray-8">{{ piece.text }}</mark>
-								<template v-else>{{ piece.text }}</template>
-							</template>
-						</span>
-					</button>
-					<p v-if="search.failed.value" class="px-2 text-p-sm text-ink-gray-6">Search did not work. Try again.</p>
-					<p v-else-if="!search.searching.value && !search.hits.value.length" class="px-2 text-p-sm text-ink-gray-6">No chats match.</p>
+					<template v-else-if="search.hits.value.length">
+						<p class="px-2 text-xs-medium text-ink-gray-6">
+							{{ search.hits.value.length === 1 ? "1 result" : `${search.hits.value.length} results` }}
+						</p>
+						<div class="space-y-0.5">
+							<button
+								v-for="hit in search.hits.value"
+								:key="hit.id"
+								type="button"
+								class="flex w-full flex-col gap-0.5 rounded-4 px-2 py-1.5 text-left transition-[background-color,opacity] duration-150 ease-out-strong motion-reduce:transition-none hover:bg-surface-gray-2 active:bg-surface-gray-3"
+								:class="{ 'bg-surface-elevation-3 shadow-sm': props.highlight && hit.id === current, 'opacity-50': search.searching.value }"
+								@click="emit('select', hit.id)"
+								@pointerenter="prefetch(hit.id)"
+							>
+								<span class="truncate text-sm font-medium text-ink-gray-9">{{ hit.title }}</span>
+								<span v-if="hit.excerpt" class="line-clamp-2 text-p-xs text-ink-gray-6">
+									<template v-for="(piece, index) in excerptPieces(hit.excerpt)" :key="index">
+										<mark v-if="piece.match" class="rounded-[3px] bg-surface-gray-3 px-0.5 font-medium text-ink-gray-9">{{ piece.text }}</mark>
+										<template v-else>{{ piece.text }}</template>
+									</template>
+								</span>
+							</button>
+						</div>
+					</template>
+					<p v-if="search.failed.value" class="px-2 py-2 text-p-sm text-ink-gray-6">Search did not work. Try again.</p>
+					<div v-else-if="!search.searching.value && !search.hits.value.length" class="flex flex-col items-start gap-1 px-2 py-3 text-p-sm text-ink-gray-6">
+						<span>No chats match.</span>
+						<button type="button" class="text-xs font-medium text-ink-gray-7 underline underline-offset-2 hover:text-ink-gray-9" @click="clearOrCloseSearch">Clear search</button>
+					</div>
 				</div>
 				<!-- A group that starts while the page is open (the first chat today) fades in. -->
 				<TransitionGroup
