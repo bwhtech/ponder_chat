@@ -1,4 +1,5 @@
 import type { UIMessage } from "ai";
+import { DOCUMENT_TYPES } from "../../shared/document-types";
 import type { CitedDocument } from "./cited-places";
 
 /**
@@ -16,6 +17,7 @@ type SourceOutput = {
 	passages?: { sourceId: string; sourceName: string; page: number }[];
 };
 
+const EXTENSION = new RegExp(`\\.(?:${Object.keys(DOCUMENT_TYPES).join("|")})$`);
 /** "p. 2", "pp. 1–2", "pages 1, 3 and 5". */
 const PAGES = /\b(?:pp?\.?|pages?)\s*(\d+(?:\s*(?:[-–—,&]|and)\s*\d+)*)/g;
 
@@ -56,12 +58,12 @@ function readDocuments(message: UIMessage): ReadDocument[] {
 
 type Mention = { document: ReadDocument; start: number; end: number };
 
-/** Where the text names a document, with or without ".pdf". A name inside a longer one is not a mention of its own. */
+/** Where the text names a document, with or without its extension. A name inside a longer one is not a mention of its own. */
 function mentionsOf(documents: ReadDocument[], text: string): Mention[] {
 	const names = documents
 		.flatMap((document) => {
 			const name = plain(document.sourceName);
-			return [...new Set([name, name.replace(/\.pdf$/, "")])].map((spelling) => ({ document, spelling }));
+			return [...new Set([name, name.replace(EXTENSION, "")])].map((spelling) => ({ document, spelling }));
 		})
 		.filter(({ spelling }) => spelling)
 		.sort((a, b) => b.spelling.length - a.spelling.length);

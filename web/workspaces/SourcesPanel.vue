@@ -7,7 +7,7 @@ import { count } from "../numbers";
 import { closeDocumentDetails, closeFile, viewDocumentDetails, type WorkspaceSourcesRequest } from "../side-panel/panel";
 import { toast } from "../toasts";
 import DocumentRow from "./DocumentRow.vue";
-import { deleteDocument, documentFile, DOCUMENT_TYPES, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
+import { deleteDocument, documentFile, ACCEPTED_DOCUMENTS, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
 import { useFileDrop } from "./file-drop";
 import { dismissFailedUploads, pickedFiles, workspaceUploadQueue } from "./upload";
 
@@ -190,7 +190,7 @@ async function removeAll(chosen: WorkspaceDocument[]) {
 			type="file"
 			class="hidden"
 			multiple
-			:accept="DOCUMENT_TYPES"
+			:accept="ACCEPTED_DOCUMENTS"
 			aria-label="Upload files"
 			data-slot="sources-panel-picker"
 			@change="picked"
@@ -365,7 +365,7 @@ async function removeAll(chosen: WorkspaceDocument[]) {
 			data-slot="sources-panel-drop"
 			aria-hidden="true"
 		>
-			<span class="lucide-upload size-4 shrink-0" aria-hidden="true" />Drop PDFs to upload
+			<span class="lucide-upload size-4 shrink-0" aria-hidden="true" />Drop files to upload
 		</div>
 	</div>
 </template>

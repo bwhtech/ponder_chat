@@ -13,6 +13,6 @@ await runMain(
 		// The columns and tables that the move adds, when the server has not started since.
 		yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
 		const { sent, notPdf } = yield* Documents.Documents.use((documents) => documents.sendUnsent);
-		yield* Effect.log(`Sent ${sent} documents to RAG Max. ${notPdf} are not PDFs and were marked as failed.`);
+		yield* Effect.log(`Sent ${sent} documents to RAG Max. ${notPdf} are of a type that it does not read, and were marked as failed.`);
 	}),
 );
