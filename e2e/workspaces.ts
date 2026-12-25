@@ -57,7 +57,7 @@ export async function documentOf(page: Page, workspaceId: string, idOrName: stri
 	return workspace.documents.find((document) => document.id === idOrName || document.name === idOrName);
 }
 
-/** A PDF with each line of `text` on a page of its own: workspaces take PDFs only (RAG Max reads them). Headings lose their "#". */
+/** A PDF with each line of `text` on a page of its own: a workspace takes it as a Source. Headings lose their "#". */
 export function pdfFile(name: string, text: string): Upload {
 	const lines = text
 		.split("\n")

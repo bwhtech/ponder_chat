@@ -342,7 +342,7 @@ export const adminApi = new Hono<Env>()
 		route(c, Effect.map(actions((service) => service.setMaxSchedulesPerUser(actorOf(c), c.req.valid("json").max)), (settings) => c.json(settings))),
 	)
 
-	// The largest chat attachment and the largest workspace PDF, in MB (shared/file-size.ts).
+	// The largest chat attachment and the largest workspace document, in MB (shared/file-size.ts).
 	.put("/settings/max-file-size", body(z.object({ mb: z.number().int().min(MIN_FILE_MB).max(MAX_FILE_MB) })), (c) =>
 		route(c, Effect.map(actions((service) => service.setMaxFileMb(actorOf(c), c.req.valid("json").mb)), (settings) => c.json(settings))),
 	)

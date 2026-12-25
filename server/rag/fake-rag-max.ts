@@ -170,7 +170,10 @@ export async function startFakeRagMax(options: FakeRagMaxOptions = {}): Promise<
 		const file = (await c.req.formData()).get("file");
 		if (!(file instanceof File)) return c.json(error("invalid", "Send the PDF as the form field `file`."), 400);
 		const content = [...new Uint8Array(await file.arrayBuffer())];
-		if (!Buffer.from(content.slice(0, 1024)).includes("%PDF-")) return c.json(error("invalid", `${file.name} is not a PDF.`), 400);
+		const start = Buffer.from(content.slice(0, 1024));
+		// Word and Excel files are zip files, which start with "PK".
+		if (!start.includes("%PDF-") && !start.subarray(0, 2).equals(Buffer.from("PK")))
+			return c.json(error("invalid", `${file.name} is not a PDF, Word (.docx) or Excel (.xlsx) file.`), 400);
 		// The same file twice in one knowledge base is one source.
 		const same = inBase(c.req.param("kb")).find((other) => other.content.length === content.length && other.content.every((byte, index) => byte === content[index]));
 		if (same) return c.json(shown(same));
