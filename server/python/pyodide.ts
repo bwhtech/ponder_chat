@@ -33,8 +33,10 @@ const MEMORY_CHECK = Duration.millis(250);
 const MAX_STDERR = 20_000;
 /** Hard safety cap on the nonce reply line (far above max outputs + state base64). */
 const MAX_REPLY_CHARS = 128 * 1024 * 1024;
-/** Idle lifetime for the single pre-warmed worker before it is retired. */
-const WARM_IDLE_MS = 5 * 60_000;
+/** Headroom reserved for Deno/V8 outside WebAssembly linear memory when deriving --wasm-max-mem-pages. */
+const WASM_HOST_HEADROOM_MB = 256;
+/** 32-bit WebAssembly linear memory ceiling (2 GiB in 64 KiB pages). */
+const MAX_WASM_MEM_PAGES = 32_768;
 
 export const SandboxFile = Schema.Struct({ path: Schema.String, base64: Schema.String });
 export type SandboxFile = typeof SandboxFile.Type;
@@ -97,23 +99,14 @@ const make = Effect.gen(function* () {
 	let warmEnabled = false;
 	let disposed = false;
 	let warm: SandboxProcess | undefined;
-	let warmTimer: ReturnType<typeof setTimeout> | undefined;
-
-	const clearWarmTimer = () => {
-		if (warmTimer !== undefined) {
-			clearTimeout(warmTimer);
-			warmTimer = undefined;
-		}
-	};
 
 	const dropWarm = () => {
-		clearWarmTimer();
 		const idle = warm;
 		warm = undefined;
 		if (idle && idle.isAlive()) idle.kill();
 	};
 
-	const spawnWorker = () =>
+	const spawnWorker = (preload: boolean) =>
 		new SandboxProcess(
 			spawn(
 				deno,
@@ -122,9 +115,10 @@ const make = Effect.gen(function* () {
 					"--no-prompt",
 					"--cached-only",
 					`--allow-read=${dir}node_modules/pyodide,${dir}vendor`,
-					"--v8-flags=--max-old-space-size=512",
+					v8Flags(memoryMb),
 					// deno.json in the folder maps "pyodide" to node_modules.
 					`${dir}runner.ts`,
+					...(preload ? ["--preload"] : []),
 				],
 				// No environment from the server: only what Deno needs to start.
 				{
@@ -138,41 +132,28 @@ const make = Effect.gen(function* () {
 
 	const primeWarm = () => {
 		if (!warmEnabled || disposed || warm !== undefined) return;
-		const worker = spawnWorker();
+		const worker = spawnWorker(true);
 		warm = worker;
 		const clearIfCurrent = () => {
-			if (warm === worker) {
-				clearWarmTimer();
-				warm = undefined;
-			}
+			if (warm === worker) warm = undefined;
 		};
 		worker.child.once("close", clearIfCurrent);
 		worker.child.once("error", clearIfCurrent);
-		clearWarmTimer();
-		warmTimer = setTimeout(() => {
-			if (warm === worker) {
-				warm = undefined;
-				worker.kill();
-			}
-		}, WARM_IDLE_MS);
-		warmTimer.unref();
 	};
 
 	const takeWorker = (): SandboxProcess => {
 		if (warm !== undefined) {
 			const worker = warm;
 			warm = undefined;
-			clearWarmTimer();
 			if (worker.isAlive()) return worker;
 		}
-		return spawnWorker();
+		return spawnWorker(false);
 	};
 
 	yield* Effect.addFinalizer(() =>
 		Effect.gen(function* () {
 			disposed = true;
 			warmEnabled = false;
-			clearWarmTimer();
 			const idle = warm;
 			warm = undefined;
 			if (idle && idle.isAlive()) {
@@ -199,7 +180,8 @@ const make = Effect.gen(function* () {
 	const check = Effect.tap(checkNow, (on) =>
 		Effect.sync(() => {
 			warmEnabled = on;
-			if (!on) dropWarm();
+			if (on) primeWarm();
+			else dropWarm();
 		}).pipe(Effect.andThen(Deferred.succeed(answer, on))),
 	);
 
@@ -253,7 +235,10 @@ const make = Effect.gen(function* () {
 						? `The run was stopped: it used more than ${memoryMb} MB of memory.`
 						: `The sandbox failed: ${run.stderr.trim().split("\n").slice(-3).join(" ") || "no reply"}`;
 			return { ok: false, stdout: "", stderr: "", error, stopped, outputs: [], skippedOutputs: [], packages: [] } satisfies RunReply;
-		}).pipe(Effect.scoped);
+		}).pipe(
+			Effect.scoped,
+			Effect.onInterrupt(() => Effect.sync(() => primeWarm())),
+		);
 
 	// No span of its own: its wait goes on the caller's python.run span, as before.
 	const run = Effect.fnUntraced(function* (request: RunRequest) {
@@ -397,6 +382,16 @@ class SandboxProcess {
 			process.kill(-this.child.pid!, "SIGKILL");
 		} catch {}
 	}
+}
+
+/** V8 flags capping both the JS heap and WebAssembly linear memory (64 KiB pages) synchronously. */
+function v8Flags(memoryMb: number): string {
+	const flags = ["--max-old-space-size=512"];
+	if (Number.isFinite(memoryMb) && memoryMb > WASM_HOST_HEADROOM_MB) {
+		const pages = Math.min(MAX_WASM_MEM_PAGES, Math.max(2048, Math.floor((memoryMb - WASM_HOST_HEADROOM_MB) * 16)));
+		flags.push(`--wasm-max-mem-pages=${pages}`);
+	}
+	return `--v8-flags=${flags.join(",")}`;
 }
 
 /** The process's resident memory in KB, or 0 once it is gone. */

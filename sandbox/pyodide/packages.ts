@@ -29,6 +29,7 @@ export const PACKAGES = [
  */
 export const VENDOR_NEEDS: Record<string, string[]> = {
 	docx: ["lxml", "typing_extensions"],
+	seaborn: ["numpy", "pandas", "matplotlib"],
 };
 
 /** Import lines for the Pyodide packages that the code's vendored imports need. */
