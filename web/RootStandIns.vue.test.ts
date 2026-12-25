@@ -45,6 +45,7 @@ vi.mock("frappe-ui", () => uiStubs);
 
 import BreadcrumbsStandIn from "./BreadcrumbsStandIn.vue";
 import ChatsPanel from "./ChatsPanel.vue";
+import CreditMeter from "./CreditMeter.vue";
 import CreditRequestWatch from "./CreditRequestWatch.vue";
 import ModelMenuPlaceholder from "./ModelMenuPlaceholder.vue";
 import PageOpening from "./PageOpening.vue";
@@ -101,7 +102,7 @@ describe("ChatsPanel", () => {
 		ThreadList: {
 			props: ["scroll", "highlight"],
 			emits: ["select"],
-			template: "<div data-stub='thread-list'><button data-emit='select' @click=\"$emit('select', 't1')\" /><slot /></div>",
+			template: "<div data-stub='thread-list'><slot name='action' /><button data-emit='select' @click=\"$emit('select', 't1')\" /><slot /></div>",
 		},
 		WorkspaceRows: {
 			props: ["highlight"],
@@ -160,6 +161,36 @@ describe("ChatsPanel", () => {
 		expect(wrapper.emitted("newWorkspace")).toHaveLength(1);
 		expect(wrapper.emitted("newChat")).toHaveLength(1);
 		expect(wrapper.emitted("openUsage")).toHaveLength(1);
+	});
+});
+
+describe("CreditMeter", () => {
+	const resetsAt = new Date(Date.now() + 3600_000).toISOString();
+
+	it("hides the refill line in compact mode while healthy and reveals it when low or empty", () => {
+		const healthy = mount(CreditMeter, {
+			props: { credits: { used: 10, limit: 100, remaining: 90, extra: 0, resetsAt, request: null }, compact: true },
+		});
+		expect(healthy.text()).not.toContain("Refills");
+		expect(healthy.get("[data-slot='credit-meter']").attributes("title")).toContain("Refills");
+
+		const low = mount(CreditMeter, {
+			props: { credits: { used: 85, limit: 100, remaining: 15, extra: 0, resetsAt, request: null }, compact: true },
+		});
+		expect(low.text()).toContain("Refills");
+		expect(low.get("[data-slot='credit-meter']").attributes("title")).toBeUndefined();
+
+		const empty = mount(CreditMeter, {
+			props: { credits: { used: 100, limit: 100, remaining: 0, extra: 0, resetsAt, request: null }, compact: true },
+		});
+		expect(empty.text()).toContain("Out of credits");
+		expect(empty.text()).toContain("Refills");
+
+		const full = mount(CreditMeter, {
+			props: { credits: { used: 10, limit: 100, remaining: 90, extra: 0, resetsAt, request: null } },
+		});
+		expect(full.text()).toContain("Credits left");
+		expect(full.text()).toContain("Refills");
 	});
 });
 

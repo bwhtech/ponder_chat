@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { Button, Sidebar, SidebarHeader, type DropdownOptions } from "frappe-ui";
+import { computed } from "vue";
 import { me } from "./account";
 import { appName } from "./brand";
 import BrandLogo from "./BrandLogo.vue";
 import CreditMeter from "./CreditMeter.vue";
+import { credits as creditCount } from "./numbers";
 import { setSidebarCollapsed, sidebarCollapsed, sidebarShortcutLabel } from "./sidebar";
 import ThreadList from "./ThreadList.vue";
 import WorkspaceRows from "./workspaces/WorkspaceRows.vue";
 
 /**
- * The chats: the account menu, the workspaces and the chats, New chat and the credits. A
- * sidebar on a wide screen, or the content of the bottom sheet on a phone (`sheet`). Its own
- * chunk: a phone draws it only when the sheet opens, and a wide screen fetches it beside the
- * page's first code (server/boot-page.ts), so it does not wait for it (Shell.vue).
- * `highlight` marks the open chat; `highlightWorkspace` the open workspace page; `highlightDashboard`
- * the open Dashboard, under its workspace.
+ * The chats: the account menu, New chat and search, the workspaces and the chats, and a
+ * quiet credits row at the bottom. A sidebar on a wide screen, or the content of the bottom
+ * sheet on a phone (`sheet`). Its own chunk: a phone draws it only when the sheet opens, and
+ * a wide screen fetches it beside the page's first code (server/boot-page.ts), so it does
+ * not wait for it (Shell.vue). `highlight` marks the open chat; `highlightWorkspace` the open
+ * workspace page; `highlightDashboard` the open Dashboard, under its workspace.
  */
 defineProps<{ sheet?: boolean; name: string; menu: DropdownOptions; highlight: boolean; highlightWorkspace: boolean; highlightDashboard?: boolean }>();
 const emit = defineEmits<{
@@ -27,6 +29,7 @@ const emit = defineEmits<{
 }>();
 
 const shortcut = sidebarShortcutLabel();
+const creditsLabel = computed(() => (me.value ? `Credits left: ${creditCount(me.value.credits.remaining)} of ${creditCount(me.value.credits.limit)}` : "Credits left"));
 </script>
 
 <template>
@@ -53,6 +56,16 @@ const shortcut = sidebarShortcutLabel();
 			</div>
 			<div class="sidebar-beat flex min-h-0 flex-1 flex-col px-2" style="--beat-delay: 32ms">
 				<ThreadList scroll :highlight="highlight" @select="emit('select', $event)">
+					<template #action>
+						<button
+							type="button"
+							class="group flex h-8 min-w-0 flex-1 items-center gap-2 rounded-4 px-2 text-left text-sm font-medium text-ink-gray-8 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:bg-surface-gray-3 [@media(pointer:coarse)]:h-11"
+							@click="emit('newChat')"
+						>
+							<span class="lucide-square-pen size-4 shrink-0 text-ink-gray-6 transition-colors duration-150 group-hover:text-ink-gray-8" aria-hidden="true" />
+							<span class="truncate">New chat</span>
+						</button>
+					</template>
 					<WorkspaceRows
 						:highlight="highlightWorkspace"
 						:highlight-dashboard="highlightDashboard"
@@ -63,29 +76,31 @@ const shortcut = sidebarShortcutLabel();
 					/>
 				</ThreadList>
 			</div>
-			<!-- The main action, under the list: always in the same place, however long the list grows.
-			     Its content starts on the sidebar's edges, like the search field: icon at 16px, label at 40px. -->
-			<div class="sidebar-beat px-2 pb-3 pt-3" style="--beat-delay: 64ms">
-				<Button
-					variant="outline"
-					size="md"
-					icon-left="lucide-square-pen"
-					class="w-full !justify-start !px-2 bg-surface-base transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out-strong active:scale-[0.98] motion-reduce:transform-none"
-					@click="emit('newChat')"
-					>New chat</Button
+			<div v-if="me" class="sidebar-beat border-t border-outline-gray-1 px-2 py-1.5" style="--beat-delay: 64ms">
+				<button
+					type="button"
+					:aria-label="creditsLabel"
+					class="group/credits block w-full rounded-4 text-left transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 active:bg-surface-gray-3"
+					@click="emit('openUsage')"
 				>
-			</div>
-			<div v-if="me" class="sidebar-beat px-2 pb-2" style="--beat-delay: 88ms">
-				<button type="button" class="block w-full rounded-7 text-left hover:bg-surface-gray-2 active:bg-surface-gray-3" @click="emit('openUsage')">
-					<CreditMeter :credits="me.credits" />
+					<CreditMeter :credits="me.credits" compact />
 				</button>
 			</div>
 		</Sidebar>
 	</div>
-	<div v-else class="flex flex-col gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+	<div v-else class="flex flex-col gap-1 px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
 		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" class="-mx-1 -mt-2" />
-		<Button variant="outline" size="md" icon-left="lucide-square-pen" class="w-full !justify-start !px-2 bg-surface-base" @click="emit('newChat')">New chat</Button>
 		<ThreadList :highlight="highlight" @select="emit('select', $event)">
+			<template #action>
+				<button
+					type="button"
+					class="group flex h-11 min-w-0 flex-1 items-center gap-2 rounded-4 px-2 text-left text-sm font-medium text-ink-gray-8 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:bg-surface-gray-3"
+					@click="emit('newChat')"
+				>
+					<span class="lucide-square-pen size-4 shrink-0 text-ink-gray-6 transition-colors duration-150 group-hover:text-ink-gray-8" aria-hidden="true" />
+					<span class="truncate">New chat</span>
+				</button>
+			</template>
 			<WorkspaceRows
 				:highlight="highlightWorkspace"
 				:highlight-dashboard="highlightDashboard"
@@ -95,9 +110,14 @@ const shortcut = sidebarShortcutLabel();
 				@open-deleted="emit('newChat')"
 			/>
 		</ThreadList>
-		<div v-if="me" class="border-t border-outline-gray-1 pt-2">
-			<button type="button" class="block w-full rounded-7 text-left hover:bg-surface-gray-2 active:bg-surface-gray-3" @click="emit('openUsage')">
-				<CreditMeter :credits="me.credits" />
+		<div v-if="me" class="mt-1 border-t border-outline-gray-1 pt-1.5">
+			<button
+				type="button"
+				:aria-label="creditsLabel"
+				class="group/credits block w-full rounded-4 text-left transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 active:bg-surface-gray-3"
+				@click="emit('openUsage')"
+			>
+				<CreditMeter :credits="me.credits" compact />
 			</button>
 		</div>
 	</div>

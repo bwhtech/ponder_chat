@@ -259,4 +259,25 @@ describe("ThreadList", () => {
 
 		wrapper.unmount();
 	});
+
+	it("toggles inline search in place when paired with an action slot", async () => {
+		const wrapper = mount(ThreadList, {
+			props: { highlight: true },
+			slots: { action: "<button type='button'>New chat</button>" },
+		});
+
+		expect(wrapper.find("input[type='search']").exists()).toBe(false);
+		await wrapper.get("button[aria-label='Search chats']").trigger("click");
+		const input = wrapper.get("input[type='search']");
+
+		await input.setValue("budget");
+		await wrapper.get("button[aria-label='Clear search']").trigger("click");
+		expect((input.element as HTMLInputElement).value).toBe("");
+		expect(wrapper.find("input[type='search']").exists()).toBe(true);
+
+		await wrapper.get("button[aria-label='Close search']").trigger("click");
+		expect(wrapper.find("input[type='search']").exists()).toBe(false);
+
+		wrapper.unmount();
+	});
 });
