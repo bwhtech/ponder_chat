@@ -57,14 +57,15 @@ const creditsLabel = computed(() => (me.value ? `Credits left: ${creditCount(me.
 			<div class="sidebar-beat flex min-h-0 flex-1 flex-col px-2" style="--beat-delay: 32ms">
 				<ThreadList scroll :highlight="highlight" @select="emit('select', $event)">
 					<template #action>
-						<button
-							type="button"
-							class="group flex h-8 min-w-0 flex-1 items-center gap-2 rounded-4 px-2 text-left text-sm font-medium text-ink-gray-8 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:bg-surface-gray-3 [@media(pointer:coarse)]:h-11"
+						<Button
+							variant="outline"
+							size="md"
+							class="min-w-0 flex-1 !justify-start !px-[7px] transition-[color,background-color,border-color,transform] duration-150 ease-out-strong active:scale-[0.98] motion-reduce:transform-none [@media(pointer:coarse)]:h-11"
 							@click="emit('newChat')"
 						>
-							<span class="lucide-square-pen size-4 shrink-0 text-ink-gray-6 transition-colors duration-150 group-hover:text-ink-gray-8" aria-hidden="true" />
-							<span class="truncate">New chat</span>
-						</button>
+							<template #prefix><span class="lucide-square-pen size-4 shrink-0" aria-hidden="true" /></template>
+							New chat
+						</Button>
 					</template>
 					<WorkspaceRows
 						:highlight="highlightWorkspace"
@@ -92,14 +93,15 @@ const creditsLabel = computed(() => (me.value ? `Credits left: ${creditCount(me.
 		<SidebarHeader :title="appName" :subtitle="name" :logo="BrandLogo" :menu-items="menu" class="-mx-1 -mt-2" />
 		<ThreadList :highlight="highlight" @select="emit('select', $event)">
 			<template #action>
-				<button
-					type="button"
-					class="group flex h-11 min-w-0 flex-1 items-center gap-2 rounded-4 px-2 text-left text-sm font-medium text-ink-gray-8 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:bg-surface-gray-3"
+				<Button
+					variant="outline"
+					size="md"
+					class="min-w-0 flex-1 !justify-start !px-[7px] transition-[color,background-color,border-color,transform] duration-150 ease-out-strong active:scale-[0.98] motion-reduce:transform-none !h-11"
 					@click="emit('newChat')"
 				>
-					<span class="lucide-square-pen size-4 shrink-0 text-ink-gray-6 transition-colors duration-150 group-hover:text-ink-gray-8" aria-hidden="true" />
-					<span class="truncate">New chat</span>
-				</button>
+					<template #prefix><span class="lucide-square-pen size-4 shrink-0" aria-hidden="true" /></template>
+					New chat
+				</Button>
 			</template>
 			<WorkspaceRows
 				:highlight="highlightWorkspace"
