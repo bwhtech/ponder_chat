@@ -57,6 +57,8 @@ const IMPLICIT_VENDOR_DEPS: Record<string, readonly string[]> = {
 	pandas: ["openpyxl", "et_xmlfile", "tabulate"],
 	openpyxl: ["et_xmlfile"],
 };
+/** Modules preloaded into sys.modules by standby warm workers (--preload) before stdin arrives. */
+const PRELOAD_MODULES = ["dill", "numpy", "pandas", "matplotlib.pyplot", "openpyxl"] as const;
 
 type BootedSandbox = {
 	pyodide: PyodideInterface;
@@ -89,6 +91,12 @@ class OutputBuffer {
 	toString() {
 		const text = this.chunks.join("\n");
 		return this.truncated ? `${text}\n[output truncated at ${MAX_OUTPUT_CHARS / 1024} KB]` : text;
+	}
+
+	clear() {
+		this.chunks = [];
+		this.length = 0;
+		this.truncated = false;
 	}
 }
 
@@ -152,13 +160,17 @@ async function main() {
 	const stderr = new OutputBuffer();
 	// Boot Pyodide and vendored packages BEFORE reading stdin so a pre-warmed worker
 	// is already initialized and executes immediately once a request arrives.
+	const preload = Deno.args.includes("--preload");
 	let booted: BootedSandbox | undefined;
 	let bootError: unknown;
 	try {
-		booted = await boot(stdout, stderr);
+		booted = await boot(stdout, stderr, preload);
 	} catch (error) {
 		bootError = error;
 	}
+	// Discard any boot-time output (such as matplotlib font-cache setup) before user code runs.
+	stdout.clear();
+	stderr.clear();
 
 	const raw = await new Response(Deno.stdin.readable).text();
 	if (!raw.trim()) return;
@@ -177,7 +189,7 @@ async function main() {
 	Deno.stdout.writeSync(new TextEncoder().encode(`${request.nonce}${JSON.stringify(reply)}\n`));
 }
 
-async function boot(stdout: OutputBuffer, stderr: OutputBuffer): Promise<BootedSandbox> {
+async function boot(stdout: OutputBuffer, stderr: OutputBuffer, preload: boolean): Promise<BootedSandbox> {
 	const pyodide = await loadPyodide({
 		stdout: (line) => stdout.push(line),
 		stderr: (line) => stderr.push(line),
@@ -191,7 +203,20 @@ async function boot(stdout: OutputBuffer, stderr: OutputBuffer): Promise<BootedS
 	pyodide.FS.mkdirTree("/work/outputs");
 	pyodide.FS.chdir("/work");
 	pyodide.runPython(HELPERS);
+	if (preload) await preloadCore(pyodide, loadedVendor);
 	return { pyodide, loadedVendor };
+}
+
+/** Preloads common data packages into sys.modules (not __main__) so standby runs start warm without polluting saved globals. */
+async function preloadCore(pyodide: PyodideInterface, loadedVendor: Set<string>) {
+	try {
+		const imports = PRELOAD_MODULES.map((mod) => `import ${mod}`).join("\n");
+		copyNeededVendor(pyodide, imports, loadedVendor);
+		await pyodide.loadPackagesFromImports(imports, { messageCallback: () => {}, errorCallback: () => {} });
+		pyodide.runPython(`for _m in ${JSON.stringify(PRELOAD_MODULES)}: importlib.import_module(_m)\ndel _m`);
+	} catch {
+		// Fall back to on-demand package loading in run() if a cached package is missing.
+	}
 }
 
 async function run({ pyodide, loadedVendor }: BootedSandbox, request: Request, stdout: OutputBuffer, stderr: OutputBuffer): Promise<Reply> {

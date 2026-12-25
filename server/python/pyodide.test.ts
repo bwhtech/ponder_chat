@@ -14,9 +14,11 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
 import * as PonderConfig from "../config.ts";
+import { vendorImports } from "../../sandbox/pyodide/packages.ts";
 import * as Sandbox from "./pyodide.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ponder-sandbox-test-"));
@@ -117,7 +119,7 @@ describe("Sandbox", () => {
 		);
 	});
 
-	it.live("pre-warms a single-use worker after a run and cleans it up when the service scope closes", () => {
+	it.live("pre-warms one preloaded worker at check, falls back to cold without --preload on bursts, and cleans up on scope close", () => {
 		const warmDir = mkdtempSync(join(tmpdir(), "ponder-sandbox-warm-"));
 		mkdirSync(join(warmDir, "node_modules/pyodide"), { recursive: true });
 		mkdirSync(join(warmDir, "vendor/dill"), { recursive: true });
@@ -128,13 +130,16 @@ describe("Sandbox", () => {
 		writeFileSync(
 			warmRunner,
 			`import { appendFileSync } from "node:fs";
-appendFileSync(${JSON.stringify(spawnedLog)}, process.pid + "\\n");
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(spawnedLog)}, JSON.stringify({ pid: process.pid, args }) + "\\n");
 let input = "";
 process.stdin.on("data", (chunk) => (input += chunk));
 process.stdin.on("end", () => {
 	if (!input.trim()) return;
-	const { nonce } = JSON.parse(input);
-	console.log(nonce + JSON.stringify({ ok: true, stdout: String(process.pid), stderr: "", outputs: [], skippedOutputs: [], packages: [] }));
+	const { nonce, code } = JSON.parse(input);
+	const reply = () => console.log(nonce + JSON.stringify({ ok: true, stdout: JSON.stringify({ pid: process.pid, preload: args.includes("--preload") }), stderr: "", outputs: [], skippedOutputs: [], packages: [] }));
+	if (code === "slow") setTimeout(reply, 200);
+	else reply();
 });
 `,
 		);
@@ -143,7 +148,7 @@ process.stdin.on("end", () => {
 			warmDeno,
 			`#!/bin/sh
 if [ "$1" = "--version" ]; then echo "deno 2.9.8"; exit 0; fi
-exec node ${JSON.stringify(warmRunner)}
+exec node ${JSON.stringify(warmRunner)} "$@"
 `,
 		);
 		chmodSync(warmDeno, 0o755);
@@ -152,17 +157,24 @@ exec node ${JSON.stringify(warmRunner)}
 			Layer.provide(PonderConfig.layerFromEnv({ PONDER_DENO: warmDeno, PONDER_SANDBOX_DIR: warmDir, PYTHON_MAX_RUNS: "2", PATH: process.env.PATH ?? "" })),
 		);
 
-		const readPids = () => readFileSync(spawnedLog, "utf8").trim().split("\n").filter(Boolean).map(Number);
+		const decodeSpawn = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, args: Schema.Array(Schema.String) })));
+		const decodeRunInfo = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, preload: Schema.Boolean })));
+		const readSpawns = () =>
+			readFileSync(spawnedLog, "utf8")
+				.trim()
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => decodeSpawn(line));
 
-		const waitForPidCount = (count: number) =>
+		const waitForSpawnCount = (count: number) =>
 			Effect.gen(function* () {
 				for (let i = 0; i < 40; i++) {
 					try {
-						if (readPids().length >= count) return readPids();
+						if (readSpawns().length >= count) return readSpawns();
 					} catch {}
 					yield* Effect.sleep("25 millis");
 				}
-				return readPids();
+				return readSpawns();
 			});
 
 		return Effect.gen(function* () {
@@ -171,35 +183,46 @@ exec node ${JSON.stringify(warmRunner)}
 			const sandbox = Context.get(ctx, Sandbox.Sandbox);
 
 			assert.strictEqual(yield* sandbox.check, true);
-			const first = yield* sandbox.run({ code: "1" });
+
+			// Check primes one always-warm standby worker with --preload and a synchronous WASM memory cap.
+			const afterCheck = yield* waitForSpawnCount(1);
+			assert.strictEqual(afterCheck.length, 1);
+			const initialWarm = afterCheck[0]!;
+			assert.isTrue(initialWarm.args.includes("--preload"));
+			assert.isTrue(initialWarm.args.includes("--v8-flags=--max-old-space-size=512,--wasm-max-mem-pages=20480"));
+
+			// Concurrent burst: first run takes the preloaded standby worker; second falls back cold without --preload.
+			const [first, second] = yield* Effect.all([sandbox.run({ code: "slow" }), sandbox.run({ code: "fast" })], { concurrency: 2 });
 			assert.strictEqual(first.ok, true);
-			const firstPid = Number(first.stdout);
-
-			// A single warm worker is already spawned before the second run starts.
-			const afterFirst = yield* waitForPidCount(2);
-			assert.strictEqual(afterFirst.length, 2);
-			const prewarmedPid = afterFirst[1]!;
-			assert.notStrictEqual(prewarmedPid, firstPid);
-
-			// The second run reuses the pre-warmed worker (still single-use, distinct PID from first run).
-			const second = yield* sandbox.run({ code: "2" });
 			assert.strictEqual(second.ok, true);
-			assert.strictEqual(Number(second.stdout), prewarmedPid);
+			const firstInfo = decodeRunInfo(first.stdout);
+			const secondInfo = decodeRunInfo(second.stdout);
+			assert.strictEqual(firstInfo.pid, initialWarm.pid);
+			assert.strictEqual(firstInfo.preload, true);
+			assert.notStrictEqual(secondInfo.pid, initialWarm.pid);
+			assert.strictEqual(secondInfo.preload, false);
 
-			// A fresh warm worker is primed for a potential third run.
-			const afterSecond = yield* waitForPidCount(3);
-			assert.strictEqual(afterSecond.length, 3);
-			const idlePid = afterSecond[2]!;
+			// A fresh preloaded standby worker is primed once a run completes.
+			const afterBurst = yield* waitForSpawnCount(3);
+			assert.strictEqual(afterBurst.length, 3);
+			const standby = afterBurst[2]!;
+			assert.isTrue(standby.args.includes("--preload"));
 
 			// Closing the service scope kills the idle warm worker and leaves no leaked process.
 			yield* Scope.close(scope, Exit.void);
 			let alive = true;
 			try {
-				process.kill(idlePid, 0);
+				process.kill(standby.pid, 0);
 			} catch {
 				alive = false;
 			}
 			assert.strictEqual(alive, false);
 		}).pipe(Effect.ensuring(Effect.sync(() => rmSync(warmDir, { recursive: true, force: true }))));
+	});
+
+	it("declares Pyodide dependencies for vendored packages", () => {
+		assert.deepStrictEqual(vendorImports("import seaborn as sns"), ["import numpy", "import pandas", "import matplotlib"]);
+		assert.deepStrictEqual(vendorImports("from docx import Document"), ["import lxml", "import typing_extensions"]);
+		assert.deepStrictEqual(vendorImports("import json"), []);
 	});
 });
