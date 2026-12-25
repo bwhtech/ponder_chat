@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import { createRagClient } from "@ragmax/client";
 import { Hono } from "hono";
 import type { SignedInEnv } from "../../auth.ts";
+import { DOCUMENT_TYPES } from "../../../shared/document-types.ts";
 import { ANSWER_COST, FAKE_PROFILE, SEARCH_COST, SOURCE_COST, startFakeRagMax } from "../../rag/fake-rag-max.ts";
 import { jsonBody } from "../../test-json.ts";
 import { base, USERS_TABLE, useTestSchema } from "../test-env.ts";
@@ -140,9 +141,9 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.deepStrictEqual([source.knowledgeBase, source.name, source.status], [ids.workspace, "ward manual.pdf", "queued"]);
 	});
 
-	it("only a PDF is taken, the same file twice is refused, and a person who can only ask adds nothing", async () => {
+	it("only a PDF, Word or Excel file is taken, the same file twice is refused, and a person who can only ask adds nothing", async () => {
 		const text = await call<{ error: string }>("ana", "POST", `/api/workspaces/${ids.workspace}/documents`, form(new File(["# Notes"], "notes.md", { type: "text/markdown" })));
-		assert.deepStrictEqual([text.status, text.body.error], [400, "“notes.md” can't be read. Upload a PDF."]);
+		assert.deepStrictEqual([text.status, text.body.error], [400, "“notes.md” can't be read. Upload a PDF, Word (.docx) or Excel (.xlsx) file."]);
 		const notPdf = await call<{ error: string }>("ana", "POST", `/api/workspaces/${ids.workspace}/documents`, form(new File(["plain"], "fake.pdf", { type: "application/pdf" })));
 		assert.strictEqual(notPdf.status, 400);
 		const again = await call<{ error: string; reason: string }>("ana", "POST", `/api/workspaces/${ids.workspace}/documents`, form(pdf("ward manual")));
@@ -150,6 +151,24 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.strictEqual((await call("bob", "POST", `/api/workspaces/${ids.workspace}/documents`, form(pdf("bob's file")))).status, 403);
 		assert.strictEqual(rag.sources.size, 1);
 		assert.strictEqual((await seenBy("bob")).length, 1);
+	});
+
+	it("a Word file is taken with its own type, and downloads as it was uploaded", async () => {
+		const answer = await call<{ document: { id: string; mediaType: string } }>(
+			"ana",
+			"POST",
+			`/api/workspaces/${ids.workspace}/documents`,
+			form(new File(["PK leave policy"], "leave policy.docx")),
+		);
+		assert.deepStrictEqual([answer.status, answer.body.document.mediaType], [201, DOCUMENT_TYPES.docx]);
+		const file = await call("bob", "GET", `/api/workspaces/${ids.workspace}/documents/${answer.body.document.id}/file`);
+		assert.include(file.headers.get("content-disposition") ?? "", "attachment");
+		await documents((service) => service.remove(actor("ana"), ids.workspace, answer.body.document.id));
+	});
+
+	it("a file that RAG Max can't open is refused in its words", async () => {
+		const answer = await call<{ error: string }>("ana", "POST", `/api/workspaces/${ids.workspace}/documents`, form(new File(["not a zip"], "budget.xlsx")));
+		assert.deepStrictEqual([answer.status, answer.body.error], [400, "budget.xlsx is not a PDF, Word (.docx) or Excel (.xlsx) file."]);
 	});
 
 	it("the workspace page shows what RAG Max reports: progress with its stage, then ready, with the cost recorded once", async () => {
@@ -487,7 +506,7 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		const textRow = seen.find((document) => document.id === legacy.text)!;
 		assert.strictEqual(pdfRow.status, "reading");
 		assert.strictEqual(rag.sources.get(await sourceOf(legacy.pdf))!.name, "old handbook.pdf");
-		assert.deepStrictEqual([textRow.status, textRow.error], ["failed", "Only PDF documents can be read now. Upload this document as a PDF."]);
+		assert.deepStrictEqual([textRow.status, textRow.error], ["failed", "Only PDF, Word and Excel documents can be read now. Upload this document as one of them."]);
 		// Run again, it sends nothing: the PDF has its source, and the text file was told once.
 		assert.deepStrictEqual(await documents((service) => service.sendUnsent), { sent: 0, notPdf: 1 });
 		for (const id of [legacy.pdf, legacy.text]) await documents((service) => service.remove(actor("ana"), ids.workspace, id));

@@ -35,7 +35,7 @@ test("an admin sets how much Auto may spend, and the next reply asks for it", as
 	}
 });
 
-test("an admin sets the largest chat file and workspace PDF, and each refuses a file over its own limit", async ({ page, admin, playwright }) => {
+test("an admin sets the largest chat file and workspace document, and each refuses a file over its own limit", async ({ page, admin, playwright }) => {
 	void admin;
 	const megabyte = 1024 * 1024;
 	const headers = { Origin: e2e.baseUrl };
@@ -45,7 +45,7 @@ test("an admin sets the largest chat file and workspace PDF, and each refuses a 
 		await page.goto("/admin/settings");
 		const settings = page.getByRole("dialog");
 		await settings.getByLabel("Largest chat file, in MB").fill("1");
-		await settings.getByLabel("Largest workspace PDF, in MB").fill("2");
+		await settings.getByLabel("Largest workspace document, in MB").fill("2");
 		await settings.getByRole("button", { name: "Save" }).click();
 		await expect(page.getByText("Settings saved")).toBeVisible();
 
