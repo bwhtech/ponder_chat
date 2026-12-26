@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown, SidebarItem, SidebarLabel } from "frappe-ui";
-import { computed, nextTick, ref, TransitionGroup } from "vue";
+import { nextTick, ref, TransitionGroup } from "vue";
 import type { WorkspaceDashboardSidebarItem } from "../../shared/dashboards";
 import { dashboardsFeature } from "../account";
 import { dialog } from "../dialogs";
@@ -21,8 +21,6 @@ import {
 	type WorkspaceSummary,
 } from "./store";
 import { dashboardsUnfolded, unfoldDashboards } from "./tree";
-import { hideIntro, introHidden } from "./intro";
-import WorkspaceIntro from "./WorkspaceIntro.vue";
 import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
 
 /**
@@ -32,10 +30,7 @@ import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
  * pinned row moves to the top as a chat does when it is active again, and shows a pin after its
  * name. Delete is only here: the workspace's page has the actions on what is in it
  * (WorkspaceHeading.vue). Deleting the open workspace emits `openDeleted`. The + makes a new one.
- * With no workspace yet, a card says what one is for (WorkspaceIntro.vue), under its own
- * "Workspaces" title, so the section's label is not shown; once its × hides it, the label and
- * a "New workspace" row take its place. When the card leaves, it folds up, so what is under
- * it moves up with it, not at once. WorkspaceRowsPlaceholder.vue
+ * With no workspace yet, a "New workspace" row stands in the list. WorkspaceRowsPlaceholder.vue
  * draws the same rows while this chunk loads.
  *
  * Pointing at a row, focusing it or touching it fetches the workspace and the person's chats
@@ -77,17 +72,6 @@ function askDelete(workspace: WorkspaceSummary) {
 		},
 	});
 }
-
-const intro = computed(() => !workspaces.value.length && !introHidden.value);
-
-/**
- * The card folds up as it fades, and the label and row unfold at the same time, so what is
- * under them rises into place in one move, not down first and then up. Each folds in a grid
- * row (0fr ↔ 1fr) around a `min-h-0` child.
- */
-const FOLD_MOTION = "grid transition-[grid-template-rows,opacity] duration-200 ease-out-strong motion-reduce:transition-opacity [&>div]:overflow-hidden";
-const FOLD = { leaveActiveClass: FOLD_MOTION, leaveFromClass: "grid-rows-[1fr]", leaveToClass: "grid-rows-[0fr] opacity-0" };
-const UNFOLD = { enterActiveClass: FOLD_MOTION, enterFromClass: "grid-rows-[0fr] opacity-0", enterToClass: "grid-rows-[1fr]" };
 
 const isOpen = (workspace: WorkspaceSummary) => props.highlight && workspace.id === openWorkspace.value?.id;
 
@@ -145,47 +129,28 @@ function prefetch(workspace: WorkspaceSummary) {
 
 <template>
 	<section aria-label="Workspaces" class="space-y-0.5" data-slot="workspace-rows">
-		<Transition v-bind="UNFOLD">
-			<div v-if="!workspacesLoaded || !intro">
-				<div class="min-h-0">
-					<div class="flex h-7 items-center justify-between">
-						<SidebarLabel class="[&_h3]:text-xs-medium [&_h3]:text-ink-gray-6">Workspaces</SidebarLabel>
-						<Button
-							v-if="workspaces.length"
-							variant="ghost"
-							icon-left="lucide-plus"
-							label="New"
-							size="sm"
-							aria-label="New workspace"
-							title="New workspace"
-							class="workspace-actions touch-target !text-ink-gray-6 hover:!text-ink-gray-8"
-							@click="emit('create')"
-						/>
-					</div>
-				</div>
-			</div>
-		</Transition>
+		<div class="flex h-7 items-center justify-between">
+			<SidebarLabel class="[&_h3]:text-xs-medium [&_h3]:text-ink-gray-6">Workspaces</SidebarLabel>
+			<Button
+				v-if="workspaces.length"
+				variant="ghost"
+				icon-left="lucide-plus"
+				label="New"
+				size="sm"
+				aria-label="New workspace"
+				title="New workspace"
+				class="workspace-actions touch-target !text-ink-gray-6 hover:!text-ink-gray-8"
+				@click="emit('create')"
+			/>
+		</div>
 		<WorkspaceRowsSkeleton v-if="!workspacesLoaded" />
-		<Transition v-bind="FOLD">
-			<div v-if="workspacesLoaded && intro">
-				<div class="min-h-0">
-					<div class="pb-1"><WorkspaceIntro @create="emit('create')" @hide="hideIntro" /></div>
-				</div>
-			</div>
-		</Transition>
-		<Transition v-bind="UNFOLD">
-			<div v-if="workspacesLoaded && !workspaces.length && !intro">
-				<div class="min-h-0">
-					<SidebarItem class="!h-7 [@media(pointer:coarse)]:!h-11" label="New workspace" data-slot="workspace-new" @click="emit('create')">
-						<template #prefix><span class="lucide-plus size-4 text-ink-gray-6" aria-hidden="true" /></template>
-					</SidebarItem>
-				</div>
-			</div>
-		</Transition>
+		<SidebarItem v-else-if="!workspaces.length" class="!h-7 [@media(pointer:coarse)]:!h-11" label="New workspace" data-slot="workspace-new" @click="emit('create')">
+			<template #prefix><span class="lucide-plus size-4 text-ink-gray-6" aria-hidden="true" /></template>
+		</SidebarItem>
 		<!-- A new or newly pinned workspace slides in at the top; skip FLIP on large lists to avoid forced layout reads. -->
 		<component
 			:is="workspaces.length <= FLIP_LIMIT ? TransitionGroup : 'div'"
-			v-if="workspacesLoaded && workspaces.length"
+			v-else
 			v-bind="workspaces.length <= FLIP_LIMIT ? LIST_TRANSITION : undefined"
 			class="relative space-y-0.5"
 		>

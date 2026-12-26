@@ -251,7 +251,6 @@ vi.mock("./store", async (importOriginal) => ({
 import { me } from "../account";
 import { Markdown } from "../markdown";
 import { openWorkspaceDialog, workspaceDialog } from "./dialogs";
-import { introHidden } from "./intro";
 import { setupStep } from "./onboarding";
 import { foldedWorkspaces, readFolded } from "./tree";
 import { openWorkspaceKey, workspaces, workspacesLoaded } from "./store";
@@ -621,7 +620,6 @@ describe("WorkspaceRows", () => {
 	afterEach(() => {
 		workspaces.value = [];
 		workspacesLoaded.value = false;
-		introHidden.value = false;
 		openWorkspaceKey.value = "";
 		me.value = null;
 	});
@@ -737,15 +735,11 @@ describe("WorkspaceRows", () => {
 		});
 	});
 
-	it("shows the intro with no workspace, and New workspace once it is hidden", async () => {
+	it("shows a New workspace row with no workspace", async () => {
 		workspacesLoaded.value = true;
 		const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
-		await wrapper.get("[data-slot=workspace-intro-create]").trigger("click");
-		expect(wrapper.emitted("create")).toHaveLength(1);
-		await wrapper.get("[aria-label=Hide]").trigger("click");
-		expect(introHidden.value).toBe(true);
 		await wrapper.get("[data-slot=workspace-new]").trigger("click");
-		expect(wrapper.emitted("create")).toHaveLength(2);
+		expect(wrapper.emitted("create")).toHaveLength(1);
 	});
 });
 

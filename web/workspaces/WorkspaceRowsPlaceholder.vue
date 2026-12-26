@@ -3,15 +3,13 @@ import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { dashboardsFeature } from "../account";
 import { accessIcon, workspaces, workspacesLoaded, type WorkspaceSummary } from "./store";
 import { dashboardsUnfolded } from "./tree";
-import { introHidden } from "./intro";
-import WorkspaceIntro from "./WorkspaceIntro.vue";
 import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
 
 /**
  * The sidebar's workspaces (WorkspaceRows.vue) while the chats panel loads: the same label,
  * + and rows, drawn without frappe-ui's sidebar code. The list comes with the page, so the
  * rows show their names at once; nothing moves when the panel takes their place. With no
- * workspace, the same card (WorkspaceIntro.vue) in place of the label, inert until the panel is there.
+ * workspace, the same "New workspace" row.
  * A workspace's Dashboards too, with its chevron, unfolded or folded as the person left them.
  */
 const treeOf = (workspace: WorkspaceSummary) => (dashboardsFeature.value.enabled ? workspace.dashboards : []);
@@ -19,12 +17,11 @@ const treeOf = (workspace: WorkspaceSummary) => (dashboardsFeature.value.enabled
 
 <template>
 	<div class="space-y-0.5" data-slot="workspace-rows-placeholder">
-		<div v-if="!workspacesLoaded || workspaces.length || introHidden" class="flex h-7 items-center justify-between">
+		<div class="flex h-7 items-center justify-between">
 			<div class="flex h-7 items-center pl-2"><h3 class="text-xs-medium leading-tighter text-ink-gray-6">Workspaces</h3></div>
 			<span v-if="workspaces.length" class="workspace-actions h-7 items-center text-base text-ink-gray-6"><span class="lucide-plus size-4" aria-hidden="true" />New</span>
 		</div>
 		<WorkspaceRowsSkeleton v-if="!workspacesLoaded" />
-		<div v-else-if="!workspaces.length && !introHidden" class="pb-1" inert><WorkspaceIntro /></div>
 		<div v-else-if="!workspaces.length" class="flex h-7 items-center rounded-4 pl-2 text-ink-gray-6 [@media(pointer:coarse)]:h-11">
 			<span class="lucide-plus size-4 shrink-0" aria-hidden="true" />
 			<span class="ml-2 truncate text-sm leading-tighter">New workspace</span>
