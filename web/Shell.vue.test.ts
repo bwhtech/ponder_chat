@@ -45,6 +45,14 @@ const {
 			() =>
 				vue.h("div", { ...attrs, "data-stub": "skeleton" }),
 	});
+	const Tooltip = vue.defineComponent({
+		name: "Tooltip",
+		props: { text: String },
+		setup:
+			(_, { slots }) =>
+			() =>
+				slots.default?.(),
+	});
 
 	const ChatsPanel = vue.defineComponent({
 		name: "ChatsPanel",
@@ -154,7 +162,7 @@ const {
 	});
 
 	return {
-		uiStubs: { Button, Skeleton },
+		uiStubs: { Button, Skeleton, Tooltip },
 		threadState: {
 			current,
 			currentThread,

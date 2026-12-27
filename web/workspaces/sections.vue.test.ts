@@ -182,6 +182,7 @@ vi.mock("frappe-ui", () => ({
 	SidebarItem: stubs.SidebarItem,
 	SidebarLabel: stubs.slotted("SidebarLabel"),
 	Skeleton: stubs.slotted("Skeleton"),
+	Tooltip: stubs.slotted("Tooltip"),
 	Avatar: stubs.slotted("Avatar"),
 }));
 vi.mock("frappe-ui-ai-elements", () => ({

@@ -171,14 +171,21 @@ describe("CreditMeter", () => {
 		const healthy = mount(CreditMeter, {
 			props: { credits: { used: 10, limit: 100, remaining: 90, extra: 0, resetsAt, request: null }, compact: true },
 		});
+		expect(healthy.text()).toContain("90 credits left");
 		expect(healthy.text()).not.toContain("Refills");
 		expect(healthy.get("[data-slot='credit-meter']").attributes("title")).toContain("Refills");
 
 		const low = mount(CreditMeter, {
 			props: { credits: { used: 85, limit: 100, remaining: 15, extra: 0, resetsAt, request: null }, compact: true },
 		});
+		expect(low.text()).toContain("15 credits left");
 		expect(low.text()).toContain("Refills");
 		expect(low.get("[data-slot='credit-meter']").attributes("title")).toBeUndefined();
+
+		const oneLeft = mount(CreditMeter, {
+			props: { credits: { used: 99, limit: 100, remaining: 1, extra: 0, resetsAt, request: null }, compact: true },
+		});
+		expect(oneLeft.text()).toContain("1 credit left");
 
 		const empty = mount(CreditMeter, {
 			props: { credits: { used: 100, limit: 100, remaining: 0, extra: 0, resetsAt, request: null }, compact: true },

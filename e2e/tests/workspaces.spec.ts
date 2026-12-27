@@ -902,7 +902,7 @@ test.describe("switching workspaces", () => {
 
 		// A rename reads the person's chats again, and so the workspace's: that read is held, with both chats in it.
 		await menuOf("Question 2", "Rename");
-		const rename = page.getByRole("dialog", { name: "Rename thread" });
+		const rename = page.getByRole("dialog", { name: "Rename chat" });
 		await rename.getByRole("textbox", { name: /^Name/ }).fill(`Renamed ${tag}`);
 		await rename.getByRole("button", { name: "Rename" }).click();
 		await expect(chats).toContainText(`Renamed ${tag}`);
