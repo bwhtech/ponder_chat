@@ -31,10 +31,17 @@ const { items: queue, activeCount, dismiss } = workspaceUploadQueue(() => props.
 
 const uploadingCount = computed(() => queue.value.filter((item) => item.status === "uploading").length);
 const pendingCount = computed(() => queue.value.filter((item) => item.status === "pending").length);
-const failedUploadCount = computed(() => queue.value.filter((item) => item.status === "failed").length);
+const failedUploads = computed(() => queue.value.filter((item) => item.status === "failed"));
+const failedUploadCount = computed(() => failedUploads.value.length);
 const attentionDocsCount = computed(() => documents.value.filter((doc) => doc.status !== "ready").length);
 const attentionCount = computed(() => attentionDocsCount.value + failedUploadCount.value);
 const showFilterTabs = computed(() => activeCount.value > 0 || attentionCount.value > 0);
+
+// A filter whose tab is gone would leave an empty list with no way back.
+watch(
+	() => (filter.value === "uploading" && !activeCount.value) || (filter.value === "attention" && !attentionCount.value),
+	(gone) => gone && (filter.value = "all"),
+);
 
 const normalizedQuery = computed(() => query.value.trim().toLowerCase());
 const matchesQuery = (name: string) => !normalizedQuery.value || name.toLowerCase().includes(normalizedQuery.value);
@@ -100,6 +107,8 @@ const drop = useFileDrop(
 );
 
 const picked = (event: Event) => void props.request.onUpload(pickedFiles(event));
+/** Only the failed files: the others left the queue when they were added. */
+const retryFailedUploads = () => void props.request.onUpload(failedUploads.value.map((item) => item.file));
 defineExpose({ pick: () => picker.value?.click(), stopSelecting });
 
 function open(document: WorkspaceDocument) {
@@ -262,7 +271,10 @@ async function removeAll(chosen: WorkspaceDocument[]) {
 				data-slot="upload-failed-summary"
 			>
 				<span class="min-w-0 tabular-nums">{{ count(failedUploadCount) }} {{ failedUploadCount === 1 ? "file" : "files" }} could not be uploaded.</span>
-				<Button variant="ghost" size="sm" label="Dismiss" class="touch-target shrink-0" @click="dismissFailedUploads(request.workspaceId)" />
+				<div class="flex shrink-0 items-center gap-1 [@media(pointer:coarse)]:gap-4">
+					<Button variant="ghost" size="sm" label="Dismiss" class="touch-target" @click="dismissFailedUploads(request.workspaceId)" />
+					<Button variant="subtle" size="sm" label="Try again" class="touch-target" data-slot="upload-failed-retry" @click="retryFailedUploads" />
+				</div>
 			</div>
 
 			<div v-if="documents.length" class="flex h-7 items-center gap-1 [@media(pointer:coarse)]:gap-4" data-slot="sources-selection">
