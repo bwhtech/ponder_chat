@@ -46,7 +46,7 @@ const browseLabel = computed(() => {
 const step = computed<SetupStep>(() => {
 	const upload = setupStep("documents");
 	if (empty.value) return upload;
-	const description = props.documents.length ? `${brandName.value} answers from these files.` : "See why, then upload them again.";
+	const description = props.documents.length ? `${brandName.value} answers from these files.` : "See why, then try again.";
 	return { ...upload, action: browseLabel.value, description };
 });
 

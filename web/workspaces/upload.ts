@@ -8,6 +8,8 @@ export type UploadItemStatus = "pending" | "uploading" | "failed";
 /** One file waiting to upload, uploading now, or refused by the server. */
 export type UploadQueueItem = {
 	id: string;
+	/** Kept so a failed upload can be tried again. */
+	file: File;
 	name: string;
 	size: number;
 	mediaType: string;
@@ -105,7 +107,7 @@ export function useDocumentUpload(
 		const duplicates: string[] = [];
 		for (const file of files) {
 			const itemId = `upload-${++nextId}`;
-			addedItems.push({ id: itemId, name: file.name, size: file.size, mediaType: file.type, status: "pending", error: null });
+			addedItems.push({ id: itemId, file, name: file.name, size: file.size, mediaType: file.type, status: "pending", error: null });
 			let resolveDone = () => {};
 			batchDone.push(
 				new Promise<void>((resolve) => {
