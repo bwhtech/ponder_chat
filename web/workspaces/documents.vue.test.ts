@@ -565,4 +565,31 @@ describe("SourcesPanel", () => {
 		await wrapper.get("[data-slot=upload-failed-summary] [data-stub=Button]").trigger("click");
 		expect(wrapper.findAll("[data-slot=upload-queue-item]")).toHaveLength(0);
 	});
+
+	it("tries only the failed uploads again, and shows every source once none need attention", async () => {
+		const docs = shallowRef<WorkspaceDocument[]>([]);
+		const uploader = useDocumentUpload(
+			() => "w1",
+			() => docs.value,
+			(next) => (docs.value = next),
+		);
+		const wrapper = mount(SourcesPanel, {
+			props: {
+				request: { workspaceId: "w1", workspaceName: "Audit", editable: true, documents: () => docs.value, onChanged: () => undefined, onUpload: uploader.upload },
+			},
+		});
+		const failing = new File(["2"], "two.pdf");
+		mocks.uploadDocument.mockResolvedValueOnce(doc({ id: "d1", name: "one.pdf" })).mockRejectedValueOnce(new Error("Down"));
+		await uploader.upload([new File(["1"], "one.pdf"), failing]);
+		await wrapper.get("[data-slot=sources-filter-attention]").trigger("click");
+
+		mocks.uploadDocument.mockClear();
+		mocks.uploadDocument.mockResolvedValueOnce(doc({ id: "d2", name: "two.pdf" }));
+		await wrapper.get("[data-slot=upload-failed-retry]").trigger("click");
+		await flushPromises();
+
+		expect(mocks.uploadDocument.mock.calls).toEqual([["w1", failing]]);
+		expect(wrapper.find("[data-slot=upload-failed-summary]").exists()).toBe(false);
+		expect(wrapper.findAll("[data-slot=workspace-document]")).toHaveLength(2);
+	});
 });
