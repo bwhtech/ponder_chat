@@ -41,7 +41,8 @@ async function createSchedule(page: Page, title: string, prompt: string) {
 
 const settingsDialog = (page: Page) => page.getByRole("dialog", { name: "Settings" });
 const scheduleRow = (page: Page, title: string) => settingsDialog(page).locator(`[data-schedule="${title}"]`);
-const sidebarRow = (page: Page, title: string) => page.locator('[data-slot="thread-group"]').getByRole("button").filter({ hasText: title });
+/** A run's chat by its accessible name: the row shows no date under Today, and its name keeps it. */
+const sidebarRow = (page: Page, title: string) => page.locator('[data-slot="thread-group"]').getByRole("button", { name: new RegExp(`^${title}`) });
 
 async function openSchedules(page: Page) {
 	await page.goto("/?settings=schedules");

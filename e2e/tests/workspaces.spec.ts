@@ -895,7 +895,7 @@ test.describe("switching workspaces", () => {
 		const menuOf = async (title: string, item: "Rename" | "Move to trash") => {
 			await thread(title).hover();
 			await thread(title)
-				.getByRole("button", { name: `Actions for ${title}` })
+				.getByRole("button", { name: `Actions for “${title}”` })
 				.click();
 			await page.getByRole("menuitem", { name: item }).click();
 		};
