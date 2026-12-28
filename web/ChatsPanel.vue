@@ -114,7 +114,7 @@ watch(sidebarCollapsed, async (collapsed) => {
 					<template #action>
 						<button
 							type="button"
-							class="group flex h-8 min-w-0 flex-1 items-center gap-2 rounded-4 px-2 text-left text-sm font-medium text-ink-gray-8 transition-[color,background-color,transform] duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:scale-[0.985] active:bg-surface-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-outline-gray-4 motion-reduce:transform-none [@media(pointer:coarse)]:h-11"
+							class="group flex h-full min-w-0 flex-1 items-center gap-2 px-[7px] text-left text-sm font-medium text-ink-gray-8 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:bg-surface-gray-3 focus-visible:bg-surface-gray-2 focus-visible:outline-none dark:hover:bg-surface-gray-3"
 							@click="emit('newChat')"
 						>
 							<span class="lucide-square-pen size-4 shrink-0 text-ink-gray-6 transition-colors duration-150 group-hover:text-ink-gray-8" aria-hidden="true" />
@@ -161,7 +161,7 @@ watch(sidebarCollapsed, async (collapsed) => {
 			<template #action>
 				<button
 					type="button"
-					class="group flex h-11 min-w-0 flex-1 items-center gap-2 rounded-4 px-2 text-left text-[15px] font-medium text-ink-gray-8 transition-[color,background-color,transform] duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:scale-[0.985] active:bg-surface-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-outline-gray-4 motion-reduce:transform-none"
+					class="group flex h-full min-w-0 flex-1 items-center gap-2 px-[7px] text-left text-[15px] font-medium text-ink-gray-8 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:bg-surface-gray-3 focus-visible:bg-surface-gray-2 focus-visible:outline-none dark:hover:bg-surface-gray-3"
 					@click="emit('newChat')"
 				>
 					<span class="lucide-square-pen size-4 shrink-0 text-ink-gray-6 transition-colors duration-150 group-hover:text-ink-gray-8" aria-hidden="true" />

@@ -353,19 +353,28 @@ async function moveToTrash(thread: ThreadSummary) {
 			</div>
 			<div class="relative h-8 [@media(pointer:coarse)]:h-11" :class="{ 'mt-1': sheet }">
 				<Transition leave-active-class="absolute inset-0 transition-opacity duration-100 ease-out-strong motion-reduce:transition-none" leave-to-class="opacity-0">
-					<div v-if="!showingSearch" key="actions" class="flex h-full items-center gap-1">
-						<slot name="action" />
-						<Tooltip text="Search chats">
-							<button
-								ref="searchTrigger"
-								type="button"
-								aria-label="Search chats"
-								class="flex size-7 shrink-0 items-center justify-center rounded-4 text-ink-gray-6 transition-[color,background-color,transform] duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:scale-[0.96] active:bg-surface-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-outline-gray-4 motion-reduce:transform-none [@media(pointer:coarse)]:size-11"
-								@click="openSearch"
-							>
-								<span class="lucide-search size-4" aria-hidden="true" />
-							</button>
-						</Tooltip>
+					<div v-if="!showingSearch" key="actions" class="h-full">
+						<div
+							data-slot="sidebar-action-bar"
+							class="group flex h-full items-center overflow-hidden rounded-4 border border-outline-gray-2 bg-surface-base shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] duration-200 ease-out-strong focus-within:border-outline-gray-4 focus-within:shadow-sm hover:border-outline-gray-3 dark:shadow-[0_1px_2px_rgba(0,0,0,0.2)]"
+						>
+							<slot name="action" />
+							<span
+								class="shrink-0 self-stretch border-s border-outline-gray-2 transition-colors duration-200 ease-out-strong group-focus-within:border-outline-gray-4 group-hover:border-outline-gray-3"
+								aria-hidden="true"
+							/>
+							<Tooltip text="Search chats">
+								<button
+									ref="searchTrigger"
+									type="button"
+									aria-label="Search chats"
+									class="flex h-full w-8 shrink-0 items-center justify-center text-ink-gray-6 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2 hover:text-ink-gray-9 active:bg-surface-gray-3 focus-visible:bg-surface-gray-2 focus-visible:text-ink-gray-9 focus-visible:outline-none dark:hover:bg-surface-gray-3 [@media(pointer:coarse)]:w-11"
+									@click="openSearch"
+								>
+									<span class="lucide-search size-4" aria-hidden="true" />
+								</button>
+							</Tooltip>
+						</div>
 					</div>
 					<div v-else key="search" ref="searchBox" class="flex h-full items-center gap-2" @focusout="onSearchFocusOut">
 						<div
