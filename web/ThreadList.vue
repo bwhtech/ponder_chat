@@ -113,7 +113,7 @@ async function closeSearch({ restoreFocus = true } = {}) {
 }
 
 function isImeComposing(event: KeyboardEvent) {
-	return event.isComposing || event.key === "Process";
+	return event.isComposing || event.keyCode === 229;
 }
 
 function onSearchEscape(event: KeyboardEvent) {
