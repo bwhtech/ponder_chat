@@ -35,7 +35,7 @@ const emit = defineEmits<{
 
 const { threads, listLoaded, listFailed, listRetrying, current, prefetch, refresh, rename, trash, restore } = useThreads();
 const slots = useSlots();
-const navRoot = ref<HTMLElement>();
+const listRoot = ref<HTMLElement>();
 const query = ref("");
 const searchOpen = ref(false);
 const searchBox = ref<HTMLElement>();
@@ -74,7 +74,7 @@ watch(activeHitIndex, async (index) => {
 
 async function onRetrySearch() {
 	const trigger = document.activeElement;
-	const wasOnTrigger = trigger instanceof HTMLElement && Boolean(navRoot.value?.contains(trigger));
+	const wasOnTrigger = trigger instanceof HTMLElement && Boolean(listRoot.value?.contains(trigger));
 	const ok = await search.retry();
 	const stillOnTrigger = wasOnTrigger && (document.activeElement === trigger || (!trigger.isConnected && document.activeElement === document.body));
 	if (ok && stillOnTrigger && showingSearch.value) {
@@ -85,14 +85,14 @@ async function onRetrySearch() {
 
 async function onRetryChats() {
 	const trigger = document.activeElement;
-	const wasOnTrigger = trigger instanceof HTMLElement && Boolean(navRoot.value?.contains(trigger));
+	const wasOnTrigger = trigger instanceof HTMLElement && Boolean(listRoot.value?.contains(trigger));
 	await refresh();
 	if (!wasOnTrigger || !listLoaded.value) return;
 	const stillOnTrigger = document.activeElement === trigger || (!trigger.isConnected && document.activeElement === document.body);
 	if (!stillOnTrigger) return;
 	await nextTick();
 	const target =
-		list.value?.querySelector<HTMLElement>('[data-slot="thread-group"] [data-slot="sidebar-item"] > :is(button, a)') ?? navRoot.value?.querySelector<HTMLElement>("button");
+		list.value?.querySelector<HTMLElement>('[data-slot="thread-group"] [data-slot="sidebar-item"] > :is(button, a)') ?? listRoot.value?.querySelector<HTMLElement>("button");
 	target?.focus();
 }
 
@@ -339,14 +339,7 @@ async function moveToTrash(thread: ThreadSummary) {
 </script>
 
 <template>
-	<nav
-		ref="navRoot"
-		data-slot="thread-list"
-		aria-label="Chats"
-		class="flex flex-col"
-		:class="sheet ? 'gap-0' : scroll ? 'min-h-0 flex-1 gap-3.5' : 'gap-3.5'"
-		@keydown.esc="onSearchEscape"
-	>
+	<div ref="listRoot" data-slot="thread-list" class="flex flex-col" :class="sheet ? 'gap-0' : scroll ? 'min-h-0 flex-1 gap-3.5' : 'gap-3.5'" @keydown.esc="onSearchEscape">
 		<div :class="sheet ? 'sheet-sticky-header sticky top-0 z-20 mx-px border-b border-outline-gray-1 bg-surface-base px-[7px] pb-2' : 'shrink-0 pt-1.5'">
 			<div v-if="slots.header" class="sheet-account-bar">
 				<slot name="header" />
@@ -630,5 +623,5 @@ async function moveToTrash(thread: ThreadSummary) {
 				</template>
 			</div>
 		</ScrollWrap>
-	</nav>
+	</div>
 </template>
