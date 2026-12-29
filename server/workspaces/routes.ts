@@ -258,7 +258,7 @@ export const workspacesApi = new Hono<Env>()
 		),
 	)
 
-	// A document: the form's `file`, a PDF. RAG Max reads and indexes it in the background. Answers at once, with the document "reading".
+	// A document: the form's `file`, a PDF, Word or Excel file. RAG Max reads and indexes it in the background. Answers at once, with the document "reading".
 	// The upload is a form, read by the route: a form validator would turn "too large" (documentUploadLimit) into a 400.
 	.post("/:id/documents", perPerson, documentUploadLimit, async (c) => {
 		const form = await c.req.formData();

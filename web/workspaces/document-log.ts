@@ -1,3 +1,4 @@
+import { DOCUMENT_TYPES } from "../../shared/document-types";
 import { clockTime } from "../dates";
 import { count, money } from "../numbers";
 import { fileSize, type LogEntry } from "./documents";
@@ -48,7 +49,7 @@ function reindexReason(detail: Detail) {
 
 function failureWords(reason: Detail[string] | undefined) {
 	if (reason === "not-sent") return "The document could not be sent for reading.";
-	if (reason === "not-pdf") return "Only PDF documents can be read now. Upload this document as a PDF.";
+	if (reason === "not-pdf") return "Only PDF, Word and Excel documents can be read now. Upload this document as one of them.";
 	if (reason === "source-missing") return "The document is no longer held for reading.";
 	return "Something went wrong.";
 }
@@ -64,7 +65,9 @@ function size(value: Detail[string] | undefined) {
 
 function typeName(mediaType: Detail[string] | undefined) {
 	const names: Record<string, string> = {
-		"application/pdf": "PDF",
+		[DOCUMENT_TYPES.pdf]: "PDF",
+		[DOCUMENT_TYPES.docx]: "Word",
+		[DOCUMENT_TYPES.xlsx]: "Excel",
 		"text/plain": "Text",
 		"text/markdown": "Markdown",
 		"text/csv": "CSV",

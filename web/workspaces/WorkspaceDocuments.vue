@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
 import { brandName } from "../brand";
-import { DOCUMENT_TYPES, type WorkspaceDocument } from "./documents";
+import { ACCEPTED_DOCUMENTS, type WorkspaceDocument } from "./documents";
 import type { DocumentsHandle } from "./handles";
 import { setupStep, type SetupStep } from "./onboarding";
 import { dismissFailedUploads, pickedFiles, useDocumentUpload, workspaceUploadQueue } from "./upload";
@@ -77,7 +77,7 @@ defineExpose({ upload } satisfies DocumentsHandle);
 				type="file"
 				class="hidden"
 				multiple
-				:accept="DOCUMENT_TYPES"
+				:accept="ACCEPTED_DOCUMENTS"
 				aria-label="Upload files"
 				data-slot="document-picker"
 				@change="picked"

@@ -14,6 +14,7 @@ import * as ObjectStore from "../../files/ObjectStore.ts";
 import * as Rag from "../../rag/Rag.ts";
 import { sqlMessage } from "../../runtime/Database.ts";
 import * as Settings from "../../settings/Settings.ts";
+import { DOCUMENT_TYPES } from "../../../shared/document-types.ts";
 import { fileBytes } from "../../../shared/file-size.ts";
 import * as Runs from "../../telemetry/Runs.ts";
 import * as Workspaces from "../Workspaces.ts";
@@ -35,15 +36,17 @@ import { documentStore, summaryOf, type DocumentRow, type DocumentSummary } from
  */
 export type { DocumentSummary } from "./store.ts";
 
-export const PDF_TYPE = "application/pdf";
-/** What a document of another type says, once RAG Max reads the documents: it reads PDFs only. */
-const NOT_PDF = "Only PDF documents can be read now. Upload this document as a PDF.";
+const READABLE_TYPES = new Set(Object.values(DOCUMENT_TYPES));
+/** What a document of another type says, once RAG Max reads the documents. */
+const NOT_READABLE = "Only PDF, Word and Excel documents can be read now. Upload this document as one of them.";
 
 /** The file can't be a document. The reason only: the answer names the file (refusalText). */
 export class DocumentRefused extends Schema.TaggedError<DocumentRefused>()("DocumentRefused", {
-	reason: Schema.Literals(["too-large", "not-pdf", "duplicate", "not-set-up"]),
+	reason: Schema.Literals(["too-large", "unreadable", "duplicate", "not-set-up"]),
 	/** The upload limit a "too-large" file went over. */
 	maxDocumentMb: Schema.optional(Schema.Number),
+	/** Why RAG Max could not open an "unreadable" file, in its words for a person. */
+	explanation: Schema.optional(Schema.String),
 }) {
 	override get message() {
 		return `The document was refused: ${this.reason}.`;
@@ -68,11 +71,11 @@ export class DocumentNotFailed extends Schema.TaggedError<DocumentNotFailed>()("
 }
 
 /** Why the file can't be used, in plain words, for the person who uploaded it. */
-export function refusalText(name: string, { reason, maxDocumentMb }: DocumentRefused) {
+export function refusalText(name: string, { reason, maxDocumentMb, explanation }: DocumentRefused) {
 	if (reason === "too-large") return `“${name}” is larger than ${maxDocumentMb} MB.`;
 	if (reason === "duplicate") return `“${name}” is already in this workspace.`;
 	if (reason === "not-set-up") return "Reading documents isn't set up. Ask an admin.";
-	return `“${name}” can't be read. Upload a PDF.`;
+	return explanation ?? `“${name}” can't be read. Upload a PDF, Word (.docx) or Excel (.xlsx) file.`;
 }
 
 export type DocumentLog = { document: DocumentSummary; steps: LogEntry[] };
@@ -119,7 +122,7 @@ export class Documents extends Context.Service<
 		readonly refreshReading: Effect.Effect<number, SqlError>;
 		/**
 		 * For scripts/rag-backfill.ts, once after the move to RAG Max: sends RAG Max every document that it never took.
-		 * A PDF is Reading again; a file of another type fails with the reason, as RAG Max reads PDFs only. Safe to
+		 * A PDF is Reading again; a file of a type that RAG Max does not read fails with the reason. Safe to
 		 * run again: a document that has a source is left alone.
 		 */
 		readonly sendUnsent: Effect.Effect<{ sent: number; notPdf: number }, SqlError>;
@@ -325,19 +328,20 @@ const make = Effect.gen(function* () {
 		const { maxDocumentMb } = yield* settings.get;
 		if (file.size > fileBytes(maxDocumentMb)) return yield* new DocumentRefused({ reason: "too-large", maxDocumentMb });
 		const data = new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()));
-		if (!isPdf(file) || !Buffer.from(data.subarray(0, 1024)).includes("%PDF-")) return yield* new DocumentRefused({ reason: "not-pdf" });
+		const mediaType = documentType(file);
+		if (!mediaType || (mediaType === DOCUMENT_TYPES.pdf && !Buffer.from(data.subarray(0, 1024)).includes("%PDF-"))) return yield* new DocumentRefused({ reason: "unreadable" });
 		const id = randomUUID();
 		const name = file.name.trim().slice(0, 200) || "Document";
 		// RAG Max takes the file first: it refuses what it cannot open, and the same file twice is one source there.
 		const source = yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).sources.add({ name, bytes: data })).pipe(
 			Effect.catchIf(
 				(error) => error.code === "invalid",
-				() => Effect.fail(new DocumentRefused({ reason: "not-pdf" })),
+				(error) => Effect.fail(new DocumentRefused({ reason: "unreadable", explanation: error.message })),
 			),
 			Effect.tapErrorTag("RagFailed", (error) => Effect.logWarning(`workspace documents: RAG Max did not take a document of workspace ${workspaceId}:`, error.message)),
 		);
 		if (Option.isSome(yield* store.bySource(workspaceId, source.id))) return yield* new DocumentRefused({ reason: "duplicate" });
-		const document = { id, workspaceId, name, mediaType: PDF_TYPE, data, addedBy: actor.id, sourceId: source.id, pages: source.pages };
+		const document = { id, workspaceId, name, mediaType, data, addedBy: actor.id, sourceId: source.id, pages: source.pages };
 		// When the row can't be kept, the source goes too, unless another upload of the same file made a row for it meanwhile.
 		const drop = dropSource(workspaceId, source.id);
 		const key = yield* store.putBytes(document).pipe(Effect.onError(() => drop));
@@ -347,7 +351,7 @@ const make = Effect.gen(function* () {
 				Effect.gen(function* () {
 					yield* workspaces.admit(actor.id, workspaceId, "edit");
 					yield* store.insert(document, key);
-					yield* log.write({ documentId: id, workspaceId, generation: 1, step: "uploaded", detail: { size: data.length, mediaType: PDF_TYPE, pages: source.pages, by: actor.id } });
+					yield* log.write({ documentId: id, workspaceId, generation: 1, step: "uploaded", detail: { size: data.length, mediaType, pages: source.pages, by: actor.id } });
 				}),
 			)
 			.pipe(Effect.onError(() => Effect.andThen(key ? store.removeObjects([key]) : Effect.void, drop)));
@@ -520,14 +524,14 @@ const make = Effect.gen(function* () {
 		const counts = { sent: 0, notPdf: 0 };
 		for (const row of yield* store.unsent) {
 			// Told already, by an earlier run of this.
-			if (row.media_type !== PDF_TYPE && row.error === NOT_PDF) {
+			if (!READABLE_TYPES.has(row.media_type) && row.error === NOT_READABLE) {
 				counts.notPdf++;
 				continue;
 			}
 			const generation = yield* store.reopen(row.id);
 			if (Option.isNone(generation)) continue;
-			if (row.media_type !== PDF_TYPE) {
-				yield* store.settle(row.id, generation.value, "failed", NOT_PDF);
+			if (!READABLE_TYPES.has(row.media_type)) {
+				yield* store.settle(row.id, generation.value, "failed", NOT_READABLE);
 				yield* log.write({
 					documentId: row.id,
 					workspaceId: row.workspace_id,
@@ -580,7 +584,9 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(Documents, make);
 
-function isPdf(file: File) {
+/** The file's type, by its extension or by the type the browser gave; undefined for one that RAG Max does not read. */
+function documentType(file: File) {
 	const type = file.type.split(";")[0].trim().toLowerCase();
-	return type === PDF_TYPE || file.name.toLowerCase().endsWith(".pdf");
+	const name = file.name.toLowerCase();
+	return Object.entries(DOCUMENT_TYPES).find(([extension, mediaType]) => type === mediaType || name.endsWith(`.${extension}`))?.[1];
 }

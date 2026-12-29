@@ -91,10 +91,10 @@ const keyText = computed(() => {
 							<span v-if="form.maxFileMbError && form.saved" class="text-xs text-ink-red-6">{{ form.maxFileMbError }}</span>
 						</div>
 					</SettingsRow>
-					<SettingsRow title="Largest workspace PDF, in MB" :description="`Added to a workspace's Sources. Up to ${MAX_DOCUMENT_MB}.`">
+					<SettingsRow title="Largest workspace document, in MB" :description="`Added to a workspace's Sources. Up to ${MAX_DOCUMENT_MB}.`">
 						<Skeleton v-if="form.loading" class="h-7 w-28 rounded-4" />
 						<div v-else class="flex flex-col items-end gap-1">
-							<TextInput v-model="form.maxDocumentMb" type="number" class="w-28" aria-label="Largest workspace PDF, in MB" />
+							<TextInput v-model="form.maxDocumentMb" type="number" class="w-28" aria-label="Largest workspace document, in MB" />
 							<span v-if="form.maxDocumentMbError && form.saved" class="text-xs text-ink-red-6">{{ form.maxDocumentMbError }}</span>
 						</div>
 					</SettingsRow>

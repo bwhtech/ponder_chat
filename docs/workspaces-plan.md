@@ -331,7 +331,7 @@ Each pull request ships alone, and each one updates the README. The first one al
 - Teams, if adding people one by one becomes too slow.
 - A General access role "Can edit", for everyone in the organisation (widen the `org_access` check).
 - A "Browse workspaces" list, if owners who are not admins should open their own workspaces to everyone.
-- DOCX, XLSX and HTML documents, as Flow reads them.
+- HTML documents, as Flow reads them.
 - Source chips under an answer that name the document and the passage.
 - Asking all of a person's workspaces at once.
 
