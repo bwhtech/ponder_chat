@@ -124,7 +124,7 @@ func (s *Sentinel) internalHost() string {
 func (s *Sentinel) checkHealth(ctx context.Context) Result {
 	base := strings.TrimRight(s.cfg.Ponder.InternalURL, "/")
 	if err := s.probes.HTTPHealth(ctx, base+"/health", 5*time.Second); err != nil {
-		return failing(CheckHealth, "The app does not answer /health on %s.", s.internalHost())
+		return failing(CheckHealth, "The app does not answer /health on %s: %s.", s.internalHost(), probeCause(err))
 	}
 	status, err := s.probes.PonderStatus(ctx)
 	if err != nil {
@@ -134,17 +134,6 @@ func (s *Sentinel) checkHealth(ctx context.Context) Result {
 		return failing(CheckHealth, "The app is not ready: %s. sudo journalctl -u ponder-chat -n 50", strings.Join(status.Problems(), ", "))
 	}
 	return ok(CheckHealth)
-}
-
-func (s *Sentinel) checkPublic(ctx context.Context) Result {
-	domain := s.cfg.Instance.Domain
-	if domain == "" {
-		return skipped(CheckPublic, nil)
-	}
-	if err := s.probes.HTTPHealth(ctx, "https://"+domain+"/health", 10*time.Second); err != nil {
-		return failing(CheckPublic, "https://%s/health does not answer: Caddy, DNS or the certificate.", domain)
-	}
-	return ok(CheckPublic)
 }
 
 func (s *Sentinel) checkDisk(context.Context) Result {

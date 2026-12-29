@@ -44,18 +44,25 @@ test("an org admin makes a team, adds people with a role, changes roles, removes
 	await expect(page.getByText("People and pay")).toBeVisible();
 	await expect(memberRow(page, lead.person.email).getByText("Team admin")).toBeVisible();
 
-	// Add a member: the role picked is Member.
-	await pick(page, page.getByRole("combobox", { name: "Add people by name or email" }), helper.person.email);
+	// Add a member: opens Add people dialog, picks helper (defaults to Member), submits.
+	await page.getByRole("button", { name: "Add people" }).click();
+	const addDialog = page.getByRole("dialog");
+	await pick(page, addDialog.getByRole("combobox", { name: "Search by name or enter an email" }), helper.person.email);
+	await addDialog.getByRole("button", { name: "Add", exact: true }).click();
 	await expect(page.getByText(new RegExp(`Added .* as a member`))).toBeVisible();
 	await expect(memberRow(page, helper.person.email)).toBeVisible();
-	await expect(memberRow(page, helper.person.email).getByText("Team admin")).toHaveCount(0);
-	await expect(page.getByText("2 members · 1 team admin")).toBeVisible();
+	await expect(memberRow(page, helper.person.email).getByRole("button", { name: /Role for .*: Member/ })).toBeVisible();
+	await expect(page.getByText(/2 members · 1 team admin/)).toBeVisible();
 
-	// Make them a team admin, then remove them.
-	await memberRow(page, helper.person.email).getByRole("button", { name: /^Actions for / }).click();
-	await page.getByRole("menuitem", { name: "Make team admin" }).click();
-	await expect(memberRow(page, helper.person.email).getByText("Team admin")).toBeVisible();
-	await memberRow(page, helper.person.email).getByRole("button", { name: /^Actions for / }).click();
+	// Make them a team admin inline, then remove them.
+	await memberRow(page, helper.person.email)
+		.getByRole("button", { name: /Role for / })
+		.click();
+	await page.getByRole("menuitem", { name: /Team admin/ }).click();
+	await expect(memberRow(page, helper.person.email).getByRole("button", { name: /Role for .*: Team admin/ })).toBeVisible();
+	await memberRow(page, helper.person.email)
+		.getByRole("button", { name: /^Actions for / })
+		.click();
 	await page.getByRole("menuitem", { name: "Remove from team" }).click();
 	await expect(memberRow(page, helper.person.email)).toHaveCount(0);
 
@@ -147,27 +154,30 @@ test("an org admin archives a team, restores it, then archives and deletes it, a
 	await page.goto(`/admin/teams/${team.id}`);
 	const dialog = page.getByRole("dialog");
 	await test.step("Archive asks first, then the team is read-only", async () => {
-		await page.getByRole("button", { name: "Archive team" }).click();
+		await page.getByRole("button", { name: "More actions" }).click();
+		await page.getByRole("menuitem", { name: "Archive team" }).click();
 		await expect(dialog.getByText("Its 1 workspace grant stop giving access, but stay.", { exact: false })).toBeVisible();
 		await dialog.getByRole("button", { name: "Archive" }).click();
 		await expect(page.getByText(`Archived ${name}`)).toBeVisible();
-		await expect(page.getByText("Archived", { exact: true })).toBeVisible();
-		await expect(page.getByRole("heading", { name: "Add people" })).toHaveCount(0);
+		await expect(page.getByText("Archived", { exact: true }).first()).toBeVisible();
+		await expect(page.getByRole("button", { name: "Add people" })).toHaveCount(0);
 		await expect(page.getByRole("button", { name: "Edit" })).toHaveCount(0);
-		await expect(memberRow(page, member.person.email).getByRole("button", { name: /^Actions for / })).toHaveCount(0);
+		await expect(memberRow(page, member.person.email).getByRole("button", { name: /Role for / })).toHaveCount(0);
 	});
 
 	await test.step("Restore brings it back", async () => {
 		await page.getByRole("button", { name: "Restore team" }).click();
-		await expect(page.getByRole("heading", { name: "Add people" })).toBeVisible();
+		await expect(page.getByRole("button", { name: "Add people" })).toBeVisible();
 		await expect(page.getByText("Archived", { exact: true })).toHaveCount(0);
 	});
 
 	await test.step("Delete is for an archived team, and names what goes", async () => {
-		await expect(page.getByRole("button", { name: "Delete team" })).toHaveCount(0);
-		await page.getByRole("button", { name: "Archive team" }).click();
+		await page.getByRole("button", { name: "More actions" }).click();
+		await expect(page.getByRole("menuitem", { name: "Delete team" })).toHaveCount(0);
+		await page.getByRole("menuitem", { name: "Archive team" }).click();
 		await dialog.getByRole("button", { name: "Archive" }).click();
-		await page.getByRole("button", { name: "Delete team" }).click();
+		await page.getByRole("button", { name: "More actions" }).click();
+		await page.getByRole("menuitem", { name: "Delete team" }).click();
 		await expect(dialog.getByText("This deletes the team with its 2 members, 1 workspace grant and 0 invites. You can't undo this.")).toBeVisible();
 		await dialog.getByRole("button", { name: "Delete team" }).click();
 		await expect(page).toHaveURL(/\/admin\/teams$/);
@@ -200,7 +210,10 @@ test("Settings > Teams lists my active teams with their members, Manage for thos
 
 	const openTeams = async (who: Page) => {
 		await who.goto("/");
-		await who.getByRole("button", { name: /Ponder Chat/ }).first().click();
+		await who
+			.getByRole("button", { name: /Ponder Chat/ })
+			.first()
+			.click();
 		await who.getByRole("menuitem", { name: "Settings" }).click();
 		const settings = who.getByRole("dialog", { name: "Settings" });
 		await settings.getByRole("tab", { name: "Teams" }).click();

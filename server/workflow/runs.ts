@@ -11,6 +11,7 @@ import * as Semaphore from "effect/Semaphore";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import { endReplyTrace } from "../tracing/reply-trace.ts";
+import { purgeThreadWorkflowRuns } from "./prune.ts";
 
 /**
  * Each thread's latest workflow run: the one writing its reply now, or the last one.
@@ -110,10 +111,31 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table thread_runs add column if not exists base_parts integer`;
 		yield* sql`alter table thread_runs add column if not exists failed boolean not null default false`;
 		yield* sql`create index if not exists thread_runs_unfinished on thread_runs (thread_id) where finished_at is null`;
+		yield* sql`
+			create table if not exists thread_workflow_runs (
+				thread_id text not null,
+				run_id text primary key,
+				created_at timestamptz not null default now()
+			)`;
+		yield* sql`create index if not exists thread_workflow_runs_thread_id on thread_workflow_runs (thread_id)`;
+		const [workflowRuns] = yield* sql<{ exists: boolean }>`select to_regclass('workflow.workflow_runs') is not null as exists`;
+		if (workflowRuns?.exists) {
+			yield* sql`
+				insert into thread_workflow_runs (thread_id, run_id, created_at)
+				select tr.thread_id, tr.run_id, tr.started_at
+				from thread_runs tr
+				join workflow.workflow_runs w on w.id = tr.run_id
+				on conflict (run_id) do nothing`;
+		}
 	});
 
 	const setActive = Effect.fn("ThreadRuns.setActive")(function* (threadId: string, runId: string, model: string, continued: Continued | null = null) {
 		yield* sql`
+			with recorded as (
+				insert into thread_workflow_runs (thread_id, run_id)
+				values (${threadId}, ${runId})
+				on conflict (run_id) do nothing
+			)
 			insert into thread_runs (thread_id, run_id, model, message_id, base_parts)
 			values (${threadId}, ${runId}, ${model}, ${continued?.messageId ?? null}, ${continued?.baseParts ?? null})
 			on conflict (thread_id) do update set run_id = excluded.run_id, model = excluded.model,
@@ -160,6 +182,12 @@ const make = Effect.gen(function* () {
 	const finish = Effect.fn("ThreadRuns.finish")(function* (threadId: string, runId: string, model: string, { cancelled = false, failed = false, continued = null }: RunEnd = {}) {
 		// `returning` tells whether this marked the row: postgres.js gave the count.
 		const marked = yield* sql`
+			with recorded as (
+				insert into thread_workflow_runs (thread_id, run_id)
+				select ${threadId}, ${runId}
+				where exists (select 1 from threads where id = ${threadId})
+				on conflict (run_id) do nothing
+			)
 			insert into thread_runs (thread_id, run_id, model, message_id, base_parts, finished_at, cancelled, failed)
 			select ${threadId}, ${runId}, ${model}, ${continued?.messageId ?? null}, ${continued?.baseParts ?? null}, now(), ${cancelled}, ${failed}
 			where exists (select 1 from threads where id = ${threadId})
@@ -182,8 +210,16 @@ const make = Effect.gen(function* () {
 	});
 
 	const forget = Effect.fn("ThreadRuns.forget")(function* (threadId: string) {
-		yield* sql`delete from thread_runs where thread_id = ${threadId}`;
+		yield* sql`
+			with removed as (
+				delete from thread_runs where thread_id = ${threadId}
+				returning thread_id, run_id, started_at
+			)
+			insert into thread_workflow_runs (thread_id, run_id, created_at)
+			select thread_id, run_id, started_at from removed
+			on conflict (run_id) do nothing`;
 		notifyWaiters(threadId);
+		yield* purgeThreadWorkflowRuns(threadId).pipe(Effect.provideService(PgClient.PgClient, sql));
 	});
 
 	const awaitFinished = Effect.fn("ThreadRuns.awaitFinished")(function* (threadId: string, timeout: number = 10_000) {

@@ -35,7 +35,7 @@ if [ "$OPS_AUTH" = tailscale ] && [ -n "$OPS_DOMAIN" ]; then
 	exit 1
 fi
 [ -z "$AGE_RECIPIENT" ] || [[ $AGE_RECIPIENT =~ ^age1[a-z0-9]+$ ]] || { echo "AGE_RECIPIENT is not an age public key" >&2; exit 1; }
-for f in ponder-ops-helper ponder-ops.service sudoers-ponder-ops config.toml.example; do
+for f in reliability.sh ponder-ops-helper ponder-ops.service sudoers-ponder-ops config.toml.example; do
 	[ -f "$HERE/$f" ] || { echo "$HERE/$f is missing: copy the whole deploy/ folder, not provision.sh alone." >&2; exit 1; }
 done
 
@@ -92,11 +92,8 @@ if ! (ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force 
 fi
 systemctl enable --now fail2ban
 
-step "Security updates, with a reboot at 04:30 when one needs it (replies survive restarts)"
-cat > /etc/apt/apt.conf.d/52ponder-unattended <<'CONF'
-Unattended-Upgrade::Automatic-Reboot "true";
-Unattended-Upgrade::Automatic-Reboot-Time "04:30";
-CONF
+step "Restarts after a crash; security updates and reboots at night (replies survive restarts)"
+bash "$HERE/reliability.sh"
 systemctl enable --now unattended-upgrades
 
 step "Logs: kept across reboots, at most 1 GB"

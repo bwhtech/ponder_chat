@@ -61,7 +61,10 @@ const workflow = {
 	/** What a run wrote: its text, held back from the first read until `gate` opens, and a signal when that read starts. */
 	written: new Map<string, { text: string; gate?: Deferred.Deferred<void>; reading?: Deferred.Deferred<void> }>(),
 };
-const emptyStream = () => Object.assign(new ReadableStream<ModelCallStreamPart>({ start: (controller) => controller.close() }), { getTailIndex: async () => -1 }) as WorkflowReadableStream<ModelCallStreamPart>;
+const emptyStream = () =>
+	Object.assign(new ReadableStream<ModelCallStreamPart>({ start: (controller) => controller.close() }), {
+		getTailIndex: async () => -1,
+	}) as WorkflowReadableStream<ModelCallStreamPart>;
 const textStream = ({ text, gate, reading }: { text: string; gate?: Deferred.Deferred<void>; reading?: Deferred.Deferred<void> }) => {
 	const parts = [
 		{ type: "text-start", id: "t" },
@@ -362,7 +365,10 @@ describe.skipIf(!base)("replies that race", () => {
 				yield* threads.trash(`thread-trashed-${tag}`, owner);
 				assert.strictEqual(yield* replies.emptyTrash(owner), 1);
 				assert.isTrue(Option.isNone(yield* threads.owner(`thread-trashed-${tag}`)));
-				assert.deepStrictEqual((yield* threads.list(owner)).map((thread) => thread.id), [`thread-kept-${tag}`]);
+				assert.deepStrictEqual(
+					(yield* threads.list(owner)).map((thread) => thread.id),
+					[`thread-kept-${tag}`],
+				);
 			}).pipe(onFakeWorkflow),
 		);
 
@@ -378,7 +384,10 @@ describe.skipIf(!base)("replies that race", () => {
 				}
 				yield* sql`update threads set deleted_at = now() - interval '30 days' where id = ${`thread-expired-${tag}`}`;
 				yield* replies.removeExpired;
-				assert.deepStrictEqual((yield* threads.trashed(owner)).map((thread) => thread.id), [`thread-recent-${tag}`]);
+				assert.deepStrictEqual(
+					(yield* threads.trashed(owner)).map((thread) => thread.id),
+					[`thread-recent-${tag}`],
+				);
 			}).pipe(onFakeWorkflow),
 		);
 
@@ -443,6 +452,21 @@ describe.skipIf(!base)("replies that race", () => {
 				assert.isFalse(latest.finished, "the run was finished without its reply saved");
 				workflow.status.delete(runId);
 				workflow.endless.delete(runId);
+			}).pipe(onFakeWorkflow),
+		);
+
+		it.effect("follow returns none when a finished run was pruned from the workflow store", () =>
+			Effect.gen(function* () {
+				const threadId = `thread-pruned-follow-${tag}`;
+				const owner = `test-pruned-follow-${tag}`;
+				const replies = yield* Replies.Replies;
+				const runs = yield* ThreadRuns.ThreadRuns;
+				const { runId } = yield* replies.start({ threadId, owner, messages: [message("m1", "Hi")] });
+				yield* runs.finish(threadId, runId, "test-model");
+				workflow.status.set(runId, "gone");
+				const followed = yield* replies.follow(threadId, owner);
+				assert.isTrue(Option.isNone(followed));
+				workflow.status.delete(runId);
 			}).pipe(onFakeWorkflow),
 		);
 	});
