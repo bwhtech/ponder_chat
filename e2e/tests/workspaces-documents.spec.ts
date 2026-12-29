@@ -47,9 +47,9 @@ test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question 
 	await expect(documents(page).getByRole("button", { name: "Upload", exact: true })).toHaveCount(0);
 	await expect(rows(page)).toHaveCount(0);
 
-	await test.step("a file that is not a PDF, picked from the empty area, shows why", async () => {
+	await test.step("a file of another type, picked from the empty area, shows why", async () => {
 		await choose(page, documents(page).getByRole("button", { name: "Upload files" }), { name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Notes") });
-		await expect(ws.sourcesPanel(page).locator('[data-upload-status="failed"]')).toContainText("“notes.md” can't be read. Upload a PDF.");
+		await expect(ws.sourcesPanel(page).locator('[data-upload-status="failed"]')).toContainText("“notes.md” can't be read. Upload a PDF, Word (.docx) or Excel (.xlsx) file.");
 		await expect(rows(page)).toHaveCount(0);
 	});
 
