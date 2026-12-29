@@ -13,7 +13,7 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
 const DEFAULT_DURATIONS = join(import.meta.dirname, "durations.json");
-const DURATIONS_PATH = process.env.E2E_DURATIONS_FILE && existsSync(process.env.E2E_DURATIONS_FILE) ? process.env.E2E_DURATIONS_FILE : DEFAULT_DURATIONS;
+const CACHED_DURATIONS = process.env.E2E_DURATIONS_FILE && existsSync(process.env.E2E_DURATIONS_FILE) ? process.env.E2E_DURATIONS_FILE : undefined;
 const TESTS_DIR = join(import.meta.dirname, "tests");
 const WORKERS = Number(process.env.E2E_WORKERS ?? Math.max(2, availableParallelism()));
 /** Extra time for a durability file's own database bootstrap + Ponder start, measured in CI. */
@@ -243,8 +243,9 @@ function classifySerial(file: string): "none" | "serial" | "durability" {
 }
 
 function readDurations(): Record<string, number> {
-	if (!existsSync(DURATIONS_PATH)) return {};
-	return parseDurations(readFileSync(DURATIONS_PATH, "utf8"));
+	const defaults = existsSync(DEFAULT_DURATIONS) ? parseDurations(readFileSync(DEFAULT_DURATIONS, "utf8")) : {};
+	const cached = CACHED_DURATIONS ? parseDurations(readFileSync(CACHED_DURATIONS, "utf8")) : {};
+	return { ...defaults, ...cached };
 }
 
 function parseDurations(raw: string): Record<string, number> {

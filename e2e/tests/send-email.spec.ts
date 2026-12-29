@@ -14,12 +14,8 @@ test.describe.configure({ mode: "serial" });
 
 const unique = (prefix: string) => `${prefix}${randomBytes(3).toString("hex")}`;
 
-test.beforeEach(async ({ person, page }) => {
-	void person;
-	await page.goto("/");
-});
-
 test("approving send_email delivers the email and PDF attachment to the person's own address", async ({ page, fake, person }) => {
+	await page.goto("/");
 	const pdfBytes = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
 	const uploaded = page.waitForResponse((response) => response.url().endsWith("/api/files") && response.request().method() === "POST");
 	await page.locator('[data-slot="prompt-input"] input[type="file"]').setInputFiles({
@@ -66,6 +62,7 @@ test("approving send_email delivers the email and PDF attachment to the person's
 });
 
 test("denying send_email sends nothing and marks the step denied", async ({ page, fake, person }) => {
+	await page.goto("/");
 	const ask = unique("email-deny-");
 	const subject = `Draft note ${unique("")}`;
 	await fake.chat({
@@ -112,10 +109,6 @@ test("Admin → Tools and Settings → Email share the Send email switch and dec
 		await expect(page.getByText("Send email is off")).toBeVisible();
 		await expect(onTools).not.toBeChecked();
 
-		await page.goto("/admin/settings");
-		await page.getByRole("dialog").getByRole("tab", { name: "Email" }).click();
-		await expect(inSettings).not.toBeChecked();
-
 		const without = await toolsOfReply();
 		expect(without).not.toContain("send_email");
 		// Only that one: the others stay.
@@ -123,6 +116,7 @@ test("Admin → Tools and Settings → Email share the Send email switch and dec
 
 		await page.goto("/admin/settings");
 		await page.getByRole("dialog").getByRole("tab", { name: "Email" }).click();
+		await expect(inSettings).not.toBeChecked();
 		const saved = page.waitForResponse((response) => response.url().endsWith("/api/admin/tools/send_email") && response.request().method() === "PUT");
 		await inSettings.click();
 		expect((await saved).ok()).toBe(true);
