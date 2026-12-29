@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -20,7 +21,11 @@ type Probes interface {
 	// ServiceActive reports whether systemctl is-active says "active".
 	ServiceActive(ctx context.Context, unit string) bool
 	// HTTPHealth GETs url and returns an error unless it answers 2xx.
+	// Cloudflare's browser challenge is ErrChallenged.
 	HTTPHealth(ctx context.Context, url string, timeout time.Duration) error
+	// CaddyHealth GETs https://domain/health from Caddy on this server, without
+	// DNS or Cloudflare. The certificate must be valid for domain.
+	CaddyHealth(ctx context.Context, domain string, timeout time.Duration) error
 	PonderStatus(ctx context.Context) (sysinfo.PonderStatus, error)
 	Disk() (sysinfo.DiskUsage, error)
 	Memory() (sysinfo.Memory, error)
@@ -47,6 +52,8 @@ type SystemProbes struct {
 	// HTTPClient is used for /health and GitHub. Default: http.DefaultClient
 	// with per-call timeouts.
 	HTTPClient *http.Client
+	// CaddyAddr is where Caddy serves HTTPS. Default: 127.0.0.1:443.
+	CaddyAddr string
 	// GitHubAPI is the API root. Default: https://api.github.com.
 	GitHubAPI string
 }
@@ -70,18 +77,39 @@ func (p *SystemProbes) ServiceActive(ctx context.Context, unit string) bool {
 }
 
 func (p *SystemProbes) HTTPHealth(ctx context.Context, url string, timeout time.Duration) error {
+	return getHealth(ctx, p.client(), url, timeout)
+}
+
+func (p *SystemProbes) CaddyHealth(ctx context.Context, domain string, timeout time.Duration) error {
+	addr := p.CaddyAddr
+	if addr == "" {
+		addr = "127.0.0.1:443"
+	}
+	client := http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+	}}
+	return getHealth(ctx, &client, "https://"+domain+"/health", timeout)
+}
+
+func getHealth(ctx context.Context, client *http.Client, url string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := p.client().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.Header.Get("Cf-Mitigated") == "challenge" {
+		return ErrChallenged
+	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}

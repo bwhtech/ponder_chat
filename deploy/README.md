@@ -14,6 +14,7 @@ Internet ──443──▶ Caddy ──127.0.0.1:3500──▶ ponder-chat (Nod
 | File | Job |
 | --- | --- |
 | `provision.sh` | Sets up a fresh server once, as root. Can run again. |
+| `reliability.sh` | Restarts Caddy and PostgreSQL after a crash, and sets the hours for security updates and reboots. `provision.sh` runs it; on an existing server, run it alone as root. |
 | `deploy.sh` | Runs on the build machine. Copies the code and runs `release.sh` on the server. |
 | `release.sh` | Builds a release, migrates, switches, checks health, rolls back if the check fails. |
 | `ponder-chat.service` | The systemd unit. |
@@ -82,7 +83,7 @@ To roll back by hand: `ln -sfn /srv/ponder-chat/releases/<old> /srv/ponder-chat/
 | --- | --- |
 | A deploy or `systemctl restart` | The server finishes the step in progress for up to 10 seconds, then stops. Caddy holds new requests until the new server answers (up to 30 seconds). A reply that was being written goes on, and the page reconnects to it. |
 | The server crashes | systemd starts it again in 2 seconds. It releases the jobs that the crashed process held, and the cut-off step runs again. The page drops the partial text of that step. |
-| The VM reboots (security updates at 04:30 when needed) | The same as a crash, after the boot. |
+| The VM reboots (security updates, at 03:00 IST when needed) | The same as a crash, after the boot. |
 | The browser's connection drops | The page reconnects and keeps the reply. Reconnects wait up to 30 seconds for the server. |
 | The model fails 3 times | The reply ends with what it wrote so far, and an error with Retry. The run is marked failed, so the error and Retry also show when the thread is opened later. |
 | PostgreSQL stops | `/health` answers 503 and an alert goes out. systemd restarts PostgreSQL if it crashes. |
@@ -95,12 +96,16 @@ After the cut-over to ponder-ops (below), ponder-ops runs these checks, alerts a
 | Check | Alerts when |
 | --- | --- |
 | Services | `ponder-chat`, `caddy` or `postgresql` is not running |
-| Health | `/health` fails on 127.0.0.1, or on `https://<domain>` (Caddy, DNS, certificate) |
+| Health | `/health` fails on 127.0.0.1, or on `https://<domain>`. The alert has the cause, and says whether Caddy on the server works |
 | Disk, memory | The disk is 85% full; less than 10% of memory is free |
 | Backup | No backup in 26 hours |
 | Replies | Any reply failed in the last 15 minutes; a reply has run for over 15 minutes |
 | Queue | A workflow job failed 3 times |
 | Spend | OpenRouter spend today is over `SPEND_ALERT_USD` (default $10) |
+
+ponder-ops checks a new service or health failure twice more, a minute apart, before it alerts, so a restart or a short network problem sends nothing. The journal keeps each one (`checking again`).
+
+If Cloudflare challenges visitors on the domain ("Just a moment..."), ponder-ops cannot get past it. The public check then passes when Caddy on the server works, with a note in the console, but it does not see problems between Cloudflare and the server. Exempt `/health` from the challenge in Cloudflare.
 
 Every morning at 09:00 IST it sends a summary: people, replies, failures, spend, the top 3 spenders, people out of credits, requests for more credits that wait for an answer, invites, disk and backups.
 
