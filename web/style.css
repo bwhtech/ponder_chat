@@ -380,7 +380,7 @@ html {
 }
 
 /* A chat or workspace row's menu (ThreadList.vue, WorkspaceRows.vue) takes no width of its own on hover-capable pointers:
-   titles run cleanly to the end at rest; on hover, keyboard focus (:focus-visible), or open menu,
+   titles run cleanly to the end at rest; on hover, keyboard focus (web/last-input.ts), or open menu,
    trailing metadata clears cleanly so the title expands right up to the softly masked ⋯ slot. */
 @media (hover: hover) {
 	.menu-over-title {
@@ -404,7 +404,7 @@ html {
 	.menu-over-title.has-tree-toggle:is(:hover, :has(:focus-visible), :has([data-state="open"])) [data-slot="workspace-row-menu"] {
 		pointer-events: auto;
 	}
-	.menu-over-title:has(:focus-visible) [data-slot="row-menu-trigger"] {
+	:root:not([data-last-input="pointer"]) .menu-over-title:has(:focus-visible) [data-slot="row-menu-trigger"] {
 		opacity: 1;
 	}
 	.menu-over-title [data-slot="row-title"] {
@@ -423,7 +423,7 @@ html {
 		mask-image: linear-gradient(to left, transparent 1.5rem, black 2.75rem);
 		mask-size: calc(100% + 2.75rem) 100%;
 	}
-	.menu-over-title:is(:hover, :has(:focus-visible), :has([data-state="open"])) [data-slot="row-title"] {
+	.menu-over-title:is(:hover, :has(:focus-visible):not(:where([data-last-input="pointer"] *)), :has([data-state="open"])) [data-slot="row-title"] {
 		mask-position: right;
 	}
 	.menu-over-title [data-slot="row-meta"] {
@@ -431,7 +431,7 @@ html {
 	}
 	/* Hide trailing schedule/unread metadata immediately on hover/keyboard-focus so the expanding title
 	   never overlaps a fading timestamp, while gently fading metadata back in on leave. */
-	.menu-over-title:is(:hover, :has(:focus-visible), :has([data-state="open"])) [data-slot="row-meta"] {
+	.menu-over-title:is(:hover, :has(:focus-visible):not(:where([data-last-input="pointer"] *)), :has([data-state="open"])) [data-slot="row-meta"] {
 		position: absolute;
 		inset-inline-end: 0;
 		opacity: 0;
