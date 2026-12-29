@@ -105,6 +105,7 @@ const TOOL: AdminToolEntry = {
 	config: { recipientScope: "self" },
 	configValid: true,
 	fields: [],
+	requires: [],
 	settingsLink: { tab: "email", label: "Email settings" },
 	prerequisite: { met: false, reason: "No outgoing email sender is configured on this server." },
 	updatedBy: null,

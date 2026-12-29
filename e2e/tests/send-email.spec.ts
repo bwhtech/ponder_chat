@@ -100,7 +100,7 @@ test("Admin → Tools and Settings → Email share the Send email switch and dec
 
 	try {
 		await page.goto("/admin/tools");
-		for (const label of ["Web search", "Read web pages", "Offer a web search", "Artifacts", "List Schedules", "Create Schedules", "Send email"]) {
+		for (const label of ["Web search", "Read web pages", "Offer a web search", "Artifacts", "Create schedules", "List schedules", "Send email"]) {
 			await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
 			await expect(page.getByRole("switch", { name: `${label} on for everyone`, exact: true })).toBeChecked();
 		}

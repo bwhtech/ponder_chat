@@ -92,9 +92,10 @@ export const makeSchedulesPack = Effect.gen(function* () {
 
 	const listSchedules: ServerTool<Record<string, never>> = {
 		name: LIST_SCHEDULES,
+		order: 31,
 		admin: {
-			label: "List Schedules",
-			summary: "Shows people their own Schedules in the chat. With both Schedule tools off, no Schedule runs.",
+			label: "List schedules",
+			summary: "Shows people their own Schedules in chat.",
 			category: "automation",
 			defaultEnabled: true,
 		},
@@ -109,9 +110,10 @@ export const makeSchedulesPack = Effect.gen(function* () {
 
 	const createSchedule: ServerTool<CreateScheduleInput> = {
 		name: CREATE_SCHEDULE,
+		order: 30,
 		admin: {
-			label: "Create Schedules",
-			summary: "Sets up a prompt that runs later or on a cadence, once the person approves it. With both Schedule tools off, no Schedule runs.",
+			label: "Create schedules",
+			summary: "Creates a scheduled prompt after the person approves it.",
 			category: "automation",
 			defaultEnabled: true,
 		},
