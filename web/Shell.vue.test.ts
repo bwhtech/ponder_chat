@@ -280,6 +280,7 @@ vi.mock("./theme-menu", () => ({
 }));
 vi.mock("./workspaces/dialogs", () => ({
 	openWorkspaceDialog: openWorkspaceDialogMock,
+	workspaceDialog: { open: false },
 	workspaceDialogUsed,
 }));
 vi.mock("./workspaces/first-message", () => ({ handOver: handOverMock }));
