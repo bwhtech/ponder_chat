@@ -1,4 +1,5 @@
 import { expect, test } from "../fixtures.ts";
+import { createWorkspace } from "../workspaces.ts";
 
 test("the sidebar hides to 0px, survives a reload, and reopens from the header or shortcut", async ({ page, person }) => {
 	void person;
@@ -39,4 +40,27 @@ test("collapsed header controls stay clear of the chat title on narrow desktops"
 	expect(controlsBox).not.toBeNull();
 	expect(headingBox).not.toBeNull();
 	expect(controlsBox!.x + controlsBox!.width).toBeLessThanOrEqual(headingBox!.x + 1);
+});
+
+test("a row's menu closed with the pointer leaves no focus ring on its button; closed with the keyboard, it does", async ({ page, person }) => {
+	void person;
+	await createWorkspace(page, "Night shift");
+	await page.goto("/");
+	const menuButton = page.getByRole("button", { name: "Actions for “Night shift”" });
+	const ring = () => menuButton.evaluate((button) => getComputedStyle(button).boxShadow.includes("2px inset"));
+
+	await page.locator('[data-slot="workspace-rows"]').getByRole("button", { name: "Night shift", exact: true }).hover();
+	await menuButton.click();
+	await expect(page.getByRole("menu")).toBeVisible();
+	await page.mouse.click(700, 450);
+	await expect(menuButton).toBeFocused();
+	await expect(menuButton).toHaveCSS("opacity", "0");
+	expect(await ring()).toBe(false);
+
+	await page.keyboard.press("Enter");
+	await expect(page.getByRole("menu")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(menuButton).toBeFocused();
+	await expect(menuButton).toHaveCSS("opacity", "1");
+	expect(await ring()).toBe(true);
 });
