@@ -10,6 +10,10 @@ A place for one team's work: instructions, Sources, Connectors, Dashboards, peop
 
 A document of a Workspace that its chats answer from, such as a PDF. The interface says "Sources", not "Documents". Code: `server/workspaces/documents/`.
 
+## Tool
+
+A built-in capability that Ponder runs inside a reply, such as web search, Artifacts, Schedules, or sending email. Tools live in this repository and have direct access to Ponder's internal modules and presentation. Admins can turn each Tool on or off in Admin settings. Do not use "Tool" alone for an external MCP capability: call that a Connector tool. Code: `server/tools/`, `web/tools/`. Decisions: `docs/adr/0003-builtin-tool-registry-and-workflow-seam.md`.
+
 ## Connector
 
 An MCP server that Ponder calls tools on. A personal Connector belongs to one person. A Workspace Connector belongs to a Workspace: its editors add it (a row in `shared_connectors`), and each member signs in to it as themselves (their own row in `mcp_connections`, with `shared_connector_id`). Code: `server/mcp/`.

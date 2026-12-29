@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Badge, Button, PageHeaderMobile } from "frappe-ui";
-import { provide, ref } from "vue";
-import { onBeforeRouteLeave } from "vue-router";
+import { provide, ref, watch } from "vue";
+import { onBeforeRouteLeave, useRoute } from "vue-router";
 import AccountMenu from "../components/AccountMenu.vue";
 import BrandingSettings from "../components/BrandingSettings.vue";
 import EmailSettings from "../components/EmailSettings.vue";
@@ -26,6 +26,16 @@ provide(SETTINGS_DIRTY_KEY, (name, dirty) => {
 	dirtySections.value = { ...dirtySections.value, [name]: dirty };
 });
 
+// A link to one of the dialog's tabs, such as the Tools page's to #email, goes to its section once the ones above have their height.
+const route = useRoute();
+watch(
+	() => form.loading,
+	(loading) => {
+		if (!loading && route.hash) document.getElementById(`settings-${route.hash.slice(1)}`)?.scrollIntoView();
+	},
+	{ flush: "post", once: true },
+);
+
 onBeforeRouteLeave(async () => {
 	const hasDirtySection = Object.values(dirtySections.value).some(Boolean);
 	if (!(emailForm.isDirty || form.canSave || hasDirtySection)) return true;
@@ -37,15 +47,23 @@ onBeforeRouteLeave(async () => {
 	<PageHeaderMobile title="Settings">
 		<template #prefix><AccountMenu compact /></template>
 		<template #suffix>
-			<Button v-if="!form.loadError && (form.canSave || form.saving)" variant="solid" theme="gray" label="Save general" :loading="form.saving" :disabled="!form.canSave" @click="form.save" />
+			<Button
+				v-if="!form.loadError && (form.canSave || form.saving)"
+				variant="solid"
+				theme="gray"
+				label="Save general"
+				:loading="form.saving"
+				:disabled="!form.canSave"
+				@click="form.save"
+			/>
 		</template>
 	</PageHeaderMobile>
 	<div class="px-3 pb-6">
 		<GeneralSettings :form="form" />
 		<!-- Its own top padding makes the 32px between sections. -->
-		<BrandingSettings v-if="!form.loadError" class="mt-4" />
-		<SignInSettings v-if="!form.loadError" heading class="mt-4" />
-		<EmailSettings v-if="!form.loadError" :form="emailForm" heading class="mt-4" />
+		<BrandingSettings id="settings-branding" v-if="!form.loadError" class="mt-4" />
+		<SignInSettings id="settings-sign-in" v-if="!form.loadError" heading class="mt-4" />
+		<EmailSettings id="settings-email" v-if="!form.loadError" :form="emailForm" heading class="mt-4" />
 	</div>
 	<!-- Sticky bar whenever outgoing email has unsaved changes so Save stays reachable without scrolling. -->
 	<div
@@ -54,14 +72,7 @@ onBeforeRouteLeave(async () => {
 	>
 		<Badge theme="amber" label="Unsaved" variant="subtle" />
 		<div class="flex items-center gap-2">
-			<Button
-				type="button"
-				class="touch-target"
-				variant="ghost"
-				label="Discard"
-				:disabled="emailForm.busy"
-				@click="emailForm.discard"
-			/>
+			<Button type="button" class="touch-target" variant="ghost" label="Discard" :disabled="emailForm.busy" @click="emailForm.discard" />
 			<Button
 				type="button"
 				class="touch-target"

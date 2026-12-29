@@ -11,23 +11,23 @@ Internet ──443──▶ Caddy ──127.0.0.1:3500──▶ ponder-chat (Nod
                                   (or WireGuard / Tailscale / SSH)  └─ sudo ponder-ops-helper (root, 6 commands)
 ```
 
-| File | Job |
-| --- | --- |
-| `provision.sh` | Sets up a fresh server once, as root. Can run again. |
-| `reliability.sh` | Restarts Caddy and PostgreSQL after a crash, and sets the hours for security updates and reboots. `provision.sh` runs it; on an existing server, run it alone as root. |
-| `deploy.sh` | Runs on the build machine. Copies the code and runs `release.sh` on the server. |
-| `release.sh` | Builds a release, migrates, switches, checks health, rolls back if the check fails. |
-| `ponder-chat.service` | The systemd unit. |
-| `Caddyfile` | HTTPS, the blocked workflow route, the visitor's address, and requests held during a restart. |
-| `cloudflare-ips` | Cloudflare's ranges: the only peers whose `CF-Connecting-IP` Caddy trusts. |
-| `backup.sh` + timer | A nightly dump, encrypted off-site copy, restore test on Sundays. |
-| `sentinel.sh` + timers | Checks every 5 minutes and a daily summary, sent to a phone through ntfy. |
-| `jaeger.sh`, `jaeger.service`, `jaeger.yaml` | Jaeger, which keeps a trace of each reply for 7 days. Installed by hand, once, not by a deploy. |
-| `ponder-ops.service` | The ops console's unit. Installed by `provision.sh` only. |
-| `ponder-ops-helper` | The only command that `ponder-ops` may run as root. Installed by `provision.sh` only. |
-| `sudoers-ponder-ops` | `/etc/sudoers.d/90-ponder-ops`: the helper's commands, nothing else. |
-| `config.toml.example` | `/etc/ponder-ops/config.toml`, with every setting explained. |
-| `test-ops-helper.sh` | Dry tests for the helper. Run `bash deploy/test-ops-helper.sh` after you change it. |
+| File                                         | Job                                                                                                                                                                    |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provision.sh`                               | Sets up a fresh server once, as root. Can run again.                                                                                                                   |
+| `reliability.sh`                             | Restarts Caddy and PostgreSQL after a crash, and sets the hours for security updates and reboots. `provision.sh` runs it; on an existing server, run it alone as root. |
+| `deploy.sh`                                  | Runs on the build machine. Copies the code and runs `release.sh` on the server.                                                                                        |
+| `release.sh`                                 | Builds a release, migrates, switches, checks health, rolls back if the check fails.                                                                                    |
+| `ponder-chat.service`                        | The systemd unit.                                                                                                                                                      |
+| `Caddyfile`                                  | HTTPS, the blocked workflow route, the visitor's address, and requests held during a restart.                                                                          |
+| `cloudflare-ips`                             | Cloudflare's ranges: the only peers whose `CF-Connecting-IP` Caddy trusts.                                                                                             |
+| `backup.sh` + timer                          | A nightly dump, encrypted off-site copy, restore test on Sundays.                                                                                                      |
+| `sentinel.sh` + timers                       | Checks every 5 minutes and a daily summary, sent to a phone through ntfy.                                                                                              |
+| `jaeger.sh`, `jaeger.service`, `jaeger.yaml` | Jaeger, which keeps a trace of each reply for 7 days. Installed by hand, once, not by a deploy.                                                                        |
+| `ponder-ops.service`                         | The ops console's unit. Installed by `provision.sh` only.                                                                                                              |
+| `ponder-ops-helper`                          | The only command that `ponder-ops` may run as root. Installed by `provision.sh` only.                                                                                  |
+| `sudoers-ponder-ops`                         | `/etc/sudoers.d/90-ponder-ops`: the helper's commands, nothing else.                                                                                                   |
+| `config.toml.example`                        | `/etc/ponder-ops/config.toml`, with every setting explained.                                                                                                           |
+| `test-ops-helper.sh`                         | Dry tests for the helper. Run `bash deploy/test-ops-helper.sh` after you change it.                                                                                    |
 
 ## First time
 
@@ -43,10 +43,11 @@ Internet ──443──▶ Caddy ──127.0.0.1:3500──▶ ponder-chat (Nod
    `OPS_DOMAIN` is optional: leave it out when you reach the console through WireGuard, Tailscale or an SSH tunnel, or when you do not install `ponder-ops`. Other options: `INSTANCE_ID` (the slug in S3 keys; default from the domain, such as `chat-example-org`), `OPS_AUTH` (`cloudflare_access`, `tailscale` or `token`) and `AGE_RECIPIENT` (the backups' age public key). See the top of `provision.sh`.
 
    After this, root cannot log in over SSH. Use `deploy@<ip>`.
+
 4. Fill in the `FILL_IN` values in `/etc/ponder-chat/env`: the OpenRouter key and the email settings. Add `NOTIFY_URL` for alerts. For the OpenRouter key, you can instead leave `OPENROUTER_API_KEY` empty and paste the key in `/admin`, Settings, after you sign in as an admin. There it is saved encrypted.
 5. If Cloudflare proxies the domain, run `touch /srv/ponder-chat/cloudflare` on the server. The next deploy makes Caddy refuse every connection that does not come from Cloudflare (`deploy/cloudflare-ips`). Do not do this while the domain is `<ip>.sslip.io` or not proxied.
 6. Deploy: `deploy/deploy.sh deploy@<ip>`.
-7. *(Optional)* Set up the ops console (below, "Ops console (ponder-ops, optional)").
+7. _(Optional)_ Set up the ops console (below, "Ops console (ponder-ops, optional)").
 8. Invite people:
 
    ```bash
@@ -79,29 +80,29 @@ To roll back by hand: `ln -sfn /srv/ponder-chat/releases/<old> /srv/ponder-chat/
 
 ## What survives what
 
-| Event | What people see |
-| --- | --- |
-| A deploy or `systemctl restart` | The server finishes the step in progress for up to 10 seconds, then stops. Caddy holds new requests until the new server answers (up to 30 seconds). A reply that was being written goes on, and the page reconnects to it. |
-| The server crashes | systemd starts it again in 2 seconds. It releases the jobs that the crashed process held, and the cut-off step runs again. The page drops the partial text of that step. |
-| The VM reboots (security updates, at 03:00 IST when needed) | The same as a crash, after the boot. |
-| The browser's connection drops | The page reconnects and keeps the reply. Reconnects wait up to 30 seconds for the server. |
-| The model fails 3 times | The reply ends with what it wrote so far, and an error with Retry. The run is marked failed, so the error and Retry also show when the thread is opened later. |
-| PostgreSQL stops | `/health` answers 503 and an alert goes out. systemd restarts PostgreSQL if it crashes. |
-| The disk fails, or the VM is lost | Restore the latest off-site backup on a new VM (below). Everything since that backup is lost. |
+| Event                                                       | What people see                                                                                                                                                                                                             |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A deploy or `systemctl restart`                             | The server finishes the step in progress for up to 10 seconds, then stops. Caddy holds new requests until the new server answers (up to 30 seconds). A reply that was being written goes on, and the page reconnects to it. |
+| The server crashes                                          | systemd starts it again in 2 seconds. It releases the jobs that the crashed process held, and the cut-off step runs again. The page drops the partial text of that step.                                                    |
+| The VM reboots (security updates, at 03:00 IST when needed) | The same as a crash, after the boot.                                                                                                                                                                                        |
+| The browser's connection drops                              | The page reconnects and keeps the reply. Reconnects wait up to 30 seconds for the server.                                                                                                                                   |
+| The model fails 3 times                                     | The reply ends with what it wrote so far, and an error with Retry. The run is marked failed, so the error and Retry also show when the thread is opened later.                                                              |
+| PostgreSQL stops                                            | `/health` answers 503 and an alert goes out. systemd restarts PostgreSQL if it crashes.                                                                                                                                     |
+| The disk fails, or the VM is lost                           | Restore the latest off-site backup on a new VM (below). Everything since that backup is lost.                                                                                                                               |
 
 ## Monitoring
 
 After the cut-over to ponder-ops (below), ponder-ops runs these checks, alerts and the daily summary instead, and shows them in the console (docs/ops-console-plan.md, "Replacing `sentinel.sh`"). Before it, `sentinel.sh` runs every 5 minutes. It sends an alert to `NOTIFY_URL` (an ntfy topic) when a check fails, again every 6 hours while it fails, and once when it is fixed.
 
-| Check | Alerts when |
-| --- | --- |
-| Services | `ponder-chat`, `caddy` or `postgresql` is not running |
-| Health | `/health` fails on 127.0.0.1, or on `https://<domain>`. The alert has the cause, and says whether Caddy on the server works |
-| Disk, memory | The disk is 85% full; less than 10% of memory is free |
-| Backup | No backup in 26 hours |
-| Replies | Any reply failed in the last 15 minutes; a reply has run for over 15 minutes |
-| Queue | A workflow job failed 3 times |
-| Spend | OpenRouter spend today is over `SPEND_ALERT_USD` (default $10) |
+| Check        | Alerts when                                                                                                                 |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Services     | `ponder-chat`, `caddy` or `postgresql` is not running                                                                       |
+| Health       | `/health` fails on 127.0.0.1, or on `https://<domain>`. The alert has the cause, and says whether Caddy on the server works |
+| Disk, memory | The disk is 85% full; less than 10% of memory is free                                                                       |
+| Backup       | No backup in 26 hours                                                                                                       |
+| Replies      | Any reply failed in the last 15 minutes; a reply has run for over 15 minutes                                                |
+| Queue        | A workflow job failed 3 times                                                                                               |
+| Spend        | OpenRouter spend today is over `SPEND_ALERT_USD` (default $10)                                                              |
 
 ponder-ops checks a new service or health failure twice more, a minute apart, before it alerts, so a restart or a short network problem sends nothing. The journal keeps each one (`checking again`).
 
@@ -116,7 +117,7 @@ The VM cannot report that it is down. Add a free external uptime check on `https
 To set up phone and browser alerts with [ntfy](https://ntfy.sh) (free, no account needed):
 
 1. Pick a long random topic name, such as `ponder-chat-<random hex>`, and set `notify_url = "https://ntfy.sh/<that name>"` in `/etc/ponder-ops/config.toml` (and `NOTIFY_URL` in `/etc/ponder-chat/env` for credit requests). Anyone who knows the topic name can read or post to it; alerts carry no chat content.
-2. On iOS or Android, install the **ntfy** app, allow notifications, tap **+** (*Subscribe to topic*), and paste the topic name (server `https://ntfy.sh`). On desktop, open `https://ntfy.sh/<that name>` in a browser.
+2. On iOS or Android, install the **ntfy** app, allow notifications, tap **+** (_Subscribe to topic_), and paste the topic name (server `https://ntfy.sh`). On desktop, open `https://ntfy.sh/<that name>` in a browser.
 3. Click **Send test alert** on the console's Overview page to confirm delivery. Failures arrive as `high` priority (buzzes immediately); recoveries and the 09:00 IST daily summary arrive as `low` priority (quiet). One topic can cover a whole fleet: every alert title includes the `(<instance.id>)` slug.
 
 Logs: `journalctl -u ponder-chat -f`; Caddy's are in `/var/log/caddy/`. Workflow runs: `npx workflow inspect runs --backend @workflow/world-postgres` in `/srv/ponder-chat/current` with the env loaded.
@@ -137,12 +138,12 @@ To read traces:
 2. Open http://localhost:16686 and pick the service `ponder-chat`.
 3. Find a reply by its tags, such as `gen_ai.conversation.id=<thread id>` or `workflow.run.id=<run id>`. A journal line that ends with `trace_id=<id>` leads to its trace: paste the id in the search box.
 
-| | |
-| --- | --- |
-| Listens on | 127.0.0.1 only: 4318 (OTLP over HTTP), 16686 (UI and API), 16685 (gRPC API), 13133 (health) |
-| Keeps | 7 days, in Badger on disk (`/var/lib/jaeger`) |
-| Uses | About 60 MB of memory at start, and about 150 MB after a few thousand spans. The unit holds it near 384 MB (`MemoryHigh`) and stops it at 512 MB (`MemoryMax`). About 1.5 KB of disk for each span. A reply is 50 to 200 spans, more when it calls many tools, so 200 replies a day take less than 100 MB a day, and less than 1 GB for 7 days. |
-| Runs as | A user that systemd makes (`DynamicUser`). It can reach only localhost, and write only `/var/lib/jaeger`. |
+|            |                                                                                                                                                                                                                                                                                                                                                 |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Listens on | 127.0.0.1 only: 4318 (OTLP over HTTP), 16686 (UI and API), 16685 (gRPC API), 13133 (health)                                                                                                                                                                                                                                                     |
+| Keeps      | 7 days, in Badger on disk (`/var/lib/jaeger`)                                                                                                                                                                                                                                                                                                   |
+| Uses       | About 60 MB of memory at start, and about 150 MB after a few thousand spans. The unit holds it near 384 MB (`MemoryHigh`) and stops it at 512 MB (`MemoryMax`). About 1.5 KB of disk for each span. A reply is 50 to 200 spans, more when it calls many tools, so 200 replies a day take less than 100 MB a day, and less than 1 GB for 7 days. |
+| Runs as    | A user that systemd makes (`DynamicUser`). It can reach only localhost, and write only `/var/lib/jaeger`.                                                                                                                                                                                                                                       |
 
 To turn tracing off, empty `OTEL_EXPORTER_OTLP_ENDPOINT` and restart `ponder-chat`. To remove Jaeger, run `sudo systemctl disable --now jaeger`, then delete `/usr/local/bin/jaeger`, `/etc/jaeger`, `/etc/systemd/system/jaeger.service` and `/var/lib/private/jaeger`.
 
@@ -150,28 +151,28 @@ To turn tracing off, empty `OTEL_EXPORTER_OTLP_ENDPOINT` and restart `ponder-cha
 
 `ponder-ops` is **optional** — skip this section for local development or for a simple VM using `deploy/deploy.sh`, `backup.sh` and `sentinel.sh`. When installed next to the app on a VM, it makes the backups, runs the health checks and sends the alerts, installs releases from GitHub, and shows the logs, in a web console and a JSON API. It replaces `backup.sh` and `sentinel.sh` (below, "Cut over to ponder-ops").
 
-| | |
-| --- | --- |
-| Binary | `/opt/ponder-ops/ponder-ops`, from the `ops/v*` GitHub Releases. It updates itself from the console. |
-| Config | `/etc/ponder-ops/config.toml` (root:ponder-ops, 640). `config.toml.example` explains each setting. |
-| State | `/var/lib/ponder-ops/ops.db` (SQLite): backup runs, restore tests, deploys, check states. |
-| Listens on | `127.0.0.1:3501` by default (behind Caddy, Tailscale Serve or an SSH tunnel), or a private VPN interface such as a Frappe Cloud WireGuard IPv6 (`allow_non_loopback = true`). |
-| Runs as | `ponder-ops`, in group `systemd-journal` (to read logs). It owns `/srv/ponder-chat` (the releases), `/var/backups/ponder-chat`, `/var/lib/ponder-ops` and `/opt/ponder-ops`. It cannot read `/etc/ponder-chat/env`. |
-| Database | The `ponder_backup` role: read-only (`pg_read_all_data` + `BYPASSRLS` so `pg_dump` can read `graphile_worker`'s RLS-enabled queue tables), over 127.0.0.1 with a password. For `pg_dump` and the health queries. |
-| Talks to Ponder Chat | `/_internal/status` and `/_internal/drain` on 127.0.0.1:3500, with `PONDER_OPS_INTERNAL_SECRET`. Caddy refuses `/_internal/*` from outside. |
-| Releases & staging | Installs `v*` GitHub Releases (`ponder-chat-<ver>-linux-x64.tar.gz`) in 8 steps: preflight, download & SHA-256, prepare, pre-update backup, drain, migrate & config, swap & health-check, prune. Verified tarballs stay cached in `/srv/ponder-chat/.staging/` across failed attempts so retries skip re-downloading ~200 MB, and are deleted on success. |
-| Unit | Not `PartOf=ponder-chat.service`: a restart, crash or rollback of the app does not stop the console. |
+|                      |                                                                                                                                                                                                                                                                                                                                                           |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Binary               | `/opt/ponder-ops/ponder-ops`, from the `ops/v*` GitHub Releases. It updates itself from the console.                                                                                                                                                                                                                                                      |
+| Config               | `/etc/ponder-ops/config.toml` (root:ponder-ops, 640). `config.toml.example` explains each setting.                                                                                                                                                                                                                                                        |
+| State                | `/var/lib/ponder-ops/ops.db` (SQLite): backup runs, restore tests, deploys, check states.                                                                                                                                                                                                                                                                 |
+| Listens on           | `127.0.0.1:3501` by default (behind Caddy, Tailscale Serve or an SSH tunnel), or a private VPN interface such as a Frappe Cloud WireGuard IPv6 (`allow_non_loopback = true`).                                                                                                                                                                             |
+| Runs as              | `ponder-ops`, in group `systemd-journal` (to read logs). It owns `/srv/ponder-chat` (the releases), `/var/backups/ponder-chat`, `/var/lib/ponder-ops` and `/opt/ponder-ops`. It cannot read `/etc/ponder-chat/env`.                                                                                                                                       |
+| Database             | The `ponder_backup` role: read-only (`pg_read_all_data` + `BYPASSRLS` so `pg_dump` can read `graphile_worker`'s RLS-enabled queue tables), over 127.0.0.1 with a password. For `pg_dump` and the health queries.                                                                                                                                          |
+| Talks to Ponder Chat | `/_internal/status` and `/_internal/drain` on 127.0.0.1:3500, with `PONDER_OPS_INTERNAL_SECRET`. Caddy refuses `/_internal/*` from outside.                                                                                                                                                                                                               |
+| Releases & staging   | Installs `v*` GitHub Releases (`ponder-chat-<ver>-linux-x64.tar.gz`) in 8 steps: preflight, download & SHA-256, prepare, pre-update backup, drain, migrate & config, swap & health-check, prune. Verified tarballs stay cached in `/srv/ponder-chat/.staging/` across failed attempts so retries skip re-downloading ~200 MB, and are deleted on success. |
+| Unit                 | Not `PartOf=ponder-chat.service`: a restart, crash or rollback of the app does not stop the console.                                                                                                                                                                                                                                                      |
 
 ### What ponder-ops may do as root
 
 Only what `/usr/local/libexec/ponder-ops-helper` does, through `sudo -n` (`/etc/sudoers.d/90-ponder-ops`). There is no `NOPASSWD:ALL` for `ponder-ops`.
 
-| Command | Does |
-| --- | --- |
-| `restart-app`, `stop-app`, `start-app` | `systemctl restart`, `stop` or `start ponder-chat`. |
-| `apply-config <release>` | Installs the release's `ponder-chat.service` and renders, validates (as `caddy`) and reloads the Caddyfile. The unit must pass an allowlist: `User=ponder-chat`, `NoNewPrivileges=true`, `EnvironmentFile=/etc/ponder-chat/env`, no `+` or `!` commands, no files that systemd opens. |
-| `run-bootstrap <release>` | The workflow migrations (`npx --no-install bootstrap`), as `ponder-chat`, with `/etc/ponder-chat/env`. |
-| `restore-test <dump>` | Restores a dump from `/var/backups/ponder-chat` into the scratch database `ponder_chat_restore_test`, counts threads, users, workspaces and memories, and drops it. It never touches `ponder_chat`. The dump is untrusted: `postgres` only makes the scratch database (owned by the `ponder_restore_test` role) and the `vector` extension. The helper copies the dump once as `ponder-ops` into a private temp file (so root never opens a path `ponder-ops` controls and `pg_restore` gets a seekable file). `pg_restore` and the counts run as `ponder_restore_test`, which has no superuser or other attributes, no role memberships and no `CONNECT` on `ponder_chat`. They connect over 127.0.0.1 with a password made for the run, from the OS user `nobody`. After the run, the role cannot log in. |
+| Command                                | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `restart-app`, `stop-app`, `start-app` | `systemctl restart`, `stop` or `start ponder-chat`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `apply-config <release>`               | Installs the release's `ponder-chat.service` and renders, validates (as `caddy`) and reloads the Caddyfile. The unit must pass an allowlist: `User=ponder-chat`, `NoNewPrivileges=true`, `EnvironmentFile=/etc/ponder-chat/env`, no `+` or `!` commands, no files that systemd opens.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `run-bootstrap <release>`              | The workflow migrations (`npx --no-install bootstrap`), as `ponder-chat`, with `/etc/ponder-chat/env`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `restore-test <dump>`                  | Restores a dump from `/var/backups/ponder-chat` into the scratch database `ponder_chat_restore_test`, counts threads, users, workspaces and memories, and drops it. It never touches `ponder_chat`. The dump is untrusted: `postgres` only makes the scratch database (owned by the `ponder_restore_test` role) and the `vector` extension. The helper copies the dump once as `ponder-ops` into a private temp file (so root never opens a path `ponder-ops` controls and `pg_restore` gets a seekable file). `pg_restore` and the counts run as `ponder_restore_test`, which has no superuser or other attributes, no role memberships and no `CONNECT` on `ponder_chat`. They connect over 127.0.0.1 with a password made for the run, from the OS user `nobody`. After the run, the role cannot log in. |
 
 The helper reads every file from the releases as `ponder-ops`, never as root, and checks it before root uses it. It never installs itself, `ponder-ops.service` or the sudoers file from a release: `ponder-ops` can write the releases, so that would give it root. Those three change only when an operator runs `provision.sh` again from a checkout they reviewed. The helper leaves the console's systemd sandbox through `systemd-run`, so the unit can stay `ProtectSystem=strict`. Each command goes to the journal: `journalctl -t ponder-ops-helper`.
 
@@ -204,12 +205,12 @@ The helper reads every file from the releases as `ponder-ops`, never as root, an
 
 The console has no "no auth" mode. Pick one in `auth.mode`:
 
-| Mode | For | Set up |
-| --- | --- | --- |
+| Mode                                                | For                                               | Set up                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `token` + private VPN (e.g. Frappe Cloud WireGuard) | Customer VMs & private ops (zero public exposure) | Provision with `OPS_AUTH=token` and **no** `OPS_DOMAIN` (Caddy never exposes the console). Hash a password with `sudo -u ponder-ops /opt/ponder-ops/ponder-ops hash-password` into `password_hash`. Bind `ponder-ops` to the VM's private IPv6 address (`server.listen = "[<private-ipv6>]:3501"`, `server.allow_non_loopback = true`), turn on WireGuard VPN for the server, and allow incoming TCP `3501` only from your WireGuard devices in the provider firewall. Optionally add a **DNS-only** (not proxied) `AAAA` record like `ops.<domain>` → `<private-ipv6>` so you open `http://ops.<domain>:3501` while connected. Because WireGuard tunnels are bidirectional, keep each client device's own firewall blocking incoming traffic from the tunnel (macOS Firewall on, or `ufw deny in on <iface>` on Linux) and disconnect when not doing ops. |
-| `token` + SSH tunnel | Self-hosters, emergencies | Same `password_hash` with default `server.listen = "127.0.0.1:3501"` and no `OPS_DOMAIN`. Open a tunnel, `ssh -N -L 3501:127.0.0.1:3501 deploy@<ip>`, and go to `http://localhost:3501`. For API clients, `ponder-ops hash-token` prints a token and the sha256 for `api_token_hashes`. |
-| `cloudflare_access` | Browser/phone SSO on a Cloudflare domain | Proxy `OPS_DOMAIN` (orange cloud) in Cloudflare and add a Zero Trust → Access → Applications self-hosted app for it (or one wildcard app like `*.ops.example.org` shared across VMs). Copy the team domain to `cf_team_domain` and the Application Audience (AUD) tag to `cf_audience`. `OPS_DOMAIN` does **not** have to share the customer's chat domain: a customer can keep `chat.customer.com` on their own DNS (without `/srv/ponder-chat/cloudflare`), while your team reaches `<customer>.ops.example.org` through your Cloudflare zone (`ponder-ops` verifies the Access JWT on every request). Only `touch /srv/ponder-chat/cloudflare` when the chat domain itself is also proxied through Cloudflare. |
-| `tailscale` | A tailnet | Install Tailscale on the VM, then `sudo tailscale serve --bg 3501`. The console is at `https://<machine>.<tailnet>.ts.net`. `tailscale_allowed_users` limits it to some logins; empty allows the whole tailnet. No `OPS_DOMAIN`: `provision.sh` and `ponder-ops` refuse `tailscale` with an ops domain, because Caddy would serve the console to the internet and the console trusts the Tailscale identity headers. |
+| `token` + SSH tunnel                                | Self-hosters, emergencies                         | Same `password_hash` with default `server.listen = "127.0.0.1:3501"` and no `OPS_DOMAIN`. Open a tunnel, `ssh -N -L 3501:127.0.0.1:3501 deploy@<ip>`, and go to `http://localhost:3501`. For API clients, `ponder-ops hash-token` prints a token and the sha256 for `api_token_hashes`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `cloudflare_access`                                 | Browser/phone SSO on a Cloudflare domain          | Proxy `OPS_DOMAIN` (orange cloud) in Cloudflare and add a Zero Trust → Access → Applications self-hosted app for it (or one wildcard app like `*.ops.example.org` shared across VMs). Copy the team domain to `cf_team_domain` and the Application Audience (AUD) tag to `cf_audience`. `OPS_DOMAIN` does **not** have to share the customer's chat domain: a customer can keep `chat.customer.com` on their own DNS (without `/srv/ponder-chat/cloudflare`), while your team reaches `<customer>.ops.example.org` through your Cloudflare zone (`ponder-ops` verifies the Access JWT on every request). Only `touch /srv/ponder-chat/cloudflare` when the chat domain itself is also proxied through Cloudflare.                                                                                                                                          |
+| `tailscale`                                         | A tailnet                                         | Install Tailscale on the VM, then `sudo tailscale serve --bg 3501`. The console is at `https://<machine>.<tailnet>.ts.net`. `tailscale_allowed_users` limits it to some logins; empty allows the whole tailnet. No `OPS_DOMAIN`: `provision.sh` and `ponder-ops` refuse `tailscale` with an ops domain, because Caddy would serve the console to the internet and the console trusts the Tailscale identity headers.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 `ops.<domain>` gets its Caddy site on the next deploy (when `/srv/ponder-chat/ops-domain` is set). To add it now: `sudo /usr/local/libexec/ponder-ops-helper apply-config "$(basename "$(readlink -f /srv/ponder-chat/current)")"`. To remove it, delete `/srv/ponder-chat/ops-domain` and run the same command.
 
@@ -232,13 +233,13 @@ The VM's key may put, list and get. It may **not delete**: the bucket's lifecycl
 
    ```json
    {
-     "Rules": [
-       { "ID": "daily", "Status": "Enabled", "Filter": { "Prefix": "daily/" }, "Expiration": { "Days": 8 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } },
-       { "ID": "weekly", "Status": "Enabled", "Filter": { "Prefix": "weekly/" }, "Expiration": { "Days": 30 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } },
-       { "ID": "monthly", "Status": "Enabled", "Filter": { "Prefix": "monthly/" }, "Expiration": { "Days": 370 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } },
-       { "ID": "yearly", "Status": "Enabled", "Filter": { "Prefix": "yearly/" }, "Expiration": { "Days": 3655 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } },
-       { "ID": "manual", "Status": "Enabled", "Filter": { "Prefix": "manual/" }, "Expiration": { "Days": 30 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } }
-     ]
+   	"Rules": [
+   		{ "ID": "daily", "Status": "Enabled", "Filter": { "Prefix": "daily/" }, "Expiration": { "Days": 8 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } },
+   		{ "ID": "weekly", "Status": "Enabled", "Filter": { "Prefix": "weekly/" }, "Expiration": { "Days": 30 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } },
+   		{ "ID": "monthly", "Status": "Enabled", "Filter": { "Prefix": "monthly/" }, "Expiration": { "Days": 370 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } },
+   		{ "ID": "yearly", "Status": "Enabled", "Filter": { "Prefix": "yearly/" }, "Expiration": { "Days": 3655 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } },
+   		{ "ID": "manual", "Status": "Enabled", "Filter": { "Prefix": "manual/" }, "Expiration": { "Days": 30 }, "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } }
+   	]
    }
    ```
 
@@ -247,40 +248,42 @@ The VM's key may put, list and get. It may **not delete**: the bucket's lifecycl
    ```
 
    That keeps 7 dailies (and a day to spare), 4 weeklies, 12 monthlies, 10 yearlies, and manual backups for 30 days. Shorten `yearly` if your data retention policy says so.
+
 3. For each instance, make an IAM user (such as `ponder-backup-acme`) with an access key and this policy. Replace `acme` with the instance's `instance.id`, and the bucket name if yours differs:
 
    ```json
    {
-     "Version": "2012-10-17",
-     "Statement": [
-       {
-         "Sid": "ListOwnBackups",
-         "Effect": "Allow",
-         "Action": "s3:ListBucket",
-         "Resource": "arn:aws:s3:::ponder-chat-backups",
-         "Condition": {
-           "StringLike": {
-             "s3:prefix": ["daily/acme/*", "weekly/acme/*", "monthly/acme/*", "yearly/acme/*", "manual/acme/*"]
-           }
-         }
-       },
-       {
-         "Sid": "PutAndGetOwnBackups",
-         "Effect": "Allow",
-         "Action": ["s3:PutObject", "s3:GetObject"],
-         "Resource": [
-           "arn:aws:s3:::ponder-chat-backups/daily/acme/*",
-           "arn:aws:s3:::ponder-chat-backups/weekly/acme/*",
-           "arn:aws:s3:::ponder-chat-backups/monthly/acme/*",
-           "arn:aws:s3:::ponder-chat-backups/yearly/acme/*",
-           "arn:aws:s3:::ponder-chat-backups/manual/acme/*"
-         ]
-       }
-     ]
+   	"Version": "2012-10-17",
+   	"Statement": [
+   		{
+   			"Sid": "ListOwnBackups",
+   			"Effect": "Allow",
+   			"Action": "s3:ListBucket",
+   			"Resource": "arn:aws:s3:::ponder-chat-backups",
+   			"Condition": {
+   				"StringLike": {
+   					"s3:prefix": ["daily/acme/*", "weekly/acme/*", "monthly/acme/*", "yearly/acme/*", "manual/acme/*"]
+   				}
+   			}
+   		},
+   		{
+   			"Sid": "PutAndGetOwnBackups",
+   			"Effect": "Allow",
+   			"Action": ["s3:PutObject", "s3:GetObject"],
+   			"Resource": [
+   				"arn:aws:s3:::ponder-chat-backups/daily/acme/*",
+   				"arn:aws:s3:::ponder-chat-backups/weekly/acme/*",
+   				"arn:aws:s3:::ponder-chat-backups/monthly/acme/*",
+   				"arn:aws:s3:::ponder-chat-backups/yearly/acme/*",
+   				"arn:aws:s3:::ponder-chat-backups/manual/acme/*"
+   			]
+   		}
+   	]
    }
    ```
 
    There is no `s3:DeleteObject` or `s3:DeleteObjectVersion`. `s3:GetObject` lets `ponder-ops` copy a daily dump server-side into weekly, monthly, and yearly tiers; the files are encrypted, so the key still reads no plain data.
+
 4. In `/etc/ponder-ops/config.toml`:
 
    ```toml
@@ -340,9 +343,15 @@ Attached files and workspace documents live in the app's bucket, not in the dump
 
   ```json
   {
-    "Rules": [
-      { "ID": "old-versions", "Status": "Enabled", "Filter": { "Prefix": "" }, "NoncurrentVersionExpiration": { "NoncurrentDays": 30 }, "Expiration": { "ExpiredObjectDeleteMarker": true } }
-    ]
+  	"Rules": [
+  		{
+  			"ID": "old-versions",
+  			"Status": "Enabled",
+  			"Filter": { "Prefix": "" },
+  			"NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
+  			"Expiration": { "ExpiredObjectDeleteMarker": true }
+  		}
+  	]
   }
   ```
 
@@ -356,14 +365,14 @@ The last `backup.local_keep` (14) dumps stay in `/var/backups/ponder-chat`, for 
 
 The dump has the database: accounts, chats, attached file records, Python state and workflow runs. It does not have:
 
-| What | Where to keep it |
-| --- | --- |
-| `/etc/ponder-chat/env` | The team's password manager or vault, on provision and on each change. It holds `BETTER_AUTH_SECRET` and `PONDER_ENCRYPTION_KEY`, which decrypt the saved OpenRouter key, connector credentials and SSO secrets (`server/secrets/Secrets.ts`). A restored database without them cannot read those. **Never** keep it next to the dumps, encrypted for the same age key: then one leaked key would open both. |
-| `/etc/ponder-ops/config.toml`, `/srv/ponder-chat/domain`, `/srv/ponder-chat/ops-domain`, the `/srv/ponder-chat/cloudflare` flag | The same password manager. |
-| The age private key | Off every server, such as in the password manager. Without it no dump can be read. |
-| Files and workspace documents | `PONDER_S3_BUCKET` (above). |
-| RAG Max sources | The RAG Max host backs them up. Documents added or deleted after the dump can be out of step with RAG Max: check the workspaces' Sources after a restore. |
-| Jaeger traces, Caddy certificates | Nothing. Traces are kept 7 days; Caddy gets new certificates. |
+| What                                                                                                                            | Where to keep it                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/etc/ponder-chat/env`                                                                                                          | The team's password manager or vault, on provision and on each change. It holds `BETTER_AUTH_SECRET` and `PONDER_ENCRYPTION_KEY`, which decrypt the saved OpenRouter key, connector credentials and SSO secrets (`server/secrets/Secrets.ts`). A restored database without them cannot read those. **Never** keep it next to the dumps, encrypted for the same age key: then one leaked key would open both. |
+| `/etc/ponder-ops/config.toml`, `/srv/ponder-chat/domain`, `/srv/ponder-chat/ops-domain`, the `/srv/ponder-chat/cloudflare` flag | The same password manager.                                                                                                                                                                                                                                                                                                                                                                                   |
+| The age private key                                                                                                             | Off every server, such as in the password manager. Without it no dump can be read.                                                                                                                                                                                                                                                                                                                           |
+| Files and workspace documents                                                                                                   | `PONDER_S3_BUCKET` (above).                                                                                                                                                                                                                                                                                                                                                                                  |
+| RAG Max sources                                                                                                                 | The RAG Max host backs them up. Documents added or deleted after the dump can be out of step with RAG Max: check the workspaces' Sources after a restore.                                                                                                                                                                                                                                                    |
+| Jaeger traces, Caddy certificates                                                                                               | Nothing. Traces are kept 7 days; Caddy gets new certificates.                                                                                                                                                                                                                                                                                                                                                |
 
 To restore on a new server:
 

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { ToolMessagePart } from "frappe-ui-ai-elements";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CREATE_SCHEDULE, LIST_SCHEDULES, type SchedulePreview, type ScheduleRule } from "../../shared/schedules";
 
@@ -15,18 +16,14 @@ vi.mock("../api", () => ({
 	unwrap: <T>(promise: Promise<T>) => promise,
 }));
 
-import {
-	createTitle,
-	previewOf,
-	ruleOf,
-	SCHEDULE_ICON,
-	scheduleLabel,
-	textOf,
-} from "./approval";
+import { webToolRegistry } from "../tools/builtins";
+import { createTitle, previewOf, ruleOf, SCHEDULE_ICON, textOf } from "./approval";
 
 beforeEach(() => {
 	previewPostMock.mockReset();
 });
+
+const scheduleLabel = (name: string, part: ToolMessagePart) => webToolRegistry.get(name)?.label?.(part, { messages: [], connectorLabel: () => undefined });
 
 describe("web/schedules/approval", () => {
 	it("fetches and caches schedule previews and handles failures", async () => {
@@ -72,10 +69,8 @@ describe("web/schedules/approval", () => {
 		expect(textOf(123)).toBeUndefined();
 	});
 
-	it("formats createTitle and scheduleLabel for all tool states", () => {
-		expect(
-			createTitle({ type: `tool-${CREATE_SCHEDULE}`, toolCallId: "tc1", state: "input-streaming", input: {} }),
-		).toBe("Creating a schedule");
+	it("formats createTitle and the registered labels for all tool states", () => {
+		expect(createTitle({ type: `tool-${CREATE_SCHEDULE}`, toolCallId: "tc1", state: "input-streaming", input: {} })).toBe("Creating a schedule");
 		expect(
 			createTitle({
 				type: `tool-${CREATE_SCHEDULE}`,
@@ -122,16 +117,12 @@ describe("web/schedules/approval", () => {
 			}),
 		).toBe("Could not create a schedule");
 
-		expect(
-			scheduleLabel(LIST_SCHEDULES, { type: `tool-${LIST_SCHEDULES}`, toolCallId: "tc7", state: "input-streaming", input: {} }),
-		).toEqual({
+		expect(scheduleLabel(LIST_SCHEDULES, { type: `tool-${LIST_SCHEDULES}`, toolCallId: "tc7", state: "input-streaming", input: {} })).toEqual({
 			title: "Checking your schedules",
 			action: "read",
 			icon: SCHEDULE_ICON,
 		});
-		expect(
-			scheduleLabel(LIST_SCHEDULES, { type: `tool-${LIST_SCHEDULES}`, toolCallId: "tc8", state: "input-available", input: {} }),
-		).toEqual({
+		expect(scheduleLabel(LIST_SCHEDULES, { type: `tool-${LIST_SCHEDULES}`, toolCallId: "tc8", state: "input-available", input: {} })).toEqual({
 			title: "Checking your schedules",
 			action: "read",
 			icon: SCHEDULE_ICON,
@@ -162,6 +153,5 @@ describe("web/schedules/approval", () => {
 			action: "write",
 			icon: SCHEDULE_ICON,
 		});
-		expect(scheduleLabel("other_tool", undefined)).toBeUndefined();
 	});
 });

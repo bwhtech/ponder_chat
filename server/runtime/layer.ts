@@ -4,6 +4,7 @@ import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import * as AdminActions from "../admin/AdminActions.ts";
 import * as People from "../admin/layer.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as CompactionStore from "../compaction/store.ts";
@@ -41,6 +42,9 @@ import * as Rag from "../rag/Rag.ts";
 import * as Teams from "../teams/Teams.ts";
 import * as ReplyFeedback from "../threads/ReplyFeedback.ts";
 import * as Threads from "../threads/Threads.ts";
+import * as Builtins from "../tools/builtins.ts";
+import * as ToolPolicy from "../tools/ToolPolicy.ts";
+import * as ToolRegistry from "../tools/ToolRegistry.ts";
 import * as Logger from "../tracing/Logger.ts";
 import * as Tracing from "../tracing/Tracing.ts";
 import * as ApprovalUses from "../workflow/approval-uses.ts";
@@ -57,6 +61,9 @@ import * as Http from "./Http.ts";
 
 /** What an effect run by the runtime (route, runStep, runMain, the boundaries' runPromise) may require. */
 export type Services =
+	| AdminActions.AdminActions
+	| ToolRegistry.ToolRegistry
+	| ToolPolicy.ToolPolicy
 	| Replies.Replies
 	| ChatModels.ChatModels
 	| Documents.Documents
@@ -117,16 +124,15 @@ export type Errors = Config.ConfigError | SqlError;
  * Tracing and the logger come last, so every layer above, and every effect the runtime
  * runs, logs and traces through them.
  */
-export const layer: Layer.Layer<Services, Errors> = Layer.mergeAll(
-	Replies.layer,
-	ChatModels.layer,
-	Documents.layer,
-	Schedules.layer,
-	WorkspaceConnectors.layer,
-).pipe(
+export const layer: Layer.Layer<Services, Errors> = Layer.mergeAll(Builtins.layer, AdminActions.layer).pipe(
+	Layer.provideMerge(ToolRegistry.live),
+	// Every service is below the registry, for the built-in Tools to use.
+	Layer.provideMerge(Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.layer, Schedules.layer, WorkspaceConnectors.layer)),
 	// Replies reads a Dashboard for a chat turn from one (workflow/replies.ts).
 	Layer.provideMerge(Dashboards.layer),
-	Layer.provideMerge(Layer.mergeAll(Summarizer.layer, RunPython.layer, SearchBackend.layer, Workspaces.layer, Teams.layer, ReplyFeedback.layer, ReplySuggestions.layer, InternalControl.layer)),
+	Layer.provideMerge(
+		Layer.mergeAll(Summarizer.layer, RunPython.layer, SearchBackend.layer, Workspaces.layer, Teams.layer, ReplyFeedback.layer, ReplySuggestions.layer, InternalControl.layer),
+	),
 	Layer.provideMerge(
 		Layer.mergeAll(
 			Threads.layer,
@@ -149,7 +155,9 @@ export const layer: Layer.Layer<Services, Errors> = Layer.mergeAll(
 	),
 	Layer.provideMerge(Mailer.layer),
 	Layer.provideMerge(Layer.mergeAll(Models.layer, OpenRouterKey.layer, Runs.layer, EmailSettings.layer)),
-	Layer.provideMerge(Layer.mergeAll(OpenRouter.layer, Secrets.layer, Settings.layer, Branding.layer, NetGuard.layer, ObjectStore.layer, Notify.layer, PdfText.layer, Rag.layer)),
+	Layer.provideMerge(
+		Layer.mergeAll(OpenRouter.layer, Secrets.layer, Settings.layer, ToolPolicy.postgres, Branding.layer, NetGuard.layer, ObjectStore.layer, Notify.layer, PdfText.layer, Rag.layer),
+	),
 	Layer.provideMerge(Layer.mergeAll(Database.layer, Http.layer)),
 	Layer.provideMerge(PonderConfig.layer),
 	Layer.provideMerge(Layer.mergeAll(Tracing.layer, Logger.layer)),

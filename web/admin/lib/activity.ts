@@ -153,6 +153,8 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Removed the SMTP email sender",
 		details: [emailProviderName(before.provider), typeof before.fromEmail === "string" ? before.fromEmail : ""].filter(Boolean),
 	}),
+	// Built-in Tools (server/tools/ToolPolicy.ts), under the label they had then.
+	"set-tool": (before, after) => ({ text: toolText(before, after), details: toolSettings(before, after) }),
 	"create-skill": (_, after) => ({ text: `Created the skill ${skillName(after)}`, details: [] }),
 	"update-skill": (before, after) => ({ text: `Edited the skill ${skillName(after)}`, details: skillChanges(before, after) }),
 	"enable-skill": (_, after) => ({ text: `Turned on the skill ${skillName(after)}`, details: [] }),
@@ -220,6 +222,23 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		details: [[plural(Number(before.members ?? 0), "member"), plural(Number(before.grants ?? 0), "workspace grant"), plural(Number(before.invites ?? 0), "invite")].join(" · ")],
 	}),
 };
+
+function toolText(before: Fields, after: Fields) {
+	const tool = `the tool “${String(after.label ?? after.name ?? "")}”`;
+	if (after.config && before.enabled === after.enabled) return `Changed the settings of ${tool}`;
+	return `Turned ${after.enabled ? "on" : "off"} ${tool}`;
+}
+
+function toolSettings(before: Fields, after: Fields) {
+	const old = fieldsOf(before.config);
+	const now = fieldsOf(after.config);
+	const shown = (raw: unknown) => (typeof raw === "object" && raw !== null ? JSON.stringify(raw) : raw);
+	return [...new Set([...Object.keys(old), ...Object.keys(now)])].map((key) => changed(key, shown(old[key]), shown(now[key]))).filter(Boolean);
+}
+
+function fieldsOf(raw: unknown): Fields {
+	return typeof raw === "object" && raw !== null ? { ...raw } : {};
+}
 
 /** “HR”, as the team was named then. */
 function teamName(fields: Fields) {

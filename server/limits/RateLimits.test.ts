@@ -53,6 +53,21 @@ describe("RateLimits", () => {
 		}).pipe(Effect.provide(RateLimits.layer)),
 	);
 
+	it.effect("allows 10 chat emails per person in a rolling hour", () =>
+		Effect.gen(function* () {
+			for (let i = 0; i < 10; i++) {
+				assert.strictEqual(yield* take("sendEmail", "ana"), 0);
+				yield* TestClock.adjust("1 minute");
+			}
+			assert.strictEqual(yield* take("sendEmail", "ana"), 50 * 60);
+			assert.strictEqual(yield* take("sendEmail", "ben"), 0);
+			yield* TestClock.adjust("50 minutes");
+			// Only the first of the ten has left the hour.
+			assert.strictEqual(yield* take("sendEmail", "ana"), 0);
+			assert.strictEqual(yield* take("sendEmail", "ana"), 60);
+		}).pipe(Effect.provide(RateLimits.layer)),
+	);
+
 	it.effect("the longer window holds when the short one is free", () =>
 		Effect.gen(function* () {
 			// 200 messages an hour: 12 a minute for 17 minutes reaches it.

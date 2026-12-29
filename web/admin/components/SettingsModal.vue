@@ -3,6 +3,7 @@ import { Button, SettingsContent, SettingsDialog, SettingsNavGroup, SettingsNavI
 import { onBeforeUnmount, provide, ref } from "vue";
 import { useRouter } from "vue-router";
 import { confirmDiscardSettings, SETTINGS_DIRTY_KEY, SETTINGS_TAB_KEY } from "../lib/settings-guard";
+import { settingsTab as tab } from "../store";
 import BrandingPanel from "./BrandingPanel.vue";
 import EmailPanel from "./EmailPanel.vue";
 import GeneralPanel from "./GeneralPanel.vue";
@@ -16,7 +17,6 @@ import SignInPanel from "./SignInPanel.vue";
  * or navigating away via a preventive router guard.
  */
 const open = defineModel<boolean>("open", { default: false });
-const tab = ref("general");
 const router = useRouter();
 const dirtyTabs = ref<Record<string, boolean>>({});
 let pendingConfirm: Promise<boolean> | null = null;
@@ -115,6 +115,13 @@ onBeforeUnmount(removeGuard);
 			</SettingsPanel>
 		</SettingsContent>
 		<!-- Close, as in the chat's Settings. After the content, so the dialog does not open with focus on it. -->
-		<Button data-slot="settings-close" class="absolute right-2 top-2 z-10 after:absolute after:inset-0 after:content-[''] sm:right-8 sm:top-9 [@media(pointer:coarse)]:after:-inset-2" variant="ghost" icon="lucide-x" aria-label="Close settings" @click="onUpdateOpen(false)" />
+		<Button
+			data-slot="settings-close"
+			class="absolute right-2 top-2 z-10 after:absolute after:inset-0 after:content-[''] sm:right-8 sm:top-9 [@media(pointer:coarse)]:after:-inset-2"
+			variant="ghost"
+			icon="lucide-x"
+			aria-label="Close settings"
+			@click="onUpdateOpen(false)"
+		/>
 	</SettingsDialog>
 </template>

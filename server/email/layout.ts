@@ -597,16 +597,25 @@ function stripCutInlineDelimiters(keptLine: string, fullLine: string): string {
 	return kept;
 }
 
+export type MarkdownLimits = {
+	maxCodePoints?: number;
+	maxLines?: number;
+	maxHtmlBytes?: number;
+};
+
 /**
  * Renders assistant Markdown safely into email-safe inline HTML (`p`, `ul`, `ol`, `li`,
  * `strong`, `em`, `code`, `pre`, `h3`, `a`, `br`) after escaping raw HTML first. Enforces
  * code-point, line, and rendered-HTML byte budgets at complete block boundaries so replies
  * never trigger Gmail's 102 KB clip threshold or bury the primary CTA button.
  */
-export function renderSafeMarkdown(markdown: string): { html: string; truncated: boolean } {
+export function renderSafeMarkdown(markdown: string, limits?: MarkdownLimits): { html: string; truncated: boolean } {
+	const maxCodePoints = limits?.maxCodePoints ?? MAX_REPLY_CODEPOINTS;
+	const maxLines = limits?.maxLines ?? MAX_REPLY_LINES;
+	const maxHtmlBytes = limits?.maxHtmlBytes ?? MAX_REPLY_HTML_BYTES;
 	// Strip NUL bytes (disallowed in RFC 5322 bodies and used internally as placeholder sentinels).
 	const trimmed = markdown.replace(/\u0000/g, "").trim();
-	const cpBounded = truncateCodePoints(trimmed, MAX_REPLY_CODEPOINTS);
+	const cpBounded = truncateCodePoints(trimmed, maxCodePoints);
 	let truncated = cpBounded.truncated;
 	const L = ESPRESSO.light;
 	const F = ESPRESSO.font;
@@ -658,8 +667,8 @@ export function renderSafeMarkdown(markdown: string): { html: string; truncated:
 	const originalLines = trimmed.replace(/\r\n/g, "\n").split("\n");
 	const allLines = cpBounded.text.replace(/\r\n/g, "\n").split("\n");
 	let lines = allLines;
-	if (lines.length > MAX_REPLY_LINES) {
-		lines = lines.slice(0, MAX_REPLY_LINES);
+	if (lines.length > maxLines) {
+		lines = lines.slice(0, maxLines);
 		truncated = true;
 	}
 
@@ -764,13 +773,13 @@ export function renderSafeMarkdown(markdown: string): { html: string; truncated:
 	for (const block of builtBlocks) {
 		const sample = block.render(false);
 		const blockBytes = Buffer.byteLength(sample, "utf8");
-		if (accepted.length > 0 && byteTotal + blockBytes > MAX_REPLY_HTML_BYTES) {
+		if (accepted.length > 0 && byteTotal + blockBytes > maxHtmlBytes) {
 			truncated = true;
 			break;
 		}
 		accepted.push(block);
 		byteTotal += blockBytes;
-		if (byteTotal > MAX_REPLY_HTML_BYTES) {
+		if (byteTotal > maxHtmlBytes) {
 			// Single oversized block (e.g. hundreds of inline code spans in one paragraph): cap safely as
 			// plain text while stripping only recognized Markdown delimiters and preserving literal `*` / `**`.
 			const plain = trimmed
@@ -818,6 +827,34 @@ export function emailReplyBlock(label: string, text: string): string {
 ${html}${note}
 </td>
 </tr>
+</table>
+</td>
+</tr>
+</table>`;
+}
+
+/** Espresso inset block listing files attached to a chat email. */
+export function emailAttachmentList(attachments: ReadonlyArray<{ filename: string; sizeLabel: string }>): string {
+	if (!attachments.length) return "";
+	const L = ESPRESSO.light;
+	const F = ESPRESSO.font;
+	const R = ESPRESSO.radius;
+	const label = attachments.length === 1 ? "Attachment" : `Attachments (${attachments.length})`;
+	const rows = attachments
+		.map((file, idx) => {
+			const border = idx === 0 ? "" : `border-top:1px solid ${L.outlineGray2};`;
+			return `<tr>
+<td class="e-strong e-row-border" style="${border}padding:9px 14px;font-family:${F.sans};font-size:13px;line-height:19px;font-weight:500;color:${L.inkGray9};word-break:break-word;overflow-wrap:anywhere">${escapeHtml(file.filename)}</td>
+<td class="e-muted e-row-border" align="right" style="${border}padding:9px 14px 9px 8px;font-family:${F.sans};font-size:12px;line-height:19px;color:${L.inkGray6};white-space:nowrap">${escapeHtml(file.sizeLabel)}</td>
+</tr>`;
+		})
+		.join("");
+	return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse">
+<tr>
+<td style="padding:14px 0 4px 0">
+<div class="e-muted" style="margin:0 0 6px 0;font-family:${F.sans};font-size:13px;font-weight:500;line-height:18px;color:${L.inkGray6}">${escapeHtml(label)}</div>
+<table role="presentation" class="e-inset" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${L.surfaceGray1}" style="width:100%;background-color:${L.surfaceGray1};border:1px solid ${L.outlineGray2};border-radius:${R.control};border-collapse:separate;border-spacing:0;overflow:hidden">
+${rows}
 </table>
 </td>
 </tr>

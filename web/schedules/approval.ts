@@ -1,13 +1,13 @@
-import type { ToolLabel, ToolLabeler } from "frappe-ui-ai-elements";
+import type { ToolLabeler } from "frappe-ui-ai-elements";
 import { reactive } from "vue";
-import { CREATE_SCHEDULE, LIST_SCHEDULES, type ScheduleRule, type SchedulePreview } from "../../shared/schedules";
+import type { SchedulePreview, ScheduleRule } from "../../shared/schedules";
 import { client, unwrap } from "../api";
 import { browserTimezone } from "./api";
 
 /**
  * The chat's schedule tools in a reply (server/schedules/tools.ts). list_schedules is a
  * line: "Checked your schedules". create_schedule waits on a card of its own
- * (CreateSchedulePart.vue), which asks in one line and says when the schedule runs.
+ * (card.ts), which asks in one line and says when the schedule runs.
  *
  * The zone the model left out comes from the server (POST /api/schedules/preview), as
  * create_schedule would work it out: the person's saved zone, else the app's. The card sends the
@@ -52,9 +52,5 @@ export function createTitle(part: Part): string {
 	return `Creating ${named}`;
 }
 
-/** The label of a schedule tool's step; undefined for any other tool. */
-export function scheduleLabel(name: string, part: Part): ToolLabel | undefined {
-	if (name === LIST_SCHEDULES) return { title: running(part) ? "Checking your schedules" : "Checked your schedules", action: "read", icon: SCHEDULE_ICON };
-	if (name === CREATE_SCHEDULE) return { title: createTitle(part), action: "write", icon: SCHEDULE_ICON };
-	return undefined;
-}
+/** The step line of list_schedules. */
+export const listTitle = (part: Part) => (running(part) ? "Checking your schedules" : "Checked your schedules");
