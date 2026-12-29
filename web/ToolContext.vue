@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { UIMessage } from "ai";
 import { provideToolLabels, provideToolRenderers } from "frappe-ui-ai-elements";
-import { watch } from "vue";
+import { type Component, watch } from "vue";
 import ArtifactPart from "./artifacts/ArtifactPart.vue";
 import { connectors, loadConnectors } from "./connectors/api";
 import { connectorLabel } from "./connectors/labels";
@@ -11,6 +11,7 @@ import ShowUiPart from "./genui/ShowUiPart.vue";
 import RunPythonPart from "./RunPythonPart.vue";
 import { scheduleLabel } from "./schedules/approval";
 import CreateSchedulePart from "./schedules/CreateSchedulePart.vue";
+import { FOLDING_TOOLS, type DrawnTool } from "./tool-lines";
 import UseSkillPart from "./skills/UseSkillPart.vue";
 import OfferWebSearchPart from "./OfferWebSearchPart.vue";
 import AskSourcesPart from "./workspaces/AskSourcesPart.vue";
@@ -59,8 +60,8 @@ provideToolRenderers(
 		read_pages: SourceToolPart,
 		list_sources: SourceToolPart,
 		create_schedule: CreateSchedulePart,
-	},
-	{ foldable: ["web_search", "web_fetch", "search_sources", "read_pages", "list_sources"], approvals: ["create_schedule"] },
+	} satisfies Record<DrawnTool, Component>,
+	{ foldable: [...FOLDING_TOOLS], approvals: ["create_schedule"] },
 );
 provideCardSend((text) => props.send?.(text));
 provideToolLabels((name, part) => {

@@ -2,6 +2,7 @@ import { asSchema, jsonSchema, tool, type ModelMessage, type ToolSet } from "ai"
 import { isAuto } from "../../shared/auto-model.ts";
 import type { WebMode } from "../../shared/web-mode.ts";
 import { ARTIFACT_GUIDANCE, artifactTools } from "../artifacts/schema.ts";
+import { ASK_USER_GUIDANCE, askUserTools } from "../ask-user.ts";
 import { DEFAULT_BRAND_NAME } from "../branding/Branding.ts";
 import { estimateTokens } from "../compaction/tokens.ts";
 import { GENUI_GUIDANCE, genuiTools } from "../genui/tool.ts";
@@ -23,6 +24,7 @@ import {
 import { SCHEDULE_GUIDANCE, scheduleTools } from "../schedules/tools.ts";
 import { needsFetchApproval } from "../search/trusted-pages.ts";
 import type { ActiveSkill } from "../skills.ts";
+import { SCHEDULED_FUNCTION_ID } from "../telemetry/Runs.ts";
 import { SOURCE_TOOL_NAMES, sourceToolSpec } from "../workspaces/documents/source-tools.ts";
 import { workspacePrompt, type WorkspaceTurn } from "../workspaces/prompt.ts";
 import type { ChatTurn } from "./chat.ts";
@@ -56,10 +58,15 @@ export type ToolsTurn = {
 	sources: boolean;
 	/** A workspace chat with the web off: the model may offer a search instead. */
 	sourcesOnly: boolean;
+	/** A Schedule's run: nobody is there to answer, so the model can't ask (ask_user). Left out for every other reply. */
+	unattended?: boolean;
 };
 
 /** What the workflow keeps of the tools: the specs for the model, their size for the window, and which may ask first. */
 export type ToolSetup = { specs: ToolSpec[]; tokens: number; approvable: string[] };
+
+/** A Schedule's run (replies.ts, startUnattended). */
+export const isUnattended = (turn: ChatTurn) => turn.functionId === SCHEDULED_FUNCTION_ID;
 
 /** A call that runs in its own step: the workflow runs the step (loop.ts). */
 const inItsStep = (call: StepCall): StepRequest => ({ stepRequest: call });
@@ -111,6 +118,7 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 		...connectorTools(turn.catalog, turn.owner),
 		// Changes only when an admin changes the skills.
 		...skillTools(turn.skills),
+		...(!turn.unattended && askUserTools()),
 		// list_schedules and create_schedule, which waits for the person's approval (server/schedules/tools.ts).
 		...scheduleTools(),
 		// The source tools, when the workspace has a document that is ready: RAG Max's own names, descriptions and
@@ -157,6 +165,7 @@ export async function toolSetup(turn: ToolsTurn): Promise<ToolSetup> {
 		Boolean(turn.catalog.skills?.length),
 		Boolean(turn.workspaceId && turn.sources),
 		autoSkills,
+		Boolean(turn.unattended),
 	]);
 	const hit = setupCache.get(key);
 	if (hit) return { specs: [...hit.specs], tokens: hit.tokens, approvable: [...hit.approvable] };
@@ -236,7 +245,8 @@ This chat is in a workspace. Start from the passages of its documents that come 
 	}`;
 }
 
-function instructions({ model, today, python, web }: ChatTurn, brandName: string) {
+function instructions(turn: ChatTurn, brandName: string) {
+	const { model, today, python, web } = turn;
 	const runsOn = isAuto(model.id) ? "a model that OpenRouter's Auto Router picks for each message" : model.name;
 	return `You are ${brandName}, a helpful assistant. You run on ${runsOn}. Today is ${today}.
 
@@ -250,7 +260,7 @@ ${ARTIFACT_GUIDANCE}
 
 ${GENUI_GUIDANCE}
 
-${SCHEDULE_GUIDANCE}${
+${SCHEDULE_GUIDANCE}${isUnattended(turn) ? "" : `\n\n${ASK_USER_GUIDANCE}`}${
 		python
 			? `
 

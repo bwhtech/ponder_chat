@@ -98,7 +98,9 @@ class ReplyLoop {
 	 */
 	private async runToolCalls(calls: ModelToolCall[]) {
 		const planned = await planToolCallsStep(this.reply.tools.turn, calls, planContextMessages(this.messages));
-		const asks = planned.filter((plan) => plan.ask).map((plan) => plan.call);
+		const asks = planned.filter((plan) => plan.ask);
+		// A question (ask_user) shows from its call alone; an approval needs a signed request.
+		const approvals = asks.filter((plan) => !plan.answers).map((plan) => plan.call);
 		const outcomes = await Promise.all(planned.filter((plan) => !plan.ask).map((plan) => this.outcomeOf(plan)));
 		this.messages = [...this.messages, ...toolMessage(outcomes)];
 		if (!asks.length && outcomes.some((outcome) => outcome.completesReply)) {
@@ -109,7 +111,7 @@ class ReplyLoop {
 			await writePartsStep(this.reply.writable, [...outcomeParts(outcomes), ...STEP_BOUNDARY], toolSpans(outcomes));
 			return true;
 		}
-		await writePartsStep(this.reply.writable, [...outcomeParts(outcomes), ...(await Promise.all(asks.map(approvalRequest)))], toolSpans(outcomes));
+		await writePartsStep(this.reply.writable, [...outcomeParts(outcomes), ...(await Promise.all(approvals.map(approvalRequest)))], toolSpans(outcomes));
 		return false;
 	}
 

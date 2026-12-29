@@ -8,6 +8,9 @@ vi.mock("./documents", () => ({
 	uploadDocument: (...args: unknown[]) => uploadDocumentMock(...args),
 }));
 
+const toastInfo = vi.fn<(message: string) => void>();
+vi.mock("../toasts", () => ({ toast: { info: (message: string) => toastInfo(message) } }));
+
 import { clearWorkspaceUploads, dismissUploadItem, pickedFiles, useDocumentUpload, workspaceUploadQueue } from "./upload";
 
 function makeDoc(id: string): WorkspaceDocument {
@@ -36,6 +39,7 @@ function deferred<T>() {
 
 beforeEach(() => {
 	uploadDocumentMock.mockReset();
+	toastInfo.mockReset();
 });
 
 afterEach(() => {
@@ -43,24 +47,24 @@ afterEach(() => {
 });
 
 describe("web/workspaces/upload", () => {
-	it("queues all files as pending, uploads sequentially, fires onMultiUpload, and exposes failed items", async () => {
+	it("queues all files as pending, uploads sequentially, fires onUpload, and exposes failed items", async () => {
 		let docs: WorkspaceDocument[] = [];
 		const changed = vi.fn((next: WorkspaceDocument[]) => {
 			docs = next;
 		});
-		const onMultiUpload = vi.fn();
+		const onUpload = vi.fn();
 		const queue = workspaceUploadQueue(() => "ws-1");
 		const uploader = useDocumentUpload(
 			() => "ws-1",
 			() => docs,
 			changed,
-			{ onMultiUpload },
+			{ onUpload },
 		);
 
 		// Empty file list is a no-op
 		await uploader.upload([]);
 		expect(uploadDocumentMock).not.toHaveBeenCalled();
-		expect(onMultiUpload).not.toHaveBeenCalled();
+		expect(onUpload).not.toHaveBeenCalled();
 
 		const f1 = new File(["1"], "a.pdf");
 		const f2 = new File(["2"], "bad.pdf");
@@ -75,7 +79,7 @@ describe("web/workspaces/upload", () => {
 
 		const run = uploader.upload([f1, f2, f3]);
 
-		expect(onMultiUpload).toHaveBeenCalledTimes(1);
+		expect(onUpload).toHaveBeenCalledTimes(1);
 		expect(queue.activeCount.value).toBe(3);
 		expect(queue.items.value.map((item) => [item.name, item.status])).toEqual([
 			["a.pdf", "uploading"],
@@ -106,7 +110,6 @@ describe("web/workspaces/upload", () => {
 		expect(uploader.uploading.value).toBe(0);
 		expect(queue.activeCount.value).toBe(0);
 		expect(docs).toEqual([d1, d3]);
-		expect(uploader.errors.value).toEqual(["Too large"]);
 		expect(queue.items.value).toHaveLength(1);
 		expect(queue.items.value[0]).toMatchObject({ name: "bad.pdf", status: "failed", error: "Too large" });
 
@@ -115,18 +118,19 @@ describe("web/workspaces/upload", () => {
 		dismissUploadItem("unknown", "nope");
 	});
 
-	it("does not trigger onMultiUpload for a single file", async () => {
-		let docs: WorkspaceDocument[] = [];
-		const onMultiUpload = vi.fn();
+	it("says once that files are already in the workspace, and does not count them as failed", async () => {
 		const uploader = useDocumentUpload(
 			() => "ws-1",
-			() => docs,
-			(next) => (docs = next),
-			{ onMultiUpload },
+			() => [],
+			vi.fn(),
 		);
-		uploadDocumentMock.mockResolvedValueOnce(makeDoc("d1"));
-		await uploader.upload([new File(["1"], "one.pdf")]);
-		expect(onMultiUpload).not.toHaveBeenCalled();
+		uploadDocumentMock.mockResolvedValue("duplicate");
+		await uploader.upload([new File(["1"], "a.pdf"), new File(["2"], "b.pdf")]);
+		expect(toastInfo.mock.calls).toEqual([["2 files are already in this workspace."]]);
+		expect(workspaceUploadQueue(() => "ws-1").items.value).toEqual([]);
+
+		await uploader.upload([new File(["1"], "a.pdf")]);
+		expect(toastInfo).toHaveBeenLastCalledWith("“a.pdf” is already in this workspace.");
 	});
 
 	it("pickedFiles extracts files from input change event and resets input value", () => {

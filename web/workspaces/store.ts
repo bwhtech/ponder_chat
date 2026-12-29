@@ -36,6 +36,10 @@ export type WorkspaceInput = { name: string; instructions: string; icon?: string
 export const workspaces = ref<WorkspaceSummary[]>([]);
 /** The list came from the server: until then the sidebar shows skeleton rows. */
 export const workspacesLoaded = ref(false);
+/** The first load failed before any workspace list arrived. */
+export const workspacesFailed = ref(false);
+/** A manual retry after an initial load failure is in flight. */
+export const workspacesRetrying = ref(false);
 /** The workspace open in the main area, from `?w=`: its slug, or its id in an older link. Empty when a chat is open. */
 export const openWorkspaceKey = ref(workspaceInUrl());
 export const openWorkspace = computed(() => workspaceByKey(openWorkspaceKey.value));
@@ -55,14 +59,25 @@ export function workspaceByKey(key: string | null | undefined) {
 
 export async function loadWorkspaces() {
 	const asked = pinClock;
+	const wasFailed = workspacesFailed.value && !workspacesLoaded.value;
+	if (wasFailed) {
+		if (workspacesRetrying.value) return;
+		workspacesRetrying.value = true;
+	} else {
+		workspacesFailed.value = false;
+	}
 	try {
 		const fresh = fromBoot("workspaces") ?? (await unwrap(client.api.workspaces.$get())).workspaces;
 		workspaces.value = withPinsMadeSince(fresh, asked);
 		settlePins(asked);
 		workspacesLoaded.value = true;
+		workspacesFailed.value = false;
 		keepOnlyWorkspaces(new Set(fresh.map((workspace) => workspace.id)));
 	} catch {
-		// Offline: keep the list the page has. The rows stay skeletons until one load works.
+		// Offline: keep the list the page has, or offer Try again if nothing has loaded yet.
+		if (!workspacesLoaded.value) workspacesFailed.value = true;
+	} finally {
+		workspacesRetrying.value = false;
 	}
 }
 

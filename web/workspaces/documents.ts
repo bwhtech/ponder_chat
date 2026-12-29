@@ -39,15 +39,17 @@ const param = (workspaceId: string, documentId?: string) => ({ id: encodeURIComp
 
 /**
  * Sends one file. A form, not the typed client: the route reads the form itself. A file over
- * the limit is refused here, in the server's words, so it is not sent for nothing.
+ * the limit is refused here, in the server's words, so it is not sent for nothing. A file the
+ * workspace already has is no failure: the answer is "duplicate".
  */
-export async function uploadDocument(workspaceId: string, file: File): Promise<WorkspaceDocument> {
+export async function uploadDocument(workspaceId: string, file: File): Promise<WorkspaceDocument | "duplicate"> {
 	if (await overDocumentLimit(file)) throw new ApiError(`“${file.name}” is larger than ${features.value.maxDocumentMb} MB.`, 413);
 	const body = new FormData();
 	body.append("file", file);
 	const response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/documents`, { method: "POST", body });
 	const answer: unknown = await response.json().catch(() => ({}));
 	if (response.ok && isRecord(answer) && isWorkspaceDocument(answer.document)) return answer.document;
+	if (isRecord(answer) && answer.reason === "duplicate") return "duplicate";
 	const error = isRecord(answer) && typeof answer.error === "string" ? answer.error : undefined;
 	throw new ApiError(error ?? `“${file.name}” could not be uploaded.`, response.status);
 }

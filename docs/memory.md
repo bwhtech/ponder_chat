@@ -32,7 +32,7 @@ Recall is a workflow step. A reply that was in the middle of its run during the 
 - **No organisation memory.** Every memory belongs to one person (`owner` is the user id). Seva also had org-wide memories, keyed by the connected Frappe site. The tables have no `tenant` column. Ponder now has workspaces that can be open to everyone (`docs/workspaces-plan.md`), but they share instructions and documents, not memories, and a chat in a workspace still remembers only for its writer.
 - **Kinds:** `fact` (about the person), `project` (something they work on over weeks), `preference` (how they want answers).
 - **What is never kept** is wider: the person's own phone, email, address, ID, bank and card numbers too, health details, and what they say about other people.
-- **No `ask_user` answers** in the turn: Ponder has no such tool.
+- **No `ask_user` answers** in the turn: only what the person writes in a message is remembered, not what they pick on a question card.
 - **pgvector only.** The LanceDB index and the gate benchmark (`scripts/bench-memory-gate.ts`) stay in Seva.
 - **Cost counts against credits.** The gate's and the writer's runs go to `runs` as `memory-gate` and `memory-extract`, which `server/credits/Credits.ts` adds up. Embeddings are not recorded.
 

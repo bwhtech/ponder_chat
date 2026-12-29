@@ -57,12 +57,12 @@ export function isStepRequest(output: unknown): output is StepRequest {
 }
 
 /**
- * What the planning step decided for one call (planToolCallsStep): ask the person first,
- * run it in its own step, or its outcome already (an invalid call, a failed check, or a
+ * What the planning step decided for one call (planToolCallsStep): ask the person first
+ * (`answers`: the call is the question, and their answer is its result: ask_user), run it in its own step, or its outcome already (an invalid call, a failed check, or a
  * tool that needs no step).
  */
 export type PlannedCall =
-	| { call: ToolCallPart; ask: true }
+	| { call: ToolCallPart; ask: true; answers?: true }
 	| { call: ToolCallPart; ask: false; step: StepCall }
 	| { call: ToolCallPart; ask: false; outcome: Pick<ToolOutcome, "output" | "failed" | "invalid"> };
 

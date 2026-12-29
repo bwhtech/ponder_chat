@@ -34,14 +34,15 @@ const DocumentDetails = defineAsyncComponent({ loader: () => import("../workspac
 const SourcesPanel = defineAsyncComponent(() => import("../workspaces/SourcesPanel.vue"));
 const WorkspaceChatsPanel = defineAsyncComponent(() => import("../workspaces/WorkspaceChatsPanel.vue"));
 const SourcePage = defineAsyncComponent(() => import("../workspaces/SourcePage.vue"));
+const ReplySourcesPanel = defineAsyncComponent(() => import("./ReplySourcesPanel.vue"));
 
 const item = panelItem;
 const details = computed(() => (item.value?.type === "details" ? item.value.details : null));
 const sources = computed(() => (item.value?.type === "sources" ? item.value.sources : null));
 const chats = computed(() => (item.value?.type === "chats" ? item.value.chats : null));
-const sourcesPanel = ref<{ pick: () => void }>();
+const replySources = computed(() => (item.value?.type === "reply-sources" ? item.value.reply : null));
+const sourcesPanel = ref<{ pick: () => void; stopSelecting: () => boolean }>();
 const sourcesUploads = workspaceUploadQueue(() => sources.value?.workspaceId ?? "");
-const sourcesTotal = computed(() => (sources.value ? sources.value.documents().length + sourcesUploads.activeCount.value : undefined));
 // Details show their log when the Log button in the header is on; each item starts with it off.
 const logOpen = ref(false);
 const artifact = computed(() => (item.value?.type === "artifact" ? item.value.artifact.value : null));
@@ -57,11 +58,12 @@ const pageViews = [
 	{ value: "code", label: "Code" },
 ];
 // Below lg the panel covers the page, and the page behind it is inert (Shell.vue): focus moves
-// into the panel, so the keyboard and screen readers start there. Beside the chat it stays put.
+// into the panel, so the keyboard and screen readers start there, also when an item opens from a
+// row in the panel, which leaves with its list. Beside the chat it stays put.
 const aside = ref<HTMLElement>();
 const covers = matchMedia("(max-width: 1023.98px)");
 watch(
-	() => Boolean(item.value),
+	() => item.value?.key,
 	(open) => open && (props.embedded || covers.matches) && void nextTick(() => aside.value?.focus({ preventScroll: true })),
 	{ immediate: true },
 );
@@ -73,7 +75,7 @@ watch(item, () => {
 });
 const canPresent = computed(() => artifact.value?.kind === "slides" && !artifact.value.writing && slideCount(artifact.value.content) > 0);
 
-const header = computed(() => panelHeader(item.value, rows.value, sourcesTotal.value));
+const header = computed(() => panelHeader(item.value, rows.value));
 const copied = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -85,11 +87,12 @@ async function copy() {
 	copiedTimer = setTimeout(() => (copied.value = false), 2000);
 }
 
-/** Escape closes the panel, unless something else uses the key: a field, a menu or a dialog. */
+/** Escape closes the panel, unless something else uses the key: a field, a menu, a dialog, or Sources while selecting. */
 function onKeydown(event: KeyboardEvent) {
 	if (event.key !== "Escape" || event.defaultPrevented || !item.value || presenting.value) return;
 	const target = event.target as HTMLElement | null;
 	if (target?.closest("input, textarea, select, [contenteditable], dialog, [role=dialog], [role=menu]")) return;
+	if (sources.value && sourcesPanel.value?.stopSelecting()) return;
 	closePanel();
 }
 // Immediate: the panel's code first loads after its first item is set.
@@ -146,12 +149,14 @@ onBeforeUnmount(() => {
 				<div class="ml-auto flex shrink-0 items-center gap-0.5 pl-2 [@media(pointer:coarse)]:gap-4">
 					<TabButtons v-if="artifact?.kind === 'html' && !artifact.writing" v-model="pageView" :options="pageViews" class="mr-1" />
 					<Button v-if="canPresent" variant="ghost" icon-left="lucide-play" label="Present" class="mr-1" @click="presenting = true" />
+					<!-- Beside a page with no sources yet, the page's own Upload files card is the one that shows. -->
 					<Button
 						v-if="sources?.editable"
 						variant="ghost"
 						icon-left="lucide-upload"
 						label="Upload"
 						class="touch-target mr-1"
+						:class="{ 'lg:hidden': !sources.documents().length && !sourcesUploads.items.value.length }"
 						:loading="sourcesUploads.activeCount.value > 0"
 						data-slot="sources-panel-upload"
 						@click="sourcesPanel?.pick()"
@@ -197,6 +202,7 @@ onBeforeUnmount(() => {
 				<DocumentDetails v-if="details" :request="details" :log-open="logOpen" />
 				<SourcesPanel v-else-if="sources" ref="sourcesPanel" :request="sources" />
 				<WorkspaceChatsPanel v-else-if="chats" :request="chats" />
+				<ReplySourcesPanel v-else-if="replySources" :request="replySources" />
 				<SourcePage v-else-if="citedPage" :page="citedPage" />
 				<DocumentView v-else-if="artifact?.kind === 'document'" :artifact="artifact" />
 				<SlidesView v-else-if="artifact?.kind === 'slides'" :artifact="artifact" class="p-4 sm:p-6" />

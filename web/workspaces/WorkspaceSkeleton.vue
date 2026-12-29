@@ -56,13 +56,11 @@ defineProps<{ moreChats?: boolean }>();
 			</div>
 			<div class="space-y-1 sm:space-y-3 sm:p-4">
 				<div class="flex h-7 items-center"><Skeleton class="h-3.5 w-16 rounded-4 sm:h-4 sm:w-20" /></div>
-				<div class="sm:space-y-1.5">
-					<div v-for="width in ['w-44', 'w-36', 'w-40']" :key="width" class="flex min-h-11 items-center gap-2.5 sm:min-h-10 sm:last:hidden">
-						<span class="flex size-5 shrink-0 items-center justify-center"><Skeleton class="size-4 rounded-1" /></span>
-						<div class="min-w-0 flex-1 space-y-1.5">
-							<Skeleton :class="['h-3.5 max-w-full rounded-4', width]" />
-							<Skeleton class="h-3 w-12 rounded-4 max-sm:hidden" />
-						</div>
+				<div class="flex min-h-11 items-center gap-2.5 sm:rounded-4 sm:border sm:border-outline-gray-1 sm:bg-surface-base sm:p-1.5">
+					<span class="flex size-5 shrink-0 items-center justify-center sm:size-12"><Skeleton class="size-4 rounded-1 sm:size-12 sm:rounded-4" /></span>
+					<div class="min-w-0 flex-1 space-y-1.5">
+						<Skeleton class="h-3.5 w-28 rounded-4" />
+						<Skeleton class="h-3 w-40 rounded-4 max-sm:hidden" />
 					</div>
 				</div>
 			</div>

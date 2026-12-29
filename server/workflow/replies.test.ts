@@ -203,6 +203,33 @@ describe.skipIf(!base)("replies that race", () => {
 			}).pipe(onFakeWorkflow),
 		);
 
+		it.effect("answers to questions start one run, and the same answers sent again start none", () =>
+			Effect.gen(function* () {
+				const threadId = `thread-questions-${tag}`;
+				const replies = yield* Replies.Replies;
+				const threads = yield* Threads.Threads;
+				const runs = yield* ThreadRuns.ThreadRuns;
+				const asking = yield* replies.start({ threadId, owner, messages: [message("m1", "Plan a trip")] });
+				const asked = (extra: object): UIMessage => ({
+					id: `msg-${asking.runId}`,
+					role: "assistant",
+					parts: [{ type: "step-start" }, { type: "tool-ask_user", toolCallId: "c1", input: {}, ...extra } as unknown as UIMessage["parts"][number]],
+				});
+				yield* threads.update(threadId, owner, [message("m1", "Plan a trip"), asked({ state: "input-available" })]);
+				yield* runs.finish(threadId, asking.runId, "test-model");
+				const first = workflow.started.length;
+				const messages = [message("m1", "Plan a trip"), asked({ state: "output-available", output: { answers: { days: 3 } } })];
+
+				const answered = yield* replies.start({ threadId, owner, messages });
+				yield* runs.finish(threadId, answered.runId, "test-model");
+				const again = yield* replies.start({ threadId, owner, messages });
+				assert.isFalse(answered.followed);
+				assert.isTrue(again.followed);
+				assert.strictEqual(workflow.started.length, first + 1);
+				assert.include(JSON.stringify(yield* threads.load(threadId)), '"answers":{"days":3}');
+			}).pipe(onFakeWorkflow),
+		);
+
 		it.effect("the save step of a run that a queued message replaced keeps that message", () =>
 			Effect.gen(function* () {
 				const threadId = `thread-queued-${tag}`;

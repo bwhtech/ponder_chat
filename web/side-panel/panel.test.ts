@@ -16,6 +16,7 @@ import {
 	viewDocumentDetails,
 	viewFile,
 	viewInPanel,
+	viewReplySources,
 	viewWorkspaceChats,
 	viewWorkspaceSources,
 } from "./panel";
@@ -130,6 +131,19 @@ describe("web/side-panel/panel", () => {
 		expect(panelItem.value).toBeNull();
 	});
 
+	it("returns from a cited page to the reply's sources, and from nothing else", () => {
+		const page = { workspaceId: "w1", sourceId: "s1", sourceName: "Guide.pdf", page: 3, quotes: [] };
+		viewReplySources({ messageId: "m1", sources: { cited: [], found: [], documents: [] }, total: 0, workspaceId: "w1" });
+		viewCitedPage(page);
+		viewCitedPage({ ...page, page: 4 });
+		expect(panelBack.value).toMatchObject({ key: "reply-sources:m1" });
+		returnToSources();
+		expect(panelItem.value).toMatchObject({ key: "reply-sources:m1" });
+
+		viewFile({ url: "/a.pdf", name: "a.pdf", mediaType: "application/pdf" });
+		expect(panelBack.value).toBeNull();
+	});
+
 	it("restores focus to opener when focus was lost or inside side-panel, but not when moved elsewhere", async () => {
 		const openerBtn = document.createElement("button");
 		const otherBtn = document.createElement("button");
@@ -144,6 +158,17 @@ describe("web/side-panel/panel", () => {
 		focusSpy.mockClear();
 
 		viewFile({ url: "/1.txt", name: "1.txt", mediaType: "text/plain" });
+		insidePanelBtn.focus();
+		closePanel();
+		await nextTick();
+		expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+
+		// Details from a row in Sources: the row left with the list, so focus goes to what opened the list.
+		const doc = makeDoc("d1");
+		focusSpy.mockClear();
+		const sources = { workspaceId: "w1", workspaceName: "Audit", editable: true, documents: () => [doc], onChanged: () => undefined, onUpload: async () => undefined };
+		viewWorkspaceSources(sources, openerBtn);
+		viewDocumentDetails({ workspaceId: "w1", document: doc, current: () => doc, onChanged: () => undefined }, insidePanelBtn);
 		insidePanelBtn.focus();
 		closePanel();
 		await nextTick();

@@ -100,6 +100,23 @@ describe("toolSetup and planToolCalls", () => {
 		expect(planned[1]).toMatchObject({ ask: true });
 	});
 
+	it("waits for the person's answers to valid questions, and tells the model what is wrong with others", async () => {
+		const ask = (toolCallId: string, questions: unknown[]) => ({ type: "tool-call" as const, toolCallId, toolName: "ask_user", input: { questions } });
+		const planned = await planToolCalls(turn(), [ask("c1", [{ id: "days", question: "How many days?", kind: "number" }]), ask("c2", [{ id: "city", question: "Which city?", kind: "single" }])], [], false);
+		expect(planned[0]).toMatchObject({ ask: true, answers: true });
+		expect(planned[1]).toMatchObject({ ask: false, outcome: { failed: true } });
+		expect(JSON.stringify(planned[1])).toContain("needs options");
+	});
+
+	it("gives a Schedule's run no way to ask: nobody is there", async () => {
+		const names = async (overrides: Partial<ToolsTurn>) => (await toolSetup(turn(overrides))).specs.map((spec) => spec.name);
+		expect(await names({})).toContain("ask_user");
+		expect(await names({ unattended: true })).not.toContain("ask_user");
+		const prompt = (functionId?: string) => systemPrompt(chatTurn({ functionId }), { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG });
+		expect(prompt()).toContain("ask_user");
+		expect(prompt("scheduled-chat")).not.toContain("ask_user");
+	});
+
 	it("runs no search past the most a reply may make", async () => {
 		const calls = Array.from({ length: 6 }, (_, index) => ({ type: "tool-call" as const, toolCallId: `c${index}`, toolName: "web_search", input: { query: "weather" } }));
 		const messages: ModelMessage[] = [

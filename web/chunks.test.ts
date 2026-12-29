@@ -41,6 +41,7 @@ vi.mock("./CompactionDivider.vue", () => lib.vue("CompactionDivider"));
 vi.mock("./ReplyFeedback.vue", () => lib.vue("ReplyFeedback"));
 vi.mock("./skills/SkillChip.vue", () => lib.vue("SkillChip"));
 vi.mock("./ToolContext.vue", () => lib.vue("ToolContext"));
+vi.mock("./workspaces/NamedPages.vue", () => lib.vue("NamedPages"));
 
 describe("chunks", () => {
 	it("hand on frappe-ui's parts", async () => {
@@ -82,7 +83,7 @@ describe("chunks", () => {
 		for (const name of ["Conversation", "ConversationContent", "ConversationItem", "ConversationScrollButton", "Loader", "Message", "MessageActions", "MessageContent", "MessageCopyAction", "MessageParts"] as const) {
 			expect(transcript[name]).toBe(lib.elements[name]);
 		}
-		for (const name of ["CitationChip", "CiteSelection", "CompactionDivider", "ReplyFeedback", "SkillChip", "ToolContext"] as const) {
+		for (const name of ["CitationChip", "CiteSelection", "CompactionDivider", "NamedPages", "ReplyFeedback", "SkillChip", "ToolContext"] as const) {
 			expect(transcript[name]).toEqual({ name });
 		}
 		expect(transcript.markQuote).toBe(lib.highlight.markQuote);

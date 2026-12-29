@@ -29,20 +29,34 @@ export class ToolCalls {
 	/**
 	 * What to do with each of a response's calls, in their order (planToolCallsStep): ask the
 	 * person first, run its step, or its outcome. An `approved` call is not asked about again.
+	 * A tool with no `execute` is a question itself (ask_user): the person's answer is its result.
 	 */
 	async plan(calls: ModelToolCall[], messages: ModelMessage[], { approved = false }: { approved?: boolean } = {}): Promise<PlannedCall[]> {
-		const asks = approved ? calls.map(() => false) : await Promise.all(calls.map((call) => this.needsApproval(call, messages)));
+		const answers = await Promise.all(calls.map((call) => this.needsAnswer(call)));
+		const approvals = approved ? calls.map(() => false) : await Promise.all(calls.map((call) => this.needsApproval(call, messages)));
+		const asks = calls.map((_, index) => answers[index] || approvals[index]);
 		const outcomes = await this.run(
 			calls.filter((_, index) => !asks[index]),
 			messages,
 		);
 		let next = 0;
 		return calls.map(({ invalid: _invalid, ...call }, index): PlannedCall => {
+			if (answers[index]) return { call, ask: true, answers: true };
 			if (asks[index]) return { call, ask: true };
 			const { output, failed, invalid } = outcomes[next++]!;
 			if (!failed && isStepRequest(output)) return { call, ask: false, step: output.stepRequest };
 			return { call, ask: false, outcome: { output, failed, ...(invalid && { invalid }) } };
 		});
+	}
+
+	/** Whether only the person can give the call's result: a valid call of a tool with no `execute`. An invalid one goes back to the model. */
+	private async needsAnswer(call: ModelToolCall): Promise<boolean> {
+		const tool = this.tools[call.toolName];
+		if (!tool || tool.execute || call.invalid) return false;
+		return this.validInput(call).then(
+			() => true,
+			() => false,
+		);
 	}
 
 	/** Whether the call waits for the person: web_fetch to a new page, or a connector tool on "Ask first". */
@@ -80,8 +94,9 @@ export class ToolCalls {
 
 	private async execute(call: ToolCallPart, messages: ModelMessage[]): Promise<unknown> {
 		const tool = this.tools[call.toolName];
-		if (!tool?.execute) throw new Error(`There is no tool named ${call.toolName}.`);
+		if (!tool) throw new Error(`There is no tool named ${call.toolName}.`);
 		const input = await this.validInput(call);
+		if (!tool.execute) throw new Error(`Only the person can answer ${call.toolName}.`);
 		return tool.execute(input as never, { toolCallId: call.toolCallId, messages, context: undefined as never });
 	}
 

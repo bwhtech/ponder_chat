@@ -17,7 +17,7 @@ async function startChat(page: Page, text: string) {
 
 async function moveToTrash(page: Page, title: string) {
 	await row(page, title).hover();
-	await row(page, title).getByRole("button", { name: `Actions for ${title}` }).click();
+	await row(page, title).getByRole("button", { name: `Actions for “${title}”` }).click();
 	await page.getByRole("menuitem", { name: "Move to trash" }).click();
 	await expect(row(page, title)).toHaveCount(0);
 }

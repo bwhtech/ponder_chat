@@ -83,13 +83,10 @@ const mocks = vi.hoisted(() => ({
 	openingWorkspace: vi.fn<(key: string) => Promise<WorkspaceDetail>>(),
 	fetchWorkspace: vi.fn<(id: string) => Promise<WorkspaceDetail>>(),
 	updateWorkspace: vi.fn<(id: string, changes: { name?: string }) => Promise<WorkspaceDetail>>(),
-	deleteWorkspace: vi.fn<(id: string) => Promise<void>>(),
 	loadWorkspaces: vi.fn<() => Promise<void>>(),
 	takeMadeWorkspace: vi.fn<(slug: string) => WorkspaceDetail | undefined>(),
 	workspaceByKey: vi.fn<(key: string) => WorkspaceSummary | undefined>(),
 	replaceWorkspaceKey: vi.fn<(opened: string, slug: string) => void>(),
-	refreshThreads: vi.fn<() => Promise<void>>(),
-	danger: vi.fn<(args: { message: string; onConfirm: () => Promise<void> }) => void>(),
 	toastError: vi.fn<(message: string) => void>(),
 	toastSuccess: vi.fn<(message: string) => void>(),
 	openWorkspaceDialog:
@@ -123,10 +120,9 @@ vi.mock("./WorkspaceChats.vue", () => ({ default: stubs.section("WorkspaceChats"
 vi.mock("./WorkspaceComposer.vue", () => ({ default: stubs.section("WorkspaceComposer", ["ask"], { ask: { text: "Hi" } }) }));
 vi.mock("./WorkspaceSkeleton.vue", () => ({ default: stubs.plain("WorkspaceSkeleton") }));
 vi.mock("../threads", () => ({
-	useThreads: () => ({ refresh: () => mocks.refreshThreads() }),
+	useThreads: () => ({}),
 	useWorkspaceThreads: () => ({ chats: threads.chats, loaded: threads.loaded }),
 }));
-vi.mock("../dialogs", () => ({ dialog: { danger: mocks.danger } }));
 vi.mock("../toasts", () => ({ toast: { error: mocks.toastError, success: mocks.toastSuccess } }));
 vi.mock("./dialogs", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./dialogs")>()),
@@ -137,14 +133,12 @@ vi.mock("./store", async (importOriginal) => ({
 	openingWorkspace: (key: string) => mocks.openingWorkspace(key),
 	fetchWorkspace: (id: string) => mocks.fetchWorkspace(id),
 	updateWorkspace: (id: string, changes: { name?: string }) => mocks.updateWorkspace(id, changes),
-	deleteWorkspace: (id: string) => mocks.deleteWorkspace(id),
 	loadWorkspaces: () => mocks.loadWorkspaces(),
 	takeMadeWorkspace: (slug: string) => mocks.takeMadeWorkspace(slug),
 	workspaceByKey: (key: string) => mocks.workspaceByKey(key),
 	replaceWorkspaceKey: (opened: string, slug: string) => mocks.replaceWorkspaceKey(opened, slug),
 }));
 
-import { me, type Me } from "../account";
 import { closePanel, panelItem } from "../side-panel/panel";
 import { forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
@@ -214,7 +208,6 @@ beforeEach(() => {
 	counter = 0;
 	for (const mock of Object.values(mocks)) mock.mockReset();
 	mocks.loadWorkspaces.mockResolvedValue(undefined);
-	mocks.refreshThreads.mockResolvedValue(undefined);
 	threads.chats.value = [];
 	threads.loaded.value = true;
 	vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
@@ -374,19 +367,6 @@ describe("WorkspacePage", () => {
 		expect(wrapper.emitted("deleted")).toHaveLength(1);
 	});
 
-	it("deletes the workspace once confirmed", async () => {
-		mocks.openingWorkspace.mockResolvedValue(detail());
-		mocks.deleteWorkspace.mockResolvedValue(undefined);
-		const wrapper = page();
-		await flushPromises();
-		await wrapper.get("[data-option=Delete]").trigger("click");
-		expect(mocks.danger.mock.calls[0]?.[0].message).toContain("“Research”");
-		await mocks.danger.mock.calls[0]?.[0].onConfirm();
-		expect(mocks.deleteWorkspace).toHaveBeenCalledWith("w1");
-		expect(mocks.refreshThreads).toHaveBeenCalled();
-		expect(wrapper.emitted("deleted")).toHaveLength(1);
-	});
-
 	it("polls while a document is Indexing, faster while it counts, and stops once none is", async () => {
 		vi.useFakeTimers();
 		mocks.openingWorkspace.mockResolvedValue(detail({ documents: [doc("reading", { fraction: 0.2, stage: null })] }));
@@ -518,7 +498,7 @@ describe("WorkspacePage", () => {
 describe("WorkspaceHeading", () => {
 	type Listener = () => void;
 
-	it("shares, renames from the menu once focus is back on ⋯, and deletes", async () => {
+	it("on a phone, renames from the menu once focus is back on ⋯; wider, the title does it and there is no menu", async () => {
 		vi.useFakeTimers();
 		let wide = false;
 		const listeners = new Set<Listener>();
@@ -531,15 +511,7 @@ describe("WorkspaceHeading", () => {
 		}));
 		const ws = detail();
 		const wrapper = mount(WorkspaceHeading, { props: { workspace: ws, detail: ws, ready: true }, attachTo: document.body });
-		await wrapper.get("[data-option=Share]").trigger("click");
-		expect(wrapper.emitted("share")).toHaveLength(1);
-		wide = true;
-		for (const listener of listeners) listener();
-		await nextTick();
-		// Share stays accessible from both the avatar group menu and the ⋯ dropdown.
-		expect(wrapper.find("[data-option=Share]").exists()).toBe(true);
-		await wrapper.get("[data-slot=workspace-share-action]").trigger("click");
-		expect(wrapper.emitted("share")).toHaveLength(2);
+		expect(wrapper.findAll("[data-option]").map((option) => option.text())).toEqual(["Rename", "Change icon"]);
 
 		const menu = wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "");
 		// Focus with no rename asked does nothing.
@@ -557,17 +529,20 @@ describe("WorkspaceHeading", () => {
 		await menu?.trigger("focus");
 		expect(wrapper.find("input[aria-label='Workspace name']").exists()).toBe(false);
 
-		await wrapper.get("[data-option=Delete]").trigger("click");
-		expect(wrapper.emitted("delete")).toHaveLength(1);
+		wide = true;
+		for (const listener of listeners) listener();
+		await nextTick();
+		expect(wrapper.find("[data-stub=Dropdown]").exists()).toBe(false);
+		await wrapper.get("[data-slot=workspace-share-action]").trigger("click");
+		expect(wrapper.emitted("share")).toHaveLength(1);
+		await wrapper.get("button[aria-label=Rename]").trigger("click");
+		expect(wrapper.find("input[aria-label='Workspace name']").exists()).toBe(true);
 		wrapper.unmount();
 	});
 
-	it("shows no actions to someone who can only ask, and Delete to an admin of an open workspace", () => {
+	it("shows no actions to someone who can only ask", () => {
+		vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
 		const asking = mount(WorkspaceHeading, { props: { workspace: detail({ access: "ask" }), ready: true } });
 		expect(asking.find("[data-stub=Dropdown]").exists()).toBe(false);
-		me.value = { user: { id: "a", role: "admin" } } as unknown as Me;
-		const admin = mount(WorkspaceHeading, { props: { workspace: detail({ access: "ask", orgAccess: "ask" }), ready: true } });
-		expect(admin.findAll("[data-option]").map((option) => option.text())).toEqual(["Delete"]);
-		me.value = undefined;
 	});
 });

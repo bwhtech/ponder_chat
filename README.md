@@ -325,7 +325,7 @@ Ponder started as a copy of the Seva platform with its Frappe parts removed. Pyt
 
 A workspace holds a name, instructions and documents for chats. A chat can be in one workspace. The plan is in `docs/workspaces-plan.md`.
 
-- Editing: people who can edit rename a workspace by its title on the workspace page (Enter or leaving the field saves, Escape cancels). "Add" or "Edit" by its Instructions opens a dialog with only the instructions. The ⋯ menu has Delete only.
+- Editing: people who can edit rename a workspace by its title on the workspace page (Enter or leaving the field saves, Escape cancels). "Add" or "Edit" by its Instructions opens a dialog with only the instructions. On a phone the title is not a button: Rename and Change icon are in the header's ⋯ menu. Delete is in the menu of the workspace's sidebar row.
 - A workspace still has a description in the database and the API, but the app does not ask for it or show it for now.
 
 - Sharing: Share works as Google Docs does. Each person added has a role, "Can ask" or "Can edit". General access (`workspaces.org_access`) is "Only people added" (`none`) or "Everyone in the organisation" (`ask`). Every workspace starts private, and only an admin opens it to everyone or closes it. Each change applies at once, as one request: add or change a person, remove a person, or change General access. Opening or closing it asks first. People keep their roles when General access changes.
@@ -347,7 +347,7 @@ Documents (`server/workspaces/documents/`, `server/rag/Rag.ts`):
 - In a chat turn, the system prompt names the ready documents in a `<sources>` block, and the model gets the source tools, bound to the chat's workspace (`server/workspaces/documents/source-tools.ts`): `ask_sources`, `search_sources`, `read_pages` and `list_sources`. Each call is its own durable step.
   - `ask_sources` starts a durable run in RAG Max and returns its answer: text, claims, and citations whose quotes RAG Max checked against their pages. When it found an answer, the page shows that answer as it is and the reply ends: the model does not write again. The answer streams while it is written. When it found none, the result goes back to the model, and the reply goes on.
   - The run's key is the reply's Workflow run and the call's id. A step that Workflow runs again follows the same run and pays for no second answer.
-  - `search_sources` and `read_pages` give the model passages and pages, for work where the model writes: a summary, a comparison, a draft.
+  - `search_sources` and `read_pages` give the model passages and pages, for work where the model writes: a summary, a comparison, a draft. The pages that such a reply names show as chips under it, when one of the two returned them in that reply (`web/workspaces/named-pages.ts`).
 - A citation opens its page as a picture in the side panel, with the quote marked.
 - Deep research has no tools: the passages for the person's message come from RAG Max's search and go with the message in a `<workspace_excerpts>` block.
 - Credits: an answer costs the asker credits, as one `runs` row for the run (`workspace-answer`). Reading and indexing a document and searching cost no credits: they are system spend in the name of the uploader or the asker (`workspace-index`, `workspace-search`). RAG Max reports totals, so each row is replaced, never added to (`Runs.put`).

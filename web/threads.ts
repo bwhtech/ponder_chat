@@ -32,6 +32,10 @@ const LIST_KEY = "ponder-chat:threads";
 const threads = ref<ThreadSummary[]>([]);
 /** The list came from the server, or from this device: until then the sidebar shows skeleton rows. */
 const listLoaded = ref(false);
+/** The first load could not reach the server and this device had no cached list to keep. */
+const listFailed = ref(false);
+/** A manual retry after an initial load failure is in flight (keeps the button mounted & pending). */
+const listRetrying = ref(false);
 const current = ref("");
 const messages = shallowRef<UIMessage[]>([]);
 /** Fetching a thread this device does not have: the chat shows a skeleton. */
@@ -63,6 +67,8 @@ export function useThreads() {
 	return {
 		threads,
 		listLoaded,
+		listFailed,
+		listRetrying,
 		current,
 		currentThread,
 		currentWorkspace,
@@ -111,18 +117,37 @@ async function openFromHistory() {
 }
 
 async function refresh() {
+	const wasFailed = listFailed.value && !listLoaded.value;
+	if (wasFailed) {
+		if (listRetrying.value) return;
+		listRetrying.value = true;
+	} else {
+		listFailed.value = false;
+	}
 	try {
 		const fresh: ThreadSummary[] | undefined = fromBoot("threads") ?? (await fetchList());
-		if (!fresh) return;
+		if (!fresh) {
+			if (threads.value.length) listLoaded.value = true;
+			else listFailed.value = true;
+			return;
+		}
 		for (const id of pending.keys()) if (fresh.some((thread) => thread.id === id)) pending.delete(id);
 		threads.value = [...pending.values(), ...fresh];
-		localStorage.setItem(LIST_KEY, JSON.stringify(fresh));
+		listLoaded.value = true;
+		listFailed.value = false;
+		try {
+			localStorage.setItem(LIST_KEY, JSON.stringify(fresh));
+		} catch {
+			// Private windows or full storage: keep the loaded list in memory.
+		}
 		// The open chat is read, even when its run ended after it opened.
 		markRead(current.value);
 	} catch {
-		// Offline: keep the list this device has.
+		// Offline: keep the list this device has, or flag the failure when there is none.
+		if (threads.value.length) listLoaded.value = true;
+		else listFailed.value = true;
 	} finally {
-		listLoaded.value = true;
+		listRetrying.value = false;
 	}
 }
 
@@ -418,7 +443,7 @@ async function waitForTitle(id: string, untitled: string) {
 }
 
 async function rename(id: string, title: string) {
-	await unwrap(client.api.threads[":id"].$patch({ param: { id: encodeURIComponent(id) }, json: { title } }), "The thread could not be renamed.");
+	await unwrap(client.api.threads[":id"].$patch({ param: { id: encodeURIComponent(id) }, json: { title } }), "The chat could not be renamed.");
 	chatChanged();
 	await refresh();
 }
@@ -455,7 +480,11 @@ async function restore(id: string) {
 function markRead(id: string) {
 	if (!threads.value.some((thread) => thread.id === id && thread.unread)) return;
 	threads.value = threads.value.map((thread) => (thread.id === id ? { ...thread, unread: undefined } : thread));
-	localStorage.setItem(LIST_KEY, JSON.stringify(threads.value.filter((thread) => !pending.has(thread.id))));
+	try {
+		localStorage.setItem(LIST_KEY, JSON.stringify(threads.value.filter((thread) => !pending.has(thread.id))));
+	} catch {
+		// Private windows or full storage: keep the read state in memory.
+	}
 	void client.api.threads[":id"].read.$post({ param: { id: encodeURIComponent(id) } }).catch(() => undefined);
 }
 

@@ -73,6 +73,14 @@ describe("mergeThread", () => {
 		expect(merged?.[1]).toEqual(answered);
 	});
 
+	it("answers to questions are taken, and the questions stay as they were asked", () => {
+		const ask = (state: string, extra: object = {}) => ({ type: "tool-ask_user", toolCallId: "c1", state, ...extra }) as unknown as UIMessage["parts"][number];
+		const asked = reply("msg-r1", "Two questions", ask("input-available", { input: { questions: ["Days?"] } }));
+		const answered = reply("msg-r1", "Two questions", ask("output-available", { input: { questions: ["Changed"] }, output: { answers: { days: 3 } } }));
+		const merged = mergeThread([user("u1"), asked], [user("u1"), answered], "msg-r1");
+		expect(merged?.[1]?.parts.at(-1)).toMatchObject({ state: "output-available", input: { questions: ["Days?"] }, output: { answers: { days: 3 } } });
+	});
+
 	it("a call the saved thread settled keeps its saved outcome", () => {
 		const done = reply("a1", "Done", call("c1", "output-available", { output: "ok" }));
 		const stale = reply("a1", "Done", call("c1", "approval-responded", { approval: { id: "p1", approved: false } }));

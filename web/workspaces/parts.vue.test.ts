@@ -196,13 +196,16 @@ describe("AskSourcesPart", () => {
 		await hover?.get("[data-card-shut]").trigger("click");
 		expect(hover?.attributes("data-open")).toBe("false");
 
-		// A click opens the page; its card stays shut until the pointer leaves the chip.
+		// A click opens the page; its card stays shut until the pointer comes back to the chip, also when the closing panel focuses it.
 		await chips[0]?.trigger("click");
 		expect(panelItem.value?.type).toBe("page");
 		await hover?.get("[data-card-open]").trigger("click");
 		expect(hover?.attributes("data-open")).toBe("false");
-		await chips[1]?.trigger("pointerleave");
 		await chips[0]?.trigger("pointerleave");
+		await hover?.get("[data-card-open]").trigger("click");
+		expect(hover?.attributes("data-open")).toBe("false");
+		await chips[1]?.trigger("pointerenter");
+		await chips[0]?.trigger("pointerenter");
 		await hover?.get("[data-card-open]").trigger("click");
 		expect(hover?.attributes("data-open")).toBe("true");
 	});

@@ -41,7 +41,7 @@ const NOT_PDF = "Only PDF documents can be read now. Upload this document as a P
 
 /** The file can't be a document. The reason only: the answer names the file (refusalText). */
 export class DocumentRefused extends Schema.TaggedError<DocumentRefused>()("DocumentRefused", {
-	reason: Schema.Literals(["too-large", "not-pdf", "duplicate"]),
+	reason: Schema.Literals(["too-large", "not-pdf", "duplicate", "not-set-up"]),
 	/** The upload limit a "too-large" file went over. */
 	maxDocumentMb: Schema.optional(Schema.Number),
 }) {
@@ -71,6 +71,7 @@ export class DocumentNotFailed extends Schema.TaggedError<DocumentNotFailed>()("
 export function refusalText(name: string, { reason, maxDocumentMb }: DocumentRefused) {
 	if (reason === "too-large") return `“${name}” is larger than ${maxDocumentMb} MB.`;
 	if (reason === "duplicate") return `“${name}” is already in this workspace.`;
+	if (reason === "not-set-up") return "Reading documents isn't set up. Ask an admin.";
 	return `“${name}” can't be read. Upload a PDF.`;
 }
 
@@ -317,6 +318,10 @@ const make = Effect.gen(function* () {
 
 	const upload = Effect.fn("Documents.upload")(function* (actor: Workspaces.Actor, workspaceId: string, file: File) {
 		yield* workspaces.check(actor.id, workspaceId, "edit");
+		if (!rag.enabled) {
+			yield* Effect.logWarning("workspace documents: an upload was refused: RAG_URL and RAG_API_KEY are not set");
+			return yield* new DocumentRefused({ reason: "not-set-up" });
+		}
 		const { maxDocumentMb } = yield* settings.get;
 		if (file.size > fileBytes(maxDocumentMb)) return yield* new DocumentRefused({ reason: "too-large", maxDocumentMb });
 		const data = new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()));
@@ -329,6 +334,7 @@ const make = Effect.gen(function* () {
 				(error) => error.code === "invalid",
 				() => Effect.fail(new DocumentRefused({ reason: "not-pdf" })),
 			),
+			Effect.tapErrorTag("RagFailed", (error) => Effect.logWarning(`workspace documents: RAG Max did not take a document of workspace ${workspaceId}:`, error.message)),
 		);
 		if (Option.isSome(yield* store.bySource(workspaceId, source.id))) return yield* new DocumentRefused({ reason: "duplicate" });
 		const document = { id, workspaceId, name, mediaType: PDF_TYPE, data, addedBy: actor.id, sourceId: source.id, pages: source.pages };
