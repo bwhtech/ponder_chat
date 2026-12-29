@@ -113,6 +113,7 @@ function buildPlan(total: number) {
 		specs: [] as Spec[],
 	}));
 	const durabilityMs = Array.from({ length: total }, () => 0);
+	const serialMs = Array.from({ length: total }, () => 0);
 
 	const orderedUnits = [
 		...[...serialFiles.values()].sort((a, b) => b.ms - a.ms || a.id.localeCompare(b.id)),
@@ -123,11 +124,15 @@ function buildPlan(total: number) {
 		const isDurability = unit.serial && classifySerial(unit.id) === "durability";
 		// Durability servers share a Postgres advisory lock. Pair the shorter files together
 		// and account for the worker waiting on the lock before giving this shard more work.
+		// Spread other serial files by total shard serial time so they never pile onto Shard 1.
 		let best = slots[0];
 		for (const candidate of slots) {
 			if (isDurability) {
 				const dDiff = durabilityMs[candidate.shard] - durabilityMs[best.shard];
 				if (dDiff < 0 || (dDiff === 0 && candidate.ms < best.ms)) best = candidate;
+			} else if (unit.serial) {
+				const sDiff = serialMs[candidate.shard] - serialMs[best.shard];
+				if (sDiff < 0 || (sDiff === 0 && candidate.ms < best.ms)) best = candidate;
 			} else if (candidate.ms < best.ms) {
 				best = candidate;
 			}
@@ -136,6 +141,7 @@ function buildPlan(total: number) {
 			best.ms = Math.max(best.ms, durabilityMs[best.shard]);
 			durabilityMs[best.shard] += unit.ms;
 		}
+		if (unit.serial) serialMs[best.shard] += unit.ms;
 		best.ms += unit.ms;
 		best.args.push(...unit.args);
 		best.specs.push(...unit.specs);
