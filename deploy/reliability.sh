@@ -29,11 +29,13 @@ RestartSec=2
 CONF
 
 # An update may restart the app and PostgreSQL for a few seconds.
+# Persistent=false: a server that was off at that time waits for the next night.
 cat > /etc/systemd/system/apt-daily-upgrade.timer.d/90-ponder-window.conf <<'CONF'
 [Timer]
 OnCalendar=
 OnCalendar=*-*-* 20:30 UTC
 RandomizedDelaySec=15m
+Persistent=false
 CONF
 
 # The reboot time is in the server's time zone.
