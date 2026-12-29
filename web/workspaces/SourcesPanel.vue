@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { Button, Checkbox } from "frappe-ui";
-import { useFileViewer } from "frappe-ui-ai-elements";
 import { computed, ref, watch } from "vue";
 import { dialog } from "../dialogs";
 import { count } from "../numbers";
-import { closeDocumentDetails, closeDocumentPages, closeFile, viewDocumentDetails, viewDocumentPages, type WorkspaceSourcesRequest } from "../side-panel/panel";
+import { closeDocumentDetails, closeDocumentPages, closeFile, viewDocumentDetails, type WorkspaceSourcesRequest } from "../side-panel/panel";
 import { toast } from "../toasts";
 import DocumentRow from "./DocumentRow.vue";
-import { ACCEPTED_DOCUMENTS, deleteDocument, documentFile, documentPagesRequest, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
+import { ACCEPTED_DOCUMENTS, deleteDocument, documentFile, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
 import { useFileDrop } from "./file-drop";
+import { useOpenDocument } from "./open-document";
 import { dismissFailedUploads, pickedFiles, workspaceUploadQueue } from "./upload";
 
 /**
@@ -24,7 +24,7 @@ const query = ref("");
 const filter = ref<FilterKind>("all");
 const picker = ref<HTMLInputElement>();
 const retrying = ref(new Set<string>());
-const viewFile = useFileViewer();
+const open = useOpenDocument(() => props.request.workspaceId);
 
 const documents = computed(() => props.request.documents());
 const { items: queue, activeCount, dismiss } = workspaceUploadQueue(() => props.request.workspaceId);
@@ -110,13 +110,6 @@ const picked = (event: Event) => void props.request.onUpload(pickedFiles(event))
 /** Only the failed files: the others left the queue when they were added. */
 const retryFailedUploads = () => void props.request.onUpload(failedUploads.value.map((item) => item.file));
 defineExpose({ pick: () => picker.value?.click(), stopSelecting });
-
-function open(document: WorkspaceDocument) {
-	const rendered = documentPagesRequest(props.request.workspaceId, document);
-	if (rendered) return void viewDocumentPages(rendered);
-	const file = documentFile(props.request.workspaceId, document);
-	if (!viewFile(file)) window.open(file.url, "_blank", "noopener");
-}
 
 function details(document: WorkspaceDocument, menu: HTMLElement | null) {
 	const current = () => props.request.documents().find((other) => other.id === document.id);

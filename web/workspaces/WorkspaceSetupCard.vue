@@ -17,8 +17,6 @@ import WorkspaceSetupArt from "./WorkspaceSetupArt.vue";
  * `untitled`: for an empty section of the workspace page (WorkspaceAbout.vue), whose heading
  * already names the step. A card has no title: the scene, the line and the button. A row puts
  * what it does ("Add instructions") where the title was, and is named for that alone.
- *
- * `filled`: the section has something, which the row opens, so nothing on it says "add".
  */
 const props = defineProps<{
 	step: SetupStep;
@@ -27,7 +25,6 @@ const props = defineProps<{
 	compact?: boolean;
 	horizontal?: boolean;
 	untitled?: boolean;
-	filled?: boolean;
 	artSize?: "sm" | "md" | "card";
 }>();
 const emit = defineEmits<{ act: [] }>();
@@ -60,10 +57,10 @@ const smallRow = computed(() => props.compact && resolvedArtSize.value === "sm")
 			:class="{ 'self-start pt-0.5': !untitled || busy || dropping }"
 			aria-hidden="true"
 		>
-			<span class="size-4" :class="filled ? 'lucide-files' : 'lucide-plus'" />
+			<span class="lucide-plus size-4" />
 		</span>
 		<div class="relative shrink-0" :class="{ 'max-sm:hidden': compact }">
-			<WorkspaceSetupArt :kind="step.key" :size="resolvedArtSize" :filled="filled" />
+			<WorkspaceSetupArt :kind="step.key" :size="resolvedArtSize" />
 			<Transition
 				enter-from-class="opacity-0"
 				enter-active-class="transition-opacity duration-[120ms] ease-out-strong motion-reduce:transition-none"

@@ -4,7 +4,8 @@ import { computed, useTemplateRef } from "vue";
 import { documentIcon, failureReason, fileSize, statusLabel, type WorkspaceDocument } from "./documents";
 
 /**
- * One document in the side panel: its name, and its status while it is not Ready ("66 KB",
+ * One document in the side panel, or on the page as one of its first few (never `editable` there):
+ * its name, and its status while it is not Ready ("66 KB",
  * "66 KB · Indexing…", "2.3 MB · Indexing… page 12 of 40", "2.3 MB · Indexing… 45%",
  * "2.3 MB · Could not read page 3"). A person who can edit also sees its
  * size, "Try again" when it failed, and a menu with Details and Delete. Indexing shows a turning
