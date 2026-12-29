@@ -23,7 +23,6 @@ const kit = vi.hoisted(() => {
 	const TEXT = ["title", "label", "description", "body", "subtitle", "text", "value"];
 	const build = (vue: Vue) => {
 		const { camelize, defineComponent, h } = vue;
-		// Attributes keep the template's spelling, such as primary-action: both spellings are read.
 		const both = (attrs: Item): Item => ({ ...attrs, ...Object.fromEntries(Object.entries(attrs).map(([key, value]) => [camelize(key), value])) });
 		const all = (slots: Slots, props?: Item) => Object.values(slots).flatMap((slot) => (typeof slot === "function" ? slot(props) : []));
 		const texts = (attrs: Item) =>
@@ -36,17 +35,26 @@ const kit = vi.hoisted(() => {
 			defineComponent({
 				name,
 				inheritAttrs: false,
-				setup: (_, { attrs, slots }) => () => {
-					const given = both(attrs);
-					seen.set(name, given);
-					return render(given, slots);
-				},
+				setup:
+					(_, { attrs, slots }) =>
+					() => {
+						const given = both(attrs);
+						seen.set(name, given);
+						return render(given, slots);
+					},
 			});
 		const generic = (name: string) =>
 			component(name, (attrs, slots) =>
 				h(
 					"div",
-					{ ...data(attrs), class: attrs.class, "data-stub": name, "data-route": text(attrs.route), "aria-label": text(attrs["aria-label"]), onClick: (event: Event) => invoke(attrs.onClick, event) },
+					{
+						...data(attrs),
+						class: attrs.class,
+						"data-stub": name,
+						"data-route": text(attrs.route),
+						"aria-label": text(attrs["aria-label"]),
+						onClick: (event: Event) => invoke(attrs.onClick, event),
+					},
 					[...texts(attrs), ...list(attrs.items).map((item) => h("span", { "data-item": "" }, text(item.label))), ...all(slots)],
 				),
 			);
@@ -94,15 +102,6 @@ const kit = vi.hoisted(() => {
 					...all(slots),
 				]),
 			);
-		const Switch = component("Switch", (attrs) =>
-			h("button", {
-				"data-stub": "Switch",
-				role: "switch",
-				"aria-checked": String(attrs.modelValue === true),
-				"aria-label": text(attrs["aria-label"]) ?? text(attrs.label),
-				onClick: () => invoke(attrs["onUpdate:modelValue"], attrs.modelValue !== true),
-			}),
-		);
 		const Alert = component("Alert", (attrs, slots) => {
 			const action = isRecord(attrs.primaryAction) ? attrs.primaryAction : null;
 			return h("div", { "data-stub": "Alert" }, [
@@ -111,7 +110,13 @@ const kit = vi.hoisted(() => {
 				action ? h("button", { "data-action": "primary", onClick: () => invoke(action.onClick) }, text(action.label)) : null,
 			]);
 		});
-		const ListRows = component("ListRows", (attrs, slots) => h("div", { "data-stub": "ListRows" }, list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? [])));
+		const ListRows = component("ListRows", (attrs, slots) =>
+			h(
+				"div",
+				{ "data-stub": "ListRows" },
+				list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? []),
+			),
+		);
 		return {
 			generic,
 			input,
@@ -122,13 +127,10 @@ const kit = vi.hoisted(() => {
 				Breadcrumbs: generic("Breadcrumbs"),
 				Button,
 				Dropdown,
-				FormControl: input("FormControl"),
 				PageHeader: generic("PageHeader"),
 				PageHeaderBackButton: generic("PageHeaderBackButton"),
 				PageHeaderMobile: generic("PageHeaderMobile"),
-				Select: input("Select"),
 				Skeleton: generic("Skeleton"),
-				Switch,
 				TabButtons,
 				TextInput: input("TextInput"),
 				Tooltip: generic("Tooltip"),
@@ -138,11 +140,9 @@ const kit = vi.hoisted(() => {
 				ListCell: generic("ListCell"),
 				ListHeader: generic("ListHeader"),
 				ListHeaderCell: generic("ListHeaderCell"),
-				ListHeaderCellSort: generic("ListHeaderCellSort"),
 				ListRow: generic("ListRow"),
 				ListRows,
 			},
-			charts: { BarChart: generic("BarChart"), DonutChart: generic("DonutChart"), NumberCard: generic("NumberCard") },
 		};
 	};
 	class ApiError extends Error {
@@ -168,10 +168,10 @@ const api = vi.hoisted(() => ({
 	cancelInvite: vi.fn<(args: unknown) => Promise<unknown>>(),
 }));
 const router = vi.hoisted(() => ({ push: vi.fn<(to: unknown) => Promise<void>>(async () => undefined) }));
-/** The handlers the page last gave teamActions, to run them as Archive, Restore or Delete would. */
 const organiser = vi.hoisted(() => ({ handlers: {} as Record<string, unknown> }));
 
 vi.mock("frappe-ui", async () => ({ ...kit.build(await import("vue")).frappe, toast: kit.toast, dialog: kit.dialog }));
+vi.mock("frappe-ui/list", async () => kit.build(await import("vue")).lists);
 vi.mock("vue-router", () => ({ useRouter: () => router }));
 vi.mock("../api", () => ({
 	ApiError: kit.ApiError,
@@ -195,14 +195,18 @@ vi.mock("../lib/team-actions", () => ({
 	teamActions: (team: Record<string, unknown>, handlers: Record<string, unknown>) => {
 		organiser.handlers = handlers;
 		if (team.canOrganise !== true) return [];
-		return [
-			{ label: "Rename here", icon: "lucide-archive", onClick: () => kit.invoke(handlers.shown, { ...team, name: "Renamed team" }) },
-			{ label: "Delete team", icon: "lucide-trash-2", theme: "red", onClick: () => kit.invoke(handlers.deleted) },
-		];
+		if (team.archived === true) {
+			return [
+				{ label: "Restore team", icon: "lucide-archive-restore", onClick: () => kit.invoke(handlers.shown, { ...team, archived: false, canChangePeople: true }) },
+				{ label: "Delete team", icon: "lucide-trash-2", theme: "red", onClick: () => kit.invoke(handlers.deleted) },
+			];
+		}
+		return [{ label: "Archive team", icon: "lucide-archive", onClick: () => kit.invoke(handlers.shown, { ...team, archived: true, canChangePeople: false }) }];
 	},
 }));
+vi.mock("../components/AddTeamPeopleDialog.vue", async () => ({ default: kit.build(await import("vue")).generic("AddTeamPeopleDialog") }));
 vi.mock("../components/ListSkeleton.vue", async () => ({ default: kit.build(await import("vue")).generic("ListSkeleton") }));
-vi.mock("../components/PersonSearch.vue", async () => ({ default: kit.build(await import("vue")).generic("PersonSearch") }));
+vi.mock("../components/StatusBadge.vue", async () => ({ default: kit.build(await import("vue")).generic("StatusBadge") }));
 vi.mock("../components/TeamFormDialog.vue", async () => ({ default: kit.build(await import("vue")).generic("TeamFormDialog") }));
 vi.mock("../../EmptyState.vue", async () => ({ default: kit.build(await import("vue")).generic("EmptyState") }));
 
@@ -218,14 +222,13 @@ function teamOf(overrides: Partial<TeamDetail> = {}): TeamDetail {
 		createdAt: "2026-10-01T10:00:00.000Z",
 		members: [ADA, BOB],
 		invites: [{ email: "new@example.com", role: "admin", invitedBy: "Ada Lovelace", createdAt: "2026-12-01T10:00:00.000Z" }],
-		grantCount: 0,
+		grantCount: 2,
 		canOrganise: true,
 		canChangePeople: true,
 		...overrides,
 	};
 }
 
-/** A promise the test settles by hand, to answer loads out of order. */
 function deferred() {
 	let resolve: (value: unknown) => void = () => undefined;
 	let reject: (reason: unknown) => void = () => undefined;
@@ -241,18 +244,20 @@ const button = (w: VueWrapper, label: string) => {
 	if (!found) throw new Error(`No button ${label}`);
 	return found;
 };
-/** A prop the page last gave the stub `name`. */
 const attr = (name: string, key: string): unknown => kit.seen.get(name)?.[key];
-/** Emits `event` from the stub `name`, as the real component would. */
 const emit = (name: string, event: string, ...args: unknown[]): unknown => kit.invoke(attr(name, `on${event[0]?.toUpperCase() ?? ""}${event.slice(1)}`), ...args);
 let wrapper: VueWrapper | undefined;
 function open(id = "t1") {
 	wrapper = mount(Team, { props: { id }, global: { components: { RouterLink: RouterLinkStub } } });
 	return wrapper;
 }
-const emailInput = (w: VueWrapper) => w.find('input[aria-label="Email to add or invite"]');
-const memberMenu = (w: VueWrapper, email: string, label: string) => {
+const memberOption = (w: VueWrapper, email: string, label: string) => {
 	const found = w.find(`[data-member="${email}"] [data-option="${label}"]`);
+	if (!found.exists()) throw new Error(`No ${label} for ${email}`);
+	return found;
+};
+const inviteOption = (w: VueWrapper, email: string, label: string) => {
+	const found = w.find(`[data-invite="${email}"] [data-option="${label}"]`);
 	if (!found.exists()) throw new Error(`No ${label} for ${email}`);
 	return found;
 };
@@ -266,7 +271,7 @@ beforeEach(() => {
 afterEach(() => wrapper?.unmount());
 
 describe("Team page", () => {
-	it("shows the loading frame, then the team with its members and invites", async () => {
+	it("shows the loading frame, then the team with its unified members and invites table", async () => {
 		const answer = deferred();
 		api.get.mockReturnValueOnce(answer.promise);
 		const w = open("t 1");
@@ -279,61 +284,83 @@ describe("Team page", () => {
 		const text = w.text();
 		expect(text).toContain("HR");
 		expect(text).toContain("People and policies");
-		expect(text).toContain("2 members · 1 team admin");
-		expect(text).toContain("Add people");
+		expect(text).toContain("2 members · 1 team admin · 1 invited · 2 workspaces");
 		expect(text).toContain("bob@example.com");
 		expect(text).toContain("Invited by Ada Lovelace");
-		expect(w.findAll('[data-member]')).toHaveLength(2);
-		expect(w.find('[data-invite="new@example.com"]').text()).toContain("Team admin");
-		expect(attr("PersonSearch", "exclude")).toEqual(["u1", "u2"]);
-		expect(w.findAll("button").map((b) => b.text())).toEqual(expect.arrayContaining(["Edit", "Rename here", "Delete team"]));
+		expect(w.findAll("[data-member]")).toHaveLength(2);
+		expect(w.findAll("[data-invite]")).toHaveLength(1);
+		expect(w.findAll("button").map((b) => b.text())).toEqual(expect.arrayContaining(["Edit", "Add people", "Archive team"]));
 	});
 
-	it("adds a picked person with the role chosen", async () => {
+	it("opens AddTeamPeopleDialog and applies updated team snapshots", async () => {
 		api.get.mockResolvedValueOnce({ team: teamOf() });
 		const w = open();
 		await flushPromises();
 
-		await w.find('input[aria-label="Role for the people you add"]').setValue("admin");
-		const added = teamOf({ members: [ADA, BOB, { ...BOB, id: "u3", name: "Cleo", email: "cleo@example.com" }] });
-		api.setRole.mockResolvedValueOnce({ team: added });
-		emit("PersonSearch", "pick", { id: "u3", name: "Cleo", email: "cleo@example.com" });
+		await button(w, "Add people").trigger("click");
+		expect(attr("AddTeamPeopleDialog", "open")).toBe(true);
+		const updated = teamOf({ members: [ADA, BOB, { ...BOB, id: "u3", name: "Cleo", email: "cleo@example.com" }] });
+		emit("AddTeamPeopleDialog", "updated", updated);
 		await flushPromises();
-		expect(api.setRole).toHaveBeenCalledWith({ param: { id: "t1", userId: "u3" }, json: { role: "admin" } });
-		expect(kit.toast.success).toHaveBeenCalledWith("Added Cleo as a team admin");
-		expect(w.findAll('[data-member]')).toHaveLength(3);
-
-		api.setRole.mockRejectedValueOnce(new Error("Not allowed"));
-		emit("PersonSearch", "pick", { id: "u4", name: "Dan", email: "dan@example.com" });
-		await flushPromises();
-		expect(kit.toast.error).toHaveBeenCalledWith("Not allowed");
+		expect(w.findAll("[data-member]")).toHaveLength(3);
 	});
 
-	it("changes roles and removes members from their menus", async () => {
+	it("filters by tab and search query", async () => {
+		api.get.mockResolvedValueOnce({ team: teamOf() });
+		const w = open();
+		await flushPromises();
+
+		await w.get('[data-tab="admins"]').trigger("click");
+		expect(w.findAll("[data-member]")).toHaveLength(1);
+		expect(w.findAll("[data-invite]")).toHaveLength(1);
+
+		await w.get('[data-tab="invited"]').trigger("click");
+		expect(w.findAll("[data-member]")).toHaveLength(0);
+		expect(w.findAll("[data-invite]")).toHaveLength(1);
+
+		await w.get('[data-tab="all"]').trigger("click");
+		await w.get('input[aria-label="Search people"]').setValue("bob");
+		expect(w.findAll("[data-member]")).toHaveLength(1);
+		expect(w.findAll("[data-invite]")).toHaveLength(0);
+
+		await w.get('input[aria-label="Search people"]').setValue("nobody");
+		expect(w.text()).toContain("No one matches");
+	});
+
+	it("changes member and invite roles inline and removes members from row menus", async () => {
 		api.get.mockResolvedValueOnce({ team: teamOf() });
 		const w = open();
 		await flushPromises();
 
 		api.setRole.mockResolvedValueOnce({ team: teamOf({ members: [{ ...ADA, role: "member" }, BOB] }) });
-		await memberMenu(w, "ada@example.com", "Make member").trigger("click");
+		await memberOption(w, "ada@example.com", "Member").trigger("click");
 		await flushPromises();
 		expect(api.setRole).toHaveBeenCalledWith({ param: { id: "t1", userId: "u1" }, json: { role: "member" } });
 		expect(kit.toast.success).toHaveBeenCalledWith("Ada Lovelace is now a member");
 
 		api.setRole.mockResolvedValueOnce({ team: teamOf() });
-		await memberMenu(w, "bob@example.com", "Make team admin").trigger("click");
+		await memberOption(w, "bob@example.com", "Team admin").trigger("click");
 		await flushPromises();
 		expect(api.setRole).toHaveBeenLastCalledWith({ param: { id: "t1", userId: "u2" }, json: { role: "admin" } });
 
+		api.invite.mockResolvedValueOnce({
+			invited: true,
+			team: teamOf({ invites: [{ email: "new@example.com", role: "member", invitedBy: "Ada Lovelace", createdAt: "2026-12-01T10:00:00.000Z" }] }),
+		});
+		await inviteOption(w, "new@example.com", "Member").trigger("click");
+		await flushPromises();
+		expect(api.invite).toHaveBeenCalledWith({ param: { id: "t1" }, json: { email: "new@example.com", role: "member" } });
+		expect(kit.toast.success).toHaveBeenCalledWith("new@example.com is now a member");
+
 		api.removeMember.mockResolvedValueOnce({ team: teamOf({ members: [ADA] }) });
-		await memberMenu(w, "bob@example.com", "Remove from team").trigger("click");
+		await memberOption(w, "bob@example.com", "Remove from team").trigger("click");
 		await flushPromises();
 		expect(api.removeMember).toHaveBeenCalledWith({ param: { id: "t1", userId: "u2" } });
 		expect(kit.toast.success).toHaveBeenCalledWith("Removed Bob from the team");
-		expect(w.findAll('[data-member]')).toHaveLength(1);
+		expect(w.findAll("[data-member]")).toHaveLength(1);
 
 		api.removeMember.mockRejectedValueOnce(new Error("Last admin"));
-		await memberMenu(w, "ada@example.com", "Remove from team").trigger("click");
+		await memberOption(w, "ada@example.com", "Remove from team").trigger("click");
 		await flushPromises();
 		expect(kit.toast.error).toHaveBeenCalledWith("Last admin");
 	});
@@ -343,43 +370,9 @@ describe("Team page", () => {
 		const w = open();
 		await flushPromises();
 		api.removeMember.mockResolvedValueOnce({ team: null });
-		await memberMenu(w, "ada@example.com", "Remove from team").trigger("click");
+		await memberOption(w, "ada@example.com", "Remove from team").trigger("click");
 		await flushPromises();
 		expect(router.push).toHaveBeenCalledWith("/teams");
-	});
-
-	it("adds or invites by email, and does nothing for an empty email", async () => {
-		api.get.mockResolvedValueOnce({ team: teamOf() });
-		const w = open();
-		await flushPromises();
-
-		await w.find("form").trigger("submit");
-		expect(api.invite).not.toHaveBeenCalled();
-
-		await emailInput(w).setValue("  cleo@example.com ");
-		api.invite.mockResolvedValueOnce({ added: true, team: teamOf() });
-		await w.find("form").trigger("submit");
-		await flushPromises();
-		expect(api.invite).toHaveBeenCalledWith({ param: { id: "t1" }, json: { email: "cleo@example.com", role: "member" } });
-		expect(kit.toast.success).toHaveBeenCalledWith("Added cleo@example.com as a member");
-		expect(emailInput(w).element).toHaveProperty("value", "");
-
-		await emailInput(w).setValue("dan@example.com");
-		const answer = deferred();
-		api.invite.mockReturnValueOnce(answer.promise);
-		await w.find("form").trigger("submit");
-		await w.find("form").trigger("submit");
-		expect(api.invite).toHaveBeenCalledTimes(2);
-		answer.resolve({ invited: true, team: teamOf() });
-		await flushPromises();
-		expect(kit.toast.success).toHaveBeenCalledWith("Invited dan@example.com as a member");
-
-		await emailInput(w).setValue("eve@example.com");
-		api.invite.mockRejectedValueOnce(new Error("Bad email"));
-		await w.find("form").trigger("submit");
-		await flushPromises();
-		expect(kit.toast.error).toHaveBeenCalledWith("Bad email");
-		expect(emailInput(w).element).toHaveProperty("value", "eve@example.com");
 	});
 
 	it("cancels an invite", async () => {
@@ -388,7 +381,7 @@ describe("Team page", () => {
 		await flushPromises();
 
 		api.cancelInvite.mockResolvedValueOnce({ team: teamOf({ invites: [] }) });
-		await w.find('[data-invite="new@example.com"] [data-option="Cancel invite"]').trigger("click");
+		await inviteOption(w, "new@example.com", "Cancel invite").trigger("click");
 		await flushPromises();
 		expect(api.cancelInvite).toHaveBeenCalledWith({ param: { id: "t1", email: "new%40example.com" } });
 		expect(kit.toast.success).toHaveBeenCalledWith("Cancelled the invite for new@example.com");
@@ -398,7 +391,7 @@ describe("Team page", () => {
 		await w.setProps({ id: "t2" });
 		await flushPromises();
 		api.cancelInvite.mockRejectedValueOnce(new Error("Already gone"));
-		await w.find('[data-invite="new@example.com"] [data-option="Cancel invite"]').trigger("click");
+		await inviteOption(w, "new@example.com", "Cancel invite").trigger("click");
 		await flushPromises();
 		expect(kit.toast.error).toHaveBeenCalledWith("Already gone");
 	});
@@ -409,7 +402,7 @@ describe("Team page", () => {
 		await flushPromises();
 		const answer = deferred();
 		api.setRole.mockReturnValueOnce(answer.promise);
-		await memberMenu(w, "bob@example.com", "Make team admin").trigger("click");
+		await memberOption(w, "bob@example.com", "Team admin").trigger("click");
 
 		api.get.mockResolvedValueOnce({ team: teamOf({ id: "t2", name: "Finance" }) });
 		await w.setProps({ id: "t2" });
@@ -420,7 +413,7 @@ describe("Team page", () => {
 		expect(w.text()).not.toContain("Stale HR");
 	});
 
-	it("edits the team, and runs its organise actions", async () => {
+	it("edits the team, archives, restores and deletes it", async () => {
 		api.get.mockResolvedValueOnce({ team: teamOf() });
 		const w = open();
 		await flushPromises();
@@ -433,16 +426,17 @@ describe("Team page", () => {
 		expect(attr("TeamFormDialog", "open")).toBe(false);
 		expect(w.find("h1").text()).toBe("People team");
 
-		await button(w, "Rename here").trigger("click");
+		await button(w, "Archive team").trigger("click");
 		await flushPromises();
-		expect(w.find("h1").text()).toBe("Renamed team");
+		expect(w.text()).toContain("Archived");
+		expect(button(w, "Restore team").exists()).toBe(true);
 
 		await button(w, "Delete team").trigger("click");
 		expect(router.push).toHaveBeenCalledWith("/teams");
 	});
 
 	it("leaves another page alone when a delete answers after the team page was left", async () => {
-		api.get.mockResolvedValueOnce({ team: teamOf() });
+		api.get.mockResolvedValueOnce({ team: teamOf({ archived: true }) });
 		const w = open();
 		await flushPromises();
 		const { deleted, shown } = organiser.handlers;
@@ -453,14 +447,14 @@ describe("Team page", () => {
 		expect(router.push).not.toHaveBeenCalled();
 	});
 
-	it("shows an archived team as read only, without description or people controls", async () => {
+	it("shows an archived team as read only, without description or add-people controls", async () => {
 		api.get.mockResolvedValueOnce({ team: teamOf({ archived: true, description: "", members: [], invites: [], canChangePeople: false, canOrganise: false }) });
 		const w = open();
 		await flushPromises();
 		expect(w.text()).toContain("Archived");
 		expect(w.text()).toContain("Restore it to change it.");
 		expect(w.text()).toContain("No one in this team");
-		expect(w.find("#add-people").exists()).toBe(false);
+		expect(w.findAll("button").some((b) => b.text() === "Add people")).toBe(false);
 		expect(w.findAll("button").some((b) => b.text() === "Edit")).toBe(false);
 	});
 
@@ -500,15 +494,17 @@ describe("Team page", () => {
 		expect(kit.toast.error).not.toHaveBeenCalled();
 	});
 
-	it("draws the phone header with the team's actions in a menu", async () => {
+	it("draws the phone header with Add people and team actions", async () => {
 		isMobile.value = true;
 		api.get.mockResolvedValueOnce({ team: teamOf() });
 		const w = open();
 		await flushPromises();
 		expect(w.find('[data-stub="PageHeaderMobile"]').text()).toContain("HR");
+		await button(w, "Add people").trigger("click");
+		expect(attr("AddTeamPeopleDialog", "open")).toBe(true);
 		await button(w, "Edit team").trigger("click");
 		expect(attr("TeamFormDialog", "open")).toBe(true);
-		expect(w.find('[data-option="Delete team"]').exists()).toBe(true);
+		expect(w.find('[data-option="Archive team"]').exists()).toBe(true);
 	});
 
 	it("has no phone menu for a team the viewer cannot organise", async () => {

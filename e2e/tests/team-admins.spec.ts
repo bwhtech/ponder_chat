@@ -27,7 +27,10 @@ test("a team admin opens /admin from the chat and sees only their teams", async 
 	expect(added.text).toContain(`You were added to ${name} as a team admin by`);
 
 	await lead.page.goto("/");
-	await lead.page.getByRole("button", { name: /Ponder Chat/ }).first().click();
+	await lead.page
+		.getByRole("button", { name: /Ponder Chat/ })
+		.first()
+		.click();
 	await lead.page.getByRole("menuitem", { name: "Admin" }).click();
 	await expect(lead.page).toHaveURL(/\/admin\/teams$/);
 	await expect(lead.page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
@@ -45,7 +48,10 @@ test("a team admin opens /admin from the chat and sees only their teams", async 
 	// A person who admins no team sees no Admin item.
 	const plain = await newPerson(browser, db, fake, "no team");
 	await plain.page.goto("/");
-	await plain.page.getByRole("button", { name: /Ponder Chat/ }).first().click();
+	await plain.page
+		.getByRole("button", { name: /Ponder Chat/ })
+		.first()
+		.click();
 	await expect(plain.page.getByRole("menuitem", { name: "Settings" })).toBeVisible();
 	await expect(plain.page.getByRole("menuitem", { name: "Admin" })).toHaveCount(0);
 	await Promise.all([lead.context.close(), plain.context.close()]);
@@ -59,23 +65,30 @@ test("a team admin adds people by email, invites a new email, and cancels the in
 	const { team } = await jsonOf<Team>(made);
 
 	await lead.page.goto(`/admin/teams/${team.id}`);
-	const field = lead.page.getByRole("textbox", { name: "Email to add or invite" });
 
-	// An email with an account: added at once, and told.
-	await field.fill(colleague.person.email.toUpperCase());
-	await lead.page.getByRole("button", { name: "Add by email" }).click();
+	// An email with an account: added at once via Add people, and told.
+	await lead.page.getByRole("button", { name: "Add people" }).click();
+	let dialog = lead.page.getByRole("dialog");
+	await dialog.getByRole("combobox", { name: "Search by name or enter an email" }).fill(colleague.person.email.toUpperCase());
+	await lead.page.getByRole("option", { name: new RegExp(colleague.person.email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+	await dialog.getByRole("button", { name: "Add", exact: true }).click();
 	await expect(memberRow(lead.page, colleague.person.email)).toBeVisible();
-	await expect(field).toHaveValue("");
 	expect((await fake.email(colleague.person.email)).text).toContain(`You were added to ${name} as a member by`);
 
 	// A new email: invited, as a team admin.
 	const newcomer = uniqueEmail("payroll newcomer");
-	await lead.page.getByRole("combobox", { name: "Role for the people you add" }).click();
-	await lead.page.getByRole("option", { name: "Team admin" }).click();
-	await field.fill(newcomer);
-	await field.press("Enter");
+	await lead.page.getByRole("button", { name: "Add people" }).click();
+	dialog = lead.page.getByRole("dialog");
+	await dialog.getByRole("combobox", { name: "Search by name or enter an email" }).fill(newcomer);
+	await lead.page.getByRole("option", { name: new RegExp(`Invite ${newcomer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) }).click();
+	await dialog
+		.locator(`[data-staged="${newcomer}"]`)
+		.getByRole("button", { name: /Role for / })
+		.click();
+	await lead.page.getByRole("menuitem", { name: /Team admin/ }).click();
+	await dialog.getByRole("button", { name: "Add", exact: true }).click();
 	await expect(inviteRow(lead.page, newcomer)).toBeVisible();
-	await expect(inviteRow(lead.page, newcomer).getByText("Team admin")).toBeVisible();
+	await expect(inviteRow(lead.page, newcomer).getByRole("button", { name: /Role for .*: Team admin/ })).toBeVisible();
 	const invite = await fake.email(newcomer);
 	expect(invite.subject).toBe("You are invited to Ponder Chat");
 	expect(invite.text).toContain(`invited you to the team “${name}”`);
@@ -83,7 +96,9 @@ test("a team admin adds people by email, invites a new email, and cancels the in
 	expect(allowed?.team_only).toBe(true);
 
 	// Cancel it: the email may no longer sign in.
-	await inviteRow(lead.page, newcomer).getByRole("button", { name: `Actions for ${newcomer}` }).click();
+	await inviteRow(lead.page, newcomer)
+		.getByRole("button", { name: `Actions for ${newcomer}` })
+		.click();
 	await lead.page.getByRole("menuitem", { name: "Cancel invite" }).click();
 	await expect(inviteRow(lead.page, newcomer)).toHaveCount(0);
 	expect(await db`select 1 from allowed_emails where email = ${newcomer}`).toHaveLength(0);
@@ -103,8 +118,10 @@ test("a team admin who makes themselves a member of their only team is asked fir
 	await page.request.put(`/api/admin/teams/${team.id}/members/${colleague.person.id}`, { data: { role: "admin" }, headers });
 
 	await lead.page.goto(`/admin/teams/${team.id}`);
-	await memberRow(lead.page, lead.person.email).getByRole("button", { name: /^Actions for/ }).click();
-	await lead.page.getByRole("menuitem", { name: "Make member" }).click();
+	await memberRow(lead.page, lead.person.email)
+		.getByRole("button", { name: /Role for / })
+		.click();
+	await lead.page.getByRole("menuitem", { name: /Member/ }).click();
 	await lead.page.getByRole("dialog").getByRole("button", { name: "Make member" }).click();
 	await expect(lead.page.getByText("You are now a member")).toBeVisible();
 	await expect(lead.page.getByRole("heading", { name: "This page is for admins" })).toBeVisible();
@@ -146,7 +163,7 @@ test("on a phone, a team admin's tab bar has Teams and Chat, and the team's page
 	await expect(nav).toHaveText(["Teams", "Chat"]);
 	await lead.page.getByText(name, { exact: true }).click();
 	await expect(lead.page).toHaveURL(new RegExp(`/admin/teams/${team.id}$`));
-	await expect(lead.page.getByRole("button", { name: "Add by email" })).toBeVisible();
+	await expect(lead.page.getByRole("button", { name: "Add people" })).toBeVisible();
 	const width = await lead.page.evaluate(() => document.documentElement.scrollWidth);
 	expect(width, "no sideways scroll").toBeLessThanOrEqual(390);
 	await lead.context.close();
