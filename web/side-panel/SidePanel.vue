@@ -30,6 +30,7 @@ const SlidesView = defineAsyncComponent(() => import("../artifacts/SlidesView.vu
 const TableView = defineAsyncComponent(() => import("./TableView.vue"));
 const TextView = defineAsyncComponent(() => import("./TextView.vue"));
 const PdfPages = defineAsyncComponent({ loader: () => import("./PdfPages.vue"), loadingComponent: PdfPagesPlaceholder, delay: 0 });
+const DocumentPages = defineAsyncComponent({ loader: () => import("./DocumentPages.vue"), loadingComponent: PdfPagesPlaceholder, delay: 0 });
 const DocumentDetails = defineAsyncComponent({ loader: () => import("../workspaces/DocumentDetails.vue"), loadingComponent: DocumentDetailsPlaceholder, delay: 0 });
 const SourcesPanel = defineAsyncComponent(() => import("../workspaces/SourcesPanel.vue"));
 const WorkspaceChatsPanel = defineAsyncComponent(() => import("../workspaces/WorkspaceChatsPanel.vue"));
@@ -47,6 +48,7 @@ const sourcesUploads = workspaceUploadQueue(() => sources.value?.workspaceId ?? 
 const logOpen = ref(false);
 const artifact = computed(() => (item.value?.type === "artifact" ? item.value.artifact.value : null));
 const file = computed(() => (item.value?.type === "file" ? item.value.file : null));
+const documentPages = computed(() => (item.value?.type === "document" ? item.value.document : null));
 const citedPage = computed(() => (item.value?.type === "page" ? item.value.page : null));
 const kind = computed(() => (file.value ? fileKind(file.value.mediaType, file.value.name) : null));
 const rows = ref<number | null>(null);
@@ -204,6 +206,7 @@ onBeforeUnmount(() => {
 				<WorkspaceChatsPanel v-else-if="chats" :request="chats" />
 				<ReplySourcesPanel v-else-if="replySources" :request="replySources" />
 				<SourcePage v-else-if="citedPage" :page="citedPage" />
+				<DocumentPages v-else-if="documentPages" :document="documentPages" />
 				<DocumentView v-else-if="artifact?.kind === 'document'" :artifact="artifact" />
 				<SlidesView v-else-if="artifact?.kind === 'slides'" :artifact="artifact" class="p-4 sm:p-6" />
 				<HtmlView v-else-if="artifact" :artifact="artifact" :view="pageView" />

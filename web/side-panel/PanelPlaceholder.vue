@@ -4,7 +4,7 @@ import TablePlaceholder from "./TablePlaceholder.vue";
 import TextColumn from "./TextColumn.vue";
 import TextLines from "./TextLines.vue";
 import { computed, onMounted } from "vue";
-import { ARTIFACT_LOOK, FILE_LOOK, panelStandIn } from "./look";
+import { ARTIFACT_LOOK, FILE_LOOK, officeLook, panelStandIn, sourceLook } from "./look";
 import { count } from "../numbers";
 import PdfPagesPlaceholder from "./PdfPagesPlaceholder.vue";
 import { closePanel, fileKind, panelItem } from "./panel";
@@ -37,7 +37,14 @@ const header = computed(() => {
 	if (item?.type === "details") {
 		// As header.ts draws a document's Details, with Log beside Close.
 		const { name, mediaType } = item.details.document;
-		return { title: name, label: `Details of “${name}”`, meta: "Details", ...FILE_LOOK[fileKind(mediaType, name) ?? "text"], inset: false, kind: "details" as const };
+		return {
+			title: name,
+			label: `Details of “${name}”`,
+			meta: "Details",
+			...(officeLook(name, mediaType) ?? FILE_LOOK[fileKind(mediaType, name) ?? "text"]),
+			inset: false,
+			kind: "details" as const,
+		};
 	}
 	if (item?.type === "sources") {
 		const count = item.sources.documents().length;
@@ -77,7 +84,18 @@ const header = computed(() => {
 	if (item?.type === "page") {
 		// As header.ts draws the page that an answer cites.
 		const { sourceName, page } = item.page;
-		return { title: sourceName, label: `Page ${page} of “${sourceName}”`, meta: `Page ${page}`, ...FILE_LOOK.pdf, inset: true, kind: "pdf" as const };
+		return { title: sourceName, label: `Page ${page} of “${sourceName}”`, meta: `Page ${page}`, ...sourceLook(sourceName), inset: true, kind: "pdf" as const };
+	}
+	if (item?.type === "document") {
+		const { name, mediaType, pages } = item.document;
+		return {
+			title: name,
+			label: name,
+			meta: `${count(pages)} ${pages === 1 ? "page" : "pages"}`,
+			...sourceLook(name, mediaType),
+			inset: true,
+			kind: "pdf" as const,
+		};
 	}
 	const kind = item ? fileKind(item.file.mediaType, item.file.name) : null;
 	return { title: item?.file.name ?? "", label: item?.file.name ?? "", meta: "", ...FILE_LOOK[kind ?? "image"], inset: kind === "pdf", kind };

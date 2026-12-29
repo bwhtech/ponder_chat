@@ -112,6 +112,13 @@ export class Documents extends Context.Service<
 			page: number,
 			quote: string,
 		) => Effect.Effect<DocumentPage, AccessErrors | DocumentNotFound | Rag.RagFailed>;
+		/** A rendered page of a document, for the side viewer: anyone who can ask. */
+		readonly documentPage: (
+			actor: Workspaces.Actor,
+			workspaceId: string,
+			documentId: string,
+			page: number,
+		) => Effect.Effect<DocumentPage, AccessErrors | DocumentNotFound | Rag.RagFailed>;
 		/**
 		 * Copies what RAG Max reports of the workspace's Reading documents into their rows: progress, then ready or
 		 * failed. The workspace page calls it while it shows one, and the sweep for the others. RAG Max out of reach
@@ -410,10 +417,7 @@ const make = Effect.gen(function* () {
 		return { name: row.value.name, mediaType: row.value.media_type, data: data.value } satisfies DocumentFile;
 	});
 
-	const page = Effect.fn("Documents.page")(function* (actor: Workspaces.Actor, workspaceId: string, sourceId: string, pageNumber: number, quote: string) {
-		yield* workspaces.check(actor.id, workspaceId, "ask");
-		// Only a source that is a document of this workspace: the id comes from the browser.
-		if (Option.isNone(yield* store.bySource(workspaceId, sourceId))) return yield* new DocumentNotFound({ documentId: sourceId });
+	const loadPage = Effect.fnUntraced(function* (workspaceId: string, sourceId: string, pageNumber: number, quote: string) {
 		const key = pageKey(workspaceId, sourceId, pageNumber, quote);
 		const now = yield* Clock.currentTimeMillis;
 		const cached = pageCache.get(key, now);
@@ -448,6 +452,20 @@ const make = Effect.gen(function* () {
 		handle = fiber;
 		pageInFlight.set(key, fiber);
 		return yield* Fiber.join(fiber);
+	});
+
+	const page = Effect.fn("Documents.page")(function* (actor: Workspaces.Actor, workspaceId: string, sourceId: string, pageNumber: number, quote: string) {
+		yield* workspaces.check(actor.id, workspaceId, "ask");
+		// Only a source that is a document of this workspace: the id comes from the browser.
+		if (Option.isNone(yield* store.bySource(workspaceId, sourceId))) return yield* new DocumentNotFound({ documentId: sourceId });
+		return yield* loadPage(workspaceId, sourceId, pageNumber, quote);
+	});
+
+	const documentPage = Effect.fn("Documents.documentPage")(function* (actor: Workspaces.Actor, workspaceId: string, documentId: string, pageNumber: number) {
+		yield* workspaces.check(actor.id, workspaceId, "ask");
+		const found = yield* store.find(workspaceId, documentId);
+		if (Option.isNone(found) || !found.value.source_id) return yield* new DocumentNotFound({ documentId });
+		return yield* loadPage(workspaceId, found.value.source_id, pageNumber, "");
 	});
 
 	/**
@@ -574,6 +592,7 @@ const make = Effect.gen(function* () {
 		retry,
 		file,
 		page,
+		documentPage,
 		refresh,
 		refreshReading,
 		sendUnsent,

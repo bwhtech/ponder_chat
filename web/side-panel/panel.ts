@@ -32,6 +32,16 @@ export type DocumentDetailsRequest = {
 };
 
 /** A page of a workspace document that an answer cites, with the quote to mark on it. */
+/** A Ready workspace document shown as its rendered pages (Word, Excel). */
+export type DocumentPagesRequest = {
+	workspaceId: string;
+	documentId: string;
+	name: string;
+	mediaType: string;
+	pages: number;
+	downloadUrl: string;
+};
+
 /** A cited page, and each quote the answer takes from it. */
 export type CitedPage = { workspaceId: string; sourceId: string; sourceName: string; page: number; quotes: string[] };
 
@@ -65,6 +75,7 @@ export type ReplySourcesRequest = { messageId: string; sources: ReplySources; to
 
 export type PanelItem =
 	| { type: "file"; key: string; file: ViewedFile }
+	| { type: "document"; key: string; document: DocumentPagesRequest }
 	| { type: "page"; key: string; page: CitedPage }
 	| { type: "artifact"; key: string; artifact: Readonly<Ref<Artifact>> }
 	| { type: "details"; key: string; details: DocumentDetailsRequest }
@@ -107,7 +118,7 @@ function listBehind(item: PanelItem) {
 }
 
 function opensFrom(list: typeof backItem.value, item: PanelItem) {
-	return list?.type === "reply-sources" ? item.type === "page" : item.type === "file" || item.type === "details";
+	return list?.type === "reply-sources" ? item.type === "page" : item.type === "file" || item.type === "document" || item.type === "details";
 }
 
 /** What the panel shows, or null when it is closed. A computed, not readonly(): a deep proxy breaks the artifact's own computed. */
@@ -140,6 +151,11 @@ export function viewReplySources(reply: ReplySourcesRequest) {
 
 export function viewFile(file: ViewedFile) {
 	show({ type: "file", key: `file:${file.url}`, file });
+}
+
+/** A workspace document shown as its rendered pages (Word, Excel), from Sources or Details. */
+export function viewDocumentPages(document: DocumentPagesRequest) {
+	show({ type: "document", key: `document:${document.workspaceId}:${document.documentId}`, document });
 }
 
 /** The page a citation names, from the citation in the reply. */
@@ -180,6 +196,13 @@ export function closePanel() {
 /** A file that is gone, such as a deleted document: returns to Sources if opened from there, else closes. */
 export function closeFile(url: string) {
 	if (current.value?.type !== "file" || current.value.file.url !== url) return;
+	if (backItem.value) returnToSources();
+	else closePanel();
+}
+
+/** A deleted document whose rendered pages were open: returns to Sources if opened from there, else closes. */
+export function closeDocumentPages(documentId: string) {
+	if (current.value?.type !== "document" || current.value.document.documentId !== documentId) return;
 	if (backItem.value) returnToSources();
 	else closePanel();
 }

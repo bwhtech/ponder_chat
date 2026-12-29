@@ -3,11 +3,11 @@ import { Button, Skeleton } from "frappe-ui";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { ApiError } from "../api";
 import EmptyState from "../EmptyState.vue";
-import { panelItem, viewInPanel, type DocumentDetailsRequest } from "../side-panel/panel";
+import { panelItem, viewDocumentPages, viewInPanel, type DocumentDetailsRequest } from "../side-panel/panel";
 import { toast } from "../toasts";
 import { plainSteps } from "./document-log";
 import DocumentSummary from "./DocumentSummary.vue";
-import { documentFile, fetchDocumentLog, retryDocument, type LogEntry, type WorkspaceDocument } from "./documents";
+import { documentFile, documentPagesRequest, fetchDocumentLog, retryDocument, type LogEntry, type WorkspaceDocument } from "./documents";
 import { Poller } from "./poller";
 
 /**
@@ -95,6 +95,8 @@ function retryFirstLoad() {
 
 /** The file takes the panel's place; one the panel can't show opens in a new tab. */
 function openFile() {
+	const rendered = documentPagesRequest(props.request.workspaceId, doc.value);
+	if (rendered) return void viewDocumentPages(rendered);
 	const file = documentFile(props.request.workspaceId, doc.value);
 	if (!viewInPanel(file)) window.open(file.url, "_blank", "noopener");
 }

@@ -4,6 +4,7 @@ import { ApiError, client, unwrap } from "../api";
 import { features, overDocumentLimit } from "../features";
 import { isRecord } from "../json";
 import { count } from "../numbers";
+import type { DocumentPagesRequest } from "../side-panel/panel";
 
 /**
  * A workspace's documents (server/workspaces/documents/): the list comes with the workspace
@@ -73,6 +74,26 @@ export async function fetchDocumentLog(workspaceId: string, documentId: string):
 export function documentFile(workspaceId: string, document: WorkspaceDocument): ViewedFile {
 	const { id, doc } = param(workspaceId, document.id);
 	return { name: document.name, mediaType: document.mediaType, url: `/api/workspaces/${id}/documents/${doc}/file` };
+}
+
+/** A rendered page image of a workspace document (Word, Excel), for the side viewer. */
+export function documentPageImage(workspaceId: string, documentId: string, page: number) {
+	const { id, doc } = param(workspaceId, documentId);
+	return `/api/workspaces/${id}/documents/${doc}/pages/${page}/image`;
+}
+
+/** Request for the side-panel multi-page viewer when a Word or Excel source is Ready with rendered pages; null otherwise. */
+export function documentPagesRequest(workspaceId: string, document: WorkspaceDocument): DocumentPagesRequest | null {
+	const isOffice = document.mediaType === DOCUMENT_TYPES.docx || document.mediaType === DOCUMENT_TYPES.xlsx || /\.(docx|xlsx)$/i.test(document.name);
+	if (!isOffice || document.status !== "ready" || !document.pages || document.pages < 1) return null;
+	return {
+		workspaceId,
+		documentId: document.id,
+		name: document.name,
+		mediaType: document.mediaType,
+		pages: document.pages,
+		downloadUrl: documentFile(workspaceId, document).url,
+	};
 }
 
 /** The picture of a page that an answer cites (server/workspaces/routes.ts): for everyone who can ask. */

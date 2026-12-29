@@ -93,6 +93,13 @@ function etagMatches(header: string | undefined, etag: string): boolean {
 	return false;
 }
 
+function pageImageResponse(page: Documents.DocumentPage, ifNoneMatch: string | undefined, c: Context<Env>) {
+	const etag = etagOf(page.image);
+	const headers = { "Content-Type": page.mediaType, "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", ETag: etag };
+	if (etagMatches(ifNoneMatch, etag)) return new Response(null, { status: 304, headers });
+	return c.body(new Uint8Array(page.image), 200, headers);
+}
+
 /**
  * The workspace as the person sees it. While one of its documents is Reading, what RAG Max reports of them is
  * copied in first (Documents.refresh): the page asks again every few seconds until none is (web/workspaces/poller.ts).
@@ -300,12 +307,7 @@ export const workspacesApi = new Hono<Env>()
 			c,
 			Effect.map(
 				documents((service) => service.page(actorOf(c), c.req.param("id"), c.req.param("source"), number, "")),
-				(page) => {
-					const etag = etagOf(page.image);
-					const headers = { "Content-Type": page.mediaType, "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", ETag: etag };
-					if (etagMatches(ifNoneMatch, etag)) return new Response(null, { status: 304, headers });
-					return c.body(new Uint8Array(page.image), 200, headers);
-				},
+				(page) => pageImageResponse(page, ifNoneMatch, c),
 			),
 			{ ...documentErrors, RagFailed: ragFailed },
 		);
@@ -353,6 +355,22 @@ export const workspacesApi = new Hono<Env>()
 				},
 			),
 			documentErrors,
+		);
+	})
+
+	// A rendered page of a document (Word, Excel), for the side viewer: anyone who can ask.
+	// Cached only to be checked again (no-cache), as the file and citation pages are.
+	.get("/:id/documents/:doc/pages/:page/image", async (c) => {
+		const number = pageOf(c);
+		if (number === null) return c.json({ error: "Not found" }, 404);
+		const ifNoneMatch = c.req.header("if-none-match");
+		return route(
+			c,
+			Effect.map(
+				documents((service) => service.documentPage(actorOf(c), c.req.param("id"), c.req.param("doc"), number)),
+				(page) => pageImageResponse(page, ifNoneMatch, c),
+			),
+			{ ...documentErrors, RagFailed: ragFailed },
 		);
 	})
 

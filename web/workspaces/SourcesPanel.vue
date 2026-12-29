@@ -4,10 +4,10 @@ import { useFileViewer } from "frappe-ui-ai-elements";
 import { computed, ref, watch } from "vue";
 import { dialog } from "../dialogs";
 import { count } from "../numbers";
-import { closeDocumentDetails, closeFile, viewDocumentDetails, type WorkspaceSourcesRequest } from "../side-panel/panel";
+import { closeDocumentDetails, closeDocumentPages, closeFile, viewDocumentDetails, viewDocumentPages, type WorkspaceSourcesRequest } from "../side-panel/panel";
 import { toast } from "../toasts";
 import DocumentRow from "./DocumentRow.vue";
-import { deleteDocument, documentFile, ACCEPTED_DOCUMENTS, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
+import { ACCEPTED_DOCUMENTS, deleteDocument, documentFile, documentPagesRequest, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
 import { useFileDrop } from "./file-drop";
 import { dismissFailedUploads, pickedFiles, workspaceUploadQueue } from "./upload";
 
@@ -112,6 +112,8 @@ const retryFailedUploads = () => void props.request.onUpload(failedUploads.value
 defineExpose({ pick: () => picker.value?.click(), stopSelecting });
 
 function open(document: WorkspaceDocument) {
+	const rendered = documentPagesRequest(props.request.workspaceId, document);
+	if (rendered) return void viewDocumentPages(rendered);
 	const file = documentFile(props.request.workspaceId, document);
 	if (!viewFile(file)) window.open(file.url, "_blank", "noopener");
 }
@@ -150,6 +152,7 @@ function askDelete(document: WorkspaceDocument) {
 async function remove(document: WorkspaceDocument) {
 	await deleteDocument(props.request.workspaceId, document.id);
 	closeFile(documentFile(props.request.workspaceId, document).url);
+	closeDocumentPages(document.id);
 	closeDocumentDetails(document.id);
 	props.request.onChanged(documents.value.filter((other) => other.id !== document.id));
 }
