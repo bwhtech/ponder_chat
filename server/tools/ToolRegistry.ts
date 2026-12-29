@@ -172,6 +172,7 @@ export type AdminToolEntry = {
 	/** False when the saved settings do not pass the Tool's own check: it stays off in replies until they are saved again. */
 	readonly configValid: boolean;
 	readonly fields: readonly AdminConfigField[];
+	readonly requires: readonly string[];
 	readonly settingsLink: { readonly tab: string; readonly label: string } | null;
 	readonly prerequisite: PrerequisiteStatus;
 	readonly updatedBy: string | null;
@@ -462,6 +463,7 @@ const make = Effect.gen(function* () {
 					config,
 					configValid,
 					fields: tool.admin.fields ?? [],
+					requires: tool.requires ?? [],
 					settingsLink: tool.admin.settingsLink ?? null,
 					prerequisite,
 					updatedBy: own.updatedBy,

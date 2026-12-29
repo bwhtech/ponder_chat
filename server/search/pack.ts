@@ -34,7 +34,8 @@ export const makeWebPack = Effect.gen(function* () {
 
 	const webSearch: ServerTool<WebSearchInput, WebSearchResult> = {
 		name: WEB_SEARCH,
-		admin: { label: "Web search", summary: "Searches the web when the person has Web on.", category: "web", defaultEnabled: true },
+		order: 10,
+		admin: { label: "Web search", summary: "Searches the web when a person turns Web on in chat.", category: "web", defaultEnabled: true },
 		description: WEB_SEARCH_DESCRIPTION,
 		inputSchema: webSearchInput,
 		enabledForTurn: ({ web }) => web !== "off",
@@ -49,9 +50,10 @@ export const makeWebPack = Effect.gen(function* () {
 
 	const webFetch: ServerTool<WebFetchInput, WebFetchResult> = {
 		name: WEB_FETCH,
+		order: 11,
 		admin: {
 			label: "Read web pages",
-			summary: "Reads a page. Asks first for an address that the person did not give and no search returned.",
+			summary: "Opens a link and reads the page. Asks first for links the person did not share.",
 			category: "web",
 			defaultEnabled: true,
 		},
@@ -71,9 +73,10 @@ export const makeWebPack = Effect.gen(function* () {
 /** The page draws it as "Search the web for this" under the reply (web/ChatView.vue). It runs nothing, so it is no step. */
 const offerWebSearch: ServerTool<{ missing: string }, { offered: true }> = {
 	name: OFFER_WEB_SEARCH,
+	order: 12,
 	admin: {
 		label: "Offer a web search",
-		summary: "Shows a button that searches the web when a workspace's Sources don't have the answer and Web is off.",
+		summary: "Suggests a web search when Web is off in chat and Sources have no answer.",
 		category: "web",
 		defaultEnabled: true,
 	},

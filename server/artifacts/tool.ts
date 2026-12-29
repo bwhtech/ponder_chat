@@ -17,7 +17,7 @@ export const writeArtifactTool: ServerTool<WriteArtifactInput, WriteArtifactRece
 	order: 20,
 	admin: {
 		label: "Artifacts",
-		summary: "Writes documents, slide decks and web pages that open in a panel beside the chat.",
+		summary: "Creates documents, slides, and web pages in a panel beside the chat.",
 		category: "documents",
 		defaultEnabled: true,
 	},

@@ -62,7 +62,7 @@ export const makeSendEmailTool = Effect.gen(function* () {
 		order: 40,
 		admin: {
 			label: "Send email",
-			summary: "Emails people a message and files from their chat, only to their own address and once they approve it.",
+			summary: "Emails a message and chat files to the person's own address after they approve.",
 			category: "communication",
 			defaultEnabled: true,
 			configSchema: sendEmailConfig,

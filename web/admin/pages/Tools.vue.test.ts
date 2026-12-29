@@ -43,7 +43,10 @@ vi.mock("frappe-ui", async () => {
 		Badge: box("span"),
 		Button: defineComponent({
 			props: { label: String, disabled: Boolean, type: { type: String as () => "button" | "submit", default: "button" } },
-			setup: (props) => () => h("button", { type: props.type, disabled: props.disabled }, props.label),
+			setup:
+				(props, { slots }) =>
+				() =>
+					h("button", { type: props.type, disabled: props.disabled }, props.label ?? slots.default?.()),
 		}),
 		PageHeader: box("header"),
 		PageHeaderMobile: box("header"),
@@ -92,6 +95,7 @@ const toolOf = (name: string, label: string, changes: Partial<AdminTool> = {}): 
 	config: {},
 	configValid: true,
 	fields: [],
+	requires: [],
 	settingsLink: null,
 	prerequisite: { met: true },
 	updatedBy: null,
@@ -144,22 +148,39 @@ afterEach(() => {
 });
 
 describe("Tools", () => {
-	it("lists every tool in the server's order, with its category and switch", async () => {
+	it("groups tools by category in the server's order, with switches and dimmed off state", async () => {
 		mocks.list.mockResolvedValue({ tools: [SEARCH, { ...EMAIL, enabled: false }] });
 		const { wrapper, toggle } = await mountTools();
 		expect(wrapper.findAll("[data-tool]").map((row) => row.attributes("data-tool"))).toEqual(["web_search", "send_email"]);
+		expect(wrapper.findAll("section h2").map((heading) => heading.text())).toEqual(["Web", "Communication"]);
 		expect(wrapper.get('[data-tool="send_email"]').text()).toContain("What Send email does.");
-		expect(wrapper.get('[data-tool="send_email"]').text()).toContain("Communication");
 		expect(toggle("Web search").attributes("aria-checked")).toBe("true");
 		expect(toggle("Send email").attributes("aria-checked")).toBe("false");
+		expect(wrapper.get('[data-tool="send_email"] h3').classes()).toContain("text-ink-gray-7");
 	});
 
-	it("saves a switch at once, and shows the new value meanwhile", async () => {
+	it("names the exact reason a dependent tool is paused", async () => {
+		const OFFER = toolOf("offer_web_search", "Offer a web search", { requires: ["web_search"] });
+		mocks.list.mockResolvedValue({ tools: [{ ...SEARCH, enabled: false }, OFFER] });
+		const first = await mountTools();
+		expect(first.wrapper.get('[data-tool="offer_web_search"] [data-slot="tool-paused"]').text()).toBe("Paused while the Web search tool is off.");
+
+		mocks.list.mockResolvedValue({ tools: [{ ...SEARCH, configValid: false }, OFFER] });
+		const second = await mountTools();
+		expect(second.wrapper.get('[data-tool="offer_web_search"] [data-slot="tool-paused"]').text()).toBe("Paused until the Web search tool settings are reset.");
+
+		mocks.list.mockResolvedValue({ tools: [{ ...SEARCH, prerequisite: { met: false, reason: "Missing key." } }, OFFER] });
+		const third = await mountTools();
+		expect(third.wrapper.get('[data-tool="offer_web_search"] [data-slot="tool-paused"]').text()).toBe("Paused until the Web search tool is set up.");
+	});
+
+	it("saves a switch at once without disabling it, and shows the new value meanwhile", async () => {
 		let answer: (tool: AdminTool) => void = () => {};
 		mocks.put.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 		const { toggle } = await mountTools();
 		await toggle("Web search").trigger("click");
-		expect(toggle("Web search").attributes()).toMatchObject({ "aria-checked": "false", disabled: "" });
+		expect(toggle("Web search").attributes()).toMatchObject({ "aria-checked": "false", "aria-busy": "true" });
+		expect(toggle("Web search").attributes("disabled")).toBeUndefined();
 		expect(mocks.put).toHaveBeenCalledWith({ param: { name: "web_search" }, json: { enabled: false } });
 		mocks.list.mockResolvedValue({ tools: [{ ...SEARCH, enabled: false }, EMAIL] });
 		answer({ ...SEARCH, enabled: false });
@@ -168,19 +189,38 @@ describe("Tools", () => {
 		expect(mocks.toast.success).toHaveBeenCalledWith("Web search is off");
 	});
 
-	it("puts the switch back when the change is not saved", async () => {
+	it("puts the switch back and shows an inline hint when the change is not saved", async () => {
 		mocks.put.mockRejectedValue(new Error("The server is down."));
-		const { toggle } = await mountTools();
+		const { wrapper, toggle } = await mountTools();
 		await toggle("Web search").trigger("click");
 		await flushPromises();
 		expect(toggle("Web search").attributes("aria-checked")).toBe("true");
-		expect(mocks.toast.error).toHaveBeenCalledWith("The server is down.");
+		expect(wrapper.get('[data-tool="web_search"] [data-slot="row-save-error"]').text()).toBe("Could not save. Try again.");
+		expect(mocks.toast.error).not.toHaveBeenCalled();
+	});
+
+	it("shows a config save error beside the Save bar and locks Save while a toggle is in flight", async () => {
+		mocks.list.mockResolvedValue({ tools: [TUNED] });
+		let resolveToggle: (tool: AdminTool) => void = () => {};
+		mocks.put.mockReturnValueOnce(new Promise((resolve) => (resolveToggle = resolve)));
+		const { wrapper, toggle, button } = await mountTools();
+		await button("Settings")!.trigger("click");
+		await wrapper.get('input[aria-label="Note"]').setValue("draft");
+		await toggle("Tuned").trigger("click");
+		expect(button("Save")!.attributes("disabled")).toBeDefined();
+		resolveToggle({ ...TUNED, enabled: false });
+		await flushPromises();
+
+		mocks.put.mockRejectedValueOnce(new Error("Write failed"));
+		await wrapper.get("form").trigger("submit");
+		await flushPromises();
+		expect(wrapper.get('[data-slot="config-save-error"]').text()).toBe("Could not save settings. Try again.");
 	});
 
 	it("says what a tool still needs, opens those settings, and reads the tools again once they close", async () => {
 		const { wrapper, button } = await mountTools();
 		expect(wrapper.findAll('[data-slot="tool-prerequisite"]')).toHaveLength(1);
-		expect(wrapper.get('[data-tool="send_email"]').text()).toContain("No outgoing email sender is configured.");
+		expect(wrapper.get('[data-tool="send_email"]').text()).toContain("no outgoing email sender is configured.");
 		await button("Email settings")!.trigger("click");
 		expect([settingsOpen.value, settingsTab.value]).toEqual([true, "email"]);
 
@@ -198,13 +238,19 @@ describe("Tools", () => {
 		expect(settingsOpen.value).toBe(false);
 	});
 
-	it("draws the settings a tool declares, and saves the changed ones over the rest", async () => {
+	it("opens tool settings on demand, validates inputs, and saves changed fields over the rest", async () => {
 		mocks.list.mockResolvedValue({ tools: [TUNED] });
 		mocks.put.mockResolvedValue(TUNED);
 		const { wrapper, button } = await mountTools();
+		const disclosure = button("Settings")!;
+		expect(disclosure.attributes("aria-expanded")).toBe("false");
+		expect(wrapper.get("#tool-fields-tuned_tool").attributes("inert")).toBeDefined();
+		await disclosure.trigger("click");
+		expect(disclosure.attributes("aria-expanded")).toBe("true");
+		expect(wrapper.get("#tool-fields-tuned_tool").attributes("inert")).toBeUndefined();
 		expect(wrapper.text()).toContain("Adds a name");
 		expect(wrapper.get('select[aria-label="Scope"]').text()).toContain("Their team");
-		expect(button("Save")).toBeUndefined();
+		expect(button("Save")!.attributes("disabled")).toBeDefined();
 
 		await wrapper.get('input[aria-label="Depth"]').setValue("");
 		expect(wrapper.get('[role="alert"]').text()).toBe("Enter a number.");
@@ -217,14 +263,18 @@ describe("Tools", () => {
 		expect(mocks.put).toHaveBeenCalledWith({ param: { name: "tuned_tool" }, json: { config: { signed: true, depth: 4, scope: "self", note: "hi", hidden: "kept" } } });
 	});
 
-	it("keeps what was typed in a tool's settings when its switch changes, and discards it when asked", async () => {
+	it("keeps what was typed in a tool's settings across collapse and switch toggles, and discards it when asked", async () => {
 		mocks.list.mockResolvedValue({ tools: [TUNED] });
 		mocks.put.mockResolvedValue({ ...TUNED, enabled: false });
 		const { wrapper, toggle, button } = await mountTools();
 		const note = () => (wrapper.get('input[aria-label="Note"]').element as HTMLInputElement).value;
+		await button("Settings")!.trigger("click");
 		await wrapper.get('input[aria-label="Note"]').setValue("draft");
+		await button("Settings")!.trigger("click");
+		expect(wrapper.find('[data-slot="unsaved-dot"]').exists()).toBe(true);
 		await toggle("Tuned").trigger("click");
 		await flushPromises();
+		await button("Settings")!.trigger("click");
 		expect(note()).toBe("draft");
 		await button("Discard")!.trigger("click");
 		expect(note()).toBe("hi");
@@ -259,9 +309,13 @@ describe("Tools", () => {
 		expect(mocks.put).toHaveBeenCalledWith({ param: { name: "send_email" }, json: { config: {} } });
 	});
 
-	it("shows a failed load with Try again, and says when there are no tools", async () => {
+	it("shows a human error with collapsible details and Try again, and says when there are no tools", async () => {
 		mocks.list.mockRejectedValueOnce(new Error("The tools are down."));
 		const { wrapper, button } = await mountTools();
+		expect(wrapper.get('[role="alert"]').text()).toContain("Could not load tools");
+		expect(wrapper.get("#tools-error-details").attributes("inert")).toBeDefined();
+		await button("Technical details")!.trigger("click");
+		expect(wrapper.get("#tools-error-details").attributes("inert")).toBeUndefined();
 		expect(wrapper.get('[role="alert"]').text()).toContain("The tools are down.");
 		let answer: (data: { tools: AdminTool[] }) => void = () => {};
 		mocks.list.mockReturnValue(new Promise((resolve) => (answer = resolve)));
