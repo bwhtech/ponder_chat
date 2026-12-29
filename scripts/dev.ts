@@ -47,6 +47,8 @@ function devEnv(base: NodeJS.ProcessEnv) {
 		WORKFLOW_POSTGRES_APPLICATION_MANAGED_SHUTDOWN: "1",
 		// Pages and sign-in links are on Vite's port. Better Auth checks the host against this list.
 		PONDER_HOSTS: base.PONDER_HOSTS ?? `localhost:${webPort},127.0.0.1:${webPort}`,
+		// Workspace Dashboards are off without it.
+		PONDER_EMBED_HOST: base.PONDER_EMBED_HOST ?? `embed.localhost:${port}`,
 	};
 }
 
