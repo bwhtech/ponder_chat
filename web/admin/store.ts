@@ -25,6 +25,7 @@ export const settings = reactive<Settings>({
 	timezone: "Asia/Kolkata",
 	maxFileMb: DEFAULT_FILE_MB,
 	maxDocumentMb: DEFAULT_DOCUMENT_MB,
+	chatEmailEnabled: true,
 });
 // The Teams page has already fetched exactly the teams this person can manage.
 // Keep their names and IDs when the guide follows them into a team's page.

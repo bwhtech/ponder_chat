@@ -53,4 +53,5 @@ export const emailStatus = z.object({
 		.nullable(),
 	cloudflareFrom: z.string().nullable(),
 	defaultSenderName: z.string(),
+	chatEmailEnabled: z.boolean(),
 });

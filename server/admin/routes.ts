@@ -460,6 +460,11 @@ export const adminApi = new Hono<Env>()
 		}),
 	)
 
+	// Send emails from chat (server/email/tool.ts): saved at once, apart from the SMTP form.
+	.put("/email/chat-email", body(z.object({ enabled: z.boolean() })), (c) =>
+		route(c, Effect.map(actions((service) => service.setChatEmailEnabled(actorOf(c), c.req.valid("json").enabled)), (settings) => c.json({ chatEmailEnabled: settings.chatEmailEnabled }))),
+	)
+
 	// Skills (skills.ts): Markdown files of instructions, on for everyone or off.
 
 	.get("/skills", (c) => route(c, Effect.map(skills((service) => service.list), (list) => c.json({ skills: list }))))

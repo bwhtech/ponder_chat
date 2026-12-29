@@ -143,11 +143,16 @@ export class AdminActions extends Context.Service<
 		/** Turns sign-in by email on or off: off only while Microsoft works for this admin. How it is after. */
 		readonly setEmailSignIn: (actor: Actor, enabled: boolean) => Effect.Effect<EmailSignIn, SignInProviders.EmailNeeded | SqlError>;
 		/** Outgoing email settings (email/EmailSettings.ts), without the SMTP password. */
-		readonly emailSettings: Effect.Effect<EmailSettings.EmailStatus, SqlError>;
+		readonly emailSettings: Effect.Effect<EmailSettings.EmailStatus & { chatEmailEnabled: boolean }, SqlError>;
 		/** Verifies and saves SMTP credentials (Outlook, Gmail or Custom) encrypted. The email status after it. */
-		readonly setSmtp: (actor: Actor, input: EmailSettings.SaveSmtpInput) => Effect.Effect<EmailSettings.EmailStatus, EmailSettings.InvalidEmailSettings | SqlError>;
+		readonly setSmtp: (
+			actor: Actor,
+			input: EmailSettings.SaveSmtpInput,
+		) => Effect.Effect<EmailSettings.EmailStatus & { chatEmailEnabled: boolean }, EmailSettings.InvalidEmailSettings | SqlError>;
 		/** Removes the saved SMTP sender so Ponder falls back to Cloudflare (if set) or logs. */
-		readonly removeSmtp: (actor: Actor) => Effect.Effect<EmailSettings.EmailStatus, SqlError>;
+		readonly removeSmtp: (actor: Actor) => Effect.Effect<EmailSettings.EmailStatus & { chatEmailEnabled: boolean }, SqlError>;
+		/** Turns the chat `send_email` tool on or off for everyone. */
+		readonly setChatEmailEnabled: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** Sends a test email using the given SMTP settings (or the active saved sender). */
 		readonly testEmail: (input: {
 			to: string;
@@ -446,6 +451,10 @@ const make = Effect.gen(function* () {
 		yield* record(actor, "unlink-microsoft", { target: userId });
 	});
 
+	const withChatEmail = (status: EmailSettings.EmailStatus) => Effect.map(settings.get, ({ chatEmailEnabled }) => ({ ...status, chatEmailEnabled }));
+
+	const emailSettingsStatus = Effect.flatMap(emailSettings.status, withChatEmail);
+
 	// The log keeps the provider, host, sender email and name, and that the password changed — never the password.
 	const setSmtp = Effect.fn("AdminActions.setSmtp")(function* (actor: Actor, input: EmailSettings.SaveSmtpInput) {
 		const before = yield* emailSettings.status;
@@ -458,13 +467,20 @@ const make = Effect.gen(function* () {
 			before: summary(before.smtp),
 			after: { ...summary(after.smtp), ...(input.password?.trim() && { passwordChanged: true }) },
 		});
-		return after;
+		return yield* withChatEmail(after);
 	});
 
 	const removeSmtp = Effect.fn("AdminActions.removeSmtp")(function* (actor: Actor) {
 		const { removed, status } = yield* emailSettings.removeSmtp;
 		if (Option.isSome(removed)) yield* record(actor, "remove-email-smtp", { before: removed.value });
-		return status;
+		return yield* withChatEmail(status);
+	});
+
+	const setChatEmailEnabled = Effect.fn("AdminActions.setChatEmailEnabled")(function* (actor: Actor, on: boolean) {
+		const before = { chatEmailEnabled: (yield* settings.get).chatEmailEnabled };
+		yield* settings.setChatEmailEnabled(on, actor.id);
+		yield* record(actor, "set-chat-email", { before, after: { chatEmailEnabled: on } });
+		return yield* settings.get;
 	});
 
 	const testEmail = Effect.fn("AdminActions.testEmail")(function* (input: { to: string; smtp?: EmailSettings.SaveSmtpInput }) {
@@ -532,9 +548,10 @@ const make = Effect.gen(function* () {
 		emailSignIn,
 		setEmailSignIn,
 		unlinkMicrosoft,
-		emailSettings: emailSettings.status,
+		emailSettings: emailSettingsStatus,
 		setSmtp,
 		removeSmtp,
+		setChatEmailEnabled,
 		testEmail,
 		answer,
 	});

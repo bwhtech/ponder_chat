@@ -5,6 +5,7 @@ import { ARTIFACT_GUIDANCE, artifactTools } from "../artifacts/schema.ts";
 import { ASK_USER_GUIDANCE, askUserTools } from "../ask-user.ts";
 import { DEFAULT_BRAND_NAME } from "../branding/Branding.ts";
 import { estimateTokens } from "../compaction/tokens.ts";
+import { EMAIL_GUIDANCE, emailTools } from "../email/tool.ts";
 import { GENUI_GUIDANCE, genuiTools } from "../genui/tool.ts";
 import type { CatalogData } from "../mcp/catalog.ts";
 import { RUN_PYTHON, RUN_PYTHON_DESCRIPTION, runPythonInput } from "../python/schema.ts";
@@ -60,6 +61,8 @@ export type ToolsTurn = {
 	sourcesOnly: boolean;
 	/** A Schedule's run: nobody is there to answer, so the model can't ask (ask_user). Left out for every other reply. */
 	unattended?: boolean;
+	/** Chat email is enabled by admins and an outgoing email sender is configured (server/email/tool.ts). */
+	email?: boolean;
 };
 
 /** What the workflow keeps of the tools: the specs for the model, their size for the window, and which may ask first. */
@@ -121,6 +124,8 @@ export function replyTools(turn: ToolsTurn): ToolSet {
 		...(!turn.unattended && askUserTools()),
 		// list_schedules and create_schedule, which waits for the person's approval (server/schedules/tools.ts).
 		...scheduleTools(),
+		// send_email, when enabled and an outgoing sender is configured; never in unattended Schedule runs.
+		...(!turn.unattended && turn.email && emailTools()),
 		// The source tools, when the workspace has a document that is ready: RAG Max's own names, descriptions and
 		// input schemas (@ragmax/client), with Ponder's text for ask_sources' question (sourceToolSpec). Bound to the
 		// chat's workspace: the model gives the question or the query, never which workspace.
@@ -166,6 +171,7 @@ export async function toolSetup(turn: ToolsTurn): Promise<ToolSetup> {
 		Boolean(turn.workspaceId && turn.sources),
 		autoSkills,
 		Boolean(turn.unattended),
+		Boolean(turn.email),
 	]);
 	const hit = setupCache.get(key);
 	if (hit) return { specs: [...hit.specs], tokens: hit.tokens, approvable: [...hit.approvable] };
@@ -205,14 +211,14 @@ export function planToolCalls(turn: ToolsTurn, calls: ModelToolCall[], messages:
 /** The reply's system prompt. The workspace comes right after Ponder's own rules: it stays the same for the whole chat, so the cache keeps it. */
 export function systemPrompt(
 	turn: ChatTurn,
-	context: { guidance: string; workspace: WorkspaceTurn | null; sourcesOnly: boolean; skills: ActiveSkill[]; catalog: CatalogData; brandName?: string },
+	context: { guidance: string; workspace: WorkspaceTurn | null; sourcesOnly: boolean; skills: ActiveSkill[]; catalog: CatalogData; brandName?: string; email?: boolean },
 ) {
-	const { workspace, sourcesOnly, brandName = DEFAULT_BRAND_NAME } = context;
+	const { workspace, sourcesOnly, brandName = DEFAULT_BRAND_NAME, email = false } = context;
 	const parts =
 		turn.web === "research"
 			? [researchInstructions(turn, brandName), workspace ? workspacePrompt(workspace, { mode: "research" }) : "", context.guidance]
 			: [
-					instructions(turn, brandName),
+					instructions(turn, brandName, email),
 					workspace ? workspacePrompt(workspace, { mode: sourcesOnly ? "sources-only" : "tools" }) : "",
 					skillsGuidance(context.skills),
 					context.catalog.connectors.length ? CONNECTOR_GUIDANCE : "",
@@ -248,7 +254,7 @@ This chat is in a workspace. Start from the passages of its documents that come 
 	}`;
 }
 
-function instructions(turn: ChatTurn, brandName: string) {
+function instructions(turn: ChatTurn, brandName: string, email: boolean) {
 	const { model, today, timezone, python, web } = turn;
 	const runsOn = isAuto(model.id) ? "a model that OpenRouter's Auto Router picks for each message" : model.name;
 	return `You are ${brandName}, a helpful assistant. You run on ${runsOn}. Today is ${today}.${timeZoneLine(timezone)}
@@ -263,7 +269,7 @@ ${ARTIFACT_GUIDANCE}
 
 ${GENUI_GUIDANCE}
 
-${SCHEDULE_GUIDANCE}${isUnattended(turn) ? "" : `\n\n${ASK_USER_GUIDANCE}`}${
+${SCHEDULE_GUIDANCE}${isUnattended(turn) ? "" : `\n\n${ASK_USER_GUIDANCE}`}${!isUnattended(turn) && email ? `\n\n${EMAIL_GUIDANCE}` : ""}${
 		python
 			? `
 

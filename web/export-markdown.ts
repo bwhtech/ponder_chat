@@ -55,6 +55,12 @@ function partMarkdown(part: Part): string {
 	if (name === "web_search") return `> Searched the web for “${String(tool.input?.query ?? "")}”`;
 	if (name === "web_fetch") return `> Read ${String(tool.output?.url ?? tool.input?.url ?? "a page")}`;
 	if (name === "run_python") return pythonMarkdown(tool);
+	if (name === "send_email" && tool.output?.sent === true) {
+		const subject = String(tool.input?.subject ?? "").trim();
+		const attachments = (tool.output?.attachments as { name?: string }[] | undefined) ?? [];
+		const names = attachments.map((file) => file.name).filter((item): item is string => Boolean(item));
+		return names.length ? `> Sent email “${subject}” (${names.join(", ")})` : `> Sent email “${subject}”`;
+	}
 	return "";
 }
 

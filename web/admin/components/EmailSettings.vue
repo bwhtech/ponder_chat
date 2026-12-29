@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Badge, Button, FormControl, Password, Skeleton } from "frappe-ui";
+import { Badge, Button, FormControl, Password, SettingsRow, Skeleton, Switch } from "frappe-ui";
 import { computed, inject, onBeforeUnmount, ref } from "vue";
 import { appName } from "../../brand";
 import EmptyState from "../../EmptyState.vue";
@@ -14,6 +14,7 @@ import {
 } from "../lib/email-form";
 import { date } from "../lib/format";
 import { SETTINGS_TAB_KEY } from "../lib/settings-guard";
+import { SWITCH_TOUCH } from "../lib/touch";
 
 /**
  * Outgoing email settings (server/email/EmailSettings.ts): configure Outlook / Microsoft 365,
@@ -110,6 +111,11 @@ const testTargetNote = computed(() => {
 	if (form.provider === "gmail") return "Add an email address and app password above to send a test.";
 	if (form.provider === "custom") return "Add your SMTP host, email address and password above to send a test.";
 	return "Add an email address and password above to send a test.";
+});
+
+const chatEmailDescription = computed(() => {
+	if (form.data?.source === "none") return "Configure an email sender above before people can send emails from chat.";
+	return "Lets people email themselves files and summaries from chat, after approving each one.";
 });
 </script>
 
@@ -456,6 +462,24 @@ const testTargetNote = computed(() => {
 						</div>
 					</form>
 				</template>
+			</section>
+
+			<!-- Chat email tool toggle (saved at once, independent of the SMTP form above). -->
+			<section class="space-y-3 pt-4">
+				<h2 class="text-base-semibold text-ink-gray-9">Chat email</h2>
+				<div class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2 px-4">
+					<SettingsRow title="Send emails from chat" :description="chatEmailDescription">
+						<Skeleton v-if="!form.data" class="h-5 w-8 rounded-full" />
+						<Switch
+							v-else
+							:model-value="form.chatEmailEnabled"
+							:disabled="form.savingChatEmail || form.data.source === 'none'"
+							aria-label="Send emails from chat"
+							:class="SWITCH_TOUCH"
+							@update:model-value="form.setChatEmailEnabled"
+						/>
+					</SettingsRow>
+				</div>
 			</section>
 
 			<!-- Quiet danger row separated from Save so destructive removal is deliberate. -->

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { UIMessage } from "ai";
 import { provideToolLabels, provideToolRenderers } from "frappe-ui-ai-elements";
-import { type Component, watch } from "vue";
+import { type Component, computed, provide, watch } from "vue";
 import ArtifactPart from "./artifacts/ArtifactPart.vue";
 import { connectors, loadConnectors } from "./connectors/api";
 import { connectorLabel } from "./connectors/labels";
+import { CHAT_FILES_KEY, emailLabel, extractChatFiles } from "./email/approval";
+import SendEmailPart from "./email/SendEmailPart.vue";
 import { fetchApprovalQuestion } from "./fetch-approval";
 import { provideCardSend } from "./genui/actions";
 import ShowUiPart from "./genui/ShowUiPart.vue";
@@ -60,13 +62,18 @@ provideToolRenderers(
 		read_pages: SourceToolPart,
 		list_sources: SourceToolPart,
 		create_schedule: CreateSchedulePart,
+		send_email: SendEmailPart,
 	} satisfies Record<DrawnTool, Component>,
-	{ foldable: [...FOLDING_TOOLS], approvals: ["create_schedule"] },
+	{ foldable: [...FOLDING_TOOLS], approvals: ["create_schedule", "send_email"] },
+);
+provide(
+	CHAT_FILES_KEY,
+	computed(() => extractChatFiles(props.messages)),
 );
 provideCardSend((text) => props.send?.(text));
 provideToolLabels((name, part) => {
 	if (name === "web_fetch") return { title: "Read a page", question: fetchApprovalQuestion(props.messages) };
-	return scheduleLabel(name, part) ?? connectorLabel(name, part, props.workspaceId);
+	return scheduleLabel(name, part) ?? emailLabel(name, part) ?? connectorLabel(name, part, props.workspaceId);
 });
 </script>
 

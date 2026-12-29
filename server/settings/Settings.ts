@@ -51,6 +51,8 @@ export type AppSettings = {
 	maxFileMb: number;
 	/** The largest PDF a workspace takes, in MB (shared/file-size.ts). */
 	maxDocumentMb: number;
+	/** On: people can approve sending emails to themselves from chat when an email sender is configured. */
+	chatEmailEnabled: boolean;
 };
 
 export const AUTO_COST_TIERS = ["low", "medium", "high"] as const;
@@ -89,6 +91,7 @@ const SettingsRow = Schema.Struct({
 	timezone: Schema.String,
 	max_file_mb: Schema.Number,
 	max_document_mb: Schema.Number,
+	chat_email_enabled: Schema.Boolean,
 });
 
 export class Settings extends Context.Service<
@@ -113,6 +116,7 @@ export class Settings extends Context.Service<
 		readonly setTimezone: (timezone: string, by: string) => Effect.Effect<void, SqlError>;
 		readonly setMaxFileMb: (mb: number, by: string) => Effect.Effect<void, SqlError>;
 		readonly setMaxDocumentMb: (mb: number, by: string) => Effect.Effect<void, SqlError>;
+		readonly setChatEmailEnabled: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
 	}
 >()("ponder/settings/Settings") {}
 
@@ -148,13 +152,14 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table settings add column if not exists timezone text not null default ${sql.literal(`'${DEFAULT_TIMEZONE}'`)}`;
 		yield* sql`alter table settings add column if not exists max_file_mb integer not null default ${sql.literal(String(DEFAULT_FILE_MB))}`;
 		yield* sql`alter table settings add column if not exists max_document_mb integer not null default ${sql.literal(String(DEFAULT_DOCUMENT_MB))}`;
+		yield* sql`alter table settings add column if not exists chat_email_enabled boolean not null default true`;
 	});
 
 	const findSettings = SqlSchema.findOneOption({
 		Request: Schema.Void,
 		Result: SettingsRow,
 		execute: () => sql`select default_daily_credits, credits_per_usd, org_daily_credits, pdf_text_on_server, compaction_model, title_model, suggestions_model, suggestions_use_chat_model, auto_cost_tier,
-			schedules_enabled, max_schedules_per_user, timezone, max_file_mb, max_document_mb from settings where id = 1`,
+			schedules_enabled, max_schedules_per_user, timezone, max_file_mb, max_document_mb, chat_email_enabled from settings where id = 1`,
 	});
 
 	// No span of its own: every reply reads the settings, nearly always from the cache.
@@ -181,6 +186,7 @@ const make = Effect.gen(function* () {
 			timezone: row.timezone,
 			maxFileMb: row.max_file_mb,
 			maxDocumentMb: row.max_document_mb,
+			chatEmailEnabled: row.chat_email_enabled,
 		};
 		// A save made while this read ran may be newer than the row read, so it is not kept.
 		if ((yield* Ref.get(saves)) === savesBefore) yield* Ref.set(cached, Option.some({ settings, at: yield* Clock.currentTimeMillis }));
@@ -257,7 +263,12 @@ const make = Effect.gen(function* () {
 		yield* forget;
 	});
 
-	return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setTitleModel, setSuggestionsModel, setSuggestionsUseChatModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser, setTimezone, setMaxFileMb, setMaxDocumentMb });
+	const setChatEmailEnabled = Effect.fn("Settings.setChatEmailEnabled")(function* (on: boolean, by: string) {
+		yield* sql`update settings set chat_email_enabled = ${on}, updated_by = ${by}, updated_at = now() where id = 1`;
+		yield* forget;
+	});
+
+	return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setTitleModel, setSuggestionsModel, setSuggestionsUseChatModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser, setTimezone, setMaxFileMb, setMaxDocumentMb, setChatEmailEnabled });
 });
 
 export const layer = Layer.effect(Settings, make);

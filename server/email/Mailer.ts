@@ -13,6 +13,7 @@ import * as EmailSettings from "./EmailSettings.ts";
 import {
 	type BadgeTone,
 	emailAddress,
+	emailAttachmentList,
 	emailButton,
 	emailFallbackLink,
 	emailLabeledDivider,
@@ -26,8 +27,9 @@ import {
 	escapeHtml,
 	hostOf,
 	renderEmail,
+	renderSafeMarkdown,
 } from "./layout.ts";
-import { DEFAULT_SENDER_NAME, type SmtpConfig } from "./smtp.ts";
+import { DEFAULT_SENDER_NAME, sanitizeAttachmentFilename, sanitizeMediaType, type SmtpConfig } from "./smtp.ts";
 
 /**
  * Email from Ponder: sign-in codes, schedules' runs, invites (to Ponder and to a team),
@@ -43,7 +45,8 @@ import { DEFAULT_SENDER_NAME, type SmtpConfig } from "./smtp.ts";
  * CLOUDFLARE_API_URL points the calls at another server in place of Cloudflare's API,
  * such as the end-to-end tests' fake (e2e/fake/).
  */
-export type Email = { to: string; subject: string; text: string; html: string };
+export type EmailAttachment = { filename: string; mediaType: string; content: Buffer };
+export type Email = { to: string; subject: string; text: string; html: string; attachments?: ReadonlyArray<EmailAttachment> };
 
 /**
  * The mail server did not send the email: its status code, or none when it could not be reached
@@ -117,13 +120,29 @@ const make = Effect.gen(function* () {
 			return;
 		}
 		if (Option.isNone(config.email)) {
-			yield* Effect.log(`email (not sent, no sender set up) to ${rendered.to}: ${rendered.subject}\n${rendered.text}`);
+			const files = rendered.attachments?.length ? ` (${rendered.attachments.length} attachment${rendered.attachments.length === 1 ? "" : "s"})` : "";
+			yield* Effect.log(`email (not sent, no sender set up) to ${rendered.to}: ${rendered.subject}${files}\n${rendered.text}`);
 			return;
 		}
 		const { from, accountId, token } = config.email.value;
+		const payload = {
+			from,
+			to: rendered.to,
+			subject: rendered.subject,
+			text: rendered.text,
+			html: rendered.html,
+			...(rendered.attachments?.length && {
+				attachments: rendered.attachments.map((file) => ({
+					content: file.content.toString("base64"),
+					filename: sanitizeAttachmentFilename(file.filename),
+					type: sanitizeMediaType(file.mediaType),
+					disposition: "attachment" as const,
+				})),
+			}),
+		};
 		const request = HttpClientRequest.post(`${config.cloudflareApiUrl}/accounts/${accountId}/email/sending/send`).pipe(
 			HttpClientRequest.setHeader("Authorization", `Bearer ${Redacted.value(token)}`),
-			HttpClientRequest.bodyJsonUnsafe({ from, ...rendered }),
+			HttpClientRequest.bodyJsonUnsafe(payload),
 		);
 		// The cause is fetch's own error: the client's names the address.
 		const response = yield* client.execute(request).pipe(Effect.catchTags({ HttpClientError: (error) => Effect.fail(new EmailNotSent({ cause: error.reason.cause })) }));
@@ -450,6 +469,55 @@ export function scheduleRunEmail(to: string, notice: ScheduleNotice, senderName 
 					emailFallbackLink(url),
 				footerText: instanceFooter(app, url, "Sent because of this schedule's notification setting. Change it in Settings\u00A0→\u00A0Schedules"),
 			}),
+		};
+	}, senderName);
+}
+
+function formatAttachmentSize(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export type ChatEmailInput = {
+	subject: string;
+	body: string;
+	url: string;
+	attachments?: ReadonlyArray<EmailAttachment>;
+};
+
+const CHAT_EMAIL_MARKDOWN_LIMITS = { maxCodePoints: 16_000, maxLines: 200, maxHtmlBytes: 48_000 } as const;
+
+/** An email a person approved sending to themselves from a chat (email/tool-steps.ts). */
+export function chatEmail(to: string, input: ChatEmailInput, senderName = DEFAULT_SENDER_NAME): Email {
+	const subject = input.subject.replace(/[\r\n]+/g, " ").trim();
+	const body = input.body.trim();
+	const attachments = input.attachments ?? [];
+	return branded((app) => {
+		const { html: renderedBody, truncated } = renderSafeMarkdown(body, CHAT_EMAIL_MARKDOWN_LIMITS);
+		const attachmentSummary = attachments.map((file) => ({
+			filename: sanitizeAttachmentFilename(file.filename),
+			sizeLabel: formatAttachmentSize(file.content.length),
+		}));
+		const preheaderText = body.replace(/\s+/g, " ").slice(0, 140);
+		const preheader = attachmentSummary.length
+			? `${attachmentSummary.length} attachment${attachmentSummary.length === 1 ? "" : "s"}${preheaderText ? ` · ${preheaderText}` : ""}`
+			: preheaderText || `Sent from ${app}`;
+		const truncatedNote = truncated ? emailParagraph("Preview shortened. Open the chat to read the full message.", { tone: "muted", marginBottom: 4 }) : "";
+		const filesText = attachmentSummary.length ? `\n\nAttachments:\n${attachmentSummary.map((file) => `- ${file.filename} (${file.sizeLabel})`).join("\n")}` : "";
+		return {
+			to,
+			subject,
+			text: `${body}${filesText}\n\nOpen the chat in ${app}:\n\n${input.url}`,
+			html: renderEmail({
+				appName: app,
+				title: subject,
+				preheader,
+				heading: subject,
+				bodyHtml: renderedBody + truncatedNote + emailAttachmentList(attachmentSummary) + emailButton("Open chat", input.url, { padTop: 18 }) + emailFallbackLink(input.url),
+				footerText: instanceFooter(app, input.url, "Sent from chat"),
+			}),
+			...(attachments.length > 0 && { attachments }),
 		};
 	}, senderName);
 }

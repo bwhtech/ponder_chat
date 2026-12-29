@@ -629,9 +629,10 @@ A page, an email from a connector or an attached file can hold text that tells t
 - Frames: the same policy has `frame-src 'none'`, so no frame loads an address. An HTML artifact runs script in its frame, and could otherwise send the frame itself to `https://evil.example/?d=...`, by script or by a meta refresh. A `srcdoc` frame loads no address, so artifacts and slides still show.
 - `web_fetch`: asks first for an address that the person did not give and no search returned (see Web search).
 - Connector tools that change something are on "Ask first" by default, and Python has no network.
+- `send_email` has no recipient field: the server sends only to the person's own sign-in address, with files that person owns, and always asks first. The card names the address, the subject and the files. An admin can turn it off (Settings, Email).
 - What a connector's server says about itself comes with search results, as tool data, not in the instructions.
 
-What is left: a link in a reply can carry data when the person clicks it, and a `web_search` query goes to Exa.
+What is left: a link in a reply or an email can carry data when the person clicks it, and a `web_search` query goes to Exa.
 
 ### Connectors
 

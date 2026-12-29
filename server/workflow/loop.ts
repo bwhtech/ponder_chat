@@ -12,6 +12,7 @@ import {
 	planToolCallsStep,
 	readConnectorSkillStep,
 	runPythonStep,
+	sendEmailStep,
 	sourceToolStep,
 	webFetchStep,
 	webSearchStep,
@@ -138,7 +139,11 @@ class ReplyLoop {
 	private async approvedOutcome({ call, request }: Approval): Promise<ToolOutcome> {
 		const now = Date.now();
 		const refused = (output: string): ToolOutcome => ({ call, output, failed: false, refused: true, start: now, end: now });
-		if (!this.reply.tools.approvable.includes(call.toolName)) return refused(`Tool "${call.toolName}" does not require approval`);
+		const { specs, approvable } = this.reply.tools;
+		if (!approvable.includes(call.toolName)) {
+			const offered = specs.some(({ name }) => name === call.toolName);
+			return refused(offered ? `Tool "${call.toolName}" does not require approval` : `Tool "${call.toolName}" is no longer available, so the call did not run.`);
+		}
 		const signed = { approvalId: request.approvalId, toolCallId: call.toolCallId, toolName: call.toolName, input: call.input };
 		if (!(await verifyApprovalStep(signed, request.signature))) return refused("The approval is not valid, so the call did not run.");
 		const [planned] = await planToolCallsStep(this.reply.tools.turn, [call], planContextMessages(this.messages), true);
@@ -219,6 +224,8 @@ function runToolStep(step: Exclude<StepCall, { tool: "sources" }>, { threadId, o
 			return listSchedulesStep(owner);
 		case "create_schedule":
 			return createScheduleStep(step.input, owner).catch(interruptedOrThrow);
+		case "send_email":
+			return sendEmailStep(step.input, threadId, owner).catch(interruptedOrThrow);
 	}
 }
 

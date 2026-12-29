@@ -153,6 +153,7 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Removed the SMTP email sender",
 		details: [emailProviderName(before.provider), typeof before.fromEmail === "string" ? before.fromEmail : ""].filter(Boolean),
 	}),
+	"set-chat-email": (_, after) => ({ text: `Turned sending emails from chat ${after.chatEmailEnabled ? "on" : "off"}`, details: [] }),
 	"create-skill": (_, after) => ({ text: `Created the skill ${skillName(after)}`, details: [] }),
 	"update-skill": (before, after) => ({ text: `Edited the skill ${skillName(after)}`, details: skillChanges(before, after) }),
 	"enable-skill": (_, after) => ({ text: `Turned on the skill ${skillName(after)}`, details: [] }),

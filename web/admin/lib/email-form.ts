@@ -76,6 +76,8 @@ export function useEmailForm() {
 	const saving = ref(false);
 	const removing = ref(false);
 	const testing = ref(false);
+	const savingChatEmail = ref(false);
+	const chatEmailEnabled = ref(true);
 	const busy = computed(() => saving.value || removing.value || testing.value);
 
 	const errors = ref<Partial<Record<EmailField, string>>>({});
@@ -146,6 +148,7 @@ export function useEmailForm() {
 	function hydrate(loaded: EmailData) {
 		hydrating = true;
 		data.value = loaded;
+		chatEmailEnabled.value = loaded.chatEmailEnabled;
 		errors.value = {};
 		portNote.value = "";
 		if (loaded.smtp) {
@@ -474,6 +477,23 @@ export function useEmailForm() {
 		}
 	}
 
+	async function setChatEmailEnabled(enabled: boolean) {
+		if (!data.value || savingChatEmail.value) return;
+		const before = chatEmailEnabled.value;
+		chatEmailEnabled.value = enabled;
+		savingChatEmail.value = true;
+		try {
+			const next = await unwrap(admin.email["chat-email"].$put({ json: { enabled } }), "The setting could not be saved. Try again.");
+			chatEmailEnabled.value = next.chatEmailEnabled;
+			if (data.value) data.value = { ...data.value, chatEmailEnabled: next.chatEmailEnabled };
+		} catch (e) {
+			chatEmailEnabled.value = before;
+			toast.error((e as Error).message);
+		} finally {
+			savingChatEmail.value = false;
+		}
+	}
+
 	return reactive({
 		data,
 		loadError,
@@ -489,6 +509,8 @@ export function useEmailForm() {
 		saving,
 		removing,
 		testing,
+		savingChatEmail,
+		chatEmailEnabled,
 		busy,
 		errors,
 		portNote,
@@ -511,6 +533,7 @@ export function useEmailForm() {
 		save,
 		confirmRemove,
 		sendTest,
+		setChatEmailEnabled,
 		setFocusHandler,
 	});
 }

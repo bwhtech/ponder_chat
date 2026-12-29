@@ -1,5 +1,6 @@
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 import type { CompactionState, CompactRequest, CompactResult } from "../compaction/compaction.ts";
+import type { SendEmailInput } from "../email/tool.ts";
 import type { RunPythonInput } from "../python/schema.ts";
 import type { CreateScheduleInput } from "../schedules/tools.ts";
 import type { WebFetchInput, WebSearchInput } from "../search/schema.ts";
@@ -89,7 +90,7 @@ export async function turnContextStep(
 			thread = undefined;
 			throw error;
 		}));
-	const [memory, catalog, skills, trustedPages, workspace, appName] = await Promise.all([
+	const [memory, catalog, skills, trustedPages, workspace, appName, chatEmail] = await Promise.all([
 		gatherContext("memory", `thread ${threadId}`, { guidance: "", recalled: "" }, async () => {
 			const Memory = await import("../memory.ts");
 			const loaded = await messages();
@@ -120,6 +121,28 @@ export async function turnContextStep(
 			const Branding = await import("../branding/Branding.ts");
 			return runStep(Branding.currentAppName);
 		}),
+		ReplyTools.isUnattended(turn)
+			? false
+			: gatherContext("chat email", "settings", false, async () => {
+					const Effect = await import("effect/Effect");
+					const Option = await import("effect/Option");
+					const Settings = await import("../settings/Settings.ts");
+					const EmailSettings = await import("../email/EmailSettings.ts");
+					return runStep(
+						Effect.gen(function* () {
+							const [settingsService, emailService] = yield* Effect.all([
+								Effect.serviceOption(Settings.Settings),
+								Effect.serviceOption(EmailSettings.EmailSettings),
+							]);
+							if (Option.isNone(settingsService) || Option.isNone(emailService)) return false;
+							const [{ chatEmailEnabled }, status] = yield* Effect.all(
+								[settingsService.value.get, emailService.value.status],
+								{ concurrency: "unbounded" },
+							);
+							return chatEmailEnabled && status.source !== "none";
+						}),
+					);
+				}),
 	]);
 	// The Dashboard the person writes from goes with the <connectors> note: with the latest message only, never summarized.
 	const { dashboardNote } = await import("../workspaces/prompt.ts");
@@ -155,9 +178,18 @@ export async function turnContextStep(
 		sources: Boolean(workspace?.sources.length),
 		sourcesOnly,
 		...(ReplyTools.isUnattended(turn) && { unattended: true }),
+		...(chatEmail && { email: true }),
 	};
 	const { shortAppName } = await import("../branding/Branding.ts");
-	const system = ReplyTools.systemPrompt(turn, { guidance: memory.guidance, workspace, sourcesOnly, skills, catalog, brandName: shortAppName(appName) });
+	const system = ReplyTools.systemPrompt(turn, {
+		guidance: memory.guidance,
+		workspace,
+		sourcesOnly,
+		skills,
+		catalog,
+		brandName: shortAppName(appName),
+		...(chatEmail && { email: true }),
+	});
 	return { memory, catalog, skills, trustedPages, workspace, context, system, connectors, toolsTurn, tools: await ReplyTools.toolSetup(toolsTurn) };
 }
 
@@ -327,3 +359,15 @@ export async function createScheduleStep(input: CreateScheduleInput, owner: stri
 	return runStep(createScheduleFromChat(owner, input));
 }
 createScheduleStep.maxRetries = 0;
+
+/**
+ * send_email, after the person approved it. Never retried: a retry after SMTP or
+ * Cloudflare accepted the message would send the same email twice.
+ */
+export async function sendEmailStep(input: SendEmailInput, threadId: string, owner: string) {
+	"use step";
+	const { runStep } = await import("../runtime/step.ts");
+	const { sendEmailFromChat } = await import("../email/tool-steps.ts");
+	return runStep(sendEmailFromChat(owner, threadId, input));
+}
+sendEmailStep.maxRetries = 0;

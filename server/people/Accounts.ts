@@ -45,6 +45,8 @@ export class Accounts extends Context.Service<
 		readonly hasAccount: (idOrEmail: string) => Effect.Effect<boolean, SqlError>;
 		/** The person's email; none when there is no such account. */
 		readonly emailOf: (userId: string) => Effect.Effect<Option.Option<string>, SqlError>;
+		/** The person's email only when their account is active (not banned). */
+		readonly activeEmailOf: (userId: string) => Effect.Effect<Option.Option<string>, SqlError>;
 		/** The account of an email; none before the person's first sign-in. */
 		readonly idOfEmail: (email: string) => Effect.Effect<Option.Option<string>, SqlError>;
 		/**
@@ -82,6 +84,11 @@ const make = Effect.gen(function* () {
 		Request: Schema.String,
 		Result: EmailRow,
 		execute: (userId) => sql`select email from users where id = ${userId}`,
+	});
+	const findActiveEmail = SqlSchema.findOneOption({
+		Request: Schema.String,
+		Result: EmailRow,
+		execute: (userId) => sql`select email from users where id = ${userId} and banned is not true`,
 	});
 	const findId = SqlSchema.findOneOption({
 		Request: Schema.String,
@@ -124,6 +131,11 @@ const make = Effect.gen(function* () {
 		return Option.map(row, (found) => found.email);
 	});
 
+	const activeEmailOf = Effect.fn("Accounts.activeEmailOf")(function* (userId: string) {
+		const row = yield* findActiveEmail(userId).pipe(Effect.catchTags({ SchemaError: Effect.die }));
+		return Option.map(row, (found) => found.email);
+	});
+
 	const idOfEmail = Effect.fn("Accounts.idOfEmail")(function* (email: string) {
 		const row = yield* findId(email.trim().toLowerCase()).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		return Option.map(row, (found) => found.id);
@@ -133,7 +145,7 @@ const make = Effect.gen(function* () {
 		return yield* findPeople(containsPattern(text)).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 	});
 
-	return Accounts.of({ onboarding: onboarding(sql), roleOf, isAdmin, setRole, listAdmins, hasAccount, emailOf, idOfEmail, search });
+	return Accounts.of({ onboarding: onboarding(sql), roleOf, isAdmin, setRole, listAdmins, hasAccount, emailOf, activeEmailOf, idOfEmail, search });
 });
 
 export const layer = Layer.effect(Accounts, make);
