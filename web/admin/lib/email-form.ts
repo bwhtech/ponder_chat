@@ -1,5 +1,6 @@
 import { dialog, toast } from "frappe-ui";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { SEND_EMAIL } from "../../../shared/email-tool";
 import { appName, DEFAULT_APP_NAME } from "../../brand";
 import { admin, ApiError, unwrap, type EmailData, type EmailProvider, type SmtpSecurity } from "../api";
 import { viewer } from "../store";
@@ -77,7 +78,9 @@ export function useEmailForm() {
 	const removing = ref(false);
 	const testing = ref(false);
 	const savingChatEmail = ref(false);
-	const chatEmailEnabled = ref(true);
+	/** The switch of the send_email Tool, the same row as on the Tools page. null until it loads. */
+	const chatEmailEnabled = ref<boolean | null>(null);
+	const chatEmailError = ref("");
 	const busy = computed(() => saving.value || removing.value || testing.value);
 
 	const errors = ref<Partial<Record<EmailField, string>>>({});
@@ -148,7 +151,6 @@ export function useEmailForm() {
 	function hydrate(loaded: EmailData) {
 		hydrating = true;
 		data.value = loaded;
-		chatEmailEnabled.value = loaded.chatEmailEnabled;
 		errors.value = {};
 		portNote.value = "";
 		if (loaded.smtp) {
@@ -174,7 +176,22 @@ export function useEmailForm() {
 		});
 	}
 
+	/** Apart from the sender's settings: a failure here must not hide them. */
+	async function loadChatEmail() {
+		chatEmailError.value = "";
+		chatEmailEnabled.value = null;
+		try {
+			const { tools } = await unwrap(admin.tools.$get());
+			const tool = tools.find(({ name }) => name === SEND_EMAIL);
+			if (!tool) throw new Error("This setting could not load.");
+			chatEmailEnabled.value = tool.enabled;
+		} catch (e) {
+			chatEmailError.value = (e as Error).message;
+		}
+	}
+
 	async function load() {
+		void loadChatEmail();
 		loadError.value = "";
 		data.value = null;
 		try {
@@ -478,14 +495,13 @@ export function useEmailForm() {
 	}
 
 	async function setChatEmailEnabled(enabled: boolean) {
-		if (!data.value || savingChatEmail.value) return;
+		if (chatEmailEnabled.value === null || savingChatEmail.value) return;
 		const before = chatEmailEnabled.value;
 		chatEmailEnabled.value = enabled;
 		savingChatEmail.value = true;
 		try {
-			const next = await unwrap(admin.email["chat-email"].$put({ json: { enabled } }), "The setting could not be saved. Try again.");
-			chatEmailEnabled.value = next.chatEmailEnabled;
-			if (data.value) data.value = { ...data.value, chatEmailEnabled: next.chatEmailEnabled };
+			const tool = await unwrap(admin.tools[":name"].$put({ param: { name: SEND_EMAIL }, json: { enabled } }), "The setting could not be saved. Try again.");
+			chatEmailEnabled.value = tool.enabled;
 		} catch (e) {
 			chatEmailEnabled.value = before;
 			toast.error((e as Error).message);
@@ -511,6 +527,8 @@ export function useEmailForm() {
 		testing,
 		savingChatEmail,
 		chatEmailEnabled,
+		chatEmailError,
+		loadChatEmail,
 		busy,
 		errors,
 		portNote,

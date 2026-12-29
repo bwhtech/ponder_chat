@@ -25,6 +25,8 @@ import type { runtime } from "../runtime/runtime.ts";
 import * as Settings from "../settings/Settings.ts";
 import * as Skills from "../skills.ts";
 import * as Teams from "../teams/Teams.ts";
+import { InvalidToolPolicy } from "../tools/ToolPolicy.ts";
+import type { AdminToolEntry } from "../tools/ToolRegistry.ts";
 import { expected, jsonBody } from "../test-json.ts";
 import * as AdminWorkspaces from "../workspaces/admin.ts";
 import * as AdminActions from "./AdminActions.ts";
@@ -69,10 +71,45 @@ const SETTINGS: Settings.AppSettings = {
 	orgDailyCredits: null,
 	maxFileMb: 10,
 	maxDocumentMb: 10,
-	chatEmailEnabled: true,
 };
-const MICROSOFT: MicrosoftStatus = { enabled: false, tenantId: "", clientId: "", signUps: "invited", allowedDomains: [], hasSecret: false, secretUnreadable: false, updatedAt: null };
-const SKILL: Skills.SkillDetail = { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false, updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: null, body: "Be brief.", source: "---" };
+const MICROSOFT: MicrosoftStatus = {
+	enabled: false,
+	tenantId: "",
+	clientId: "",
+	signUps: "invited",
+	allowedDomains: [],
+	hasSecret: false,
+	secretUnreadable: false,
+	updatedAt: null,
+};
+const SKILL: Skills.SkillDetail = {
+	id: 7,
+	name: "tone",
+	description: "Write plainly.",
+	automatic: true,
+	enabled: false,
+	updatedAt: "2026-12-01T00:00:00.000Z",
+	updatedBy: null,
+	body: "Be brief.",
+	source: "---",
+};
+const TOOL: AdminToolEntry = {
+	name: "send_email",
+	packId: null,
+	label: "Send email",
+	summary: "Emails people their files.",
+	category: "communication",
+	enabled: true,
+	defaultEnabled: true,
+	source: "default",
+	config: { recipientScope: "self" },
+	configValid: true,
+	fields: [],
+	settingsLink: { tab: "email", label: "Email settings" },
+	prerequisite: { met: false, reason: "No outgoing email sender is configured on this server." },
+	updatedBy: null,
+	updatedAt: null,
+};
 const ADMINS: Record<string, Teams.AdminScope> = { boss: "org", lead: "team" };
 
 /** Makes the app's runtime one of stand-ins, with the test's changes to them. */
@@ -120,7 +157,7 @@ function install(stubs: Stubs = {}) {
 			setMicrosoftSignIn: (_, settings, secret) => Effect.as(called("setMicrosoftSignIn", settings, secret), { ...MICROSOFT, ...settings }),
 			emailSignIn: () => Effect.succeed({ enabled: true, signedInWithMicrosoft: false }),
 			setEmailSignIn: (_, enabled) => Effect.as(called("setEmailSignIn", enabled), { enabled, signedInWithMicrosoft: true }),
-			emailSettings: Effect.succeed({ source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat", chatEmailEnabled: true }),
+			emailSettings: Effect.succeed({ source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" }),
 			setSmtp: (_, input) =>
 				Effect.as(called("setSmtp", input), {
 					source: "smtp" as const,
@@ -139,17 +176,18 @@ function install(stubs: Stubs = {}) {
 					},
 					cloudflareFrom: null,
 					defaultSenderName: "Ponder Chat",
-					chatEmailEnabled: true,
 				}),
-			removeSmtp: () => Effect.as(called("removeSmtp"), { source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat", chatEmailEnabled: true }),
-			setChatEmailEnabled: (_, on) => Effect.as(called("setChatEmailEnabled", on), { ...SETTINGS, chatEmailEnabled: on }),
+			removeSmtp: () => Effect.as(called("removeSmtp"), { source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" }),
+			tools: Effect.succeed([TOOL]),
+			setTool: (actor, name, change) => Effect.as(called("setTool", actor, name, change), { ...TOOL, ...change }),
 			testEmail: (input) => Effect.as(called("testEmail", input), { to: input.to, via: "smtp" as const, provider: "outlook", host: "smtp.office365.com" }),
 			answer: (actor, origin, id, decision) => called("answer", actor.id, origin, id, decision),
 			...stubs.actions,
 		}),
 		stub(AdminWorkspaces.AdminWorkspaces, {
 			report: Effect.succeed(expected<AdminWorkspaces.WorkspacesReport>({ workspaces: [] })),
-			documentLog: (workspace, doc) => Effect.succeed(workspace === "w1" && doc === "d1" ? Option.some(expected<AdminWorkspaces.DocumentLog>({ lines: ["indexed"] })) : Option.none()),
+			documentLog: (workspace, doc) =>
+				Effect.succeed(workspace === "w1" && doc === "d1" ? Option.some(expected<AdminWorkspaces.DocumentLog>({ lines: ["indexed"] })) : Option.none()),
 			...stubs.workspaces,
 		}),
 		stub(Skills.Skills, {
@@ -238,7 +276,11 @@ describe("the admin API", () => {
 			await call("GET", "/activity?before=42&person=ana");
 			await call("GET", "/activity?before=abc&person=%20%20");
 			await call("GET", "/activity");
-			assert.deepStrictEqual(callsTo("activity"), [[{ olderThan: 42, person: "ana" }], [{ olderThan: undefined, person: undefined }], [{ olderThan: undefined, person: undefined }]]);
+			assert.deepStrictEqual(callsTo("activity"), [
+				[{ olderThan: 42, person: "ana" }],
+				[{ olderThan: undefined, person: undefined }],
+				[{ olderThan: undefined, person: undefined }],
+			]);
 		});
 
 		it("answers the workspaces, and a document's log or 404", async () => {
@@ -284,7 +326,13 @@ describe("the admin API", () => {
 		});
 
 		it("answers 404 when the service finds no one", async () => {
-			install({ actions: { setDailyCredits: () => Effect.fail(new AdminActions.NoOne()), grant: () => Effect.fail(new AdminActions.NoOne()), unlinkMicrosoft: () => Effect.fail(new AdminActions.NoOne()) } });
+			install({
+				actions: {
+					setDailyCredits: () => Effect.fail(new AdminActions.NoOne()),
+					grant: () => Effect.fail(new AdminActions.NoOne()),
+					unlinkMicrosoft: () => Effect.fail(new AdminActions.NoOne()),
+				},
+			});
 			const noOne = { status: 404, body: { error: "No one here." } };
 			assert.deepStrictEqual(await call("PUT", "/people/ghost/daily-credits", { credits: 1 }), noOne);
 			assert.deepStrictEqual(await call("POST", "/people/ghost/grant", { credits: 1 }), noOne);
@@ -383,7 +431,10 @@ describe("the admin API", () => {
 		it("answers the settings page, and saves the credits", async () => {
 			install();
 			assert.deepStrictEqual(await call("GET", "/settings"), { status: 200, body: { ...SETTINGS, admins: [] } });
-			assert.deepStrictEqual(await call("PUT", "/settings", { defaultDailyCredits: 50, creditsPerUsd: 2000 }), { status: 200, body: { ...SETTINGS, defaultDailyCredits: 50, creditsPerUsd: 2000 } });
+			assert.deepStrictEqual(await call("PUT", "/settings", { defaultDailyCredits: 50, creditsPerUsd: 2000 }), {
+				status: 200,
+				body: { ...SETTINGS, defaultDailyCredits: 50, creditsPerUsd: 2000 },
+			});
 			assert.strictEqual((await call("PUT", "/settings", { defaultDailyCredits: 50, creditsPerUsd: 0 })).status, 400);
 		});
 
@@ -401,7 +452,18 @@ describe("the admin API", () => {
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/org-daily-credits", { credits: 50_000 })).body.orgDailyCredits, 50_000);
 			assert.deepStrictEqual(
 				calls.map(([name]) => name),
-				["setPdfReading", "setCompactionModel", "setTitleModel", "setSuggestionsModel", "setSuggestionsUseChatModel", "setAutoCostTier", "setSchedulesEnabled", "setMaxSchedulesPerUser", "setTimezone", "setOrgDailyCredits"],
+				[
+					"setPdfReading",
+					"setCompactionModel",
+					"setTitleModel",
+					"setSuggestionsModel",
+					"setSuggestionsUseChatModel",
+					"setAutoCostTier",
+					"setSchedulesEnabled",
+					"setMaxSchedulesPerUser",
+					"setTimezone",
+					"setOrgDailyCredits",
+				],
 			);
 		});
 
@@ -416,12 +478,17 @@ describe("the admin API", () => {
 
 		it("refuses a compaction model with no private endpoint", async () => {
 			install({ actions: { setCompactionModel: () => Effect.fail(new AdminActions.NoPrivateEndpoint()) } });
-			assert.deepStrictEqual(await call("PUT", "/settings/compaction-model", { model: "m/leaky" }), { status: 400, body: { error: "That model has no private endpoint now. Choose another." } });
+			assert.deepStrictEqual(await call("PUT", "/settings/compaction-model", { model: "m/leaky" }), {
+				status: 400,
+				body: { error: "That model has no private endpoint now. Choose another." },
+			});
 		});
 
 		it("refuses a title or suggestions model with no private endpoint", async () => {
 			const refused = { status: 400, body: { error: "That model has no private endpoint now. Choose another." } };
-			install({ actions: { setTitleModel: () => Effect.fail(new AdminActions.NoPrivateEndpoint()), setSuggestionsModel: () => Effect.fail(new AdminActions.NoPrivateEndpoint()) } });
+			install({
+				actions: { setTitleModel: () => Effect.fail(new AdminActions.NoPrivateEndpoint()), setSuggestionsModel: () => Effect.fail(new AdminActions.NoPrivateEndpoint()) },
+			});
 			assert.deepStrictEqual(await call("PUT", "/settings/title-model", { model: "m/leaky" }), refused);
 			assert.deepStrictEqual(await call("PUT", "/settings/suggestions-model", { model: "m/leaky" }), refused);
 		});
@@ -435,7 +502,10 @@ describe("the admin API", () => {
 			assert.deepStrictEqual(callsTo("setOpenRouterKey"), [["sk-or-v1-0123456789abcdef"]]);
 			assert.deepStrictEqual(await call("PUT", "/settings/openrouter-key", { key: "short" }), { status: 400, body: { error: "Paste the whole key." } });
 			install({ actions: { setOpenRouterKey: () => Effect.fail(new AdminActions.KeyRefused({ reason: "OpenRouter did not accept this key." })) } });
-			assert.deepStrictEqual(await call("PUT", "/settings/openrouter-key", { key: "sk-or-v1-0123456789abcdef" }), { status: 400, body: { error: "OpenRouter did not accept this key." } });
+			assert.deepStrictEqual(await call("PUT", "/settings/openrouter-key", { key: "sk-or-v1-0123456789abcdef" }), {
+				status: 400,
+				body: { error: "OpenRouter did not accept this key." },
+			});
 		});
 
 		it("answers 500 for a failure the route has no answer for", async () => {
@@ -570,9 +640,7 @@ describe("the admin API", () => {
 			const answer = await call<Skills.SkillDetail>("POST", "/skills", { ...input, expectedUpdatedAt: "2026-12-01T00:00:00.000Z" });
 			assert.strictEqual(answer.status, 200);
 			assert.deepStrictEqual(callsTo("saveSkill"), [[{ ...input, automatic: true, enabled: false }]]);
-			assert.deepStrictEqual(records(), [
-				{ actor: boss, action: "create-skill", after: { id: 8, name: "tone", description: "Write plainly.", automatic: true, enabled: false } },
-			]);
+			assert.deepStrictEqual(records(), [{ actor: boss, action: "create-skill", after: { id: 8, name: "tone", description: "Write plainly.", automatic: true, enabled: false } }]);
 		});
 
 		it("answers the service's refusal of a skill, and logs nothing", async () => {
@@ -598,7 +666,9 @@ describe("the admin API", () => {
 		it("updates a skill that the list no longer had, with no before in the log", async () => {
 			install({ skills: { get: () => Effect.succeed(Option.none()) } });
 			assert.strictEqual((await call("PUT", "/skills/9", input)).status, 200);
-			assert.deepStrictEqual(records(), [{ actor: boss, action: "update-skill", before: undefined, after: { id: 9, name: "tone", description: "Write plainly.", automatic: true, enabled: false } }]);
+			assert.deepStrictEqual(records(), [
+				{ actor: boss, action: "update-skill", before: undefined, after: { id: 9, name: "tone", description: "Write plainly.", automatic: true, enabled: false } },
+			]);
 		});
 
 		it("answers 404 to a change of a skill that is not an id", async () => {
@@ -613,7 +683,10 @@ describe("the admin API", () => {
 			install();
 			assert.deepStrictEqual(await call("PUT", "/skills/7/enabled", { enabled: true }), OK);
 			assert.deepStrictEqual(await call("PUT", "/skills/7/enabled", { enabled: false }), OK);
-			assert.deepStrictEqual(records().map((event) => [event && typeof event === "object" && "action" in event ? event.action : null]), [["enable-skill"], ["disable-skill"]]);
+			assert.deepStrictEqual(
+				records().map((event) => [event && typeof event === "object" && "action" in event ? event.action : null]),
+				[["enable-skill"], ["disable-skill"]],
+			);
 		});
 
 		it("refuses to turn on a skill with no instructions, and answers 404 for one that is gone", async () => {
@@ -660,10 +733,45 @@ describe("the admin API", () => {
 		});
 	});
 
+	describe("tools", () => {
+		it("answers every Tool, and changes one's switch or settings as the signed-in admin", async () => {
+			install();
+			assert.deepStrictEqual(await call("GET", "/tools"), { status: 200, body: { tools: [TOOL] } });
+			assert.deepStrictEqual(await call("PUT", "/tools/send_email", { enabled: false }), { status: 200, body: { ...TOOL, enabled: false } });
+			assert.strictEqual((await call("PUT", "/tools/send_email", { config: { recipientScope: "self" } })).status, 200);
+			assert.deepStrictEqual(callsTo("setTool"), [
+				[boss, "send_email", { enabled: false }],
+				[boss, "send_email", { config: { recipientScope: "self" } }],
+			]);
+		});
+
+		it("answers 403 to a team admin and to someone who is no admin, and changes nothing", async () => {
+			install();
+			for (const person of ["lead", "ana"]) {
+				assert.strictEqual((await call("GET", "/tools", undefined, person)).status, 403);
+				assert.strictEqual((await call("PUT", "/tools/send_email", { enabled: false }, person)).status, 403);
+			}
+			assert.deepStrictEqual(calls, []);
+		});
+
+		it("refuses a body with no change or of the wrong type, an unknown Tool, and settings that do not fit", async () => {
+			install();
+			for (const json of [{}, { enabled: "no" }, { config: [] }]) assert.strictEqual((await call("PUT", "/tools/send_email", json)).status, 400);
+			assert.deepStrictEqual(calls, []);
+			install({ actions: { setTool: () => Effect.fail(new AdminActions.NoTool()) } });
+			assert.deepStrictEqual(await call("PUT", "/tools/run_rockets", { enabled: true }), { status: 404, body: { error: "There is no such tool." } });
+			install({ actions: { setTool: () => Effect.fail(new InvalidToolPolicy({ reason: "config", issues: ["depth: Too big"] })) } });
+			assert.deepStrictEqual(await call("PUT", "/tools/send_email", { config: { depth: 9 } }), {
+				status: 400,
+				body: { error: "These Tool settings are not valid. depth: Too big" },
+			});
+		});
+	});
+
 	describe("outgoing email", () => {
 		it("reads, saves, tests and removes SMTP settings", async () => {
 			install();
-			assert.deepStrictEqual(await call("GET", "/email"), { status: 200, body: { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat", chatEmailEnabled: true } });
+			assert.deepStrictEqual(await call("GET", "/email"), { status: 200, body: { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" } });
 			const saved = await call("PUT", "/email/smtp", { provider: "outlook", fromEmail: "bot@company.org", password: "secret", senderName: "Acme AI" });
 			assert.strictEqual(saved.status, 200);
 			assert.deepStrictEqual(callsTo("setSmtp"), [[{ provider: "outlook", fromEmail: "bot@company.org", password: "secret", senderName: "Acme AI" }]]);
@@ -672,8 +780,6 @@ describe("the admin API", () => {
 				smtp: { provider: "outlook", fromEmail: "bot@company.org", password: "secret", senderName: "Acme AI" },
 			});
 			assert.deepStrictEqual(tested, { status: 200, body: { ok: true, to: "admin@example.org", via: "smtp", provider: "outlook", host: "smtp.office365.com" } });
-			assert.deepStrictEqual(await call("PUT", "/email/chat-email", { enabled: false }), { status: 200, body: { chatEmailEnabled: false } });
-			assert.deepStrictEqual(callsTo("setChatEmailEnabled"), [[false]]);
 			assert.strictEqual((await call("DELETE", "/email/smtp")).status, 200);
 			assert.strictEqual(callsTo("removeSmtp").length, 1);
 		});
@@ -692,7 +798,7 @@ describe("the admin API", () => {
 				updatedAt: null,
 				updatedBy: null,
 			};
-			const status = { source: "smtp" as const, smtp, cloudflareFrom: null, defaultSenderName: "Ponder Chat", chatEmailEnabled: true };
+			const status = { source: "smtp" as const, smtp, cloudflareFrom: null, defaultSenderName: "Ponder Chat" };
 			const leaky = Effect.succeed({ ...status, smtp: { ...smtp, password: "hunter2" }, key: "sealed" });
 			install({ actions: { emailSettings: leaky, setSmtp: () => leaky, removeSmtp: () => leaky } });
 			assert.deepStrictEqual(await call("GET", "/email"), { status: 200, body: status });
@@ -701,7 +807,7 @@ describe("the admin API", () => {
 		});
 
 		it("answers 500 when the service's answer does not fit the schema", async () => {
-			install({ actions: { emailSettings: Effect.succeed(expected<EmailSettings.EmailStatus & { chatEmailEnabled: boolean }>({ source: "pigeon" })) } });
+			install({ actions: { emailSettings: Effect.succeed(expected<EmailSettings.EmailStatus>({ source: "pigeon" })) } });
 			assert.strictEqual((await call("GET", "/email")).status, 500);
 		});
 
@@ -712,7 +818,10 @@ describe("the admin API", () => {
 			assert.deepStrictEqual({ status: text.status, body: await jsonBody(text) }, { status: 400, body: { error: "Send the request body as JSON." } });
 			const broken = await app.request("/api/admin/email/smtp", { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: "{" });
 			assert.deepStrictEqual({ status: broken.status, body: await jsonBody(broken) }, { status: 400, body: { error: "The request body is not valid JSON." } });
-			assert.deepStrictEqual(await call("PUT", "/email/smtp", { provider: "pigeon", fromEmail: "bot@company.org" }), { status: 400, body: { error: "Check the values and try again." } });
+			assert.deepStrictEqual(await call("PUT", "/email/smtp", { provider: "pigeon", fromEmail: "bot@company.org" }), {
+				status: 400,
+				body: { error: "Check the values and try again." },
+			});
 			assert.deepStrictEqual(callsTo("setSmtp"), []);
 		});
 

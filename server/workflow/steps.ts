@@ -1,10 +1,8 @@
 import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 import type { CompactionState, CompactRequest, CompactResult } from "../compaction/compaction.ts";
-import type { SendEmailInput } from "../email/tool.ts";
 import type { RunPythonInput } from "../python/schema.ts";
-import type { CreateScheduleInput } from "../schedules/tools.ts";
-import type { WebFetchInput, WebSearchInput } from "../search/schema.ts";
 import type { ActiveSkill } from "../skills.ts";
+import type { BuiltinStepCall, BuiltinStepOutcome, ToolStepContext } from "../tools/workflow-types.ts";
 import type { ModelMessage, UIMessage } from "ai";
 import type { CatalogData } from "../mcp/catalog.ts";
 import type { ChatTurn } from "./chat.ts";
@@ -90,7 +88,7 @@ export async function turnContextStep(
 			thread = undefined;
 			throw error;
 		}));
-	const [memory, catalog, skills, trustedPages, workspace, appName, chatEmail] = await Promise.all([
+	const [memory, catalog, skills, trustedPages, workspace, appName] = await Promise.all([
 		gatherContext("memory", `thread ${threadId}`, { guidance: "", recalled: "" }, async () => {
 			const Memory = await import("../memory.ts");
 			const loaded = await messages();
@@ -121,28 +119,6 @@ export async function turnContextStep(
 			const Branding = await import("../branding/Branding.ts");
 			return runStep(Branding.currentAppName);
 		}),
-		ReplyTools.isUnattended(turn)
-			? false
-			: gatherContext("chat email", "settings", false, async () => {
-					const Effect = await import("effect/Effect");
-					const Option = await import("effect/Option");
-					const Settings = await import("../settings/Settings.ts");
-					const EmailSettings = await import("../email/EmailSettings.ts");
-					return runStep(
-						Effect.gen(function* () {
-							const [settingsService, emailService] = yield* Effect.all([
-								Effect.serviceOption(Settings.Settings),
-								Effect.serviceOption(EmailSettings.EmailSettings),
-							]);
-							if (Option.isNone(settingsService) || Option.isNone(emailService)) return false;
-							const [{ chatEmailEnabled }, status] = yield* Effect.all(
-								[settingsService.value.get, emailService.value.status],
-								{ concurrency: "unbounded" },
-							);
-							return chatEmailEnabled && status.source !== "none";
-						}),
-					);
-				}),
 	]);
 	// The Dashboard the person writes from goes with the <connectors> note: with the latest message only, never summarized.
 	const { dashboardNote } = await import("../workspaces/prompt.ts");
@@ -178,19 +154,21 @@ export async function turnContextStep(
 		sources: Boolean(workspace?.sources.length),
 		sourcesOnly,
 		...(ReplyTools.isUnattended(turn) && { unattended: true }),
-		...(chatEmail && { email: true }),
 	};
 	const { shortAppName } = await import("../branding/Branding.ts");
+	const brandName = shortAppName(appName);
+	const { setup, guidance } = await runStep(ReplyTools.toolSetup(toolsTurn, brandName));
 	const system = ReplyTools.systemPrompt(turn, {
 		guidance: memory.guidance,
 		workspace,
 		sourcesOnly,
 		skills,
 		catalog,
-		brandName: shortAppName(appName),
-		...(chatEmail && { email: true }),
+		brandName,
+		toolGuidance: guidance,
+		tools: setup,
 	});
-	return { memory, catalog, skills, trustedPages, workspace, context, system, connectors, toolsTurn, tools: await ReplyTools.toolSetup(toolsTurn) };
+	return { memory, catalog, skills, trustedPages, workspace, context, system, connectors, toolsTurn, tools: setup };
 }
 
 /** How many times compaction runs again after it fails. On the last attempt it leaves the old messages out instead of failing. */
@@ -259,20 +237,6 @@ export async function runPythonStep(input: RunPythonInput, threadId: string, own
 	return runStep(RunPython.RunPython.use((python) => python.execute(input, { threadId, owner })));
 }
 
-export async function webSearchStep(input: WebSearchInput, threadId: string, owner: string) {
-	"use step";
-	const { runStep } = await import("../runtime/step.ts");
-	const { executeWebSearch } = await import("../search/tool.ts");
-	return runStep(executeWebSearch(input, { threadId, owner }));
-}
-
-export async function webFetchStep(input: WebFetchInput) {
-	"use step";
-	const { runStep } = await import("../runtime/step.ts");
-	const { executeWebFetch } = await import("../search/tool.ts");
-	return runStep(executeWebFetch(input));
-}
-
 export async function saveReplyStep(threadId: string, owner: string, runId: string, model: string, failed = false, continued: Continued | null = null) {
 	"use step";
 	const { runStep } = await import("../runtime/step.ts");
@@ -313,7 +277,8 @@ export async function endReplyStream(writable: WritableStream<ModelCallStreamPar
 export async function planToolCallsStep(turn: ToolsTurn, calls: ModelToolCall[], messages: ModelMessage[], approved = false): Promise<PlannedCall[]> {
 	"use step";
 	const { planToolCalls } = await import("./reply-tools.ts");
-	return planToolCalls(turn, calls, messages, approved);
+	const { runStep } = await import("../runtime/step.ts");
+	return runStep(planToolCalls(turn, calls, messages, approved));
 }
 
 /**
@@ -339,35 +304,25 @@ export async function readConnectorSkillStep(connectionId: string, uri: string, 
 }
 readConnectorSkillStep.maxRetries = 1;
 
-/** list_schedules: the person's own Schedules (server/schedules/tool-steps.ts). */
-export async function listSchedulesStep(owner: string) {
+/**
+ * A built-in Tool's call (tools/ToolRegistry.ts), which checks again that the Tool may run
+ * now. For Tools that only read: Workflow runs the step again after an error or a restart.
+ */
+export async function runToolStep(call: BuiltinStepCall, context: ToolStepContext): Promise<BuiltinStepOutcome> {
 	"use step";
 	const { runStep } = await import("../runtime/step.ts");
-	const { listSchedulesForChat } = await import("../schedules/tool-steps.ts");
-	return runStep(listSchedulesForChat(owner));
+	const { ToolRegistry } = await import("../tools/ToolRegistry.ts");
+	return runStep(ToolRegistry.use((registry) => registry.executeStep(call, context)));
 }
 
 /**
- * create_schedule, after the person approved it. Never retried, as a connector call: a
- * retry after the insert could save the Schedule twice. A failure, such as a time that
- * has passed or a workspace the person can't use, is what the model reads.
+ * The same for a Tool that acts, such as create_schedule or send_email. Never retried, as
+ * a connector call: a second run could save the Schedule or send the email twice.
  */
-export async function createScheduleStep(input: CreateScheduleInput, owner: string) {
+export async function runOnceToolStep(call: BuiltinStepCall, context: ToolStepContext): Promise<BuiltinStepOutcome> {
 	"use step";
 	const { runStep } = await import("../runtime/step.ts");
-	const { createScheduleFromChat } = await import("../schedules/tool-steps.ts");
-	return runStep(createScheduleFromChat(owner, input));
+	const { ToolRegistry } = await import("../tools/ToolRegistry.ts");
+	return runStep(ToolRegistry.use((registry) => registry.executeStep(call, context)));
 }
-createScheduleStep.maxRetries = 0;
-
-/**
- * send_email, after the person approved it. Never retried: a retry after SMTP or
- * Cloudflare accepted the message would send the same email twice.
- */
-export async function sendEmailStep(input: SendEmailInput, threadId: string, owner: string) {
-	"use step";
-	const { runStep } = await import("../runtime/step.ts");
-	const { sendEmailFromChat } = await import("../email/tool-steps.ts");
-	return runStep(sendEmailFromChat(owner, threadId, input));
-}
-sendEmailStep.maxRetries = 0;
+runOnceToolStep.maxRetries = 0;

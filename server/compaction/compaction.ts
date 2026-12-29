@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import { isSqlError } from "effect/sql/SqlError";
 import { sqlMessage } from "../runtime/Database.ts";
 import type { ActiveSkill } from "../skills.ts";
+import type { CompactionHooks } from "../tools/compaction-hooks.ts";
 import { leftOutNote } from "./prompt.ts";
 import { currentTurnStart, planCovers, summaryMessage, withSummary, type Summary } from "./summary.ts";
 import { addEstimates, budgetFor, countTokens, estimate, type Estimate } from "./tokens.ts";
@@ -51,19 +52,25 @@ export type CompactRequest = {
 };
 
 export type CompactResult =
-	| { kind: "compacted" | "left-out"; messages: ModelMessage[]; tokens: number }
-	| { kind: "unchanged" }
-	| { kind: "over-limit"; tokens: number; limit: number };
+	{ kind: "compacted" | "left-out"; messages: ModelMessage[]; tokens: number } | { kind: "unchanged" } | { kind: "over-limit"; tokens: number; limit: number };
 
 export type CompactionState = { state: "running" | "done" | "failed"; through?: string };
 
 export type CompactionDeps<E> = {
+	/** What the built-in Tools keep beside the summary. */
+	hooks: CompactionHooks;
 	loadThread(threadId: string): Effect.Effect<UIMessage[], E>;
 	loadSummary(threadId: string, thread: UIMessage[]): Effect.Effect<Option.Option<Summary>, E>;
 	saveSummary(threadId: string, thread: UIMessage[], summary: Summary, model: string): Effect.Effect<void, E>;
 	/** True when another run replaced this one, or it was stopped. */
 	superseded(threadId: string, runId: string): Effect.Effect<boolean, E>;
-	writeSummary(input: { run: { threadId: string; user: string }; chatModel: string; previous: string | undefined; messages: UIMessage[]; ratio: number }): Effect.Effect<{ text: string; model: string }, E>;
+	writeSummary(input: {
+		run: { threadId: string; user: string };
+		chatModel: string;
+		previous: string | undefined;
+		messages: UIMessage[];
+		ratio: number;
+	}): Effect.Effect<{ text: string; model: string }, E>;
 	modelMessages(
 		thread: UIMessage[],
 		options: { owner: string; modelId: string; recalled: string; skills: ActiveSkill[]; connectors: string; excerpts?: string; keepReasoningOf?: string },
@@ -93,9 +100,9 @@ export function runCompaction<E>(request: CompactRequest, deps: CompactionDeps<E
 
 	const messagesWith = (thread: UIMessage[], summary: Summary) => {
 		const { recalled, skills, connectors, excerpts, keepReasoningOf } = request;
-		if (mode === "start") return deps.modelMessages(withSummary(thread, summary), { owner, modelId, recalled, skills, connectors, excerpts, keepReasoningOf });
+		if (mode === "start") return deps.modelMessages(withSummary(thread, summary, deps.hooks), { owner, modelId, recalled, skills, connectors, excerpts, keepReasoningOf });
 		// Between steps, only the summary message is new: the current turn is already in the prompt, memory and connector notes included.
-		const message = summaryMessage(thread.slice(0, summary.covers), thread.slice(summary.covers), summary);
+		const message = summaryMessage(thread.slice(0, summary.covers), thread.slice(summary.covers), summary, deps.hooks);
 		return deps.modelMessages([message], { owner, modelId, recalled: "", skills, connectors: "" });
 	};
 
@@ -119,11 +126,7 @@ export function runCompaction<E>(request: CompactRequest, deps: CompactionDeps<E
 	 * size, so it never drops a file or refuses a message on its own.
 	 */
 	const fit = Effect.fnUntraced(function* (thread: UIMessage[], textFor: (covers: number) => string, covers: number, turn: number) {
-		const options = [
-			{ covers, keepFiles: true },
-			{ covers, keepFiles: false },
-			...(covers < turn ? [{ covers: turn, keepFiles: false }] : []),
-		];
+		const options = [{ covers, keepFiles: true }, { covers, keepFiles: false }, ...(covers < turn ? [{ covers: turn, keepFiles: false }] : [])];
 		let text = 0;
 		for (const [index, option] of options.entries()) {
 			const summary: Summary = { ...option, text: textFor(option.covers) };

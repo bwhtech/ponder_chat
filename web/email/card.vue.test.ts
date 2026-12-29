@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * SendEmailPart.vue & approval.ts: approval card visibly shows recipient, subject and
- * attached filenames by default, toggles full message body, emits approve/deny, and renders
+ * send_email in a reply, drawn by its registered web Tool: the approval card visibly shows recipient, subject and
+ * attached filenames by default, toggles full message body, answers approve/deny, and renders
  * completed, denied, error and streaming states.
  */
 import { mount } from "@vue/test-utils";
@@ -9,8 +9,10 @@ import type { UIMessage } from "ai";
 import type { ToolMessagePart } from "frappe-ui-ai-elements";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computed, defineComponent, h, ref } from "vue";
-import { CHAT_FILES_KEY, emailLabel, extractChatFiles } from "./approval";
-import SendEmailPart from "./SendEmailPart.vue";
+import { webToolRegistry } from "../tools/builtins";
+import { drawWith } from "../tools/drawings";
+import * as renderers from "../tools/renderers";
+import { CHAT_FILES_KEY, extractChatFiles } from "./approval";
 
 const mocks = vi.hoisted(() => ({
 	email: "priya.nair@example.com" as string | undefined,
@@ -20,6 +22,7 @@ vi.mock("../account", () => ({
 	me: computed(() => (mocks.email ? { user: { id: "u1", email: mocks.email, name: "Priya Nair" } } : null)),
 }));
 
+vi.mock("frappe-ui", () => ({ Button: { render: () => null } }));
 vi.mock("frappe-ui-ai-elements", async () => {
 	const { defineComponent, h } = await import("vue");
 	const shows = (name: string) =>
@@ -112,9 +115,26 @@ describe("extractChatFiles", () => {
 		expect(map.get("up1")).toEqual({ name: "Invoice.pdf" });
 		expect(map.get("gen1")).toEqual({ name: "Summary.pdf", size: 4200 });
 	});
+
+	it("gives a file with no name a plain one, and leaves out what is not a chat file", () => {
+		const python = (toolCallId: string, output: unknown) => ({ type: "tool-run_python", toolCallId, state: "output-available", input: {}, output });
+		const parts = [
+			{ type: "file", url: "/api/files/up1", mediaType: "application/pdf" },
+			{ type: "file", url: "https://elsewhere.example/up2", mediaType: "application/pdf", filename: "Elsewhere.pdf" },
+			python("py1", { files: [{ url: "/api/files/gen1" }, { name: "no-id.pdf" }, { name: "away.pdf", url: "https://elsewhere.example/gen2" }, null] }),
+			python("py2", "Python stopped."),
+		] as unknown as UIMessage["parts"];
+		expect([...extractChatFiles([{ id: "m1", role: "assistant", parts }])]).toEqual([
+			["up1", { name: "Attached file" }],
+			["gen1", { name: "Generated file" }],
+		]);
+	});
 });
 
-describe("SendEmailPart", () => {
+describe("send_email", () => {
+	const tool = webToolRegistry.get("send_email")!;
+	drawWith(renderers);
+
 	const files = computed(
 		() =>
 			new Map([
@@ -123,9 +143,9 @@ describe("SendEmailPart", () => {
 			]),
 	);
 
-	function mountPart(part: ToolMessagePart) {
-		return mount(SendEmailPart, {
-			props: { part },
+	function mountPart(part: ToolMessagePart, answers: { onApprove?: () => void; onDeny?: () => void } = {}) {
+		return mount(tool.renderer!, {
+			props: { part, ...answers },
 			global: { provide: { [CHAT_FILES_KEY as symbol]: files } },
 		});
 	}
@@ -138,7 +158,9 @@ describe("SendEmailPart", () => {
 			approval: { id: "a1" },
 			input: { subject: "Q4 Report", body: "Please find the **Q4 report** attached.", fileIds: ["f1", "/api/files/f2"] },
 		};
-		const wrapper = mountPart(part);
+		const onApprove = vi.fn<() => void>();
+		const onDeny = vi.fn<() => void>();
+		const wrapper = mountPart(part, { onApprove, onDeny });
 
 		expect(wrapper.text()).toContain("Send email “Q4 Report”?");
 		expect(wrapper.get('[data-slot="email-to"]').text()).toBe("To priya.nair@example.com");
@@ -151,9 +173,20 @@ describe("SendEmailPart", () => {
 		expect(toggle.text()).toBe("Hide message");
 
 		await wrapper.get('[data-stub="ConfirmationAction"][data-label="Deny"]').trigger("click");
+		expect(onDeny).toHaveBeenCalledOnce();
+		expect(onApprove).not.toHaveBeenCalled();
 		await wrapper.get('[data-stub="ConfirmationAction"][data-label="Approve"]').trigger("click");
-		expect(wrapper.emitted("deny")).toHaveLength(1);
-		expect(wrapper.emitted("approve")).toHaveLength(1);
+		expect(onApprove).toHaveBeenCalledOnce();
+	});
+
+	it("asks plainly without a subject, a message or files, and names a file it does not know by its id", () => {
+		const bare = mountPart({ type: "tool-send_email", toolCallId: "c1", state: "approval-requested", approval: { id: "a1" }, input: { subject: "  " } });
+		expect(bare.text()).toContain("Send this email?");
+		expect(bare.find('[data-slot="email-attachments"]').exists()).toBe(false);
+		expect(bare.find("button[aria-expanded]").exists()).toBe(false);
+
+		const unknown = mountPart({ type: "tool-send_email", toolCallId: "c2", state: "approval-requested", approval: { id: "a2" }, input: { fileIds: ["gone"] } });
+		expect(unknown.get('[data-slot="email-attachments"]').text()).toContain("Attachment: gone");
 	});
 
 	it("does not say Sent when the call finished without sending", () => {
@@ -201,6 +234,6 @@ describe("SendEmailPart", () => {
 		expect(failed.get('[data-stub="ToolOutput"]').text()).toContain("15 MB");
 
 		const streaming: ToolMessagePart = { type: "tool-send_email", toolCallId: "c4", state: "input-streaming", input: undefined };
-		expect(emailLabel("send_email", streaming)).toEqual({ title: "Sending an email", action: "write", icon: "lucide-mail" });
+		expect(tool.label?.(streaming, { messages: [], connectorLabel: () => undefined })).toEqual({ title: "Sending an email", action: "write", icon: "lucide-mail" });
 	});
 });

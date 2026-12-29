@@ -32,6 +32,7 @@ import { preloadChat } from "./preload";
 import { showWorkspace, workspacesLoaded } from "./workspaces/store";
 import { useChatWorkspace, WorkspacePicker } from "./workspaces/chat-workspace";
 import { withoutRecoveredFailures } from "./recovered-steps";
+import { displayOf } from "./tool-lines";
 import { askedWith, offersWebSearch, savedWebChoice, useWebTools, webLabel, withWebOnce } from "./web-tools";
 import WebTools from "./WebTools.vue";
 // The replies, their parts and the quotes are their own chunk (transcript.ts): a new chat draws without them.
@@ -747,16 +748,13 @@ function isStreaming(message: UIMessage) {
 	return busy.value && message === lastMessage.value;
 }
 
-/** Tools that draw a card in the reply, not a step line (ToolContext.vue). */
-const CARD_TOOLS = new Set(["tool-write_artifact", "tool-show_ui"]);
-
 /** The reply ends in a step line: reasoning, or a tool that is not a card. An answer from Sources is a block of its own. */
 function endsInSteps(message: UIMessage) {
 	const part = message.parts.at(-1);
 	if (!part) return false;
 	if (part.type === "reasoning") return true;
 	if (!part.type.startsWith("tool-") && part.type !== "dynamic-tool") return false;
-	if (CARD_TOOLS.has(part.type)) return false;
+	if (displayOf(part) === "card") return false;
 	return !(part.type === "tool-ask_sources" && (part as { output?: { found?: boolean } }).output?.found === true);
 }
 
@@ -894,7 +892,12 @@ function replyModelId(message: UIMessage) {
 									/>
 									<MessageCopyAction :value="textOf(message)" />
 								</MessageActions>
-								<MessageActions v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)" :show-on-hover="message.id !== lastReplyId" data-reply-actions class="flex-wrap">
+								<MessageActions
+									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
+									:show-on-hover="message.id !== lastReplyId"
+									data-reply-actions
+									class="flex-wrap"
+								>
 									<!-- The newest reply keeps its row in view; older ones show it on hover or focus, and always on touch. -->
 									<span data-slot="reply-buttons" class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2">
 										<MessageCopyAction :value="replyText(message)" />
@@ -907,18 +910,10 @@ function replyModelId(message: UIMessage) {
 										<span v-if="replyModel(message, firstShown + index)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{
 											replyModel(message, firstShown + index)
 										}}</span>
-										<span
-											v-if="replyWeb(message, firstShown + index)"
-											class="pr-1 text-p-sm text-ink-gray-6"
-											data-slot="reply-web"
+										<span v-if="replyWeb(message, firstShown + index)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-web"
 											><span v-if="replyModel(message, firstShown + index)" aria-hidden="true">· </span>{{ replyWeb(message, firstShown + index) }}</span
 										>
-										<time
-											v-if="sentAt(message)"
-											:datetime="sentAt(message)"
-											:title="dayAndTime(sentAt(message)!)"
-											class="pr-1 text-p-sm text-ink-gray-6"
-											data-slot="reply-time"
+										<time v-if="sentAt(message)" :datetime="sentAt(message)" :title="dayAndTime(sentAt(message)!)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-time"
 											><span v-if="replyModel(message, firstShown + index) || replyWeb(message, firstShown + index)" aria-hidden="true">· </span
 											>{{ clockTime(sentAt(message)!) }}</time
 										>

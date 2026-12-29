@@ -15,6 +15,7 @@ import type { UnreadableSecret } from "../secrets/Secrets.ts";
 import * as Settings from "../settings/Settings.ts";
 import { COMPACTION_FUNCTION_ID } from "../telemetry/Runs.ts";
 import { runTelemetry, type RunContext } from "../telemetry/Telemetry.ts";
+import type { CompactionHooks } from "../tools/compaction-hooks.ts";
 import { SUMMARY_INSTRUCTIONS, summaryPrompt } from "./prompt.ts";
 import { budgetFor, DEFAULT_RATIO, estimateTokens } from "./tokens.ts";
 import { clipMiddle, renderTranscript } from "./transcript.ts";
@@ -68,6 +69,8 @@ export type SummaryInput = {
 	messages: UIMessage[];
 	/** The thread's measured ratio; the default when it is higher, since another model reads the transcript. */
 	ratio: number;
+	/** How the built-in Tools want their calls read. */
+	hooks: CompactionHooks;
 };
 
 export type SummaryError = SummaryFailed | OpenRouterKey.NoOpenRouterKey | UnreadableSecret | AutoRouter.NoPrivateModel | SqlError;
@@ -98,16 +101,16 @@ const make = Effect.gen(function* () {
 	});
 
 	// No span of its own: compaction.run is its span, and the AI SDK's call nests under it.
-	const write = Effect.fnUntraced(function* ({ run, chatModel, previous, messages, ratio }: SummaryInput) {
+	const write = Effect.fnUntraced(function* ({ run, chatModel, previous, messages, ratio, hooks }: SummaryInput) {
 		const nonce = randomBytes(6).toString("hex");
 		const corrected = (text: string) => Math.ceil(Math.max(ratio, DEFAULT_RATIO) * estimateTokens(text));
-		const full = renderTranscript(messages, Number.POSITIVE_INFINITY, nonce);
+		const full = renderTranscript(messages, Number.POSITIVE_INFINITY, nonce, hooks);
 		const needed = corrected(summaryPrompt(previous, full, nonce)) + corrected(SUMMARY_INSTRUCTIONS) + MAX_OUTPUT_TOKENS;
 		const model = yield* summaryModel(chatModel, needed);
 		const limit = yield* roomFor(model);
 		// Over the room, the oldest messages are cut first. The previous summary never is.
 		const room = Math.floor((limit - MAX_OUTPUT_TOKENS - corrected(SUMMARY_INSTRUCTIONS) - corrected(summaryPrompt(previous, "", nonce))) / Math.max(ratio, DEFAULT_RATIO));
-		const transcript = needed <= limit ? full : renderTranscript(messages, room, nonce);
+		const transcript = needed <= limit ? full : renderTranscript(messages, room, nonce, hooks);
 		const openRouter = yield* keys.provider;
 		const plugins = isAuto(model) ? { plugins: [yield* router.plugin] } : {};
 		const { text, finishReason } = yield* Effect.tryPromise({

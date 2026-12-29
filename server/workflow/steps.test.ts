@@ -3,7 +3,7 @@
  * it decided to. Each step loads its modules and runs its Effect on the app's runtime
  * (runtime/step.ts): here that runtime holds fakes of the services the steps use, and the
  * modules whose work is tested elsewhere (the reply's tools, the thread's context, the
- * summarizer, the source tools, the web tools, Schedules and the save) are fakes that keep
+ * summarizer, the source tools, the built-in Tools and the save) are fakes that keep
  * what they were asked. Also the cache marks (cache.ts), which the model step adds.
  */
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
@@ -20,6 +20,7 @@ import * as Memory from "../memory.ts";
 import * as RunPython from "../python/tool.ts";
 import * as Skills from "../skills.ts";
 import * as Threads from "../threads/Threads.ts";
+import { ToolRegistry } from "../tools/ToolRegistry.ts";
 import type { ChatTurn } from "./chat.ts";
 import type { ThreadContext } from "./thread-messages.ts";
 
@@ -33,6 +34,7 @@ const fakes = vi.hoisted(() => ({
 	workspaceFails: false,
 	/** Draft answers the source tool sends while it writes. */
 	drafts: [] as unknown[],
+	toolBreaks: false,
 }));
 
 const record = (name: string, ...args: unknown[]) => void fakes.asked.push([name, ...args]);
@@ -42,12 +44,17 @@ vi.mock("workflow", async (importOriginal) => {
 	const workflow = await importOriginal<typeof import("workflow")>();
 	return { ...workflow, getStepMetadata: () => ({ attempt: fakes.attempt }), getWorkflowMetadata: () => ({ workflowRunId: "wrun_TEST" }) };
 });
-vi.mock("./reply-tools.ts", () => ({
-	isUnattended: () => false,
-	systemPrompt: (turn: ChatTurn, context: { guidance: string; sourcesOnly: boolean }) => `system for ${turn.threadId}: ${context.guidance}; sourcesOnly=${context.sourcesOnly}`,
-	toolSetup: async (turn: unknown) => (record("toolSetup", turn), { specs: [], tokens: 42, approvable: [] }),
-	planToolCalls: async (...args: unknown[]) => (record("planToolCalls", ...args), [{ planned: true }]),
-}));
+vi.mock("./reply-tools.ts", async () => {
+	const Effect = await import("effect/Effect");
+	return {
+		isUnattended: () => false,
+		systemPrompt: (turn: ChatTurn, context: { guidance: string; sourcesOnly: boolean; toolGuidance: string[] }) =>
+			`system for ${turn.threadId}: ${context.guidance}; sourcesOnly=${context.sourcesOnly}; ${context.toolGuidance.join()}`,
+		toolSetup: (turn: unknown, brandName: string) =>
+			Effect.sync(() => (record("toolSetup", turn), { setup: { specs: [], tokens: 42, approvable: [], planContext: {} }, guidance: [`Tools of ${brandName}`] })),
+		planToolCalls: (...args: unknown[]) => Effect.sync(() => (record("planToolCalls", ...args), [{ planned: true }])),
+	};
+});
 vi.mock("./thread-messages.ts", async () => {
 	const Effect = await import("effect/Effect");
 	return { loadThreadContext: (threadId: string, options: unknown) => Effect.sync(() => (record("loadThreadContext", threadId, options), fakes.context)) };
@@ -84,20 +91,6 @@ vi.mock("../workspaces/documents/source-tools.ts", async () => {
 				for (const draft of fakes.drafts) onDraft(draft);
 				return { output: "answer", failed: false, completesReply: true };
 			}),
-	};
-});
-vi.mock("../search/tool.ts", async () => {
-	const Effect = await import("effect/Effect");
-	return {
-		executeWebSearch: (input: unknown, context: unknown) => Effect.sync(() => (record("executeWebSearch", input, context), { results: [] })),
-		executeWebFetch: (input: unknown) => Effect.sync(() => (record("executeWebFetch", input), { text: "page" })),
-	};
-});
-vi.mock("../schedules/tool-steps.ts", async () => {
-	const Effect = await import("effect/Effect");
-	return {
-		listSchedulesForChat: (owner: string) => Effect.sync(() => (record("listSchedulesForChat", owner), { schedules: [] })),
-		createScheduleFromChat: (owner: string, input: unknown) => Effect.sync(() => (record("createScheduleFromChat", owner, input), { ok: true })),
 	};
 });
 vi.mock("./reply.ts", async () => {
@@ -150,8 +143,17 @@ const services = Layer.mergeAll(
 	Layer.succeed(
 		Skills.Skills,
 		Skills.Skills.of({
-			active: Effect.suspend(() => (thread.skillsFail ? Effect.die(new Error("skills down")) : Effect.succeed([{ name: "notes", description: "Notes", automatic: true, body: "Write notes." }]))),
+			active: Effect.suspend(() =>
+				thread.skillsFail ? Effect.die(new Error("skills down")) : Effect.succeed([{ name: "notes", description: "Notes", automatic: true, body: "Write notes." }]),
+			),
 		} as unknown as Skills.Skills["Service"]),
+	),
+	Layer.succeed(
+		ToolRegistry,
+		ToolRegistry.of({
+			executeStep: (...args: unknown[]) =>
+				Effect.suspend(() => (record("executeStep", ...args), fakes.toolBreaks ? Effect.die(new Error("Connection reset.")) : Effect.succeed({ ok: true, output: "done" }))),
+		} as unknown as ToolRegistry["Service"]),
 	),
 	Layer.succeed(
 		RunPython.RunPython,
@@ -171,6 +173,7 @@ beforeEach(() => {
 	fakes.workspace = undefined;
 	fakes.workspaceFails = false;
 	fakes.drafts = [];
+	fakes.toolBreaks = false;
 	thread.messages = [{ id: "u1", role: "user", parts: [{ type: "text", text: "read https://example.com/a" }] }];
 	thread.failReads = 0;
 	thread.skillsFail = false;
@@ -203,11 +206,23 @@ describe("turnContextStep", () => {
 		expect(context.workspace).toBeNull();
 		expect(context.context).toBe(baseContext);
 		expect(context.connectors).toBe("");
-		expect(context.system).toBe("system for t1: remember well; sourcesOnly=false");
+		expect(context.system).toBe("system for t1: remember well; sourcesOnly=false; Tools of Ponder");
 		expect(context.tools.tokens).toBe(42);
-		expect(context.toolsTurn).toEqual({ threadId: "t1", owner: "p1", python: true, web: "search", catalog: context.catalog, skills: context.skills, trustedPages: context.trustedPages, sources: false, sourcesOnly: false });
+		expect(context.toolsTurn).toEqual({
+			threadId: "t1",
+			owner: "p1",
+			python: true,
+			web: "search",
+			catalog: context.catalog,
+			skills: context.skills,
+			trustedPages: context.trustedPages,
+			sources: false,
+			sourcesOnly: false,
+		});
 		expect(asked("load")).toEqual([["t1"]]);
-		expect(asked("loadThreadContext")).toEqual([["t1", { owner: "p1", modelId: "test/model", recalled: "1 messages for p1", skills: context.skills, connectors: "", excerpts: "", keepReasoningOf: undefined }]]);
+		expect(asked("loadThreadContext")).toEqual([
+			["t1", { owner: "p1", modelId: "test/model", recalled: "1 messages for p1", skills: context.skills, connectors: "", excerpts: "", keepReasoningOf: undefined }],
+		]);
 		expect(asked("workspaceTurn")).toEqual([]);
 		// No saved summary: nothing is said to the page.
 		expect(parts).toEqual([]);
@@ -226,7 +241,7 @@ describe("turnContextStep", () => {
 		const context = await Steps.turnContextStep(sink().writable, { ...turn, dashboard }, { modelId: "test/model" });
 		expect(context.connectors).toMatch(/^<dashboard title="Sales" connector="ERP" connector_slug="erp">/);
 		expect(context.connectors).toContain("Current path: /app/sales-invoice/SINV-1");
-		expect(context.system).toBe("system for t1: remember well; sourcesOnly=false");
+		expect(context.system).toBe("system for t1: remember well; sourcesOnly=false; Tools of Ponder");
 		expect(asked("loadThreadContext")[0]?.[1]).toMatchObject({ connectors: context.connectors });
 	});
 
@@ -250,7 +265,9 @@ describe("turnContextStep", () => {
 		expect(context.workspace).toBeNull();
 		expect(asked("load")).toEqual([["t1"], ["t1"]]);
 		expect(asked("workspaceTurn")[0]?.[0]).toMatchObject({ research: true });
-		expect(errors.mock.calls.map((call) => String(call[0]))).toEqual(expect.arrayContaining([expect.stringMatching(/^reply degraded: skills/), expect.stringMatching(/^reply degraded: workspace/)]));
+		expect(errors.mock.calls.map((call) => String(call[0]))).toEqual(
+			expect.arrayContaining([expect.stringMatching(/^reply degraded: skills/), expect.stringMatching(/^reply degraded: workspace/)]),
+		);
 		expect(warnings).toHaveBeenCalled();
 		errors.mockRestore();
 		warnings.mockRestore();
@@ -299,25 +316,33 @@ describe("sourceToolStep", () => {
 });
 
 describe("the tool steps", () => {
-	it("run Python, search, fetch, connectors and Schedules on the app's services", async () => {
+	it("run Python and connectors on the app's services", async () => {
 		expect(await Steps.runPythonStep({ code: "print(1+1)", inputs: [] }, "t1", "p1")).toEqual({ ok: true, stdout: "2", stderr: "", files: [] });
-		expect(await Steps.webSearchStep({ query: "ramen" }, "t1", "p1")).toEqual({ results: [] });
-		expect(await Steps.webFetchStep({ url: "https://example.com" })).toEqual({ text: "page" });
 		expect(await Steps.callConnectorToolStep("c1", "create_issue", { title: "x" }, "p1", true)).toBe("connector said ok");
-		expect(await Steps.listSchedulesStep("p1")).toEqual({ schedules: [] });
-		const input = { title: "Daily", prompt: "News", rule: { freq: "daily", hour: 9, minute: 0 } } as unknown as Parameters<typeof Steps.createScheduleStep>[0];
-		expect(await Steps.createScheduleStep(input, "p1")).toEqual({ ok: true });
 		expect(fakes.asked).toEqual([
 			["python", { code: "print(1+1)", inputs: [] }, { threadId: "t1", owner: "p1" }],
-			["executeWebSearch", { query: "ramen" }, { threadId: "t1", owner: "p1" }],
-			["executeWebFetch", { url: "https://example.com" }],
 			["callConnectorTool", "c1", "create_issue", { title: "x" }, "p1", true, undefined],
-			["listSchedulesForChat", "p1"],
-			["createScheduleFromChat", "p1", input],
 		]);
-		// A connector call or a new Schedule is never run twice.
+		// A connector call is never run twice.
 		expect(Steps.callConnectorToolStep.maxRetries).toBe(0);
-		expect(Steps.createScheduleStep.maxRetries).toBe(0);
+	});
+
+	it("run a built-in Tool through the registry, as the reply's person, and never twice when it acts", async () => {
+		const context = { owner: "p1", threadId: "t1", workspaceId: "w1", toolCallId: "call-1" };
+		const search = { tool: "builtin", name: "web_search", input: { query: "ramen" }, once: false, approved: false } as const;
+		const email = { tool: "builtin", name: "send_email", input: { subject: "Hi" }, once: true, approved: true } as const;
+		expect(await Steps.runToolStep(search, context)).toEqual({ ok: true, output: "done" });
+		expect(await Steps.runOnceToolStep(email, context)).toEqual({ ok: true, output: "done" });
+		expect(asked("executeStep")).toEqual([
+			[search, context],
+			[email, context],
+		]);
+		expect(Steps.runOnceToolStep.maxRetries).toBe(0);
+		// Workflow's own retries: it reads the property, and none is set.
+		expect(Steps.runToolStep).not.toHaveProperty("maxRetries");
+		// Thrown, so that Workflow runs a retryable step again.
+		fakes.toolBreaks = true;
+		await expect(Steps.runToolStep(search, context)).rejects.toThrow("Connection reset.");
 	});
 
 	it("plans the model's tool calls", async () => {
@@ -389,7 +414,10 @@ describe("cache marks", () => {
 	];
 	const isMarked = (value: { providerOptions?: Record<string, unknown> }) => Boolean(value.providerOptions?.openrouter);
 	const marksOf = (messages: LanguageModelV4Prompt) =>
-		withCacheMarks(messages).flatMap((message, index) => [...(isMarked(message) ? [index] : []), ...(message.role === "tool" ? message.content.filter(isMarked).map(() => index) : [])]);
+		withCacheMarks(messages).flatMap((message, index) => [
+			...(isMarked(message) ? [index] : []),
+			...(message.role === "tool" ? message.content.filter(isMarked).map(() => index) : []),
+		]);
 
 	it("marks the instructions, the ends of the history before the kept turns and the latest, and the last message", () => {
 		expect(marksOf(prompt)).toEqual([0, 3, 5, 9]);

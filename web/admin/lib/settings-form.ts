@@ -75,7 +75,6 @@ export function useSettingsForm() {
 			timezone: next.timezone,
 			maxFileMb: next.maxFileMb,
 			maxDocumentMb: next.maxDocumentMb,
-			chatEmailEnabled: next.chatEmailEnabled,
 		};
 		Object.assign(settings, saved.value);
 		schedulesEnabled.value = next.schedulesEnabled;

@@ -1,12 +1,12 @@
 import type { UIMessage } from "ai";
-import type { ToolLabel, ToolLabeler } from "frappe-ui-ai-elements";
+import type { ToolLabeler } from "frappe-ui-ai-elements";
 import type { ComputedRef, InjectionKey } from "vue";
-import { normalizeFileId, SEND_EMAIL } from "../../shared/email-tool";
+import { normalizeFileId } from "../../shared/email-tool";
 import { isRecord } from "../json";
 
 /**
- * The chat `send_email` tool in a reply (server/email/tool.ts): approval card
- * (`SendEmailPart.vue`) and step label. Also resolves chat file IDs (user uploads and
+ * The words of a `send_email` call (server/email/tool.ts), for its card and its line
+ * (card.ts). Also resolves chat file IDs (user uploads and
  * `run_python` outputs) from the thread's messages so the card shows real filenames
  * visibly before the person approves sending.
  */
@@ -89,10 +89,4 @@ export function sendEmailTitle(part: Part): string {
 	if (part?.state === "output-denied" || (part?.state === "approval-responded" && part.approval.approved === false)) return `Did not send ${named}`;
 	if (part?.state === "output-error") return `Could not send ${named}`;
 	return `Sending ${named}`;
-}
-
-/** The label of send_email's step; undefined for any other tool. */
-export function emailLabel(name: string, part: Part): ToolLabel | undefined {
-	if (name === SEND_EMAIL) return { title: sendEmailTitle(part), action: "write", icon: EMAIL_ICON };
-	return undefined;
 }

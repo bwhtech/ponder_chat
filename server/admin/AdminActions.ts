@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
+import { CREATE_SCHEDULE, LIST_SCHEDULES } from "../../shared/schedules.ts";
 import * as Auth from "../auth/Auth.ts";
 import type { InvalidSettings, MicrosoftSettings, MicrosoftStatus } from "../auth/microsoft.ts";
 import * as SignInProviders from "../auth/SignInProviders.ts";
@@ -17,12 +18,14 @@ import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
 import * as Accounts from "../people/Accounts.ts";
 import * as Invites from "../people/Invites.ts";
 import * as Settings from "../settings/Settings.ts";
+import { ToolPolicy, InvalidToolPolicy, type PolicyDefaults, type ResolvedPolicy, type ToolConfig } from "../tools/ToolPolicy.ts";
+import { ToolRegistry, type AdminToolEntry, type ServerTool } from "../tools/ToolRegistry.ts";
 import * as AdminEvents from "./AdminEvents.ts";
 import * as AdminReports from "./AdminReports.ts";
 
 /**
  * What admins change on /admin (admin/routes.ts): people's limits and roles, bans, invites,
- * requests for more credits, the settings, the logo and sign-in with Microsoft.
+ * requests for more credits, the settings, the Tools, the logo and sign-in with Microsoft.
  *
  * Role, ban and sign-out go through Better Auth's admin plugin (auth.api), which checks
  * the admin's session again (the request's headers) and ends a banned person's sessions.
@@ -77,6 +80,16 @@ export class AnsweredAlready extends Schema.TaggedError<AnsweredAlready>()("Answ
 	}
 }
 
+/** No built-in Tool of that name is registered. */
+export class NoTool extends Schema.TaggedError<NoTool>()("NoTool", {}) {
+	override get message() {
+		return "There is no such tool.";
+	}
+}
+
+/** What an admin changes of a Tool: its switch, its settings, or both. */
+export type ToolChange = { enabled?: boolean; config?: ToolConfig };
+
 export type NewInvites = { emails: string[]; note: string; dailyCredits: number | null; sendEmail: boolean };
 /** Emails invited or with an account already, and none invited; or how many were, and those whose email was not sent. */
 export type InviteResult = { taken: string[] } | { invited: number; notSent: string[] };
@@ -111,7 +124,7 @@ export class AdminActions extends Context.Service<
 		readonly setSuggestionsModel: (actor: Actor, model: string) => Effect.Effect<Settings.AppSettings, NoPrivateEndpoint | SqlError>;
 		readonly setSuggestionsUseChatModel: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setAutoCostTier: (actor: Actor, tier: Settings.AutoCostTier) => Effect.Effect<Settings.AppSettings, SqlError>;
-		/** Schedules on or off for everyone (schedules/). */
+		/** Schedules on or off for everyone (schedules/), and with them the chat's two Schedule Tools. */
 		readonly setSchedulesEnabled: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** The most Schedules one person may have, within Settings.MAX_SCHEDULES_RANGE. */
 		readonly setMaxSchedulesPerUser: (actor: Actor, max: number) => Effect.Effect<Settings.AppSettings, SqlError>;
@@ -143,16 +156,18 @@ export class AdminActions extends Context.Service<
 		/** Turns sign-in by email on or off: off only while Microsoft works for this admin. How it is after. */
 		readonly setEmailSignIn: (actor: Actor, enabled: boolean) => Effect.Effect<EmailSignIn, SignInProviders.EmailNeeded | SqlError>;
 		/** Outgoing email settings (email/EmailSettings.ts), without the SMTP password. */
-		readonly emailSettings: Effect.Effect<EmailSettings.EmailStatus & { chatEmailEnabled: boolean }, SqlError>;
+		readonly emailSettings: Effect.Effect<EmailSettings.EmailStatus, SqlError>;
 		/** Verifies and saves SMTP credentials (Outlook, Gmail or Custom) encrypted. The email status after it. */
-		readonly setSmtp: (
-			actor: Actor,
-			input: EmailSettings.SaveSmtpInput,
-		) => Effect.Effect<EmailSettings.EmailStatus & { chatEmailEnabled: boolean }, EmailSettings.InvalidEmailSettings | SqlError>;
+		readonly setSmtp: (actor: Actor, input: EmailSettings.SaveSmtpInput) => Effect.Effect<EmailSettings.EmailStatus, EmailSettings.InvalidEmailSettings | SqlError>;
 		/** Removes the saved SMTP sender so Ponder falls back to Cloudflare (if set) or logs. */
-		readonly removeSmtp: (actor: Actor) => Effect.Effect<EmailSettings.EmailStatus & { chatEmailEnabled: boolean }, SqlError>;
-		/** Turns the chat `send_email` tool on or off for everyone. */
-		readonly setChatEmailEnabled: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
+		readonly removeSmtp: (actor: Actor) => Effect.Effect<EmailSettings.EmailStatus, SqlError>;
+		/** Every built-in Tool, with the organisation's policy and whether what it needs is set up. */
+		readonly tools: Effect.Effect<readonly AdminToolEntry[], SqlError>;
+		/**
+		 * Turns a Tool on or off for everyone, or saves its settings over its defaults: `{}` goes
+		 * back to them. The Tool after it. Schedules are on while one of their Tools is.
+		 */
+		readonly setTool: (actor: Actor, name: string, change: ToolChange) => Effect.Effect<AdminToolEntry, NoTool | InvalidToolPolicy | SqlError>;
 		/** Sends a test email using the given SMTP settings (or the active saved sender). */
 		readonly testEmail: (input: {
 			to: string;
@@ -165,6 +180,10 @@ export class AdminActions extends Context.Service<
 		readonly answer: (actor: Actor, origin: string, requestId: number, decision: ExtraCredits.Decision) => Effect.Effect<void, AnsweredAlready | SqlError>;
 	}
 >()("ponder/admin/AdminActions") {}
+
+/** The policy rows that /admin changes: the whole organisation's. */
+const ORG = { scopeType: "org", scopeId: "" } as const;
+const SCHEDULE_TOOLS: readonly string[] = [LIST_SCHEDULES, CREATE_SCHEDULE];
 
 type SettingsPage = Settings.AppSettings & {
 	admins: { id: string; name: string; email: string }[];
@@ -187,6 +206,8 @@ const make = Effect.gen(function* () {
 	const mailer = yield* Mailer.Mailer;
 	const adminEvents = yield* AdminEvents.AdminEvents;
 	const reports = yield* AdminReports.AdminReports;
+	const toolRegistry = yield* ToolRegistry;
+	const toolPolicy = yield* ToolPolicy;
 
 	const record = (actor: Actor, action: string, details: Pick<AdminEvents.AdminEvent, "target" | "before" | "after"> = {}) =>
 		adminEvents.record({ actor: { id: actor.id, email: actor.email }, action, ...details });
@@ -355,11 +376,56 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
-	const setSchedulesEnabled = Effect.fn("AdminActions.setSchedulesEnabled")(function* (actor: Actor, on: boolean) {
-		const before = { schedulesEnabled: (yield* settings.get).schedulesEnabled };
+	/** Inside withSchedulesLocked, which gives `before`. */
+	const saveSchedulesEnabled = Effect.fnUntraced(function* (actor: Actor, before: boolean, on: boolean) {
 		yield* settings.setSchedulesEnabled(on, actor.id);
-		yield* record(actor, "set-schedules", { before, after: { schedulesEnabled: on } });
+		yield* record(actor, "set-schedules", { before: { schedulesEnabled: before }, after: { schedulesEnabled: on } });
+	});
+
+	const setSchedulesEnabled = Effect.fn("AdminActions.setSchedulesEnabled")(function* (actor: Actor, on: boolean) {
+		yield* settings.withSchedulesLocked(
+			Effect.fnUntraced(function* (before) {
+				for (const toolName of SCHEDULE_TOOLS) {
+					// Without a config there is nothing to refuse.
+					yield* toolPolicy.set({ ...ORG, toolName, enabled: on, updatedBy: actor.id }).pipe(Effect.catchTags({ InvalidToolPolicy: Effect.die }));
+				}
+				yield* saveSchedulesEnabled(actor, before, on);
+			}),
+		);
 		return yield* settings.get;
+	});
+
+	/** The organisation's policies of these Tools now. Not the catalog: that also checks what each Tool needs, which has no place in a transaction. */
+	const policiesOf = (tools: readonly ServerTool[]) => {
+		const defaults: PolicyDefaults = new Map(tools.map(({ name, admin }) => [name, { enabled: admin.defaultEnabled, config: admin.defaultConfig ?? {} }]));
+		return toolPolicy.evaluate(defaults, {}, { fresh: true });
+	};
+
+	const setTool = Effect.fn("AdminActions.setTool")(function* (actor: Actor, name: string, change: ToolChange) {
+		const tool = yield* Effect.flatMap(toolRegistry.get(name), Effect.fromOption).pipe(Effect.catchTags({ NoSuchElementError: () => new NoTool() }));
+		const { label, configSchema, defaultConfig } = tool.admin;
+		if (change.config && !configSchema) return yield* new InvalidToolPolicy({ reason: "config", issues: ["This tool has no settings."] });
+		const scheduleTools = (yield* toolRegistry.list).filter((each) => SCHEDULE_TOOLS.includes(each.name));
+		const now = Effect.map(policiesOf([tool]), (policies) => policies[name]!);
+		const shown = ({ enabled, config }: ResolvedPolicy) => ({ name, label, enabled, ...(change.config && { config }) });
+		yield* settings.withSchedulesLocked(
+			Effect.fnUntraced(function* (schedulesEnabled) {
+				const before = yield* now;
+				yield* toolPolicy.set({
+					...ORG,
+					toolName: name,
+					enabled: change.enabled ?? before.enabled,
+					...(change.config && { config: { ...defaultConfig, ...change.config }, configSchema }),
+					updatedBy: actor.id,
+				});
+				yield* record(actor, "set-tool", { before: shown(before), after: shown(yield* now) });
+				if (!SCHEDULE_TOOLS.includes(name)) return;
+				const on = Object.values(yield* policiesOf(scheduleTools)).some(({ enabled }) => enabled);
+				if (schedulesEnabled !== on) yield* saveSchedulesEnabled(actor, schedulesEnabled, on);
+			}),
+		);
+		const entry = (yield* toolRegistry.adminCatalog).find((each) => each.name === name);
+		return entry ?? (yield* new NoTool());
 	});
 
 	const setMaxSchedulesPerUser = Effect.fn("AdminActions.setMaxSchedulesPerUser")(function* (actor: Actor, max: number) {
@@ -451,10 +517,6 @@ const make = Effect.gen(function* () {
 		yield* record(actor, "unlink-microsoft", { target: userId });
 	});
 
-	const withChatEmail = (status: EmailSettings.EmailStatus) => Effect.map(settings.get, ({ chatEmailEnabled }) => ({ ...status, chatEmailEnabled }));
-
-	const emailSettingsStatus = Effect.flatMap(emailSettings.status, withChatEmail);
-
 	// The log keeps the provider, host, sender email and name, and that the password changed — never the password.
 	const setSmtp = Effect.fn("AdminActions.setSmtp")(function* (actor: Actor, input: EmailSettings.SaveSmtpInput) {
 		const before = yield* emailSettings.status;
@@ -467,20 +529,13 @@ const make = Effect.gen(function* () {
 			before: summary(before.smtp),
 			after: { ...summary(after.smtp), ...(input.password?.trim() && { passwordChanged: true }) },
 		});
-		return yield* withChatEmail(after);
+		return after;
 	});
 
 	const removeSmtp = Effect.fn("AdminActions.removeSmtp")(function* (actor: Actor) {
 		const { removed, status } = yield* emailSettings.removeSmtp;
 		if (Option.isSome(removed)) yield* record(actor, "remove-email-smtp", { before: removed.value });
-		return yield* withChatEmail(status);
-	});
-
-	const setChatEmailEnabled = Effect.fn("AdminActions.setChatEmailEnabled")(function* (actor: Actor, on: boolean) {
-		const before = { chatEmailEnabled: (yield* settings.get).chatEmailEnabled };
-		yield* settings.setChatEmailEnabled(on, actor.id);
-		yield* record(actor, "set-chat-email", { before, after: { chatEmailEnabled: on } });
-		return yield* settings.get;
+		return status;
 	});
 
 	const testEmail = Effect.fn("AdminActions.testEmail")(function* (input: { to: string; smtp?: EmailSettings.SaveSmtpInput }) {
@@ -548,10 +603,11 @@ const make = Effect.gen(function* () {
 		emailSignIn,
 		setEmailSignIn,
 		unlinkMicrosoft,
-		emailSettings: emailSettingsStatus,
+		emailSettings: emailSettings.status,
 		setSmtp,
 		removeSmtp,
-		setChatEmailEnabled,
+		tools: toolRegistry.adminCatalog,
+		setTool,
 		testEmail,
 		answer,
 	});

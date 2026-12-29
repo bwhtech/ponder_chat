@@ -5,13 +5,7 @@ import { appName } from "../../brand";
 import EmptyState from "../../EmptyState.vue";
 import GmailLogo from "../../GmailLogo.vue";
 import OutlookLogo from "../../OutlookLogo.vue";
-import {
-	EMAIL_PROVIDERS,
-	PROVIDER_LABELS,
-	SECURITY_OPTIONS,
-	type EmailField,
-	type EmailForm,
-} from "../lib/email-form";
+import { EMAIL_PROVIDERS, PROVIDER_LABELS, SECURITY_OPTIONS, type EmailField, type EmailForm } from "../lib/email-form";
 import { date } from "../lib/format";
 import { SETTINGS_TAB_KEY } from "../lib/settings-guard";
 import { SWITCH_TOUCH } from "../lib/touch";
@@ -114,6 +108,7 @@ const testTargetNote = computed(() => {
 });
 
 const chatEmailDescription = computed(() => {
+	if (form.chatEmailError) return form.chatEmailError;
 	if (form.data?.source === "none") return "Configure an email sender above before people can send emails from chat.";
 	return "Lets people email themselves files and summaries from chat, after approving each one.";
 });
@@ -129,10 +124,7 @@ const chatEmailDescription = computed(() => {
 				<h2 v-if="heading" class="text-base-semibold text-ink-gray-9">Outgoing email</h2>
 
 				<!-- Current sender summary: honest status badge, provider mark, structured identity + transport + audit lines. -->
-				<div
-					class="rounded-6 border px-4 py-3"
-					:class="form.data?.smtp?.passwordUnreadable ? 'border-outline-red-2' : 'border-outline-gray-2'"
-				>
+				<div class="rounded-6 border px-4 py-3" :class="form.data?.smtp?.passwordUnreadable ? 'border-outline-red-2' : 'border-outline-gray-2'">
 					<div v-if="!form.data" class="flex items-center justify-between gap-3">
 						<div class="space-y-1.5">
 							<Skeleton class="h-4 w-32 rounded-4" />
@@ -141,10 +133,7 @@ const chatEmailDescription = computed(() => {
 						<Skeleton class="h-5 w-20 rounded-4" />
 					</div>
 					<div v-else class="flex items-start gap-3">
-						<span
-							class="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-4 border border-outline-gray-2 bg-surface-base dark:bg-surface-gray-2"
-							aria-hidden="true"
-						>
+						<span class="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-4 border border-outline-gray-2 bg-surface-base dark:bg-surface-gray-2" aria-hidden="true">
 							<OutlookLogo v-if="form.data.smtp?.provider === 'outlook'" class="size-[18px]" />
 							<GmailLogo v-else-if="form.data.smtp?.provider === 'gmail'" class="size-[18px]" />
 							<span v-else-if="form.data.smtp?.provider === 'custom'" class="lucide-server size-[18px] text-ink-gray-6" />
@@ -169,14 +158,17 @@ const chatEmailDescription = computed(() => {
 								<p v-if="savedAuditLine" class="text-xs text-ink-gray-5 dark:text-ink-gray-6">{{ savedAuditLine }}</p>
 							</template>
 							<p v-else-if="form.data.smtp?.passwordUnreadable" class="text-pretty text-sm text-ink-red-7">
-								The saved password for <span class="font-mono text-xs">{{ form.data.smtp.fromEmail }}</span> can't be read because the server's encryption secret changed. Re-enter it below and save.
+								The saved password for <span class="font-mono text-xs">{{ form.data.smtp.fromEmail }}</span> can't be read because the server's encryption secret changed. Re-enter
+								it below and save.
 							</p>
-							<p v-else-if="form.data.source === 'cloudflare' && form.data.cloudflareFrom" class="text-pretty text-sm text-ink-gray-6 dark:text-ink-gray-7 [overflow-wrap:anywhere]">
-								Cloudflare (<span class="font-mono text-xs text-ink-gray-7">{{ form.data.cloudflareFrom }}</span>) from the server environment. Saving an account below overrides it.
+							<p
+								v-else-if="form.data.source === 'cloudflare' && form.data.cloudflareFrom"
+								class="text-pretty text-sm text-ink-gray-6 dark:text-ink-gray-7 [overflow-wrap:anywhere]"
+							>
+								Cloudflare (<span class="font-mono text-xs text-ink-gray-7">{{ form.data.cloudflareFrom }}</span
+								>) from the server environment. Saving an account below overrides it.
 							</p>
-							<p v-else class="text-pretty text-sm text-ink-gray-6 dark:text-ink-gray-7">
-								No email server configured. Sign-in codes and invites are logged on the server.
-							</p>
+							<p v-else class="text-pretty text-sm text-ink-gray-6 dark:text-ink-gray-7">No email server configured. Sign-in codes and invites are logged on the server.</p>
 						</div>
 					</div>
 				</div>
@@ -214,19 +206,8 @@ const chatEmailDescription = computed(() => {
 										form.busy && 'pointer-events-none opacity-60',
 									]"
 								>
-									<input
-										type="radio"
-										name="email-provider"
-										class="sr-only"
-										:value="item.value"
-										:checked="form.provider === item.value"
-										@change="form.selectProvider(item.value)"
-									/>
-									<span
-										v-if="form.provider === item.value"
-										class="lucide-check absolute right-2 top-2 size-3 text-ink-gray-8"
-										aria-hidden="true"
-									/>
+									<input type="radio" name="email-provider" class="sr-only" :value="item.value" :checked="form.provider === item.value" @change="form.selectProvider(item.value)" />
+									<span v-if="form.provider === item.value" class="lucide-check absolute right-2 top-2 size-3 text-ink-gray-8" aria-hidden="true" />
 									<OutlookLogo v-if="item.value === 'outlook'" class="size-5 shrink-0" />
 									<GmailLogo v-else-if="item.value === 'gmail'" class="size-5 shrink-0" />
 									<span v-else class="lucide-server size-5 shrink-0 text-ink-gray-7" aria-hidden="true" />
@@ -245,7 +226,8 @@ const chatEmailDescription = computed(() => {
 										target="_blank"
 										rel="noreferrer"
 										class="inline-flex items-center gap-0.5 text-ink-gray-8 underline underline-offset-2 hover:text-ink-gray-9"
-									>SMTP AUTH<span class="lucide-arrow-up-right size-3" aria-hidden="true" /></a>
+										>SMTP AUTH<span class="lucide-arrow-up-right size-3" aria-hidden="true"
+									/></a>
 									enabled.
 								</template>
 								<template v-else-if="form.provider === 'gmail'">
@@ -255,24 +237,17 @@ const chatEmailDescription = computed(() => {
 										target="_blank"
 										rel="noreferrer"
 										class="inline-flex items-center gap-0.5 text-ink-gray-8 underline underline-offset-2 hover:text-ink-gray-9"
-									>Google App Password<span class="lucide-arrow-up-right size-3" aria-hidden="true" /></a>
+										>Google App Password<span class="lucide-arrow-up-right size-3" aria-hidden="true"
+									/></a>
 									(requires 2FA).
 								</template>
-								<template v-else>
-									Connect to Amazon SES, Postmark, Mailgun, or any SMTP server.
-								</template>
+								<template v-else> Connect to Amazon SES, Postmark, Mailgun, or any SMTP server. </template>
 							</p>
 						</fieldset>
 
 						<!-- Balanced two-column identity row (equal heights, no lopsided descriptions). -->
 						<div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-							<FormControl
-								v-model="form.senderName"
-								label="Sender name"
-								:placeholder="form.defaultName"
-								autocomplete="off"
-								:disabled="form.busy"
-							/>
+							<FormControl v-model="form.senderName" label="Sender name" :placeholder="form.defaultName" autocomplete="off" :disabled="form.busy" />
 							<div data-field="fromEmail">
 								<FormControl
 									v-model="form.fromEmail"
@@ -366,10 +341,9 @@ const chatEmailDescription = computed(() => {
 								<div class="flex flex-wrap items-baseline gap-x-1.5 [overflow-wrap:anywhere]">
 									<span class="text-ink-gray-6 dark:text-ink-gray-7">From:</span>
 									<span class="font-medium text-ink-gray-9">{{ form.effectiveSenderName }}</span>
-									<span
-										class="font-mono"
-										:class="form.fromEmail.trim() ? 'text-ink-gray-7' : 'italic text-ink-gray-5'"
-									>&lt;{{ form.fromEmail.trim() || emailPlaceholder }}&gt;</span>
+									<span class="font-mono" :class="form.fromEmail.trim() ? 'text-ink-gray-7' : 'italic text-ink-gray-5'"
+										>&lt;{{ form.fromEmail.trim() || emailPlaceholder }}&gt;</span
+									>
 								</div>
 								<div class="flex flex-wrap items-baseline gap-x-1.5 [overflow-wrap:anywhere]">
 									<span class="text-ink-gray-6 dark:text-ink-gray-7">Subject:</span>
@@ -382,7 +356,9 @@ const chatEmailDescription = computed(() => {
 									type="button"
 									class="rounded-2 text-ink-gray-8 underline underline-offset-2 hover:text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-5"
 									@click="openBranding"
-								>Branding</button>.
+								>
+									Branding</button
+								>.
 							</p>
 						</div>
 
@@ -432,19 +408,14 @@ const chatEmailDescription = computed(() => {
 						>
 							<div class="flex min-w-0 flex-1 items-start gap-2">
 								<span
-									:class="
-										form.testResult.stale
-											? 'lucide-info'
-											: form.testResult.kind === 'ok'
-												? 'lucide-circle-check'
-												: 'lucide-circle-alert'
-									"
+									:class="form.testResult.stale ? 'lucide-info' : form.testResult.kind === 'ok' ? 'lucide-circle-check' : 'lucide-circle-alert'"
 									class="mt-0.5 size-3.5 shrink-0"
 									aria-hidden="true"
 								/>
 								<span v-if="form.testResult.stale">Settings changed since the last test. Send another test to verify.</span>
 								<span v-else-if="form.testResult.kind === 'ok'" class="[overflow-wrap:anywhere]">
-									Accepted by {{ form.testResult.host ?? "Cloudflare" }} for <strong>{{ form.testResult.to }}</strong>. Check your inbox and spam folder.
+									Accepted by {{ form.testResult.host ?? "Cloudflare" }} for <strong>{{ form.testResult.to }}</strong
+									>. Check your inbox and spam folder.
 								</span>
 								<span v-else class="[overflow-wrap:anywhere]">{{ form.testResult.message }}</span>
 							</div>
@@ -464,12 +435,13 @@ const chatEmailDescription = computed(() => {
 				</template>
 			</section>
 
-			<!-- Chat email tool toggle (saved at once, independent of the SMTP form above). -->
+			<!-- The send_email Tool's switch, the same one as on the Tools page (saved at once, independent of the SMTP form above). -->
 			<section class="space-y-3 pt-4">
 				<h2 class="text-base-semibold text-ink-gray-9">Chat email</h2>
 				<div class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2 px-4">
 					<SettingsRow title="Send emails from chat" :description="chatEmailDescription">
-						<Skeleton v-if="!form.data" class="h-5 w-8 rounded-full" />
+						<Button v-if="form.chatEmailError" type="button" class="touch-target" label="Try again" @click="form.loadChatEmail" />
+						<Skeleton v-else-if="!form.data || form.chatEmailEnabled === null" class="h-5 w-8 rounded-full" />
 						<Switch
 							v-else
 							:model-value="form.chatEmailEnabled"

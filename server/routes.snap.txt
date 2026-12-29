@@ -111,8 +111,9 @@ use PUT     /api/admin/email/smtp  [middleware]
     DELETE  /api/admin/email/smtp  [handler]
 use POST    /api/admin/email/test  checkJson
     POST    /api/admin/email/test  [handler]
-use PUT     /api/admin/email/chat-email  checkJson
-    PUT     /api/admin/email/chat-email  [handler]
+    GET     /api/admin/tools  [handler]
+use PUT     /api/admin/tools/:name  checkJson
+    PUT     /api/admin/tools/:name  [handler]
     GET     /api/admin/skills  [handler]
     GET     /api/admin/skills/:id  [handler]
 use POST    /api/admin/skills  checkJson

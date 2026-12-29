@@ -1,7 +1,14 @@
-import { tool, type ToolSet } from "ai";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { z } from "zod";
 import { MAX_EMAIL_ATTACHMENTS, MAX_EMAIL_BODY, MAX_EMAIL_SUBJECT, SEND_EMAIL } from "../../shared/email-tool.ts";
-import type { StepRequest } from "../workflow/tool-outcomes.ts";
+import * as PonderConfig from "../config.ts";
+import * as Files from "../files.ts";
+import * as Accounts from "../people/Accounts.ts";
+import type { PrerequisiteStatus, ServerTool } from "../tools/ToolRegistry.ts";
+import * as EmailSettings from "./EmailSettings.ts";
+import * as Mailer from "./Mailer.ts";
+import { sendEmailFromChat, type SendEmailResult } from "./tool-steps.ts";
 
 export { SEND_EMAIL };
 
@@ -12,10 +19,12 @@ export { SEND_EMAIL };
  * Security boundaries:
  * - No `to` argument: the server resolves the owner's email from `users`, so prompt
  *   injection cannot exfiltrate data to a third-party address.
- * - Always requires explicit approval (`needsApproval: () => true`).
- * - Runs in its own non-retried durable step (`sendEmailStep.maxRetries = 0`).
+ * - Always requires explicit approval.
+ * - Runs in a durable step that never runs again (mode "step-once").
  * - Omitted in unattended Schedule runs and whenever no email sender is configured or an
- *   admin turned chat email off.
+ *   admin turned it off. The registry checks both again right before it sends, and holds
+ *   each person to the hourly limit (limits/RateLimits.ts). The limit counts attempts: a
+ *   send that fails counts too, but a call whose input is not valid does not.
  */
 
 export const EMAIL_GUIDANCE = `You can send an email to the person's own sign-in email address with ${SEND_EMAIL} when they ask you to email them a summary, note, or file from this chat. It always sends only to their own address and asks for their approval on a card before sending. To attach a file they uploaded or a file that run_python created, pass its file_id in fileIds (up to ${MAX_EMAIL_ATTACHMENTS} files, 15 MB total). Never invent file IDs, and do not try to attach workspace Sources.`;
@@ -31,16 +40,45 @@ export const sendEmailInput = z.object({
 });
 export type SendEmailInput = z.infer<typeof sendEmailInput>;
 
-const inItsStep = (stepRequest: StepRequest["stepRequest"]): StepRequest => ({ stepRequest });
+/** Only the person's own address, for now. */
+const sendEmailConfig = z.object({ recipientScope: z.enum(["self"]).default("self") });
+export type SendEmailConfig = z.infer<typeof sendEmailConfig>;
 
-export function emailTools(): ToolSet {
+export const makeSendEmailTool = Effect.gen(function* () {
+	const emailSettings = yield* EmailSettings.EmailSettings;
+	// Only these services: the whole context would also hold the span that was open here.
+	const services = Context.pick(
+		Accounts.Accounts,
+		Files.Files,
+		Mailer.Mailer,
+		PonderConfig.PonderConfig,
+	)(yield* Effect.context<Accounts.Accounts | Files.Files | Mailer.Mailer | PonderConfig.PonderConfig>());
+
 	return {
-		[SEND_EMAIL]: tool({
-			description:
-				"Send an email to the signed-in person's own email address, optionally attaching files they uploaded in this chat or files created by run_python. Always asks the person to approve on a card before sending.",
-			inputSchema: sendEmailInput,
-			needsApproval: () => true,
-			execute: async (input) => inItsStep({ tool: "send_email", input }),
-		}),
-	};
-}
+		name: SEND_EMAIL,
+		order: 40,
+		admin: {
+			label: "Send email",
+			summary: "Emails people a message and files from their chat, only to their own address and once they approve it.",
+			category: "communication",
+			defaultEnabled: true,
+			configSchema: sendEmailConfig,
+			defaultConfig: { recipientScope: "self" },
+			settingsLink: { tab: "email", label: "Email settings" },
+		},
+		description:
+			"Send an email to the signed-in person's own email address, optionally attaching files they uploaded in this chat or files created by run_python. Always asks the person to approve on a card before sending.",
+		inputSchema: sendEmailInput,
+		guidance: () => EMAIL_GUIDANCE,
+		// A Schedule's run has nobody there to approve it.
+		enabledForTurn: ({ unattended }) => !unattended,
+		prerequisite: emailSettings.status.pipe(
+			Effect.map((status): PrerequisiteStatus => (status.source === "none" ? { met: false, reason: "No outgoing email sender is configured on this server." } : { met: true })),
+			Effect.orDie,
+		),
+		mode: "step-once",
+		approval: "always",
+		rateLimit: "sendEmail",
+		execute: ({ owner, threadId, input }) => sendEmailFromChat(owner, threadId, input).pipe(Effect.provideContext(services)),
+	} satisfies ServerTool<SendEmailInput, SendEmailResult, SendEmailConfig>;
+});

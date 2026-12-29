@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Threads from "../threads/Threads.ts";
+import { ToolRegistry } from "../tools/ToolRegistry.ts";
 import * as Tracing from "../tracing/Tracing.ts";
 import * as ThreadRuns from "../workflow/runs.ts";
 import { modelMessages } from "../workflow/thread-messages.ts";
@@ -25,14 +26,16 @@ export const compact = Effect.fn("compaction.run")(function* (request: CompactRe
 	const store = yield* CompactionStore.CompactionStore;
 	const summarizer = yield* Summarizer.Summarizer;
 	const runs = yield* ThreadRuns.ThreadRuns;
+	const hooks = yield* ToolRegistry;
 	const services = yield* Effect.context<Effect.Services<ReturnType<typeof modelMessages>>>();
 	const deps: CompactionDeps<Summarizer.SummaryError> = {
+		hooks,
 		loadThread: threads.load,
 		loadSummary: store.loadSummary,
 		saveSummary: store.saveSummary,
 		// A failure of these two is a defect, as it was: runStep throws it as itself, and Workflow runs the step again.
 		superseded: (threadId, runId) => Effect.orDie(runs.superseded(threadId, runId)),
-		writeSummary: summarizer.write,
+		writeSummary: (input) => summarizer.write({ ...input, hooks }),
 		modelMessages: (thread, messageOptions) => Effect.orDie(Effect.provideContext(modelMessages(thread, messageOptions), services)),
 		status: (state) => Effect.promise(() => options.status(state)),
 		log: (message) => Effect.logError(message),

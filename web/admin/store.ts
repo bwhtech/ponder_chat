@@ -25,7 +25,6 @@ export const settings = reactive<Settings>({
 	timezone: "Asia/Kolkata",
 	maxFileMb: DEFAULT_FILE_MB,
 	maxDocumentMb: DEFAULT_DOCUMENT_MB,
-	chatEmailEnabled: true,
 });
 // The Teams page has already fetched exactly the teams this person can manage.
 // Keep their names and IDs when the guide follows them into a team's page.
@@ -33,6 +32,8 @@ export const guideTeams = shallowRef<Pick<TeamSummary, "id" | "name">[]>([]);
 export const counts = reactive({ pendingRequests: 0, invited: 0 });
 /** The settings dialog, on wider screens. Phones have the Settings page instead. */
 export const settingsOpen = ref(false);
+/** The dialog's tab. Set it before settingsOpen to open the dialog there. */
+export const settingsTab = ref("general");
 /** Offline or a failing server is not "signed out": App.vue says so, with Try again. */
 export const viewerError = ref(false);
 

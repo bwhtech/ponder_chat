@@ -35,6 +35,7 @@ import * as ReplyFeedback from "./threads/ReplyFeedback.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as Telemetry from "./telemetry/Telemetry.ts";
 import * as Teams from "./teams/Teams.ts";
+import * as ToolPolicy from "./tools/ToolPolicy.ts";
 import { stopTracing } from "./tracing/setup.ts";
 import { toolApprovalSecret } from "./workflow/approval-secret.ts";
 import * as ApprovalUses from "./workflow/approval-uses.ts";
@@ -110,6 +111,8 @@ const migrateAll = Effect.gen(function* () {
 	yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
 	yield* Files.Files.use((files) => files.migrate);
 	yield* Credits.Credits.use((credits) => credits.migrate);
+	// After Credits, which migrates the settings: it copies whether Schedules are on from there.
+	yield* ToolPolicy.ToolPolicy.use((policy) => policy.migrate);
 	yield* Invites.Invites.use((invites) => invites.migrate);
 	// After Auth, Workspaces and Invites: its tables reference users and workspaces, and it adds a column to allowed_emails.
 	yield* Teams.Teams.use((teams) => teams.migrate);

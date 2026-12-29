@@ -9,7 +9,10 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
+import { z } from "zod";
 import * as Auth from "../auth/Auth.ts";
 import { InvalidSettings, type MicrosoftSettings, type MicrosoftStatus } from "../auth/microsoft.ts";
 import * as SignInProviders from "../auth/SignInProviders.ts";
@@ -24,6 +27,9 @@ import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
 import * as Accounts from "../people/Accounts.ts";
 import * as Invites from "../people/Invites.ts";
 import * as Settings from "../settings/Settings.ts";
+import * as RateLimits from "../limits/RateLimits.ts";
+import * as ToolPolicy from "../tools/ToolPolicy.ts";
+import * as ToolRegistry from "../tools/ToolRegistry.ts";
 import { expected } from "../test-json.ts";
 import * as AdminActions from "./AdminActions.ts";
 import * as AdminEvents from "./AdminEvents.ts";
@@ -36,38 +42,62 @@ const headers = new Headers({ cookie: "session=1" });
 /** A service with only the methods a test needs: a call to any other fails the test as a defect. */
 const stub = <I, S>(tag: Context.Key<I, S>, impl: Partial<S>) => Layer.succeed(tag, expected<S>(impl));
 
-const MICROSOFT_OFF: MicrosoftStatus = { enabled: false, tenantId: "", clientId: "", signUps: "invited", allowedDomains: [], hasSecret: false, secretUnreadable: false, updatedAt: null };
+const MICROSOFT_OFF: MicrosoftStatus = {
+	enabled: false,
+	tenantId: "",
+	clientId: "",
+	signUps: "invited",
+	allowedDomains: [],
+	hasSecret: false,
+	secretUnreadable: false,
+	updatedAt: null,
+};
 const TENANT_A = "11111111-1111-1111-1111-111111111111";
 const TENANT_B = "22222222-2222-2222-2222-222222222222";
+
+/** A built-in Tool that does nothing, with any part of what admins see changed. */
+const toolOf = (name: string, changes: Partial<ToolRegistry.ServerTool["admin"]> = {}, more: Partial<ToolRegistry.ServerTool> = {}): ToolRegistry.ServerTool => ({
+	name,
+	admin: { label: `The ${name}`, summary: "For the test.", category: "communication", defaultEnabled: true, ...changes },
+	description: "Does nothing.",
+	inputSchema: z.object({}),
+	mode: "step",
+	approval: "none",
+	execute: () => Effect.succeed({}),
+	...more,
+});
 
 type AuthCall = { endpoint: string; body: unknown; headers: Headers };
 
 /** The stand-ins' state, and the layer of AdminActions on them. */
-function world(options: {
-	accounts?: Record<string, string>;
-	invited?: Record<string, number | null>;
-	ownLimits?: Record<string, number>;
-	admins?: string[];
-	taken?: string[];
-	teamInvites?: Invites.CancelledTeamInvite[];
-	emailOn?: boolean;
-	microsoft?: MicrosoftStatus;
-	signedInWithMicrosoft?: boolean;
-	linked?: string[];
-	failEmailTo?: string[];
-	privateModels?: string[];
-	keyProblem?: string;
-	logoRefused?: Branding.LogoRefused;
-	logos?: Branding.LogoVersions;
-	saveMicrosoft?: (settings: MicrosoftSettings) => Effect.Effect<MicrosoftStatus, InvalidSettings>;
-	saveEmail?: (enabled: boolean) => Effect.Effect<boolean, SignInProviders.EmailNeeded>;
-	authRefusal?: Auth.AuthRefused;
-	decide?: Option.Option<string>;
-	emailStatus?: EmailSettings.EmailStatus;
-	saveSmtp?: (input: EmailSettings.SaveSmtpInput) => Effect.Effect<EmailSettings.EmailStatus, EmailSettings.InvalidEmailSettings>;
-	resolveSmtp?: (input?: EmailSettings.SaveSmtpInput) => Effect.Effect<Option.Option<SmtpConfig>, EmailSettings.InvalidEmailSettings>;
-	failSmtpSend?: SmtpError;
-} = {}) {
+function world(
+	options: {
+		accounts?: Record<string, string>;
+		invited?: Record<string, number | null>;
+		ownLimits?: Record<string, number>;
+		admins?: string[];
+		taken?: string[];
+		teamInvites?: Invites.CancelledTeamInvite[];
+		emailOn?: boolean;
+		microsoft?: MicrosoftStatus;
+		signedInWithMicrosoft?: boolean;
+		linked?: string[];
+		failEmailTo?: string[];
+		privateModels?: string[];
+		keyProblem?: string;
+		logoRefused?: Branding.LogoRefused;
+		logos?: Branding.LogoVersions;
+		saveMicrosoft?: (settings: MicrosoftSettings) => Effect.Effect<MicrosoftStatus, InvalidSettings>;
+		saveEmail?: (enabled: boolean) => Effect.Effect<boolean, SignInProviders.EmailNeeded>;
+		authRefusal?: Auth.AuthRefused;
+		decide?: Option.Option<string>;
+		emailStatus?: EmailSettings.EmailStatus;
+		saveSmtp?: (input: EmailSettings.SaveSmtpInput) => Effect.Effect<EmailSettings.EmailStatus, EmailSettings.InvalidEmailSettings>;
+		resolveSmtp?: (input?: EmailSettings.SaveSmtpInput) => Effect.Effect<Option.Option<SmtpConfig>, EmailSettings.InvalidEmailSettings>;
+		failSmtpSend?: SmtpError;
+		policies?: readonly ToolPolicy.PolicySeed[];
+	} = {},
+) {
 	const accounts = new Map(Object.entries(options.accounts ?? { "ana-1": "ana@example.invalid", "admin-1": admin.email }));
 	const invited = new Map(Object.entries(options.invited ?? {}));
 	const ownLimits = new Map(Object.entries(options.ownLimits ?? {}));
@@ -99,7 +129,6 @@ function world(options: {
 			orgDailyCredits: null,
 			maxFileMb: 10,
 			maxDocumentMb: 10,
-			chatEmailEnabled: true,
 		} satisfies Settings.AppSettings as Settings.AppSettings,
 		emailOn: options.emailOn ?? true,
 		microsoft: options.microsoft ?? MICROSOFT_OFF,
@@ -119,12 +148,12 @@ function world(options: {
 		banUser: recordAuth("banUser"),
 		unbanUser: recordAuth("unbanUser"),
 	});
+	const schedulesLock = Semaphore.makeUnsafe(1);
 	const settingsChange = (change: (on: Settings.AppSettings) => void) => Effect.sync(() => change(state.settings));
 
 	const services = Layer.mergeAll(
 		stub(Auth.Auth, {
-			call: <A>(endpoint: (api: Auth.AuthApi) => Promise<A>) =>
-				options.authRefusal ? Effect.fail(options.authRefusal) : Effect.promise(() => endpoint(api)),
+			call: <A>(endpoint: (api: Auth.AuthApi) => Promise<A>) => (options.authRefusal ? Effect.fail(options.authRefusal) : Effect.promise(() => endpoint(api))),
 		}),
 		stub(Accounts.Accounts, {
 			hasAccount: (idOrEmail) => Effect.succeed(accounts.has(idOrEmail) || [...accounts.values()].includes(idOrEmail)),
@@ -159,13 +188,14 @@ function world(options: {
 			get: Effect.sync(() => ({ ...state.settings })),
 			update: (input) => settingsChange((on) => Object.assign(on, input)),
 			setPdfTextOnServer: (on) => settingsChange((settings) => (settings.pdfTextOnServer = on)),
-			setChatEmailEnabled: (on) => settingsChange((settings) => (settings.chatEmailEnabled = on)),
 			setCompactionModel: (model) => settingsChange((settings) => (settings.compactionModel = model)),
 			setTitleModel: (model) => settingsChange((settings) => (settings.titleModel = model)),
 			setSuggestionsModel: (model) => settingsChange((settings) => (settings.suggestionsModel = model)),
 			setSuggestionsUseChatModel: (on) => settingsChange((settings) => (settings.suggestionsUseChatModel = on)),
 			setAutoCostTier: (tier) => settingsChange((settings) => (settings.autoCostTier = tier)),
 			setSchedulesEnabled: (on) => settingsChange((settings) => (settings.schedulesEnabled = on)),
+			// One at a time, as the row's lock has it.
+			withSchedulesLocked: (change) => Effect.suspend(() => change(state.settings.schedulesEnabled)).pipe(schedulesLock.withPermits(1)),
 			setMaxSchedulesPerUser: (max) => settingsChange((settings) => (settings.maxSchedulesPerUser = max)),
 			setTimezone: (timezone) => settingsChange((settings) => (settings.timezone = timezone)),
 			setOrgDailyCredits: (credits) => settingsChange((settings) => (settings.orgDailyCredits = credits)),
@@ -205,8 +235,7 @@ function world(options: {
 						}),
 					),
 				),
-			saveEmail: (enabled) =>
-				(options.saveEmail ?? Effect.succeed)(enabled).pipe(Effect.tap((after) => Effect.sync(() => (state.emailOn = after)))),
+			saveEmail: (enabled) => (options.saveEmail ?? Effect.succeed)(enabled).pipe(Effect.tap((after) => Effect.sync(() => (state.emailOn = after)))),
 			signedInSinceSaved: () => Effect.succeed(options.signedInWithMicrosoft ?? false),
 			unlink: (userId) => Effect.sync(() => linked.delete(userId)),
 		}),
@@ -217,7 +246,13 @@ function world(options: {
 		}),
 		stub(Models.Models, {
 			privateModels: Effect.succeed(
-				(options.privateModels ?? ["deepseek/deepseek-v4.1-flash", "openai/gpt-zdr"]).map((id) => ({ id, name: `Name of ${id}`, provider: "p", description: "d", readsPdf: false })),
+				(options.privateModels ?? ["deepseek/deepseek-v4.1-flash", "openai/gpt-zdr"]).map((id) => ({
+					id,
+					name: `Name of ${id}`,
+					provider: "p",
+					description: "d",
+					readsPdf: false,
+				})),
 			),
 		}),
 		stub(EmailSettings.EmailSettings, {
@@ -248,9 +283,7 @@ function world(options: {
 					})
 				)(input).pipe(Effect.tap((saved) => Effect.sync(() => (state.emailStatus = saved)))),
 			removeSmtp: Effect.sync(() => {
-				const removed = state.emailStatus.smtp
-					? Option.some({ provider: state.emailStatus.smtp.provider, fromEmail: state.emailStatus.smtp.fromEmail })
-					: Option.none();
+				const removed = state.emailStatus.smtp ? Option.some({ provider: state.emailStatus.smtp.provider, fromEmail: state.emailStatus.smtp.fromEmail }) : Option.none();
 				state.emailStatus = {
 					source: state.emailStatus.cloudflareFrom ? "cloudflare" : "none",
 					smtp: null,
@@ -296,12 +329,10 @@ function world(options: {
 						return Effect.succeedNone;
 					})
 				)(input),
-			sendSmtp: (config, email) =>
-				options.failSmtpSend ? Effect.fail(options.failSmtpSend) : Effect.sync(() => void state.sentSmtp.push({ config, email })),
+			sendSmtp: (config, email) => (options.failSmtpSend ? Effect.fail(options.failSmtpSend) : Effect.sync(() => void state.sentSmtp.push({ config, email }))),
 		}),
 		stub(Mailer.Mailer, {
-			send: (email) =>
-				(options.failEmailTo ?? []).includes(email.to) ? Effect.fail(new Mailer.EmailNotSent({ status: 500 })) : Effect.sync(() => void state.sent.push(email)),
+			send: (email) => ((options.failEmailTo ?? []).includes(email.to) ? Effect.fail(new Mailer.EmailNotSent({ status: 500 })) : Effect.sync(() => void state.sent.push(email))),
 		}),
 		stub(AdminEvents.AdminEvents, { record: (event) => Effect.sync(() => void state.events.push(event)) }),
 		stub(AdminReports.AdminReports, {
@@ -309,14 +340,35 @@ function world(options: {
 		}),
 	);
 	const logger = Logger.make(({ message }) => state.logs.push((Array.isArray(message) ? message : [message]).join(" ")));
-	const layer = AdminActions.layer.pipe(Layer.provide(services), Layer.provideMerge(Logger.layer([logger])));
+	const sender = Effect.sync((): ToolRegistry.PrerequisiteStatus => (state.emailStatus.source === "none" ? { met: false, reason: "No sender." } : { met: true }));
+	const tools = Layer.effectDiscard(
+		ToolRegistry.ToolRegistry.use((registry) =>
+			Effect.forEach(
+				[
+					toolOf("list_schedules"),
+					toolOf("create_schedule"),
+					toolOf("send_email", { settingsLink: { tab: "email", label: "Email settings" } }, { prerequisite: sender }),
+					toolOf("tuned_tool", { configSchema: z.object({ depth: z.number().max(5), signed: z.boolean() }), defaultConfig: { depth: 2, signed: true } }),
+				],
+				registry.register,
+			),
+		).pipe(Effect.orDie),
+	).pipe(
+		Layer.provideMerge(ToolRegistry.memory()),
+		Layer.provideMerge(Layer.mergeAll(ToolPolicy.memory(options.policies), RateLimits.layer)),
+		Layer.provide(stub(Accounts.Accounts, {})),
+	);
+	const layer = AdminActions.layer.pipe(Layer.provide(services), Layer.provideMerge(tools), Layer.provideMerge(Logger.layer([logger])));
+	// One runtime for the world: the policies are in it, and stay from one action to the next.
+	const worldRuntime = ManagedRuntime.make(layer);
 	/** Runs one of the actions on this world. */
-	const run = <A, E>(use: (actions: AdminActions.AdminActions["Service"]) => Effect.Effect<A, E>) =>
-		Effect.runPromise(AdminActions.AdminActions.use(use).pipe(Effect.provide(layer)));
+	const run = <A, E>(use: (actions: AdminActions.AdminActions["Service"]) => Effect.Effect<A, E>) => worldRuntime.runPromise(AdminActions.AdminActions.use(use));
 	/** The refusal of one of the actions on this world. */
 	const refusal = <A, E>(use: (actions: AdminActions.AdminActions["Service"]) => Effect.Effect<A, E>) =>
-		Effect.runPromise(AdminActions.AdminActions.use(use).pipe(Effect.flip, Effect.provide(layer)));
-	return { state, run, refusal, linked };
+		worldRuntime.runPromise(AdminActions.AdminActions.use(use).pipe(Effect.flip));
+	/** Which Tools are on, by name. */
+	const toolsOn = async () => Object.fromEntries((await run((actions) => actions.tools)).map(({ name, enabled }) => [name, enabled]));
+	return { state, run, refusal, linked, toolsOn };
 }
 
 describe("AdminActions", () => {
@@ -385,7 +437,10 @@ describe("AdminActions", () => {
 		it("lets an admin become a user while another admin stays", async () => {
 			const { state, run } = world({ admins: ["admin-1", "admin-2"] });
 			await run((actions) => actions.setRole(headers, "admin-2", "user"));
-			assert.deepStrictEqual(state.authCalls.map((call) => call.body), [{ userId: "admin-2", role: "user" }]);
+			assert.deepStrictEqual(
+				state.authCalls.map((call) => call.body),
+				[{ userId: "admin-2", role: "user" }],
+			);
 		});
 
 		it("passes on Better Auth's refusal", async () => {
@@ -417,7 +472,10 @@ describe("AdminActions", () => {
 		it("unbans", async () => {
 			const { state, run } = world();
 			await run((actions) => actions.unban(headers, "ana-1"));
-			assert.deepStrictEqual(state.authCalls.map(({ endpoint, body }) => ({ endpoint, body })), [{ endpoint: "unbanUser", body: { userId: "ana-1" } }]);
+			assert.deepStrictEqual(
+				state.authCalls.map(({ endpoint, body }) => ({ endpoint, body })),
+				[{ endpoint: "unbanUser", body: { userId: "ana-1" } }],
+			);
 		});
 
 		it("passes on a refused ban", async () => {
@@ -458,10 +516,16 @@ describe("AdminActions", () => {
 			const { state, run } = world({ failEmailTo: ["b@example.invalid"] });
 			const result = await run((actions) => actions.invite(admin, ORIGIN, { emails: ["a@example.invalid", "b@example.invalid"], note: "", dailyCredits: null, sendEmail: true }));
 			assert.deepStrictEqual(result, { invited: 2, notSent: ["b@example.invalid"] });
-			assert.deepStrictEqual(state.sent.map((email) => email.to), ["a@example.invalid"]);
+			assert.deepStrictEqual(
+				state.sent.map((email) => email.to),
+				["a@example.invalid"],
+			);
 			assert.include(state.sent[0]?.text, ORIGIN);
 			assert.include(state.sent[0]?.text, "sends you a code");
-			assert.deepStrictEqual(state.events.map((event) => event.after?.emailed), [true, false]);
+			assert.deepStrictEqual(
+				state.events.map((event) => event.after?.emailed),
+				[true, false],
+			);
 			assert.isTrue(state.logs.some((line) => line.includes("The email could not be sent (500).")));
 		});
 
@@ -476,7 +540,10 @@ describe("AdminActions", () => {
 		it("emails an invite again and logs it", async () => {
 			const { state, run } = world({ invited: { "a@example.invalid": null }, emailOn: false });
 			await run((actions) => actions.sendInvite(admin, ORIGIN, "a@example.invalid"));
-			assert.deepStrictEqual(state.sent.map((email) => email.to), ["a@example.invalid"]);
+			assert.deepStrictEqual(
+				state.sent.map((email) => email.to),
+				["a@example.invalid"],
+			);
 			assert.include(state.sent[0]?.text, "Sign in with Microsoft");
 			assert.deepStrictEqual(state.events, [{ actor: admin, action: "send-invite", target: "a@example.invalid" }]);
 		});
@@ -524,12 +591,107 @@ describe("AdminActions", () => {
 		});
 	});
 
+	describe("tools", () => {
+		const find = (tools: readonly ToolRegistry.AdminToolEntry[], name: string) => tools.find((tool) => tool.name === name);
+
+		it("lists every registered Tool with its policy and whether its prerequisite is met now", async () => {
+			const { state, run } = world({ policies: [{ toolName: "send_email", enabled: false }] });
+			const before = await run((actions) => actions.tools);
+			assert.deepStrictEqual(
+				before.map(({ name }) => name),
+				["create_schedule", "list_schedules", "send_email", "tuned_tool"],
+			);
+			assert.deepInclude(find(before, "send_email"), {
+				enabled: false,
+				source: "org",
+				prerequisite: { met: false, reason: "No sender." },
+				settingsLink: { tab: "email", label: "Email settings" },
+			});
+			state.emailStatus = { ...state.emailStatus, source: "cloudflare" };
+			assert.deepInclude(find(await run((actions) => actions.tools), "send_email"), { enabled: false, prerequisite: { met: true } });
+		});
+
+		it("turns a Tool off and on for everyone, and logs each change", async () => {
+			const { state, run, toolsOn } = world();
+			const off = await run((actions) => actions.setTool(admin, "send_email", { enabled: false }));
+			assert.deepInclude(off, { name: "send_email", enabled: false, source: "org", updatedBy: "admin-1" });
+			assert.isFalse((await toolsOn()).send_email);
+			assert.isTrue((await run((actions) => actions.setTool(admin, "send_email", { enabled: true }))).enabled);
+			const shown = { name: "send_email", label: "The send_email" };
+			assert.deepStrictEqual(state.events, [
+				{ actor: admin, action: "set-tool", before: { ...shown, enabled: true }, after: { ...shown, enabled: false } },
+				{ actor: admin, action: "set-tool", before: { ...shown, enabled: false }, after: { ...shown, enabled: true } },
+			]);
+			assert.isTrue(state.settings.schedulesEnabled);
+		});
+
+		it("saves a Tool's settings over its defaults, keeps them when only the switch changes, and goes back to them with {}", async () => {
+			const { state, run } = world();
+			const saved = await run((actions) => actions.setTool(admin, "tuned_tool", { config: { depth: 4 } }));
+			assert.deepInclude(saved, { enabled: true, config: { depth: 4, signed: true } });
+			assert.deepInclude(state.events[0], { before: { name: "tuned_tool", label: "The tuned_tool", enabled: true, config: { depth: 2, signed: true } } });
+			assert.deepInclude(await run((actions) => actions.setTool(admin, "tuned_tool", { enabled: false })), { enabled: false, config: { depth: 4, signed: true } });
+			assert.deepInclude(await run((actions) => actions.setTool(admin, "tuned_tool", { config: {} })), { enabled: false, config: { depth: 2, signed: true } });
+		});
+
+		it("recovers a Tool whose saved settings are not valid any more", async () => {
+			const { run } = world({ policies: [{ toolName: "tuned_tool", enabled: true, config: { depth: 99 } }] });
+			assert.isFalse(find(await run((actions) => actions.tools), "tuned_tool")?.configValid);
+			assert.isTrue((await run((actions) => actions.setTool(admin, "tuned_tool", { config: {} }))).configValid);
+		});
+
+		it("refuses a Tool that is not registered and settings that do not fit, and then changes and logs nothing", async () => {
+			const { state, run, refusal } = world();
+			assert.instanceOf(await refusal((actions) => actions.setTool(admin, "run_rockets", { enabled: true })), AdminActions.NoTool);
+			const invalid = await refusal((actions) => actions.setTool(admin, "tuned_tool", { enabled: false, config: { depth: 9 } }));
+			assert.instanceOf(invalid, ToolPolicy.InvalidToolPolicy);
+			assert.include(invalid.message, "depth");
+			assert.instanceOf(await refusal((actions) => actions.setTool(admin, "send_email", { config: { to: "all" } })), ToolPolicy.InvalidToolPolicy);
+			assert.isTrue((await run((actions) => actions.tools)).every(({ enabled, source }) => enabled && source === "default"));
+			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("turns both Schedule Tools with Schedules", async () => {
+			const { state, run, toolsOn } = world();
+			assert.isFalse((await run((actions) => actions.setSchedulesEnabled(admin, false))).schedulesEnabled);
+			assert.deepInclude(await toolsOn(), { list_schedules: false, create_schedule: false, send_email: true });
+			await run((actions) => actions.setSchedulesEnabled(admin, true));
+			assert.deepInclude(await toolsOn(), { list_schedules: true, create_schedule: true });
+			assert.deepStrictEqual(
+				state.events.map(({ action }) => action),
+				["set-schedules", "set-schedules"],
+			);
+		});
+
+		it("keeps Schedules on while one of their Tools is, and logs when they go off or on", async () => {
+			const { state, run } = world();
+			await run((actions) => actions.setTool(admin, "create_schedule", { enabled: false }));
+			assert.isTrue(state.settings.schedulesEnabled);
+			await run((actions) => actions.setTool(admin, "list_schedules", { enabled: false }));
+			assert.isFalse(state.settings.schedulesEnabled);
+			assert.deepInclude(state.events.at(-1), { action: "set-schedules", before: { schedulesEnabled: true }, after: { schedulesEnabled: false } });
+			await run((actions) => actions.setTool(admin, "create_schedule", { enabled: true }));
+			assert.isTrue(state.settings.schedulesEnabled);
+		});
+
+		it("leaves Schedules off when both of their Tools go off at the same time", async () => {
+			const { state, run } = world();
+			await run((actions) =>
+				Effect.all([actions.setTool(admin, "create_schedule", { enabled: false }), actions.setTool(admin, "list_schedules", { enabled: false })], { concurrency: "unbounded" }),
+			);
+			assert.isFalse(state.settings.schedulesEnabled);
+		});
+	});
+
 	describe("settings", () => {
 		it("shows the settings with the admins, the key's state and the private models", async () => {
 			const { run } = world({ admins: ["admin-1", "admin-2"], privateModels: ["m/one"] });
 			const page = await run((actions) => actions.settings);
 			assert.strictEqual(page.defaultDailyCredits, 100);
-			assert.deepStrictEqual(page.admins.map((one) => one.id), ["admin-1", "admin-2"]);
+			assert.deepStrictEqual(
+				page.admins.map((one) => one.id),
+				["admin-1", "admin-2"],
+			);
 			assert.deepStrictEqual(page.openRouterKey, { source: "environment", unreadable: false, updatedAt: null, updatedBy: null });
 			assert.deepStrictEqual(page.models, [{ id: "m/one", name: "Name of m/one" }]);
 		});
@@ -549,16 +711,14 @@ describe("AdminActions", () => {
 			assert.deepInclude(state.events[0], { action: "set-pdf-reading", before: { pdfTextOnServer: true }, after: { pdfTextOnServer: false } });
 		});
 
-		it("turns chat email on and off and logs it", async () => {
-			const { state, run } = world();
-			assert.isFalse((await run((actions) => actions.setChatEmailEnabled(admin, false))).chatEmailEnabled);
-			assert.deepInclude(state.events[0], { action: "set-chat-email", before: { chatEmailEnabled: true }, after: { chatEmailEnabled: false } });
-		});
-
 		it("sets a compaction model with a private endpoint", async () => {
 			const { state, run } = world();
 			assert.strictEqual((await run((actions) => actions.setCompactionModel(admin, "openai/gpt-zdr"))).compactionModel, "openai/gpt-zdr");
-			assert.deepInclude(state.events[0], { action: "set-compaction-model", before: { compactionModel: Settings.DEFAULT_COMPACTION_MODEL }, after: { compactionModel: "openai/gpt-zdr" } });
+			assert.deepInclude(state.events[0], {
+				action: "set-compaction-model",
+				before: { compactionModel: Settings.DEFAULT_COMPACTION_MODEL },
+				after: { compactionModel: "openai/gpt-zdr" },
+			});
 		});
 
 		it("refuses a compaction model with no private endpoint", async () => {
@@ -575,7 +735,11 @@ describe("AdminActions", () => {
 			assert.strictEqual((await run((actions) => actions.setTitleModel(admin, "openai/gpt-zdr"))).titleModel, "openai/gpt-zdr");
 			assert.strictEqual((await run((actions) => actions.setSuggestionsModel(admin, "openai/gpt-zdr"))).suggestionsModel, "openai/gpt-zdr");
 			assert.deepInclude(state.events[0], { action: "set-title-model", before: { titleModel: Settings.DEFAULT_TITLE_MODEL }, after: { titleModel: "openai/gpt-zdr" } });
-			assert.deepInclude(state.events[1], { action: "set-suggestions-model", before: { suggestionsModel: Settings.DEFAULT_SUGGESTIONS_MODEL }, after: { suggestionsModel: "openai/gpt-zdr" } });
+			assert.deepInclude(state.events[1], {
+				action: "set-suggestions-model",
+				before: { suggestionsModel: Settings.DEFAULT_SUGGESTIONS_MODEL },
+				after: { suggestionsModel: "openai/gpt-zdr" },
+			});
 		});
 
 		it("refuses a title or suggestions model with no private endpoint", async () => {
@@ -765,7 +929,10 @@ describe("AdminActions", () => {
 			await run((actions) => actions.answer(admin, ORIGIN, 12, { status: "approved", credits: 40 }));
 			assert.deepStrictEqual(state.decisions, [{ id: 12, decision: { status: "approved", credits: 40 }, by: "admin-1" }]);
 			assert.deepStrictEqual(state.events, [{ actor: admin, action: "approve-request", target: "ana-1", after: { request: 12, status: "approved", credits: 40 } }]);
-			assert.deepStrictEqual(state.sent.map((email) => [email.to, email.subject]), [["ana@example.invalid", "You have more credits for today"]]);
+			assert.deepStrictEqual(
+				state.sent.map((email) => [email.to, email.subject]),
+				[["ana@example.invalid", "You have more credits for today"]],
+			);
 			assert.include(state.sent[0]?.text, ORIGIN);
 		});
 
@@ -803,9 +970,7 @@ describe("AdminActions", () => {
 	describe("outgoing email (SMTP)", () => {
 		it("saves Outlook SMTP settings with sender name and logs metadata without the password", async () => {
 			const { state, run } = world();
-			const after = await run((actions) =>
-				actions.setSmtp(admin, { provider: "outlook", fromEmail: "Bot@Company.org", password: "secret-password", senderName: "Acme AI" }),
-			);
+			const after = await run((actions) => actions.setSmtp(admin, { provider: "outlook", fromEmail: "Bot@Company.org", password: "secret-password", senderName: "Acme AI" }));
 			assert.strictEqual(after.source, "smtp");
 			assert.strictEqual(after.smtp?.fromEmail, "bot@company.org");
 			assert.strictEqual(after.smtp?.senderName, "Acme AI");
@@ -875,9 +1040,7 @@ describe("AdminActions", () => {
 			assert.deepInclude(err1, { _tag: "InvalidEmailSettings", problem: "no-sender" });
 
 			const badAuth = world({ failSmtpSend: new SmtpError({ reason: "auth", status: 535 }) });
-			const err2 = await badAuth.refusal((actions) =>
-				actions.testEmail({ to: "ada@example.org", smtp: { provider: "outlook", fromEmail: "bot@company.org", password: "wrong" } }),
-			);
+			const err2 = await badAuth.refusal((actions) => actions.testEmail({ to: "ada@example.org", smtp: { provider: "outlook", fromEmail: "bot@company.org", password: "wrong" } }));
 			assert.deepInclude(err2, { _tag: "InvalidEmailSettings", problem: "auth-failed", provider: "outlook" });
 		});
 	});

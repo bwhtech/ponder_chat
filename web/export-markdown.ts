@@ -5,6 +5,7 @@ import { toast } from "./toasts";
 import { isAuto } from "../shared/auto-model";
 import { modelName } from "./models";
 import { CITATION_PART, type CitationPart } from "./cite/citations";
+import { toolOfPart } from "./tool-lines";
 
 /**
  * A chat as a Markdown file, made in the browser from the saved thread: what the person
@@ -43,31 +44,12 @@ function citationMarkdown(citation: CitationPart["data"]): string {
 }
 
 type Part = UIMessage["parts"][number];
-type ToolPart = { type: string; state?: string; input?: Record<string, unknown>; output?: Record<string, unknown> };
 
 function partMarkdown(part: Part): string {
 	if (part.type === "text") return part.text.trim();
 	if (part.type === "file") return `📎 ${part.filename ?? "Attached file"}`;
 	if (part.type === CITATION_PART) return citationMarkdown((part as CitationPart).data);
-	if (!part.type.startsWith("tool-")) return "";
-	const tool = part as unknown as ToolPart;
-	const name = part.type.slice("tool-".length);
-	if (name === "web_search") return `> Searched the web for “${String(tool.input?.query ?? "")}”`;
-	if (name === "web_fetch") return `> Read ${String(tool.output?.url ?? tool.input?.url ?? "a page")}`;
-	if (name === "run_python") return pythonMarkdown(tool);
-	if (name === "send_email" && tool.output?.sent === true) {
-		const subject = String(tool.input?.subject ?? "").trim();
-		const attachments = (tool.output?.attachments as { name?: string }[] | undefined) ?? [];
-		const names = attachments.map((file) => file.name).filter((item): item is string => Boolean(item));
-		return names.length ? `> Sent email “${subject}” (${names.join(", ")})` : `> Sent email “${subject}”`;
-	}
-	return "";
-}
-
-function pythonMarkdown(tool: ToolPart) {
-	const code = String(tool.input?.code ?? "").trim();
-	const files = (tool.output?.files as { name: string }[] | undefined) ?? [];
-	return ["> Ran Python", code && "```python\n" + code + "\n```", files.length ? files.map((file) => `📎 ${file.name}`).join("\n") : ""].filter(Boolean).join("\n\n");
+	return toolOfPart(part)?.toMarkdown?.(part as { state?: string; input?: Record<string, unknown>; output?: Record<string, unknown> }) ?? "";
 }
 
 function replyModel(message: UIMessage) {

@@ -2,8 +2,7 @@ import type { UIMessage } from "ai";
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { compacting } from "./compaction";
 import { waitingOnPerson } from "./message-queue";
-import { STANDING_TOOLS } from "./tool-lines";
-import { ASK_USER } from "../shared/ask-user";
+import { displayOf } from "./tool-lines";
 import { latestWebChoice } from "../shared/web-mode";
 
 /**
@@ -81,13 +80,10 @@ function moving(last: UIMessage | undefined) {
 	return false;
 }
 
-/** The library draws ask_user as a card, which never folds. */
-const standing = new Set<string>([...STANDING_TOOLS, ASK_USER].map((name) => `tool-${name}`));
-
 /** The reply's last two steps are plain lines with no text between them, which MessageParts folds into one. */
 function endsInFold({ parts }: UIMessage) {
 	const shown = parts.filter((part) => part.type === "text" || part.type === "file" || isStep(part));
-	return shown.length > 1 && shown.slice(-2).every((part) => isStep(part) && !standing.has(part.type));
+	return shown.length > 1 && shown.slice(-2).every((part) => isStep(part) && displayOf(part) === "folding");
 }
 
 function isStep(part: UIMessage["parts"][number]) {

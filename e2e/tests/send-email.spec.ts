@@ -5,10 +5,10 @@ import { chat, expect, jsonOf, test } from "../fixtures.ts";
  * Chat `send_email` tool end-to-end: uploads a PDF, asks the model to email it, verifies
  * the approval card shows recipient, subject and filename visibly by default, approves and
  * confirms the fake Cloudflare API receives the email + base64 PDF attachment. Also covers
- * Deny and the admin Settings → Email toggle.
+ * Deny, the admin Tools page, and its switch, which Settings → Email has too.
  *
- * The toggle is one for the whole server, which every test shares. So these tests run one
- * at a time, the toggle test turns it back on, and no other file changes it.
+ * The switch is one for the whole server, which every test shares. So these tests run one
+ * at a time, each one that turns it off turns it back on, and no other file changes it.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -97,6 +97,10 @@ test("turning off Send emails from chat hides send_email from replies", async ({
 		await toggle.click();
 		await expect(toggle).not.toBeChecked();
 
+		// The Tools page has the same switch.
+		await page.goto("/admin/tools");
+		await expect(page.getByRole("switch", { name: "Send email on for everyone" })).not.toBeChecked();
+
 		const ask = unique("email-disabled-");
 		await fake.chat({ match: ask, steps: [{ text: "Email is disabled." }] });
 		await page.goto("/");
@@ -108,6 +112,52 @@ test("turning off Send emails from chat hides send_email from replies", async ({
 		expect(calls.length).toBeGreaterThan(0);
 		expect(calls.at(-1)!.tools).not.toContain("send_email");
 	} finally {
-		await page.request.put("/api/admin/email/chat-email", { data: { enabled: true } });
+		await page.request.put("/api/admin/tools/send_email", { data: { enabled: true } });
+	}
+});
+
+test("Admin → Tools lists the built-in tools, and its Send email switch is the one in Settings and decides what replies have", async ({ page, admin, fake }) => {
+	void admin;
+	const onTools = page.getByRole("switch", { name: "Send email on for everyone" });
+	const inSettings = page.getByRole("switch", { name: "Send emails from chat" });
+	/** The tools the model gets for a new message. */
+	const toolsOfReply = async () => {
+		const ask = unique("email-switch-");
+		await fake.chat({ match: ask, steps: [{ text: "Noted." }] });
+		await page.goto("/");
+		await chat.send(page, `Remember this ${ask}`);
+		await expect(chat.reply(page)).toContainText("Noted.");
+		await chat.idle(page);
+		return (await fake.calls(ask)).at(-1)!.tools;
+	};
+
+	try {
+		await page.goto("/admin/tools");
+		for (const label of ["Web search", "Read web pages", "Offer a web search", "Artifacts", "List Schedules", "Create Schedules", "Send email"]) {
+			await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
+			await expect(page.getByRole("switch", { name: `${label} on for everyone`, exact: true })).toBeChecked();
+		}
+
+		await onTools.click();
+		await expect(page.getByText("Send email is off")).toBeVisible();
+		await expect(onTools).not.toBeChecked();
+		const without = await toolsOfReply();
+		expect(without).not.toContain("send_email");
+		// Only that one: the others stay.
+		expect(without).toContain("write_artifact");
+
+		await page.goto("/admin/settings");
+		await page.getByRole("dialog").getByRole("tab", { name: "Email" }).click();
+		await expect(inSettings).not.toBeChecked();
+		const saved = page.waitForResponse((response) => response.url().endsWith("/api/admin/tools/send_email") && response.request().method() === "PUT");
+		await inSettings.click();
+		expect((await saved).ok()).toBe(true);
+		await expect(inSettings).toBeChecked();
+
+		await page.goto("/admin/tools");
+		await expect(onTools).toBeChecked();
+		expect(await toolsOfReply()).toContain("send_email");
+	} finally {
+		await page.request.put("/api/admin/tools/send_email", { data: { enabled: true } });
 	}
 });

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const isMobile = vi.hoisted(() => ({ value: false }));
 vi.mock("./lib/viewport", () => ({ isMobile }));
-for (const page of ["Overview", "Requests", "People", "Person", "Skills", "SkillEdit", "Teams", "Team", "Workspaces", "Activity", "Settings"]) {
+for (const page of ["Overview", "Requests", "People", "Person", "Skills", "SkillEdit", "Teams", "Team", "Tools", "Workspaces", "Activity", "Settings"]) {
 	vi.doMock(`./pages/${page}.vue`, () => ({ default: { name: page } }));
 }
 
@@ -35,6 +35,7 @@ describe("routes", () => {
 			"/skills/:id(\\d+)",
 			"/teams",
 			"/teams/:id",
+			"/tools",
 			"/workspaces",
 			"/activity",
 			"/settings",
@@ -54,6 +55,7 @@ describe("routes", () => {
 			"SkillEdit",
 			"Teams",
 			"Team",
+			"Tools",
 			"Workspaces",
 			"Activity",
 			"Settings",
@@ -64,8 +66,8 @@ describe("routes", () => {
 		const names = async (loaders: (() => Promise<unknown>)[]) =>
 			(await Promise.all(loaders.map((page) => page()))).map((module) => (module as { default: { name: string } }).default.name);
 
-		expect(await names(warmablePages("org", false))).toEqual(["Overview", "Requests", "People", "Person", "Skills", "Teams", "Team", "Workspaces", "Activity"]);
-		expect(await names(warmablePages("org", true))).toEqual(["Overview", "Requests", "People", "Person", "Skills", "Teams", "Team", "Workspaces", "Activity", "Settings"]);
+		expect(await names(warmablePages("org", false))).toEqual(["Overview", "Requests", "People", "Person", "Skills", "Teams", "Team", "Tools", "Workspaces", "Activity"]);
+		expect(await names(warmablePages("org", true))).toEqual(["Overview", "Requests", "People", "Person", "Skills", "Teams", "Team", "Tools", "Workspaces", "Activity", "Settings"]);
 		expect(await names(warmablePages("team", false))).toEqual(["Teams", "Team"]);
 		expect(await names(warmablePages(null, false))).toEqual([]);
 	});

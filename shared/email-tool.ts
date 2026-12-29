@@ -1,6 +1,6 @@
 /**
  * Shared constants and helpers for the chat `send_email` tool
- * (server/email/tool.ts, server/email/tool-steps.ts, web/email/SendEmailPart.vue).
+ * (server/email/tool.ts, server/email/tool-steps.ts, web/email/card.ts).
  */
 export const SEND_EMAIL = "send_email";
 
