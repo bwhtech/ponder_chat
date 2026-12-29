@@ -3,6 +3,7 @@ import type { BlankEnv } from "hono/types";
 import { createMiddleware } from "hono/factory";
 import * as Effect from "effect/Effect";
 import { z } from "zod";
+import * as Branding from "./branding/Branding.ts";
 import * as InternalControl from "./internal-control.ts";
 import { route } from "./runtime/route.ts";
 import { validate } from "./validate.ts";
@@ -15,10 +16,17 @@ import { validate } from "./validate.ts";
  */
 
 /** What a person who sends a message while the server drains reads. Plain text: the chat transport shows it as the error. */
-export const DRAINING_MESSAGE = "Ponder Chat is updating — try again in a moment.";
+export const DRAINING_MESSAGE = drainingMessage(Branding.DEFAULT_APP_NAME);
+
+export function drainingMessage(appName: string) {
+	return `${appName} is updating — try again in a moment.`;
+}
 
 const access = createMiddleware<BlankEnv>(async (c, next) => {
-	const answer = await route(c, InternalControl.InternalControl.use((control) => Effect.succeed(control.access(c.req.raw.headers))));
+	const answer = await route(
+		c,
+		InternalControl.InternalControl.use((control) => Effect.succeed(control.access(c.req.raw.headers))),
+	);
 	if (answer === "off") return c.json({ error: "Internal control is not set up." }, 403);
 	if (answer === "denied") return c.json({ error: "Unauthorized" }, 401);
 	await next();
@@ -74,11 +82,20 @@ export const internalRoutes = new Hono()
  * while it starts still waits for it (InternalControl.admitChat).
  */
 export const admitChat = createMiddleware<BlankEnv>(async (c, next) => {
-	const admitted = await route(c, InternalControl.InternalControl.use((control) => control.admitChat));
-	if (!admitted) return c.text(DRAINING_MESSAGE, 503, { "Retry-After": "5" });
+	const admitted = await route(
+		c,
+		InternalControl.InternalControl.use((control) => control.admitChat),
+	);
+	if (!admitted) {
+		const appName = await route(c, Branding.currentAppName);
+		return c.text(drainingMessage(appName), 503, { "Retry-After": "5" });
+	}
 	try {
 		await next();
 	} finally {
-		await route(c, InternalControl.InternalControl.use((control) => control.releaseChat));
+		await route(
+			c,
+			InternalControl.InternalControl.use((control) => control.releaseChat),
+		);
 	}
 });

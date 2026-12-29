@@ -1,9 +1,12 @@
 import { computed, defineAsyncComponent, ref } from "vue";
 import type { ModelOption } from "frappe-ui-ai-elements";
 import { client } from "./api";
+import { features } from "./features";
 import { fromBoot } from "./boot";
 import ModelMenuPlaceholder from "./ModelMenuPlaceholder.vue";
 import { once } from "./once";
+
+export { features, overUploadLimit } from "./features";
 
 /**
  * The models a person can pick (server/models/Models.ts), and the one a new chat starts on:
@@ -12,9 +15,6 @@ import { once } from "./once";
  */
 export const models = ref<ModelOption[]>([]);
 export const defaultModel = ref("");
-
-/** What the server can do: Python only when its sandbox is set up. */
-export const features = ref({ python: false });
 
 /** The files a message can carry: what the server can pass to the model; spreadsheets only when Python can read them. */
 export const acceptedFiles = computed(() => `image/png,image/jpeg,image/webp,image/gif,application/pdf,.csv,.tsv,.txt,.md,.json${features.value.python ? ",.xlsx,.xls,.ods" : ""}`);

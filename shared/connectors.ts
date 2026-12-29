@@ -14,11 +14,22 @@ export type WorkspaceConnectorStatus = SharedConnectorStatus;
 export type Rule = "allow" | "ask" | "off";
 
 /**
- * The two tools the model reaches connector tools with (server/workflow/connectors.ts).
+ * The tools the model reaches connector tools and skills with (server/workflow/connectors.ts).
  * A call's input is { tool, input }, where tool is a ConnectorTool's modelName.
  */
 export const CONNECTOR_SEARCH = "connector_search";
 export const CONNECTOR_CALL = "connector_call";
+export const CONNECTOR_SKILL = "connector_skill";
+
+export type ConnectorSkill = {
+	name: string;
+	description: string;
+	uri: string;
+	/** Supporting file paths relative to the skill root (excluding SKILL.md). */
+	files: string[];
+	/** Its id in the model's catalog, such as sketch/design. */
+	modelName: string;
+};
 
 export type ConnectorTool = {
 	name: string;
@@ -49,6 +60,7 @@ export type ConnectorView = {
 	icon: string | null;
 	createdAt: string;
 	tools: ConnectorTool[];
+	skills: ConnectorSkill[];
 };
 
 /**

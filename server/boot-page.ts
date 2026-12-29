@@ -14,6 +14,7 @@ import * as Accounts from "./people/Accounts.ts";
 import { route } from "./runtime/route.ts";
 import * as Skills from "./skills.ts";
 import * as Sandbox from "./python/pyodide.ts";
+import * as Settings from "./settings/Settings.ts";
 import * as Teams from "./teams/Teams.ts";
 import * as Threads from "./threads/Threads.ts";
 import * as WebBuild from "./web-build.ts";
@@ -69,7 +70,7 @@ export type BootData = {
 	/** The sidebar's workspaces. */
 	workspaces?: Workspaces.WorkspaceSummary[];
 	models?: Models.Pickable;
-	features?: { python: boolean };
+	features?: { python: boolean; maxFileMb: number; maxDocumentMb: number };
 	skills?: { name: string; description: string }[];
 	/**
 	 * The files of the chat's later code and of what a first tap waits for, for the page to prefetch
@@ -85,9 +86,10 @@ export type BootData = {
  * credits for today, and whether this server shows Workspace Dashboards (PONDER_EMBED_HOST).
  */
 export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pick<Auth.SignedIn, "id" | "email" | "name">) {
-	const { role, scope, credits } = yield* Effect.all(
+	// Teams.adminScope already reads users.role ("org" iff role === "admin"), so skip a second users.role query.
+	const { scope, credits, seen } = yield* Effect.all(
 		{
-			role: Accounts.Accounts.use((accounts) => accounts.roleOf(id)),
+			seen: Accounts.Accounts.use((accounts) => accounts.onboarding.seen(id)),
 			scope: Teams.Teams.use((teams) => teams.adminScope(id)),
 			credits: Credits.Credits.use((credits) => credits.status(id)),
 		},
@@ -95,7 +97,15 @@ export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pic
 	);
 	const embedHost = (yield* PonderConfig.PonderConfig).embedHost;
 	const dashboards: DashboardsFeature = { enabled: Option.isSome(embedHost), embedOrigin: Option.match(embedHost, { onNone: () => null, onSome: embedOriginOf }) };
-	return { user: { id, email, name, role, adminScope: Option.getOrNull(scope) }, credits, dashboards };
+	const adminScope = Option.getOrNull(scope);
+	const role: Accounts.Role = adminScope === "org" ? "admin" : "user";
+	return {
+		user: { id, email, name, role, adminScope },
+		credits,
+		dashboards,
+		...(!seen.includes("chat") && { welcome: true }),
+		...(adminScope && !seen.includes(adminScope) && { guide: adminScope }),
+	};
 });
 
 /** GET /api/skills: the skills that are on, for the $ menu. Names and descriptions, not the instructions. */
@@ -127,7 +137,8 @@ const bootData = Effect.fn("BootPage.data")(function* (headers: Headers, prefetc
 	// Only what is ready now: the models wait for OpenRouter on a cold start, and the page asks for them itself then.
 	const python = Option.getOrUndefined(yield* Sandbox.Sandbox.use((sandbox) => sandbox.readyNow));
 	const models = Option.getOrUndefined(yield* Models.Models.use((models) => models.cached));
-	const features = python === undefined ? undefined : { python };
+	const { maxFileMb, maxDocumentMb } = yield* Settings.Settings.use((settings) => settings.get);
+	const features = python === undefined ? undefined : { python, maxFileMb, maxDocumentMb };
 	return { me, logos, appName, threads, workspaces, skills, models, features, prefetch: prefetchFor(me.user.adminScope, prefetch) } satisfies BootData;
 });
 

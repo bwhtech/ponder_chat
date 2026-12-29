@@ -68,22 +68,25 @@ const make = Effect.gen(function* () {
 
 	const put = Effect.fn("ObjectStore.put")(function* (key: string, data: Uint8Array, contentType: string) {
 		const found = yield* bucket;
+		// View the existing ArrayBuffer without copying; only SharedArrayBuffer needs a copy for fetch.
+		const body = data.buffer instanceof ArrayBuffer ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : Uint8Array.from(data);
 		const response = yield* Effect.tryPromise({
-			try: (signal) => found.client.fetch(urlOf(found, key), { method: "PUT", body: Uint8Array.from(data), headers: { "Content-Type": contentType }, signal }),
+			try: (signal) => found.client.fetch(urlOf(found, key), { method: "PUT", body, headers: { "Content-Type": contentType }, signal }),
 			catch: (cause) => new ObjectStoreError({ operation: "put", cause }),
 		});
-		if (!response.ok) {
-			yield* Effect.promise(() => response.body?.cancel() ?? Promise.resolve());
-			return yield* new ObjectStoreError({ operation: "put", status: response.status });
-		}
+		yield* Effect.promise(() => response.body?.cancel() ?? Promise.resolve());
+		if (!response.ok) return yield* new ObjectStoreError({ operation: "put", status: response.status });
 	});
 
 	const get = Effect.fn("ObjectStore.get")(function* (key: string) {
 		const found = yield* bucket;
 		const failed = (cause: unknown) => new ObjectStoreError({ operation: "get", cause });
 		const response = yield* Effect.tryPromise({ try: (signal) => found.client.fetch(urlOf(found, key), { signal }), catch: failed });
-		if (response.status === 404) return Option.none<Buffer>();
-		if (!response.ok) return yield* new ObjectStoreError({ operation: "get", status: response.status });
+		if (!response.ok) {
+			yield* Effect.promise(() => response.body?.cancel() ?? Promise.resolve());
+			if (response.status === 404) return Option.none<Buffer>();
+			return yield* new ObjectStoreError({ operation: "get", status: response.status });
+		}
 		return Option.some(Buffer.from(yield* Effect.tryPromise({ try: () => response.arrayBuffer(), catch: failed })));
 	});
 

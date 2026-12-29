@@ -1,6 +1,5 @@
-import type { UIMessage } from "ai";
 import type { ToolLabel, ToolLabeler } from "frappe-ui-ai-elements";
-import { inject, provide, reactive, type InjectionKey } from "vue";
+import { reactive } from "vue";
 import { CREATE_SCHEDULE, LIST_SCHEDULES, type ScheduleRule, type SchedulePreview } from "../../shared/schedules";
 import { client, unwrap } from "../api";
 import { browserTimezone } from "./api";
@@ -59,24 +58,3 @@ export function scheduleLabel(name: string, part: Part): ToolLabel | undefined {
 	if (name === CREATE_SCHEDULE) return { title: createTitle(part), action: "write", icon: SCHEDULE_ICON };
 	return undefined;
 }
-
-/**
- * frappe-ui-ai-elements draws every waiting approval as its own card, with a standing
- * line and the call's JSON, before it asks the app's renderers. A part marked as answered
- * automatically goes to the renderer, so create_schedule's card is CreateSchedulePart.vue.
- * Only the copy that is drawn is marked: the chat's own messages keep the approval as it is.
- */
-export function withScheduleCards(message: UIMessage): UIMessage {
-	const waits = (part: UIMessage["parts"][number]) => part.type === `tool-${CREATE_SCHEDULE}` && part.state === "approval-requested";
-	if (!message.parts.some(waits)) return message;
-	return {
-		...message,
-		parts: message.parts.map((part) => (part.type === `tool-${CREATE_SCHEDULE}` && part.state === "approval-requested" ? { ...part, approval: { ...part.approval, isAutomatic: true } } : part)),
-	};
-}
-
-/** Answers an approval from a card the app draws itself (ChatView.vue gives it, through ToolContext.vue). */
-export type AnswerApproval = (approvalId: string, approved: boolean) => void;
-const ANSWER: InjectionKey<AnswerApproval> = Symbol("answer-approval");
-export const provideAnswerApproval = (answer: AnswerApproval) => provide(ANSWER, answer);
-export const useAnswerApproval = () => inject(ANSWER, () => undefined);

@@ -10,7 +10,11 @@ import { readTextLayer } from "./pdfjs-text.ts";
  * This file imports only pdf.js (pdfjs-text.ts). The build makes it a file of its own
  * (nitro.config.ts), and a shared module would run the server's code in this thread.
  */
-/** Twice the upload limit of 10 MB: a PDF whose text is longer is made to be. */
+/**
+ * Twice the text of the largest PDF at the default upload limit: one whose text is longer is made
+ * to be. Fixed, not scaled with the admin's limit (shared/file-size.ts): the text must fit this
+ * worker's heap (pdf-text.ts).
+ */
 const MAX_CHARS = 20_000_000;
 
 const pdf: unknown = workerData;

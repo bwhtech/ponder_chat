@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown, LoadingIndicator, Skeleton } from "frappe-ui";
-import { SplitterGroup, SplitterPanel, SplitterResizeHandle } from "reka-ui";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { DashboardLaunchBlockReason } from "../../shared/dashboards";
 import { dashboardsFeature } from "../account";
 import { Breadcrumbs } from "../breadcrumbs";
 import { dialog } from "../dialogs";
 import EmptyState from "../EmptyState.vue";
+import ResizableSplitPanel from "../side-panel/ResizableSplitPanel.vue";
 import { toast } from "../toasts";
 import { authenticateWorkspaceOAuth, changeWorkspaceConnectorSettings, type WorkspaceConnector } from "./connectors";
 import DashboardChatDrawer from "./DashboardChatDrawer.vue";
 import { blockedCopy, deleteDashboard, embedTabs, frameMessage, getDashboard, launchDashboard, rememberDashboard, type WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import { peekWorkspace } from "./cache";
+import { signsInInThisTab } from "../connectors/sign-in";
+import { forgetDashboardAfterSignIn, rememberDashboardAfterSignIn } from "./sign-in-return";
 import { canEdit, isGone, openingWorkspace, replaceDashboardKey, showWorkspace, workspaceByKey, workspaceHref, type WorkspaceDetail } from "./store";
 
 /**
@@ -81,22 +83,50 @@ async function load() {
 	const mine = ++asked;
 	phase.value = { kind: "loading" };
 	try {
+		const hadSummary = Boolean(summary.value);
 		const id = await workspaceId();
-		void openingWorkspace(props.workspaceKey).then(
-			(found) => mine === asked && (detail.value = found),
-			() => undefined,
-		);
+		if (mine !== asked) return;
+		if (hadSummary) {
+			void openingWorkspace(props.workspaceKey).then(
+				(found) => mine === asked && (detail.value = found),
+				() => undefined,
+			);
+		}
+		const knownStatus = dashboard.value?.status;
+		const knownBlocked = knownStatus === "not_connected" || knownStatus === "disabled" || knownStatus === "needs_sign_in";
+		const launchKey = heading.value?.id ?? props.dashboardKey;
+		const pendingLaunch =
+			hadSummary && !knownBlocked
+				? launchDashboard(id, launchKey).then(
+						(result) => ({ settled: true as const, result }),
+						(error: unknown) => ({ settled: false as const, error }),
+					)
+				: undefined;
 		const found = await getDashboard(id, props.dashboardKey);
 		if (mine !== asked) return;
 		dashboard.value = found;
 		replaceDashboardKey(props.dashboardKey, found.slug);
 		if (found.status === "not_connected" || found.status === "disabled" || found.status === "needs_sign_in") return block(found.status);
-		await launch(mine);
+		if (pendingLaunch) {
+			const outcome = await pendingLaunch;
+			if (mine !== asked) return;
+			if (!outcome.settled) throw outcome.error;
+			applyLaunch(found, outcome.result);
+		} else {
+			await launch(mine);
+		}
 	} catch (error) {
 		if (mine !== asked) return;
 		if (isGone(error)) return gone();
 		phase.value = { kind: "failed", message: (error as Error).message };
 	}
+}
+
+function applyLaunch(shown: WorkspaceDashboard, result: Awaited<ReturnType<typeof launchDashboard>>) {
+	if (!result.ok) return block(result.reason, result.message);
+	currentPath.value = shown.path;
+	tabs.launched(result.frappeOrigin);
+	phase.value = { kind: "frame", launchUrl: result.launchUrl, embedOrigin: result.embedOrigin };
 }
 
 /** A launch URL, good once for a minute, into the frame; or why it can't open. */
@@ -108,10 +138,7 @@ async function launch(mine = ++asked) {
 	try {
 		const result = await launchDashboard(id, shown.id);
 		if (mine !== asked) return;
-		if (!result.ok) return block(result.reason, result.message);
-		currentPath.value = shown.path;
-		tabs.launched(result.frappeOrigin);
-		phase.value = { kind: "frame", launchUrl: result.launchUrl, embedOrigin: result.embedOrigin };
+		applyLaunch(shown, result);
 	} catch (error) {
 		if (mine !== asked) return;
 		if (isGone(error)) return gone();
@@ -141,13 +168,31 @@ function connectorOf(shown: WorkspaceDashboard): WorkspaceConnector | undefined 
 	return detail.value?.connectors?.find((each) => each.id === shown.sharedConnectorId);
 }
 
+/**
+ * The sign-in on its way: its button turns, and another tap waits for it. Leaving this page before
+ * the sign-in page's address comes stops it: this tab stays where the person went.
+ */
+const signingIn = shallowRef<AbortController>();
+onBeforeUnmount(() => {
+	if (!signingIn.value) return;
+	signingIn.value.abort();
+	forgetDashboardAfterSignIn();
+});
+
 /** Sign in with the Connector's own popup, opened in this click; the Dashboard opens once it is done. */
 function signIn() {
 	const shown = dashboard.value;
 	const id = summary.value?.id ?? detail.value?.id;
-	if (!shown || !id) return;
+	if (!shown || !id || signingIn.value) return;
 	const connector = connectorOf(shown) ?? { id: shown.sharedConnectorId, name: shown.connectorName, connectionId: null };
-	void authenticateWorkspaceOAuth(id, connector, { onUpdated: () => undefined }).then((done) => done && void load());
+	// In this tab (a phone), the sign-in comes back to the workspace's overview: Shell.vue opens this Dashboard again.
+	const slug = workspace.value?.slug;
+	if (slug && signsInInThisTab()) rememberDashboardAfterSignIn(slug, shown.slug, shown.sharedConnectorId);
+	const mine = new AbortController();
+	signingIn.value = mine;
+	void authenticateWorkspaceOAuth(id, connector, { onUpdated: () => undefined, signal: mine.signal })
+		.then((done) => done && !mine.signal.aborted && void load())
+		.finally(() => signingIn.value === mine && (signingIn.value = undefined));
 }
 
 const turningOn = ref(false);
@@ -260,27 +305,6 @@ const crumbs = computed(() => {
 /** The chat beside the Dashboard: closed at first. Below lg it covers the page, which then takes no focus or clicks. */
 const chatOpen = ref(false);
 const chatToggle = ref<{ $el?: HTMLElement }>();
-const wide = matchMedia("(min-width: 1024px)");
-const beside = ref(wide.matches);
-
-// Observe after Reka mounts so it measures the new desktop width before restoring the chat panel.
-let viewport: ResizeObserver | undefined;
-onMounted(() => {
-	viewport = new ResizeObserver(() => (beside.value = wide.matches));
-	viewport.observe(document.documentElement);
-});
-onBeforeUnmount(() => viewport?.disconnect());
-const covered = computed(() => chatOpen.value && !beside.value);
-
-// Reopen at the last desktop width on this dashboard. A full-screen chat never changes it.
-const split = computed(() => chatOpen.value && beside.value);
-const chatPanel = shallowRef<HTMLElement>();
-const MIN_CHAT_WIDTH = 380;
-let chatWidth = MIN_CHAT_WIDTH;
-
-function rememberWidth(width: number) {
-	if (wide.matches) chatWidth = width;
-}
 
 function closeChat() {
 	chatOpen.value = false;
@@ -301,8 +325,18 @@ onBeforeUnmount(() => {
 
 <template>
 	<!-- Keep the frame mounted across layout changes. Its launch URL works only once. -->
-	<SplitterGroup direction="horizontal" :keyboard-resize-by="2" class="min-h-0 min-w-0 flex-1" data-slot="dashboard-page">
-		<SplitterPanel id="dashboard-main" :order="1" :min-size="40" class="flex min-w-0 flex-col" :inert="covered || undefined">
+	<ResizableSplitPanel
+		:open="Boolean(chatOpen && dashboard && workspace)"
+		main-id="dashboard-main"
+		panel-id="dashboard-chat-panel"
+		:default-width="380"
+		:min-width="380"
+		:max-width="720"
+		resize-label="Resize dashboard chat"
+		resize-title="Drag to resize chat"
+		data-slot="dashboard-page"
+	>
+		<template #main>
 			<header data-slot="chat-header" class="flex min-h-12 shrink-0 border-b border-outline-gray-1">
 				<div class="flex min-w-0 flex-1 items-center gap-2 px-4 sm:px-5">
 					<slot name="start" />
@@ -408,8 +442,16 @@ onBeforeUnmount(() => {
 						:data-reason="phase.kind === 'blocked' ? phase.reason : undefined"
 					>
 						<div class="flex flex-wrap items-center justify-center gap-2">
-							<Button v-if="blocked.action" variant="solid" theme="gray" :label="blocked.actionLabel" :loading="turningOn" data-slot="dashboard-fix" @click="act" />
-							<Button v-if="phase.kind === 'blocked' && phase.reason === 'error'" variant="subtle" label="Sign in again" @click="signIn" />
+							<Button
+								v-if="blocked.action"
+								variant="solid"
+								theme="gray"
+								:label="blocked.actionLabel"
+								:loading="turningOn || (blocked.action === 'sign-in' && Boolean(signingIn))"
+								data-slot="dashboard-fix"
+								@click="act"
+							/>
+							<Button v-if="phase.kind === 'blocked' && phase.reason === 'error'" variant="subtle" label="Sign in again" :loading="Boolean(signingIn)" @click="signIn" />
 							<a
 								v-if="blocked.action === null && openInFrappe"
 								:href="openInFrappe"
@@ -423,70 +465,15 @@ onBeforeUnmount(() => {
 					</EmptyState>
 				</div>
 			</div>
-		</SplitterPanel>
-
-		<!-- Keep the handle mounted so Reka can bind its keyboard controls when the split opens. -->
-		<SplitterResizeHandle
-			v-show="split"
-			:disabled="!split"
-			aria-label="Resize dashboard chat"
-			aria-orientation="vertical"
-			title="Drag to resize chat"
-			class="chat-divider relative z-10 -me-px w-px shrink-0 bg-[var(--outline-gray-1)] focus-visible:outline-none"
-		/>
-		<template v-if="chatOpen && dashboard && workspace">
-			<SplitterPanel
-				v-if="beside"
-				id="dashboard-chat-panel"
-				:order="2"
-				size-unit="px"
-				:default-size="chatWidth"
-				:min-size="MIN_CHAT_WIDTH"
-				:max-size="720"
-				class="min-w-[380px] max-w-[720px]"
-				@resize="rememberWidth"
-			>
-				<div ref="chatPanel" class="flex h-full" />
-			</SplitterPanel>
-			<!-- Moving the mounted chat between its desktop panel and the mobile overlay keeps the draft and any streaming reply. -->
-			<Teleport :to="chatPanel ?? 'body'" :disabled="!chatPanel">
-				<DashboardChatDrawer :workspace="workspace" :dashboard="dashboard" :current-path="currentPath" @close="closeChat" />
-			</Teleport>
 		</template>
-	</SplitterGroup>
+
+		<template #panel>
+			<DashboardChatDrawer v-if="dashboard && workspace" :workspace="workspace" :dashboard="dashboard" :current-path="currentPath" @close="closeChat" />
+		</template>
+	</ResizableSplitPanel>
 </template>
 
 <style scoped>
-/* Extend the hit area over the iframe so it never takes the initial pointer press. */
-.chat-divider::before {
-	content: "";
-	position: absolute;
-	inset: 0 -5px;
-	cursor: ew-resize;
-}
-.chat-divider::after {
-	content: "";
-	position: absolute;
-	top: 50%;
-	left: -1px;
-	width: 3px;
-	height: 1.5rem;
-	transform: translateY(-50%);
-	border-radius: 2px;
-	background: var(--outline-gray-3);
-}
-.chat-divider:is(:focus-visible, [data-state="hover"], [data-state="drag"]) {
-	background: var(--outline-gray-4);
-}
-.chat-divider:is(:focus-visible, [data-state="hover"], [data-state="drag"])::after {
-	background: var(--ink-gray-6);
-}
-@media (pointer: coarse) {
-	.chat-divider::before {
-		inset-inline: -15px;
-	}
-}
-
 /* A link styled as frappe-ui's ghost icon Button, as the side panel's (SidePanel.vue). */
 .dashboard-icon {
 	display: flex;

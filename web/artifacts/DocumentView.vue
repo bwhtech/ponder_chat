@@ -9,6 +9,6 @@ defineProps<{ artifact: Artifact }>();
 
 <template>
 	<TextColumn>
-		<Response :content="artifact.content" :parse-incomplete="artifact.writing" />
+		<Response :content="artifact.content" :parse-incomplete="artifact.writing" :streaming="artifact.writing" />
 	</TextColumn>
 </template>

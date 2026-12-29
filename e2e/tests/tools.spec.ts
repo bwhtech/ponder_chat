@@ -24,6 +24,26 @@ test("searches the web and cites the page it found", async ({ page, fake }) => {
 	expect(JSON.stringify(calls[1].messages)).toContain("Vue 9 came out today.");
 });
 
+test("lists every page a reply used in the side panel, the cited ones first", async ({ page, fake }) => {
+	const cited = { url: "https://lawn.example.com/booking", title: "Lawn booking", content: "Groups over 25 book the lawn." };
+	const found = { url: "https://parks.example.com/rules", title: "Park rules", content: "Parks close at sunset." };
+	await fake.search({ match: "lawn booking", results: [found, cited] });
+	await fake.chat({
+		match: "book the lawn",
+		steps: [{ toolCalls: [{ name: "web_search", input: { query: "lawn booking" } }] }, { text: `Yes, over 25 people ([Lawn booking](${cited.url})).` }],
+	});
+
+	await chat.send(page, "Do we have to book the lawn?");
+	const button = chat.reply(page).getByRole("button", { name: "2 sources" });
+	await button.click();
+	const panel = page.getByRole("complementary", { name: "Sources of this reply" });
+	await expect(panel.locator('[data-group="cited"] a')).toHaveAttribute("href", cited.url);
+	await expect(panel.locator('[data-group="found"] a')).toHaveAttribute("href", found.url);
+	await expect(panel).toContainText("parks.example.com");
+	await button.click();
+	await expect(panel).toHaveCount(0);
+});
+
 test("writes a document that opens in the side panel", async ({ page, fake }) => {
 	await fake.chat({
 		match: "packing list",

@@ -1,12 +1,15 @@
 import type { ViewedFile } from "frappe-ui-ai-elements";
 import { computed, nextTick, ref, shallowRef, type Ref } from "vue";
+import type { ReplySources } from "../reply-sources";
+import type { ThreadSummary } from "../threads";
 import type { WorkspaceDocument } from "../workspaces/documents";
 
 /**
  * The side panel at the right of the chat: one for the whole app. It shows a file (a PDF,
  * an image, a CSV), an artifact that a reply wrote (web/artifacts/), a workspace
- * document's Details (web/workspaces/DocumentDetails.vue), or the page that an answer from
- * the workspace's documents cites (web/workspaces/SourcePage.vue).
+ * document's Details (web/workspaces/DocumentDetails.vue), the page that an answer from
+ * the workspace's documents cites (web/workspaces/SourcePage.vue), or everything a reply used
+ * (ReplySourcesPanel.vue).
  */
 export type { ViewedFile };
 
@@ -32,13 +35,46 @@ export type DocumentDetailsRequest = {
 /** A cited page, and each quote the answer takes from it. */
 export type CitedPage = { workspaceId: string; sourceId: string; sourceName: string; page: number; quotes: string[] };
 
+/**
+ * A workspace's Sources list in the side panel (web/workspaces/SourcesPanel.vue): shows all
+ * documents with search, status filters, and the live upload queue (Pending / Uploading / Failed).
+ */
+export type WorkspaceSourcesRequest = {
+	workspaceId: string;
+	workspaceName: string;
+	editable: boolean;
+	documents: () => readonly WorkspaceDocument[];
+	onChanged: (documents: WorkspaceDocument[]) => void;
+	onUpload: (files: File[]) => Promise<void>;
+};
+
+/**
+ * A workspace's full Chats list in the side panel (web/workspaces/WorkspaceChatsPanel.vue):
+ * searchable list of the person's own chats in this workspace.
+ */
+export type WorkspaceChatsRequest = {
+	workspaceId: string;
+	workspaceName: string;
+	shared: boolean;
+	chats: () => readonly ThreadSummary[];
+	onOpen: (chatId: string) => void;
+};
+
+/** What one reply used, as its button had it (web/ReplySourcesButton.vue). */
+export type ReplySourcesRequest = { messageId: string; sources: ReplySources; total: number; workspaceId: string | null };
+
 export type PanelItem =
 	| { type: "file"; key: string; file: ViewedFile }
 	| { type: "page"; key: string; page: CitedPage }
 	| { type: "artifact"; key: string; artifact: Readonly<Ref<Artifact>> }
-	| { type: "details"; key: string; details: DocumentDetailsRequest };
+	| { type: "details"; key: string; details: DocumentDetailsRequest }
+	| { type: "sources"; key: string; sources: WorkspaceSourcesRequest }
+	| { type: "chats"; key: string; chats: WorkspaceChatsRequest }
+	| { type: "reply-sources"; key: string; reply: ReplySourcesRequest };
 
 const current = shallowRef<PanelItem | null>(null);
+/** One-level return target when opening a file or Details from the Sources panel, or a cited page from a reply's sources. */
+const backItem = shallowRef<Extract<PanelItem, { type: "sources" | "reply-sources" }> | null>(null);
 
 /**
  * A Dashboard's chat drawer is open (DashboardChatDrawer.vue): what its chat opens (a file, an
@@ -52,13 +88,55 @@ let opener: HTMLElement | null = null;
 
 /** `from` is where focus goes back on close, when that is not what has focus now, such as a menu's button. */
 function show(item: PanelItem, from?: HTMLElement | null) {
-	if (from) opener = from;
+	const list = listBehind(item);
+	// A row's menu in the Sources list leaves with the list: focus goes back to what opened the list.
+	if (from && !list) opener = from;
 	else if (!current.value) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+	if (list) {
+		backItem.value = list;
+	} else if (!opensFrom(backItem.value, item)) {
+		backItem.value = null;
+	}
 	current.value = item;
+}
+
+/** The list on screen, when `item` is one of its rows' own. */
+function listBehind(item: PanelItem) {
+	const shown = current.value;
+	return (shown?.type === "sources" || shown?.type === "reply-sources") && opensFrom(shown, item) ? shown : null;
+}
+
+function opensFrom(list: typeof backItem.value, item: PanelItem) {
+	return list?.type === "reply-sources" ? item.type === "page" : item.type === "file" || item.type === "details";
 }
 
 /** What the panel shows, or null when it is closed. A computed, not readonly(): a deep proxy breaks the artifact's own computed. */
 export const panelItem = computed(() => current.value);
+
+/** Present when what shows was opened from a list in the panel: the workspace's Sources, or a reply's. */
+export const panelBack = computed(() => backItem.value);
+
+/** Returns to the list that what shows was opened from. */
+export function returnToSources() {
+	if (!backItem.value) return;
+	current.value = backItem.value;
+	backItem.value = null;
+}
+
+/** Opens the workspace's Sources browser and upload queue in the side panel. */
+export function viewWorkspaceSources(sources: WorkspaceSourcesRequest, from?: HTMLElement | null) {
+	show({ type: "sources", key: `sources:${sources.workspaceId}`, sources }, from);
+}
+
+/** Opens the workspace's searchable Chats list in the side panel. */
+export function viewWorkspaceChats(chats: WorkspaceChatsRequest, from?: HTMLElement | null) {
+	show({ type: "chats", key: `chats:${chats.workspaceId}`, chats }, from);
+}
+
+/** Everything a reply used, from the button under it. */
+export function viewReplySources(reply: ReplySourcesRequest) {
+	show({ type: "reply-sources", key: `reply-sources:${reply.messageId}`, reply });
+}
 
 export function viewFile(file: ViewedFile) {
 	show({ type: "file", key: `file:${file.url}`, file });
@@ -89,6 +167,7 @@ export function viewDocumentDetails(details: DocumentDetailsRequest, from: HTMLE
 export function closePanel() {
 	if (!current.value) return;
 	current.value = null;
+	backItem.value = null;
 	const back = opener;
 	opener = null;
 	void nextTick(() => {
@@ -98,14 +177,18 @@ export function closePanel() {
 	});
 }
 
-/** A file that is gone, such as a deleted document: the panel closes if it shows it. */
+/** A file that is gone, such as a deleted document: returns to Sources if opened from there, else closes. */
 export function closeFile(url: string) {
-	if (current.value?.type === "file" && current.value.file.url === url) closePanel();
+	if (current.value?.type !== "file" || current.value.file.url !== url) return;
+	if (backItem.value) returnToSources();
+	else closePanel();
 }
 
-/** A deleted document: the panel closes if it shows its Details. */
+/** A deleted document: returns to Sources if opened from there, else closes. */
 export function closeDocumentDetails(documentId: string) {
-	if (current.value?.type === "details" && current.value.details.document.id === documentId) closePanel();
+	if (current.value?.type !== "details" || current.value.details.document.id !== documentId) return;
+	if (backItem.value) returnToSources();
+	else closePanel();
 }
 
 /** PDFs, CSV and TSV files, text, Markdown and JSON, and the image types that browsers show. Other files open as a link. */

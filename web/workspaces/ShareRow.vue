@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Avatar } from "frappe-ui";
+import { avatarTheme } from "../avatar-theme";
 
 /**
  * One person or team in Share (ShareDialog.vue, and its stand-in in WorkspaceDialogPlaceholder.vue),
@@ -24,7 +25,7 @@ defineProps<{ avatar?: string; icon?: string; name: string; email?: string; owne
 		>
 			<span :class="[icon, 'size-3']" />
 		</span>
-		<Avatar v-else :label="avatar" size="sm" class="shrink-0" />
+		<Avatar v-else :label="avatar" :theme="avatarTheme(avatar ?? name)" size="sm" class="shrink-0" />
 		<div class="min-w-0 flex-1 text-sm sm:flex sm:items-baseline sm:gap-1.5">
 			<p class="truncate sm:max-w-[60%] sm:shrink-0" :class="muted ? 'text-ink-gray-6' : 'text-ink-gray-8'">{{ name }}</p>
 			<p v-if="email" class="truncate text-ink-gray-6" :title="email">{{ email }}</p>

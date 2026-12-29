@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as PonderConfig from "../config.ts";
+import { DEFAULT_DOCUMENT_MB, DEFAULT_FILE_MB } from "../../shared/file-size.ts";
 
 /**
  * App-wide settings that admins change on /admin: one row in `settings`. On the first
@@ -44,6 +45,10 @@ export type AppSettings = {
 	schedulesEnabled: boolean;
 	/** The most Schedules one person may have, paused ones too (Schedules.create). */
 	maxSchedulesPerUser: number;
+	/** The largest file people can upload, in MB (shared/file-size.ts). */
+	maxFileMb: number;
+	/** The largest PDF a workspace takes, in MB (shared/file-size.ts). */
+	maxDocumentMb: number;
 };
 
 export const AUTO_COST_TIERS = ["low", "medium", "high"] as const;
@@ -76,6 +81,8 @@ const SettingsRow = Schema.Struct({
 	auto_cost_tier: Schema.Literals(AUTO_COST_TIERS),
 	schedules_enabled: Schema.Boolean,
 	max_schedules_per_user: Schema.Number,
+	max_file_mb: Schema.Number,
+	max_document_mb: Schema.Number,
 });
 
 export class Settings extends Context.Service<
@@ -96,6 +103,8 @@ export class Settings extends Context.Service<
 		readonly setSchedulesEnabled: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
 		/** Within MAX_SCHEDULES_RANGE: the route checks it. Schedules a person has above it stay. */
 		readonly setMaxSchedulesPerUser: (max: number, by: string) => Effect.Effect<void, SqlError>;
+		readonly setMaxFileMb: (mb: number, by: string) => Effect.Effect<void, SqlError>;
+		readonly setMaxDocumentMb: (mb: number, by: string) => Effect.Effect<void, SqlError>;
 	}
 >()("ponder/settings/Settings") {}
 
@@ -103,6 +112,7 @@ const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
 	const config = yield* PonderConfig.PonderConfig;
 	const cached = yield* Ref.make(Option.none<{ settings: AppSettings; at: number }>());
+	const saves = yield* Ref.make(0);
 
 	const migrate = Effect.gen(function* () {
 		yield* sql`
@@ -127,13 +137,15 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table settings add column if not exists schedules_enabled boolean not null default true`;
 		yield* sql`alter table settings add column if not exists org_daily_credits integer`;
 		yield* sql`alter table settings add column if not exists max_schedules_per_user integer not null default ${sql.literal(String(DEFAULT_MAX_SCHEDULES_PER_USER))}`;
+		yield* sql`alter table settings add column if not exists max_file_mb integer not null default ${sql.literal(String(DEFAULT_FILE_MB))}`;
+		yield* sql`alter table settings add column if not exists max_document_mb integer not null default ${sql.literal(String(DEFAULT_DOCUMENT_MB))}`;
 	});
 
 	const findSettings = SqlSchema.findOneOption({
 		Request: Schema.Void,
 		Result: SettingsRow,
 		execute: () => sql`select default_daily_credits, credits_per_usd, org_daily_credits, pdf_text_on_server, compaction_model, title_model, suggestions_model, suggestions_use_chat_model, auto_cost_tier,
-			schedules_enabled, max_schedules_per_user from settings where id = 1`,
+			schedules_enabled, max_schedules_per_user, max_file_mb, max_document_mb from settings where id = 1`,
 	});
 
 	// No span of its own: every reply reads the settings, nearly always from the cache.
@@ -141,6 +153,7 @@ const make = Effect.gen(function* () {
 		const now = yield* Clock.currentTimeMillis;
 		const known = yield* Ref.get(cached);
 		if (Option.isSome(known) && now - known.value.at < CACHE_MS) return known.value.settings;
+		const savesBefore = yield* Ref.get(saves);
 		// The row is made by migrate, before the server answers. Without it, or with a value
 		// that does not decode, the database is not Ponder's: a defect.
 		const row = yield* findSettings(undefined).pipe(Effect.flatMap(Effect.fromOption), Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die }));
@@ -156,12 +169,15 @@ const make = Effect.gen(function* () {
 			autoCostTier: row.auto_cost_tier,
 			schedulesEnabled: row.schedules_enabled,
 			maxSchedulesPerUser: row.max_schedules_per_user,
+			maxFileMb: row.max_file_mb,
+			maxDocumentMb: row.max_document_mb,
 		};
-		yield* Ref.set(cached, Option.some({ settings, at: yield* Clock.currentTimeMillis }));
+		// A save made while this read ran may be newer than the row read, so it is not kept.
+		if ((yield* Ref.get(saves)) === savesBefore) yield* Ref.set(cached, Option.some({ settings, at: yield* Clock.currentTimeMillis }));
 		return settings;
 	});
 
-	const forget = Ref.set(cached, Option.none());
+	const forget = Effect.andThen(Ref.update(saves, (count) => count + 1), Ref.set(cached, Option.none()));
 
 	const update = Effect.fn("Settings.update")(function* (settings: CreditSettings, by: string) {
 		yield* sql`
@@ -216,7 +232,17 @@ const make = Effect.gen(function* () {
 		yield* forget;
 	});
 
-	return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setTitleModel, setSuggestionsModel, setSuggestionsUseChatModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser });
+	const setMaxFileMb = Effect.fn("Settings.setMaxFileMb")(function* (mb: number, by: string) {
+		yield* sql`update settings set max_file_mb = ${mb}, updated_by = ${by}, updated_at = now() where id = 1`;
+		yield* forget;
+	});
+
+	const setMaxDocumentMb = Effect.fn("Settings.setMaxDocumentMb")(function* (mb: number, by: string) {
+		yield* sql`update settings set max_document_mb = ${mb}, updated_by = ${by}, updated_at = now() where id = 1`;
+		yield* forget;
+	});
+
+	return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setTitleModel, setSuggestionsModel, setSuggestionsUseChatModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser, setMaxFileMb, setMaxDocumentMb });
 });
 
 export const layer = Layer.effect(Settings, make);

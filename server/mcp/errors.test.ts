@@ -3,7 +3,7 @@
  * sign-in (401) or may pass by themselves. The failure a server or the network gave is the
  * cause of a ConnectorFailed, and is read from there.
  */
-import { UnauthorizedError } from "@ai-sdk/mcp";
+import { SdkErrorCode, SdkHttpError, UnauthorizedError } from "@modelcontextprotocol/client";
 import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import { ConnectorFailed, ConnectorProblem, describeError, isTransient, isUnauthorized, NeedsSignIn, sdkFailure } from "./errors.ts";
@@ -30,14 +30,17 @@ describe("connector errors", () => {
 
 	it("knows a refused sign-in or key", () => {
 		assert.isTrue(isUnauthorized(failed(new UnauthorizedError())));
+		assert.isTrue(isUnauthorized(failed(new SdkHttpError(SdkErrorCode.ClientHttpAuthentication, "auth failed", { status: 401 }))));
 		assert.isTrue(isUnauthorized(failed(new Error("HTTP 401"))));
 		assert.isTrue(isUnauthorized(failed(new Error("Request failed", { cause: new Error("Unauthorized") }))));
+		assert.isFalse(isUnauthorized(failed(new SdkHttpError(SdkErrorCode.SendFailed, "forbidden", { status: 403 }))));
 		assert.isFalse(isUnauthorized(failed(new Error("HTTP 403"))));
 		assert.isFalse(isUnauthorized(new NeedsSignIn()));
 	});
 
 	it("knows a failure that may pass by itself", () => {
 		assert.isTrue(isTransient(failed(new Cause.TimeoutError())));
+		assert.isTrue(isTransient(failed(new SdkHttpError(SdkErrorCode.SendFailed, "bad gateway", { status: 502 }))));
 		assert.isTrue(isTransient(failed(new Error("HTTP 503"))));
 		assert.isTrue(isTransient(failed(new Error("fetch failed", { cause: new Error("ECONNRESET") }))));
 		assert.isFalse(isTransient(failed(new Error("HTTP 401"))));

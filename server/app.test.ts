@@ -28,6 +28,7 @@ import * as PonderConfig from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
 import type * as EmailSettings from "./email/EmailSettings.ts";
 import * as Files from "./files.ts";
+import { fileBytes } from "../shared/file-size.ts";
 import * as InternalControl from "./internal-control.ts";
 import * as RateLimits from "./limits/RateLimits.ts";
 import * as Memory from "./memory.ts";
@@ -90,6 +91,8 @@ const SETTINGS: Settings.AppSettings = {
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
 	orgDailyCredits: null,
+	maxFileMb: 10,
+	maxDocumentMb: 10,
 };
 const MODELS: Models.Pickable = { models: [{ id: "m/one", name: "One", provider: "p", description: "d", readsPdf: true }], defaultModel: "m/one" };
 const LOGO = { data: Buffer.from("<svg/>"), mediaType: "image/svg+xml", version: 4 };
@@ -121,12 +124,17 @@ function install(stubs: Stubs = {}) {
 			logo: (theme) => Effect.succeed(theme === "light" ? Option.some(LOGO) : Option.none()),
 		}),
 		stub(SignInProviders.SignInProviders, { active: Effect.succeed({ version: 1, microsoft: Option.none(), email: true }) }),
-		stub(Accounts.Accounts, { roleOf: () => Effect.succeed("user" as const), isAdmin: () => Effect.succeed(true) }),
+		stub(Accounts.Accounts, {
+			onboarding: { seen: () => Effect.succeed(["chat", "org", "team"]), dismiss: () => Effect.void },
+			roleOf: () => Effect.succeed("user" as const),
+			isAdmin: () => Effect.succeed(true),
+		}),
 		stub(AdminActions.AdminActions, { ...stubs.adminActions }),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.none()) }),
 		stub(Credits.Credits, {
 			status: () => Effect.succeed(CREDITS),
-			request: (asker, origin) => Effect.as(called("requestCredits", asker.id, origin), { ...CREDITS, request: { status: "pending" as const, createdAt: "2026-12-06T10:00:00.000Z", credits: null } }),
+			request: (asker, origin) =>
+				Effect.as(called("requestCredits", asker.id, origin), { ...CREDITS, request: { status: "pending" as const, createdAt: "2026-12-06T10:00:00.000Z", credits: null } }),
 			...stubs.credits,
 		}),
 		stub(Settings.Settings, { get: Effect.succeed(SETTINGS) }),
@@ -276,6 +284,7 @@ describe("the app", () => {
 	describe("the session check", () => {
 		it("answers 401 on every other /api route to someone not signed in", async () => {
 			install({ signedIn: false });
+			assert.strictEqual((await call("PUT", "/api/me/onboarding", { area: "chat" })).status, 401);
 			for (const path of ["/api/me", "/api/threads", "/api/admin/me", "/api/connectors", "/api/nothing"]) {
 				assert.deepStrictEqual(await call("GET", path).then(({ status, body }) => [status, body]), [401, { error: "Sign in first." }], path);
 			}
@@ -298,9 +307,17 @@ describe("the app", () => {
 			});
 		});
 
+		it("only accepts onboarding choices available to the signed-in person", async () => {
+			install();
+			const path = "/api/me/onboarding";
+			assert.strictEqual((await call("PUT", path, { area: "unknown" })).status, 400);
+			assert.strictEqual((await call("PUT", path, { area: "team" })).status, 403);
+			assert.strictEqual((await call("PUT", path, { area: "chat" })).status, 200);
+		});
+
 		it("answers the features, the models and the skills, without the instructions", async () => {
 			install();
-			assert.deepStrictEqual((await call("GET", "/api/features")).body, { python: true });
+			assert.deepStrictEqual((await call("GET", "/api/features")).body, { python: true, maxFileMb: 10, maxDocumentMb: 10 });
 			assert.deepStrictEqual((await call("GET", "/api/models")).body, MODELS);
 			assert.deepStrictEqual((await call("GET", "/api/skills")).body, { skills: [{ name: "tone", description: "Write plainly." }] });
 		});
@@ -319,7 +336,10 @@ describe("the app", () => {
 
 		it("refuses a second request and one with credits left", async () => {
 			install({ credits: { request: () => Effect.fail(new Credits.AlreadyAsked()) } });
-			assert.deepStrictEqual(await call("POST", "/api/credits/request").then(({ status, body }) => [status, body]), [409, { error: "You asked already. The admins have not answered yet." }]);
+			assert.deepStrictEqual(await call("POST", "/api/credits/request").then(({ status, body }) => [status, body]), [
+				409,
+				{ error: "You asked already. The admins have not answered yet." },
+			]);
 			install({ credits: { request: () => Effect.fail(new Credits.CreditsLeft()) } });
 			assert.deepStrictEqual(await call("POST", "/api/credits/request").then(({ status, body }) => [status, body]), [400, { error: "You still have credits for today." }]);
 		});
@@ -361,7 +381,10 @@ describe("the app", () => {
 
 		it("answers 429 to too many searches", async () => {
 			install({ limits: { search: 5 } });
-			assert.deepStrictEqual(await call("GET", "/api/threads/search?q=x").then(({ status, body }) => [status, body]), [429, { error: "Too many requests. Try again in 5 seconds." }]);
+			assert.deepStrictEqual(await call("GET", "/api/threads/search?q=x").then(({ status, body }) => [status, body]), [
+				429,
+				{ error: "Too many requests. Try again in 5 seconds." },
+			]);
 		});
 
 		it("renames a thread, to at most 120 characters, and answers 404 for another's", async () => {
@@ -498,7 +521,11 @@ describe("the app", () => {
 				[() => Effect.fail(new Replies.TooManyReplies()), 429, "You have too many replies in progress. Try again in a moment."],
 				[() => Effect.fail(new Replies.ThreadNotYours({ threadId: "t2" })), 404, '{"error":"Not found"}'],
 				[() => Effect.fail(new Workspaces.WorkspaceNotFound({ workspaceId: "w9" })), 404, "This workspace was not found."],
-				[() => Effect.fail(new Replies.WorkspaceAccessLost({ threadId: "t1" })), 403, "You no longer have access to this chat's workspace. You can read this chat, but not send in it."],
+				[
+					() => Effect.fail(new Replies.WorkspaceAccessLost({ threadId: "t1" })),
+					403,
+					"You no longer have access to this chat's workspace. You can read this chat, but not send in it.",
+				],
 			];
 			for (const [start, status, body] of cases) {
 				install({ replies: { start } });
@@ -553,7 +580,7 @@ describe("the app", () => {
 
 		it("answers 413 to a file over 10 MB, before the service sees it", async () => {
 			install();
-			const answer = await upload(withFile(new Uint8Array(Files.MAX_FILE_BYTES + 128 * 1024)));
+			const answer = await upload(withFile(new Uint8Array(fileBytes(SETTINGS.maxFileMb) + 128 * 1024)));
 			assert.deepStrictEqual([answer.status, await answer.json()], [413, { error: "That file is larger than 10 MB." }]);
 			assert.deepStrictEqual(calls, []);
 		});
@@ -632,7 +659,10 @@ describe("the app", () => {
 				const { status, headers, body } = await call("GET", "/api/admin/email");
 				const id = headers.get("X-Request-Id");
 				assert.deepStrictEqual([status, body], [500, { error: "Something went wrong. Try again.", requestId: id }]);
-				assert.deepStrictEqual(logged.mock.calls.map((args: unknown[]) => args[0]), [`request failed: GET /api/admin/email [${id}]:`]);
+				assert.deepStrictEqual(
+					logged.mock.calls.map((args: unknown[]) => args[0]),
+					[`request failed: GET /api/admin/email [${id}]:`],
+				);
 			} finally {
 				logged.mockRestore();
 			}
@@ -654,11 +684,13 @@ describe.skipIf(!base)("the routes that read Postgres", () => {
 		await client.query(`create schema ${schema}`);
 		await client.query(`create table ${schema}.charged_runs ("user" text, created_at timestamptz, model text, function_id text, cost_usd numeric)`);
 		await client.query(`insert into ${schema}.charged_runs values ('ana', now(), 'm/one', null, 0.012), ('bob', now(), 'm/one', null, 5)`);
-		await client.query(`create table ${schema}.threads (id text, owner text, title text, updated_at timestamptz, messages jsonb, search tsvector, deleted_at timestamptz)`);
+		await client.query(
+			`create table ${schema}.threads (id text, owner text, title text, first_text text, updated_at timestamptz, messages jsonb, search tsvector, deleted_at timestamptz)`,
+		);
 		await client.query(
 			`insert into ${schema}.threads values
-				('t1', 'ana', 'Garden plans', now(), '[{"role":"user","parts":[{"type":"text","text":"Which tomatoes grow best in shade?"}]}]', to_tsvector('simple', 'Garden plans tomatoes shade')),
-				('t2', 'bob', 'Tomatoes too', now(), '[]', to_tsvector('simple', 'tomatoes'))`,
+				('t1', 'ana', 'Garden plans', 'Which tomatoes grow best in shade?', now(), '[{"role":"user","parts":[{"type":"text","text":"Which tomatoes grow best in shade?"}]}]', to_tsvector('simple', 'Garden plans tomatoes shade')),
+				('t2', 'bob', 'Tomatoes too', null, now(), '[]', to_tsvector('simple', 'tomatoes'))`,
 		);
 		await client.end();
 	});
@@ -673,7 +705,10 @@ describe.skipIf(!base)("the routes that read Postgres", () => {
 	it("finds the person's own chats by the start of a word", async () => {
 		install({ database: "test" });
 		const { body } = await call<{ threads: { id: string; title: string; excerpt: string }[] }>("GET", "/api/threads/search?q=tomat");
-		assert.deepStrictEqual(body.threads.map((thread) => [thread.id, thread.title]), [["t1", "Garden plans"]]);
+		assert.deepStrictEqual(
+			body.threads.map((thread) => [thread.id, thread.title]),
+			[["t1", "Garden plans"]],
+		);
 	});
 
 	it("answers the person's own credit usage", async () => {

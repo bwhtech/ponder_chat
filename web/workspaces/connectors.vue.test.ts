@@ -7,94 +7,113 @@ import type { WorkspaceConnectorView } from "../../shared/connectors";
 const stubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
 	const slotted = (name: string, tag = "div") =>
-		vue.defineComponent({ name, inheritAttrs: false, setup: (_, { slots }) => () => vue.h(tag, { "data-stub": name }, slots.default?.()) });
+		vue.defineComponent({
+			name,
+			inheritAttrs: false,
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h(tag, { "data-stub": name }, slots.default?.()),
+		});
 	const Button = vue.defineComponent({
 		name: "Button",
 		props: { label: { type: String, default: "" }, type: { type: String, default: "button" }, disabled: Boolean, loading: Boolean },
 		emits: ["click"],
-		setup: (props, { slots, emit, attrs }) => () =>
-			vue.h(
-				"button",
-				{
-					type: props.type,
-					"data-stub": "Button",
-					"data-slot": attrs["data-slot"],
-					"aria-label": attrs["aria-label"],
-					disabled: props.disabled,
-					onClick: () => emit("click"),
-				},
-				[props.label, slots.default?.()],
-			),
+		setup:
+			(props, { slots, emit, attrs }) =>
+			() =>
+				vue.h(
+					"button",
+					{
+						type: props.type,
+						"data-stub": "Button",
+						"data-slot": attrs["data-slot"],
+						"aria-label": attrs["aria-label"],
+						disabled: props.disabled,
+						onClick: () => emit("click"),
+					},
+					[props.label, slots.default?.()],
+				),
 	});
 	const Switch = vue.defineComponent({
 		name: "Switch",
 		props: { modelValue: Boolean },
 		emits: ["update:modelValue"],
-		setup: (props, { emit, attrs }) => () =>
-			vue.h("input", {
-				type: "checkbox",
-				"data-stub": "Switch",
-				"aria-label": attrs["aria-label"],
-				checked: props.modelValue,
-				onChange: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).checked),
-			}),
+		setup:
+			(props, { emit, attrs }) =>
+			() =>
+				vue.h("input", {
+					type: "checkbox",
+					"data-stub": "Switch",
+					"aria-label": attrs["aria-label"],
+					checked: props.modelValue,
+					onChange: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).checked),
+				}),
 	});
 	const Dialog = vue.defineComponent({
 		name: "Dialog",
 		props: { open: Boolean, title: { type: String, default: "" }, description: { type: String, default: "" } },
 		emits: ["update:open"],
-		setup: (props, { slots }) => () =>
-			props.open
-				? vue.h("div", { "data-stub": "Dialog", role: "dialog" }, [
-						props.title ? vue.h("h3", props.title) : null,
-						props.description ? vue.h("p", props.description) : null,
-						slots.default?.(),
-					])
-				: null,
+		setup:
+			(props, { slots }) =>
+			() =>
+				props.open
+					? vue.h("div", { "data-stub": "Dialog", role: "dialog" }, [
+							props.title ? vue.h("h3", props.title) : null,
+							props.description ? vue.h("p", props.description) : null,
+							slots.default?.(),
+						])
+					: null,
 	});
 	const TextInput = vue.defineComponent({
 		name: "TextInput",
 		props: { modelValue: { type: String, default: "" }, type: { type: String, default: "text" }, disabled: Boolean },
 		emits: ["update:modelValue"],
-		setup: (props, { emit, attrs }) => () =>
-			vue.h("input", {
-				type: props.type,
-				value: props.modelValue,
-				disabled: props.disabled,
-				"aria-label": attrs["aria-label"],
-				placeholder: attrs.placeholder,
-				onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value),
-			}),
+		setup:
+			(props, { emit, attrs }) =>
+			() =>
+				vue.h("input", {
+					type: props.type,
+					value: props.modelValue,
+					disabled: props.disabled,
+					"aria-label": attrs["aria-label"],
+					placeholder: attrs.placeholder,
+					onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value),
+				}),
 	});
 	const Select = vue.defineComponent({
 		name: "Select",
 		props: { modelValue: { type: String, default: "" }, options: { type: Array as () => { label: string; value: string }[], default: () => [] } },
 		emits: ["update:modelValue"],
-		setup: (props, { emit, attrs }) => () =>
-			vue.h(
-				"select",
-				{
-					value: props.modelValue,
-					"aria-label": attrs["aria-label"],
-					onChange: (event: Event) => emit("update:modelValue", (event.target as HTMLSelectElement).value),
-				},
-				props.options.map((opt) => vue.h("option", { value: opt.value }, opt.label)),
-			),
+		setup:
+			(props, { emit, attrs }) =>
+			() =>
+				vue.h(
+					"select",
+					{
+						value: props.modelValue,
+						"aria-label": attrs["aria-label"],
+						onChange: (event: Event) => emit("update:modelValue", (event.target as HTMLSelectElement).value),
+					},
+					props.options.map((opt) => vue.h("option", { value: opt.value }, opt.label)),
+				),
 	});
 	const FormControl = vue.defineComponent({
 		name: "FormControl",
 		props: { modelValue: { type: String, default: "" }, label: { type: String, default: "" }, error: { type: String, default: "" }, type: { type: String, default: "text" } },
 		emits: ["update:modelValue"],
-		setup: (props, { emit }) => () =>
-			vue.h("label", { "data-stub": "FormControl", "data-error": props.error }, [
-				props.label,
-				vue.h("input", {
-					type: props.type === "select" ? "text" : props.type,
-					value: props.modelValue,
-					"data-field": props.label,
-					onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value),
-				}),
-			]),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("label", { "data-stub": "FormControl", "data-error": props.error }, [
+					props.label,
+					vue.h("input", {
+						type: props.type === "select" ? "text" : props.type,
+						value: props.modelValue,
+						"data-field": props.label,
+						onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value),
+					}),
+				]),
 	});
 	const Alert = vue.defineComponent({
 		name: "Alert",
@@ -103,13 +122,15 @@ const stubs = await vi.hoisted(async () => {
 			description: { type: String, default: "" },
 			primaryAction: { type: Object as () => { label: string; onClick?: () => void }, default: undefined },
 		},
-		setup: (props, { slots }) => () =>
-			vue.h("div", { "data-stub": "Alert", role: "alert" }, [
-				props.title,
-				props.description,
-				props.primaryAction ? vue.h("button", { type: "button", onClick: props.primaryAction.onClick }, props.primaryAction.label) : null,
-				slots.default?.(),
-			]),
+		setup:
+			(props, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Alert", role: "alert" }, [
+					props.title,
+					props.description,
+					props.primaryAction ? vue.h("button", { type: "button", onClick: props.primaryAction.onClick }, props.primaryAction.label) : null,
+					slots.default?.(),
+				]),
 	});
 	const ErrorMessage = vue.defineComponent({
 		name: "ErrorMessage",
@@ -117,31 +138,41 @@ const stubs = await vi.hoisted(async () => {
 		setup: (props) => () => (props.message ? vue.h("p", { "data-stub": "ErrorMessage", role: "alert" }, props.message) : null),
 	});
 	type Option = { label: string; onClick: () => void };
+	type Group = { group: string; options: Option[] };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
-		props: { options: { type: Array as () => Option[], default: () => [] } },
-		setup: (props, { slots }) => () =>
-			vue.h("div", { "data-stub": "Dropdown" }, [
-				slots.default?.(),
-				...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
-			]),
+		props: { options: { type: Array as () => (Option | Group)[], default: () => [] } },
+		setup:
+			(props, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Dropdown" }, [
+					slots.default?.(),
+					...props.options
+						.flatMap((item) => ("options" in item ? item.options : [item]))
+						.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+				]),
 	});
 	const Tooltip = vue.defineComponent({
 		name: "Tooltip",
-		setup: (_, { slots }) => () => vue.h("span", { "data-stub": "Tooltip" }, slots.default?.()),
+		setup:
+			(_, { slots }) =>
+			() =>
+				vue.h("span", { "data-stub": "Tooltip" }, slots.default?.()),
 	});
 	const Password = vue.defineComponent({
 		name: "Password",
 		props: { modelValue: { type: String, default: "" } },
 		emits: ["update:modelValue"],
-		setup: (props, { emit, attrs }) => () =>
-			vue.h("input", {
-				type: "password",
-				value: props.modelValue,
-				"aria-label": attrs["aria-label"],
-				placeholder: attrs.placeholder,
-				onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value),
-			}),
+		setup:
+			(props, { emit, attrs }) =>
+			() =>
+				vue.h("input", {
+					type: "password",
+					value: props.modelValue,
+					"aria-label": attrs["aria-label"],
+					placeholder: attrs.placeholder,
+					onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value),
+				}),
 	});
 	function debounce<Args extends unknown[]>(fn: (...args: Args) => void) {
 		const wrapped = (...args: Args) => fn(...args);
@@ -156,7 +187,8 @@ const mocks = vi.hoisted(() => ({
 	addWorkspaceConnector: vi.fn<(...args: unknown[]) => Promise<WorkspaceConnectorView>>(),
 	updateWorkspaceConnector: vi.fn<(...args: unknown[]) => Promise<WorkspaceConnectorView>>(),
 	authenticateWorkspaceHeaders: vi.fn<(...args: unknown[]) => Promise<WorkspaceConnectorView>>(),
-	authenticateWorkspaceOAuth: vi.fn<(workspaceId: string, connector: WorkspaceConnectorView, callbacks?: { onUpdated?: (fresh: WorkspaceConnectorView[]) => void }) => Promise<boolean>>(),
+	authenticateWorkspaceOAuth:
+		vi.fn<(workspaceId: string, connector: WorkspaceConnectorView, callbacks?: { onUpdated?: (fresh: WorkspaceConnectorView[]) => void }) => Promise<boolean>>(),
 	changeWorkspaceConnectorSettings: vi.fn<(...args: unknown[]) => Promise<WorkspaceConnectorView>>(),
 	refreshWorkspaceConnector: vi.fn<(...args: unknown[]) => Promise<WorkspaceConnectorView>>(),
 	confirmDisconnectWorkspaceConnector: vi.fn<(...args: unknown[]) => Promise<WorkspaceConnectorView | null>>(),
@@ -273,12 +305,12 @@ describe("WorkspaceConnectors", () => {
 		expect(member.text()).not.toContain("to authenticate");
 		expect(member.text()).not.toContain("mcp.linear.app");
 		expect(member.text()).not.toContain("mcp.jira.example");
-		expect(member.find("[data-slot=connector-auth-btn]").text()).toContain("Authenticate");
+		expect(member.find("[data-slot=connector-auth-btn]").text()).toContain("Connect");
 		expect(member.find("[data-slot=connector-meta]").text()).toBe("Sign-in ended");
 		expect(member.find("[data-option='Edit connector']").exists()).toBe(false);
 		expect(member.find("[data-option='Remove from workspace']").exists()).toBe(false);
 
-		// Clicking Authenticate triggers OAuth popup and updates connectors on completion.
+		// Clicking Connect triggers OAuth popup and updates connectors on completion.
 		const connectedOAuth = connector({
 			...oauthItem,
 			status: "connected",
@@ -295,7 +327,7 @@ describe("WorkspaceConnectors", () => {
 		expect(mocks.authenticateWorkspaceOAuth).toHaveBeenCalledTimes(1);
 		expect(member.emitted("changed")?.[0]?.[0]).toEqual([connectedOAuth]);
 
-		// Once connected, Authenticate is replaced by the enable Switch with no host or tool count clutter.
+		// Once connected, Connect is replaced by the enable Switch with no host or tool count clutter.
 		await member.setProps({ connectors: [connectedOAuth] });
 		await nextTick();
 		expect(member.find("[data-slot=connector-auth-btn]").exists()).toBe(false);
@@ -327,7 +359,10 @@ describe("WorkspaceConnectors", () => {
 		await flushPromises();
 		expect(mocks.changeWorkspaceConnectorSettings).toHaveBeenCalledWith("w-1", "wc-1", { enabled: false });
 
-		const refreshed = { ...item, tools: [...item.tools, { name: "create", title: "Create", description: null, readOnly: false, rule: "ask" as const, modelName: "tracker__create" }] };
+		const refreshed = {
+			...item,
+			tools: [...item.tools, { name: "create", title: "Create", description: null, readOnly: false, rule: "ask" as const, modelName: "tracker__create" }],
+		};
 		mocks.refreshWorkspaceConnector.mockResolvedValueOnce(refreshed);
 		await wrapper.get("[data-option='Refresh tools']").trigger("click");
 		await flushPromises();
@@ -421,10 +456,7 @@ describe("AddSharedConnectorDialog", () => {
 
 		await wrapper.get("form").trigger("submit");
 		await flushPromises();
-		expect(mocks.addWorkspaceConnector).toHaveBeenCalledWith(
-			"w-1",
-			expect.objectContaining({ name: "Linear", url: "https://mcp.linear.app/mcp", auth: "oauth" }),
-		);
+		expect(mocks.addWorkspaceConnector).toHaveBeenCalledWith("w-1", expect.objectContaining({ name: "Linear", url: "https://mcp.linear.app/mcp", auth: "oauth" }));
 		expect(wrapper.emitted("saved")?.[0]?.[0]).toEqual(added);
 		expect(wrapper.text()).toContain("Authenticate now");
 

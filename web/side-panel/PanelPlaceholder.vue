@@ -5,6 +5,7 @@ import TextColumn from "./TextColumn.vue";
 import TextLines from "./TextLines.vue";
 import { computed, onMounted } from "vue";
 import { ARTIFACT_LOOK, FILE_LOOK, panelStandIn } from "./look";
+import { count } from "../numbers";
 import PdfPagesPlaceholder from "./PdfPagesPlaceholder.vue";
 import { closePanel, fileKind, panelItem } from "./panel";
 import DocumentDetailsPlaceholder from "../workspaces/DocumentDetailsPlaceholder.vue";
@@ -24,12 +25,54 @@ const header = computed(() => {
 	if (item?.type === "artifact") {
 		const artifact = item.artifact.value;
 		// The look's label is the kind's name ("Slides"): the panel's is the title.
-		return { title: artifact.title || "Untitled", meta: "", ...ARTIFACT_LOOK[artifact.kind], label: artifact.title || "Untitled", inset: artifact.kind === "slides", kind: artifact.kind };
+		return {
+			title: artifact.title || "Untitled",
+			meta: "",
+			...ARTIFACT_LOOK[artifact.kind],
+			label: artifact.title || "Untitled",
+			inset: artifact.kind === "slides",
+			kind: artifact.kind,
+		};
 	}
 	if (item?.type === "details") {
 		// As header.ts draws a document's Details, with Log beside Close.
 		const { name, mediaType } = item.details.document;
 		return { title: name, label: `Details of “${name}”`, meta: "Details", ...FILE_LOOK[fileKind(mediaType, name) ?? "text"], inset: false, kind: "details" as const };
+	}
+	if (item?.type === "sources") {
+		const count = item.sources.documents().length;
+		return {
+			title: "Sources",
+			label: item.sources.workspaceName ? `Sources in “${item.sources.workspaceName}”` : "Sources",
+			meta: count > 0 ? count.toLocaleString() : "",
+			icon: "lucide-files",
+			ink: "text-ink-gray-6",
+			inset: false,
+			kind: "sources" as const,
+		};
+	}
+	if (item?.type === "chats") {
+		const count = item.chats.chats().length;
+		return {
+			title: "Your chats",
+			label: item.chats.workspaceName ? `Chats in “${item.chats.workspaceName}”` : "Your chats",
+			meta: count > 0 ? count.toLocaleString() : "",
+			icon: "lucide-message-circle",
+			ink: "text-ink-gray-6",
+			inset: false,
+			kind: "chats" as const,
+		};
+	}
+	if (item?.type === "reply-sources") {
+		return {
+			title: "Sources of this reply",
+			label: "Sources of this reply",
+			meta: count(item.reply.total),
+			icon: "lucide-globe",
+			ink: "text-ink-gray-6",
+			inset: false,
+			kind: "sources" as const,
+		};
 	}
 	if (item?.type === "page") {
 		// As header.ts draws the page that an answer cites.
@@ -49,7 +92,7 @@ onMounted(() => (panelStandIn.shown = true));
 			data-slot="side-panel"
 			:aria-label="header.label"
 			aria-busy="true"
-			class="fixed inset-0 z-30 flex flex-col bg-surface-base pt-[env(safe-area-inset-top)] lg:static lg:z-auto lg:w-[clamp(380px,46vw,880px)] lg:shrink-0 lg:border-l lg:border-outline-gray-1 lg:pt-0"
+			class="fixed inset-0 z-30 flex flex-col bg-surface-base pt-[env(safe-area-inset-top)] lg:static lg:z-auto lg:min-w-0 lg:flex-1 lg:pt-0"
 		>
 			<header class="flex min-h-12 shrink-0 items-center gap-2 border-b border-outline-gray-1 pl-4 pr-2 sm:pl-5">
 				<span :class="[header.icon, header.ink, 'size-4 shrink-0']" aria-hidden="true" />
@@ -64,7 +107,7 @@ onMounted(() => (panelStandIn.shown = true));
 				<DocumentDetailsPlaceholder v-if="header.kind === 'details'" />
 				<PdfPagesPlaceholder v-else-if="header.kind === 'pdf'" />
 				<TablePlaceholder v-else-if="header.kind === 'table'" />
-				<TextColumn v-else-if="header.kind === 'text' || header.kind === 'document'"><TextLines /></TextColumn>
+				<TextColumn v-else-if="header.kind === 'text' || header.kind === 'document' || header.kind === 'sources' || header.kind === 'chats'"><TextLines /></TextColumn>
 				<div v-else-if="header.kind === 'slides'" class="p-4 sm:p-6"><Skeleton class="aspect-video w-full rounded-4" /></div>
 				<!-- An image appears centred and a web page fills the panel: neither has a skeleton, so lines would only flash. -->
 			</div>

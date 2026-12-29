@@ -2,6 +2,7 @@
 import { Button } from "frappe-ui";
 import { defineAsyncComponent, onBeforeUnmount, watch } from "vue";
 import { loadMe, me, meError } from "./account";
+import { brandName } from "./brand";
 import { dialogsWanted, loadDialogs } from "./dialogs";
 import { loadToasts, toastsWanted } from "./toasts";
 import { loadModels } from "./models";
@@ -41,7 +42,7 @@ watch(
 
 <template>
 	<ToastsHost v-if="toastsWanted" />
-	<EmptyState v-if="me === undefined && meError" icon="lucide-wifi-off" title="Can't reach Ponder" :body="meError" alert class="h-dvh bg-surface-base">
+	<EmptyState v-if="me === undefined && meError" icon="lucide-wifi-off" :title="`Can't reach ${brandName}`" :body="meError" alert class="h-dvh bg-surface-base">
 		<Button label="Try again" @click="retry" />
 	</EmptyState>
 	<div v-else-if="me === undefined" class="h-dvh bg-surface-base" aria-busy="true" />

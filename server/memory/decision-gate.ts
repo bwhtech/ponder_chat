@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -25,8 +25,20 @@ import type { ExtractInput, Gate } from "./extract.ts";
 const QUESTIONS_PATH = new URL("./gate.json", import.meta.url);
 const THRESHOLD = 0.5;
 
+/** Cached by mtime so edits take effect without re-reading or re-parsing on every turn. */
+let cachedGate: { mtimeMs: number; raw: string; parsed: unknown } | undefined;
+
+async function loadGateFile() {
+	const { mtimeMs } = await stat(QUESTIONS_PATH);
+	if (cachedGate && cachedGate.mtimeMs === mtimeMs) return cachedGate;
+	const raw = await readFile(QUESTIONS_PATH, "utf8");
+	cachedGate = { mtimeMs, raw, parsed: JSON.parse(raw) };
+	return cachedGate;
+}
+
 /** The file ships with the code: a failure to read it is a bug, a defect. */
-export const readGateQuestions = Effect.promise(() => readFile(QUESTIONS_PATH, "utf8"));
+export const readGateQuestions = Effect.promise(() => loadGateFile().then((entry) => entry.raw));
+const readParsedGateQuestions = Effect.promise(() => loadGateFile().then((entry) => entry.parsed));
 
 // The Decisions API's answer, leniently: what is missing or of another shape is left out,
 // as the old `body.answers?.save?.noul` read it.
@@ -60,7 +72,7 @@ export const makeDecisionGate = Effect.gen(function* () {
 		const started = yield* Clock.currentTimeMillis;
 		// The turn is data: it goes in `state`, apart from the questions.
 		const state = { saved_memories: existing.map((m) => m.text), person_said: turn.user, assistant_replied: turn.assistant };
-		const questions = JSON.parse(yield* readGateQuestions);
+		const questions = yield* readParsedGateQuestions;
 		const request = HttpClientRequest.post(endpoint).pipe(
 			HttpClientRequest.setHeader("Authorization", `Bearer ${yield* keys.key}`),
 			HttpClientRequest.bodyJsonUnsafe({ model, state, questions, provider: OpenRouter.privateRoutingBody }),
@@ -68,7 +80,10 @@ export const makeDecisionGate = Effect.gen(function* () {
 		const response = yield* client
 			.execute(request)
 			.pipe(Effect.catchTags({ HttpClientError: (error) => Effect.fail(new MemoryGateFailed({ model, problem: requestProblem(error), cause: error })) }));
-		const body = yield* response.json.pipe(Effect.flatMap(Schema.decodeUnknownEffect(DecisionsAnswer)), Effect.orElseSucceed(() => NO_ANSWER));
+		const body = yield* response.json.pipe(
+			Effect.flatMap(Schema.decodeUnknownEffect(DecisionsAnswer)),
+			Effect.orElseSucceed(() => NO_ANSWER),
+		);
 		const save = body.answers?.save?.noul;
 		const refuse = body.answers?.refuse?.noul;
 		if (response.status < 200 || response.status >= 300 || typeof save !== "number") {

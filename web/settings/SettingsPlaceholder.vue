@@ -7,7 +7,7 @@ import MemoryRowsSkeleton from "./MemoryRowsSkeleton.vue";
 import TeamRowsSkeleton from "./TeamRowsSkeleton.vue";
 import TrashRowsSkeleton from "./TrashRowsSkeleton.vue";
 import PanelHeader from "./PanelHeader.vue";
-import { MEMORY_INTRO, MEMORY_TABS, SCHEDULES_INTRO, SETTINGS_TABS, settings, TRASH_INTRO, USAGE_INTRO, type SettingsTab } from "./state";
+import { CONNECTORS_INTRO, MEMORY_INTRO, MEMORY_TABS, SCHEDULES_INTRO, SETTINGS_TABS, settings, TRASH_INTRO, USAGE_INTRO, type SettingsTab } from "./state";
 import UsageSkeleton from "./UsageSkeleton.vue";
 import UsageToday from "./UsageToday.vue";
 
@@ -32,7 +32,9 @@ function pick(tab: SettingsTab) {
 			data-orientation="vertical"
 			class="relative flex h-[100dvh] min-h-0 w-screen flex-col overflow-hidden sm:h-[min(860px,calc(100vh-8rem))] sm:min-h-[560px] sm:w-auto sm:flex-row"
 		>
-			<div class="flex max-h-[38vh] w-full shrink-0 flex-col overflow-y-auto border-b border-outline-gray-1 bg-surface-sidebar p-2 sm:max-h-none sm:w-[220px] sm:border-b-0 sm:border-r">
+			<div
+				class="flex max-h-[38vh] w-full shrink-0 flex-col overflow-y-auto border-b border-outline-gray-1 bg-surface-sidebar p-2 sm:max-h-none sm:w-[220px] sm:border-b-0 sm:border-r"
+			>
 				<div class="space-y-4">
 					<div class="[&>div:first-child]:text-xs-medium">
 						<div class="flex h-7 items-center px-2 text-base text-ink-gray-5">Settings</div>
@@ -118,7 +120,7 @@ function pick(tab: SettingsTab) {
 					</div>
 				</template>
 				<template v-else>
-					<PanelHeader title="Connectors" description="Apps that Ponder can use for you." />
+					<PanelHeader title="Connectors" :description="CONNECTORS_INTRO" />
 					<div class="min-h-0 flex-1 overflow-hidden px-4 pb-16 sm:px-12">
 						<div class="divide-y divide-outline-gray-1" aria-label="Loading connectors">
 							<div v-for="n in 3" :key="n" class="flex items-center gap-3 py-3">

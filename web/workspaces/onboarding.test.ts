@@ -1,5 +1,6 @@
 import type { WorkspaceConnectorView } from "../../shared/connectors";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { DEFAULT_APP_NAME, setAppName } from "../brand";
 import type { WorkspaceDocument } from "./documents";
 import { accessIcon, isShared, sharedWith } from "./access";
 import { setupSteps } from "./onboarding";
@@ -111,6 +112,21 @@ describe("a new workspace's setup steps", () => {
 		expect(setupSteps(workspace({ access: "edit", canShare: true })).map((step) => step.key)).toEqual(["instructions", "documents", "connectors", "people"]);
 		expect(setupSteps(workspace({ access: "ask", canShare: false }))).toEqual([]);
 	});
+
+	it("uses the configured white-label app name in setup card descriptions", () => {
+		setAppName("BWH AI");
+		const descriptions = setupSteps(workspace()).map((step) => [step.key, step.description]);
+		expect(descriptions).toEqual([
+			["instructions", "Tell BWH AI how to answer here."],
+			["documents", "Add files for BWH AI to answer from."],
+			["connectors", "Give BWH AI access to your tools."],
+			["people", "Invite people to this workspace."],
+		]);
+	});
+});
+
+afterEach(() => {
+	setAppName(DEFAULT_APP_NAME);
 });
 
 describe("who can use a workspace, in a word and an icon", () => {

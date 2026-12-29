@@ -44,6 +44,7 @@ const connection = (overrides: Partial<Connection> = {}): Connection => ({
 	serverInfo: { name: "linear" },
 	icon: null,
 	tools: [tool("search"), tool("create", false)],
+	skills: [],
 	toolsCheckedAt: new Date(),
 	toolRules: {},
 	lastError: null,
@@ -108,6 +109,7 @@ function fakeStore(w: World) {
 		setStatus: (id, status, lastError) => record("setStatus", id, status, lastError),
 		setLastError: (id, lastError) => record("setLastError", id, lastError),
 		saveTools: (id) => record("saveTools", id),
+		saveSkill: (id, skill) => record("saveSkill", id, skill.uri),
 		markUsed: (id) => record("markUsed", id),
 		updateConnection: (id, _userId, patch) =>
 			Effect.map(record("update", id, patch), () => {
@@ -128,16 +130,22 @@ function fakeClients(w: World) {
 		inspect: (target) =>
 			Effect.suspend(() => {
 				w.log.push(["inspect", target.url, target.headers, Boolean(target.oauth)]);
-				return w.inspectError ? Effect.fail(w.inspectError as ConnectorFailed) : Effect.succeed({ tools: [tool("search")], serverInfo: { name: "srv" }, icons: [] });
+				return w.inspectError ? Effect.fail(w.inspectError as ConnectorFailed) : Effect.succeed({ tools: [tool("search")], skills: [], serverInfo: { name: "srv" }, icons: [] });
 			}),
-		targetFor: (found) => (w.targetError ? Effect.fail(w.targetError as NeedsSignIn) : Effect.succeed({ url: found.url, transport: found.transport, headers: { Authorization: "Bearer t" } })),
+		targetFor: (found) =>
+			w.targetError ? Effect.fail(w.targetError as NeedsSignIn) : Effect.succeed({ url: found.url, transport: found.transport, headers: { Authorization: "Bearer t" } }),
 		call: () => w.callResult ?? unused,
+		readSkill: (_connection, skill) => Effect.succeed({ skill, file: { uri: skill.uri, bytes: new Uint8Array(), text: "Body", verified: true, body: "Body" } }),
 		forget: (id) => Effect.sync(() => void w.log.push(["forget", id])),
 	});
 }
 
 function fakeOAuth(w: World) {
-	const draftSignIn: SignIn = { connectionId: null, sharedConnectorId: null, secret: { redirectUrl: "r", credentials: {}, draft: { name: "Notion", url: "https://notion.example/mcp", transport: "http", oauthClientId: "cid" } } };
+	const draftSignIn: SignIn = {
+		connectionId: null,
+		sharedConnectorId: null,
+		secret: { redirectUrl: "r", credentials: {}, draft: { name: "Notion", url: "https://notion.example/mcp", transport: "http", oauthClientId: "cid" } },
+	};
 	return ConnectorOAuth.ConnectorOAuth.of({
 		startSignIn: (input) => Effect.sync(() => (w.log.push(["startSignIn", input.connectionId, input.credentials]), "https://auth.example/authorize")),
 		finishSignIn: (input) =>
@@ -151,7 +159,9 @@ function fakeOAuth(w: World) {
 				];
 				w.log.push(["urls", urls]);
 				const credentials: Credentials = { tokens: { access_token: "a", token_type: "bearer" } };
-				return input.state === "existing" ? { connectionId: "c1", draft: undefined, shared: undefined, credentials } : { connectionId: null, draft: draftSignIn.secret.draft, shared: undefined, credentials };
+				return input.state === "existing"
+					? { connectionId: "c1", draft: undefined, shared: undefined, credentials }
+					: { connectionId: null, draft: draftSignIn.secret.draft, shared: undefined, credentials };
 			}),
 		background: () => {
 			throw new Error("unused");
@@ -161,7 +171,7 @@ function fakeOAuth(w: World) {
 	});
 }
 
-const edge = { hosts: ["localhost:3500"], privateNetworksAllowed: false, now: () => 0, discover: async () => undefined };
+const edge = { hosts: ["localhost:3500"], now: () => 0 };
 
 function fakeGuard(fetcher: typeof fetch = () => Promise.reject(new Error("no fetch")), privateNetworksAllowed = true) {
 	return NetGuard.NetGuard.of({
@@ -201,7 +211,8 @@ describe("Connectors.addConnector", () => {
 	it.effect("refuses an address, a duplicate, headers that are not valid, a secret without its id, and a key server without a key", () => {
 		const w = world();
 		return Effect.gen(function* () {
-			const add = (input: Partial<Connectors.NewConnector>) => problemOf(Connectors.Connectors.use((service) => service.addConnector("u1", "http://localhost:3500", newConnector(input))));
+			const add = (input: Partial<Connectors.NewConnector>) =>
+				problemOf(Connectors.Connectors.use((service) => service.addConnector("u1", "http://localhost:3500", newConnector(input))));
 			assert.strictEqual(yield* add({ url: "https://bad.example" }), "address");
 			assert.strictEqual(yield* add({ headers: [{ name: "Bad Name", value: "v" }] }), "header-name");
 			assert.strictEqual(yield* add({ headers: [{ name: "Host", value: "v" }] }), "header-reserved");
@@ -219,7 +230,10 @@ describe("Connectors.addConnector", () => {
 			const service = yield* Connectors.Connectors;
 			const added = yield* service.addConnector("u1", "o", newConnector({ auth: "headers", headers: [{ name: "X-Key", value: " k " }] }));
 			assert.isTrue("connector" in added);
-			assert.deepStrictEqual(w.log.find(([kind]) => kind === "insert"), ["insert", "linear_2", { headers: { "X-Key": "k" } }]);
+			assert.deepStrictEqual(
+				w.log.find(([kind]) => kind === "insert"),
+				["insert", "linear_2", { headers: { "X-Key": "k" } }],
+			);
 			w.insertFails = true;
 			assert.strictEqual(yield* problemOf(service.addConnector("u1", "o", newConnector())), "duplicate");
 		}).pipe(Effect.provide(connectorsLayer(w)));
@@ -244,7 +258,7 @@ describe("Connectors.signInAgain", () => {
 			assert.strictEqual(yield* problemOf(service.signInAgain("u1", "o", "c1")), "no-sign-in");
 			assert.strictEqual(yield* problemOf(service.signInAgain("u1", "o", "missing")), "not-found");
 			yield* service.signInAgain("u1", "o", "o1");
-			assert.deepStrictEqual(w.log.at(-1), ["startSignIn", "o1", { headers: { "X-Old": "1" }, client: undefined, clientIsDynamic: undefined, authServer: undefined }]);
+			assert.deepStrictEqual(w.log.at(-1), ["startSignIn", "o1", { headers: { "X-Old": "1" }, client: undefined, clientIsDynamic: undefined, discoveryState: undefined }]);
 			w.unreadable = true;
 			yield* service.signInAgain("u1", "o", "o1");
 			assert.deepStrictEqual(w.log.at(-1), ["startSignIn", "o1", {}]);
@@ -259,7 +273,10 @@ describe("Connectors.completeSignIn", () => {
 		return Effect.gen(function* () {
 			const service = yield* Connectors.Connectors;
 			assert.deepStrictEqual(yield* service.completeSignIn("u1", { state: "existing", code: "x" }), { id: "c1" });
-			assert.deepStrictEqual(w.log.find(([kind]) => kind === "urls"), ["urls", ["https://notion.example/mcp", undefined, "https://mcp.example.com/mcp", undefined]]);
+			assert.deepStrictEqual(
+				w.log.find(([kind]) => kind === "urls"),
+				["urls", ["https://notion.example/mcp", undefined, "https://mcp.example.com/mcp", undefined]],
+			);
 			assert.isTrue(w.log.some(([kind, id]) => kind === "saveCredentials" && id === "c1"));
 			assert.deepStrictEqual(yield* service.completeSignIn("u1", { state: "draft", code: "x" }), { id: "new" });
 			assert.deepStrictEqual(w.log.find(([kind, url]) => kind === "inspect" && url === "https://notion.example/mcp")?.[3], true);
@@ -294,12 +311,21 @@ describe("Connectors.changeConnector", () => {
 		return Effect.gen(function* () {
 			const service = yield* Connectors.Connectors;
 			yield* service.changeConnector("u1", "c1", { headers: [{ name: "X-Key", value: "new" }] });
-			assert.deepStrictEqual(w.log.find(([kind]) => kind === "inspect"), ["inspect", "https://mcp.example.com/mcp", { "X-Key": "new" }, false]);
-			assert.deepStrictEqual(w.log.find(([kind]) => kind === "saveCredentials"), ["saveCredentials", "c1", { headers: { "X-Key": "new" } }, { status: "connected" }]);
+			assert.deepStrictEqual(
+				w.log.find(([kind]) => kind === "inspect"),
+				["inspect", "https://mcp.example.com/mcp", { "X-Key": "new" }, false],
+			);
+			assert.deepStrictEqual(
+				w.log.find(([kind]) => kind === "saveCredentials"),
+				["saveCredentials", "c1", { headers: { "X-Key": "new" } }, { status: "connected" }],
+			);
 			w.log.length = 0;
 			w.unreadable = true;
 			yield* service.changeConnector("u1", "o1", { headers: [] });
-			assert.deepStrictEqual(w.log.find(([kind]) => kind === "saveCredentials"), ["saveCredentials", "o1", { headers: undefined }, { status: "connected" }]);
+			assert.deepStrictEqual(
+				w.log.find(([kind]) => kind === "saveCredentials"),
+				["saveCredentials", "o1", { headers: undefined }, { status: "connected" }],
+			);
 		}).pipe(Effect.provide(connectorsLayer(w)));
 	});
 
@@ -360,66 +386,52 @@ describe("ConnectorOAuth", () => {
 	const oauthLayer = (w: World, fetcher: typeof fetch, privateNetworksAllowed = true, env: Record<string, string> = {}) =>
 		ConnectorOAuth.layer.pipe(
 			Layer.provide(
-				Layer.mergeAll(Layer.succeed(ConnectorStore.ConnectorStore, fakeStore(w)), Layer.succeed(NetGuard.NetGuard, fakeGuard(fetcher, privateNetworksAllowed)), PonderConfig.layerFromEnv(env)),
+				Layer.mergeAll(
+					Layer.succeed(ConnectorStore.ConnectorStore, fakeStore(w)),
+					Layer.succeed(NetGuard.NetGuard, fakeGuard(fetcher, privateNetworksAllowed)),
+					PonderConfig.layerFromEnv(env),
+				),
 			),
 			Layer.provideMerge(quiet),
 		);
 	const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 	it("keeps the verifier, the client and the tokens as the SDK asks", async () => {
-		const credentials: Credentials = { client: { client_id: "dyn" }, clientIsDynamic: true, tokens: { access_token: "a", token_type: "bearer" }, authServer: { issuer: "i", authorizationServerUrl: "u", tokenEndpoint: "t" } as Credentials["authServer"] };
+		const credentials: Credentials = {
+			client: { client_id: "dyn" },
+			clientIsDynamic: true,
+			tokens: { access_token: "a", token_type: "bearer" },
+			discoveryState: { authorizationServerUrl: "https://auth.example" },
+		};
 		const provider = new ConnectorOAuth.OAuthProvider(credentials, { redirectUrl: "https://cb" }, edge);
 		assert.throws(() => provider.codeVerifier(), "This sign-in has no code verifier.");
-		assert.isTrue(provider.isClientInformationDynamicallyRegistered());
 		await provider.invalidateCredentials("verifier");
 		assert.isDefined(provider.credentials.tokens);
-		await provider.invalidateCredentials("tokens", { tokens: { access_token: "other", token_type: "bearer" } });
-		assert.isDefined(provider.credentials.tokens, "other tokens leave these alone");
+		await provider.invalidateCredentials("discovery");
+		assert.isUndefined(provider.credentials.discoveryState);
 		await provider.invalidateCredentials("all");
 		assert.deepStrictEqual(provider.credentials, { clientIsDynamic: true });
 	});
 
+	it("stamping issuer onto a pre-registered app does not mark it dynamic", async () => {
+		const credentials: Credentials = { client: { client_id: "own", client_secret: "sec" } };
+		const provider = new ConnectorOAuth.OAuthProvider(credentials, { redirectUrl: "https://cb" }, edge);
+		await provider.saveClientInformation({ client_id: "own", client_secret: "sec", issuer: "https://auth.example" });
+		assert.isUndefined(provider.credentials.clientIsDynamic);
+		await provider.invalidateCredentials("client");
+		assert.strictEqual(provider.credentials.client?.client_id, "own");
+	});
+
 	it("refuses an authorization server that is not on https or is on a private network", async () => {
-		const provider = new ConnectorOAuth.OAuthProvider({}, { redirectUrl: "https://cb" }, edge);
-		const rejection = (promise: Promise<void>) => promise.then(() => "resolved", (error: unknown) => (error instanceof Error ? error.message : String(error)));
-		assert.strictEqual(await rejection(provider.validateAuthorizationServerURL("https://mcp.example", "http://auth.example")), "The server's sign-in is not on https.");
-		assert.strictEqual(await rejection(provider.validateAuthorizationServerURL("https://mcp.example", "https://10.0.0.1/")), "That address is on a private network.");
-		await provider.validateAuthorizationServerURL("https://mcp.example", "https://auth.example/");
-	});
-
-	it.effect("finds an authorization server's metadata for a person's own app, by each address the SDK tries", () => {
-		const asked: string[] = [];
-		const fetcher: typeof fetch = async (input) => {
-			const url = String(input);
-			asked.push(new URL(url).pathname);
-			if (url.includes("oauth-authorization-server")) return new Response("nope", { status: 404 });
-			if (url.endsWith("/.well-known/openid-configuration/tenant")) return new Response("not json", { status: 200 });
-			return json({ issuer: "https://auth.example/tenant", token_endpoint: "https://auth.example/token" });
-		};
-		return Effect.gen(function* () {
-			const oauth = yield* ConnectorOAuth.ConnectorOAuth;
-			const provider = oauth.unsaved({ client: { client_id: "own", client_secret: "s" } }, "https://cb");
-			yield* Effect.promise(() => provider.validateAuthorizationServerURL("https://mcp.example", "https://auth.example/tenant/"));
-			assert.deepStrictEqual(asked, ["/.well-known/oauth-authorization-server/tenant", "/.well-known/openid-configuration/tenant", "/tenant/.well-known/openid-configuration"]);
-			assert.deepStrictEqual(provider.authorizationServerInformation(), { issuer: "https://auth.example/tenant", authorizationServerUrl: "https://auth.example/tenant/", tokenEndpoint: "https://auth.example/token" });
-		}).pipe(Effect.provide(oauthLayer(world(), fetcher)));
-	});
-
-	it.effect("gives no metadata when the server has none, and a problem when nothing answers", () => {
-		let reachable = true;
-		const fetcher: typeof fetch = async () => {
-			if (!reachable) throw new TypeError("fetch failed");
-			return json({ issuer: "only an issuer" });
-		};
-		return Effect.gen(function* () {
-			const oauth = yield* ConnectorOAuth.ConnectorOAuth;
-			const provider = oauth.unsaved({ client: { client_id: "own", client_secret: "s" } }, "https://cb");
-			yield* Effect.promise(() => provider.validateAuthorizationServerURL("https://mcp.example", "https://auth.example/"));
-			assert.isUndefined(provider.authorizationServerInformation());
-			reachable = false;
-			const failed = yield* Effect.promise(() => provider.validateAuthorizationServerURL("https://mcp.example", "https://auth.example/").then(() => undefined, (error: unknown) => error));
-			assert.instanceOf(failed, ConnectorProblem);
-		}).pipe(Effect.provide(oauthLayer(world(), fetcher)));
+		const fetchFn = ConnectorOAuth.guardedAuthFetch(fakeGuard(async () => new Response("ok"), false));
+		const rejection = (promise: Promise<Response>) =>
+			promise.then(
+				() => "resolved",
+				(error: unknown) => (error instanceof Error ? error.message : String(error)),
+			);
+		assert.strictEqual(await rejection(fetchFn("http://auth.example/.well-known/oauth-authorization-server")), "The server's sign-in is not on https.");
+		assert.strictEqual(await rejection(fetchFn("https://10.0.0.1/.well-known/oauth-authorization-server")), "That address is on a private network.");
+		assert.strictEqual((await fetchFn("https://auth.example/.well-known/oauth-authorization-server")).status, 200);
 	});
 
 	it.effect("ends a sign-in that expired, or whose connection was removed meanwhile", () => {
@@ -427,7 +439,9 @@ describe("ConnectorOAuth", () => {
 		return Effect.gen(function* () {
 			const oauth = yield* ConnectorOAuth.ConnectorOAuth;
 			const finish = (url: string | undefined) =>
-				Effect.map(Effect.flip(oauth.finishSignIn({ userId: "u1", state: "s", code: "c", url: () => Effect.succeed(url) })), (error) => (error instanceof ConnectorProblem ? error.reason : String(error)));
+				Effect.map(Effect.flip(oauth.finishSignIn({ userId: "u1", state: "s", code: "c", url: () => Effect.succeed(url) })), (error) =>
+					error instanceof ConnectorProblem ? error.reason : String(error),
+				);
 			assert.strictEqual(yield* finish("https://mcp.example"), "sign-in-expired");
 			w.signIn = Option.some({ connectionId: "c1", sharedConnectorId: null, secret: { redirectUrl: "r", credentials: {} } });
 			assert.strictEqual(yield* finish(undefined), "removed-during-sign-in");
@@ -446,17 +460,41 @@ describe("ConnectorOAuth", () => {
 		}).pipe(Effect.provide(oauthLayer(world(), () => Promise.reject(new Error("no fetch"))))),
 	);
 
-	const tokenServer = (token: string): typeof fetch => async (input) => {
-		const url = new URL(String(input));
-		if (url.pathname === "/.well-known/oauth-authorization-server") {
-			return json({ issuer: "https://mcp.example.com", authorization_endpoint: "https://mcp.example.com/authorize", token_endpoint: "https://mcp.example.com/token", response_types_supported: ["code"], code_challenge_methods_supported: ["S256"] });
-		}
-		if (url.pathname === "/token") return json({ access_token: token, token_type: "bearer" });
-		return new Response("not found", { status: 404 });
-	};
+	const tokenServer =
+		(token: string): typeof fetch =>
+		async (input) => {
+			const url = new URL(String(input));
+			if (url.pathname === "/.well-known/oauth-authorization-server") {
+				return json({
+					issuer: "https://mcp.example.com",
+					authorization_endpoint: "https://mcp.example.com/authorize",
+					token_endpoint: "https://mcp.example.com/token",
+					response_types_supported: ["code"],
+					code_challenge_methods_supported: ["S256"],
+				});
+			}
+			if (url.pathname === "/token") return json({ access_token: token, token_type: "bearer" });
+			return new Response("not found", { status: 404 });
+		};
 
 	it.effect("ends a sign-in whose server gave no token", () => {
-		const w = world({ signIn: Option.some({ connectionId: "c1", sharedConnectorId: null, secret: { redirectUrl: "https://cb", verifier: "v".repeat(43), credentials: { client: { client_id: "cid" }, authServer: { issuer: "https://mcp.example.com", authorizationServerUrl: "https://mcp.example.com/", tokenEndpoint: "https://mcp.example.com/token" } } } }) });
+		const discoveryState = {
+			authorizationServerUrl: "https://mcp.example.com",
+			authorizationServerMetadata: {
+				issuer: "https://mcp.example.com",
+				authorization_endpoint: "https://mcp.example.com/authorize",
+				token_endpoint: "https://mcp.example.com/token",
+				response_types_supported: ["code"],
+				code_challenge_methods_supported: ["S256"],
+			},
+		};
+		const w = world({
+			signIn: Option.some({
+				connectionId: "c1",
+				sharedConnectorId: null,
+				secret: { redirectUrl: "https://cb", verifier: "v".repeat(43), credentials: { client: { client_id: "cid", issuer: "https://mcp.example.com" }, discoveryState } },
+			}),
+		});
 		return Effect.gen(function* () {
 			const oauth = yield* ConnectorOAuth.ConnectorOAuth;
 			const error = yield* Effect.flip(oauth.finishSignIn({ userId: "u1", state: "s", code: "c", url: () => Effect.succeed("https://mcp.example.com/mcp") }));
@@ -469,7 +507,13 @@ describe("ConnectorOAuth", () => {
 		const fetcher: typeof fetch = async (input) => {
 			const url = new URL(String(input));
 			if (url.pathname === "/.well-known/oauth-authorization-server") {
-				return json({ issuer: "https://mcp.example.com", authorization_endpoint: "https://mcp.example.com/authorize", token_endpoint: "https://mcp.example.com/token", response_types_supported: ["code"], code_challenge_methods_supported: ["S256"] });
+				return json({
+					issuer: "https://mcp.example.com",
+					authorization_endpoint: "https://mcp.example.com/authorize",
+					token_endpoint: "https://mcp.example.com/token",
+					response_types_supported: ["code"],
+					code_challenge_methods_supported: ["S256"],
+				});
 			}
 			if (url.pathname === "/token") return json({ access_token: "", token_type: "bearer" });
 			return new Response("not found", { status: 404 });
@@ -559,5 +603,27 @@ describe("ConnectorOAuth", () => {
 			assert.strictEqual(new URL(ownAuth).searchParams.get("client_id"), "own-app");
 			assert.strictEqual(registered.length, 2);
 		}).pipe(Effect.provide(oauthLayer(w, fetcher, true, { PONDER_HOSTS: "chat.example.com,127.0.0.1:3500,localhost:3500" })));
+	});
+});
+
+describe("Connectors.readConnectorSkill", () => {
+	it.effect("reads a connector skill with provenance and guards off/missing connections", () => {
+		const skill = {
+			uri: "skill://design/SKILL.md",
+			frontmatter: { name: "design", description: "UI rules" },
+			resources: [{ uri: "skill://design/SKILL.md", digest: `sha256:${"a".repeat(64)}`, size: 4 }],
+		};
+		const w = world({
+			connections: [connection({ id: "off", enabled: false, skills: [skill] }), connection({ id: "c1", skills: [skill] })],
+		});
+		return Effect.gen(function* () {
+			const service = yield* Connectors.Connectors;
+			assert.strictEqual(yield* service.readConnectorSkill("missing", skill.uri, undefined, "u1"), "This connector was removed.");
+			assert.strictEqual(yield* service.readConnectorSkill("off", skill.uri, undefined, "u1"), "Linear is turned off in Settings, Connectors.");
+			assert.strictEqual(yield* service.readConnectorSkill("c1", "skill://other/SKILL.md", undefined, "u1"), "Linear no longer lists that skill.");
+			const loaded = yield* service.readConnectorSkill("c1", skill.uri, undefined, "u1");
+			assert.include(loaded, '<connector-skill connector="linear" skill="linear/design">');
+			assert.include(loaded, "Body");
+		}).pipe(Effect.provide(connectorsLayer(w)));
 	});
 });

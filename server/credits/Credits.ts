@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
@@ -47,6 +48,9 @@ export type CreditStatus = {
 	orgLimitReached?: true;
 };
 
+/** Lean credit check for the chat hot path, without the UI-only credit request lookup. */
+export type CreditCheck = Omit<CreditStatus, "request">;
+
 /** The person who asks for more credits (POST /api/credits/request): who they are, for the admins' alert. */
 export type Asker = { id: string; name: string | null | undefined; email: string };
 
@@ -69,7 +73,23 @@ export class CreditsLeft extends Schema.TaggedError<CreditsLeft>()("CreditsLeft"
 const SpentRow = Schema.Struct({ usd: Schema.Number });
 const OwnRow = Schema.Struct({ daily_credits: Schema.Number });
 const DailyCreditsRow = Schema.Struct({ email: Schema.String, daily_credits: Schema.Number, updated_at: Schema.Date });
-const UserSince = Schema.Struct({ user: Schema.String, since: Schema.Date });
+const UserDaySince = Schema.Struct({ user: Schema.String, day: Schema.String, since: Schema.Date });
+const CheckRow = Schema.Struct({
+	usd: Schema.Number,
+	daily_credits: Schema.NullOr(Schema.Number),
+	extra: Schema.Number,
+});
+const StatusRow = Schema.Struct({
+	usd: Schema.Number,
+	daily_credits: Schema.NullOr(Schema.Number),
+	extra: Schema.Number,
+	req_status: Schema.NullOr(Schema.Literals(["pending", "approved", "declined"])),
+	req_created_at: Schema.NullOr(Schema.Date),
+	req_credits: Schema.NullOr(Schema.Number),
+});
+
+/** Short-TTL cache for organisation-wide daily spend, updated write-through on model finishes. */
+const ORG_SPENT_CACHE_MS = 5_000;
 
 export type DailyCredits = typeof DailyCreditsRow.Type;
 
@@ -80,6 +100,10 @@ export class Credits extends Context.Service<
 		readonly migrate: Effect.Effect<void, SqlError>;
 		/** The person's credits for today, by the clock. */
 		readonly status: (user: string) => Effect.Effect<CreditStatus, SqlError>;
+		/** Lean credit check for starting or continuing replies: skips the UI-only credit request query. */
+		readonly check?: (user: string) => Effect.Effect<CreditCheck, SqlError>;
+		/** Write-through update for the cached org daily spend after a charged call finishes. */
+		readonly addOrgSpend?: (usd: number) => Effect.Effect<void>;
 		/**
 		 * Asks the admins for more credits: records the request and sends them an alert, with
 		 * a link to /admin at `origin`. The person's credits after it.
@@ -112,12 +136,32 @@ const make = Effect.gen(function* () {
 		yield* extraCredits.migrate;
 	});
 
-	const findSpent = SqlSchema.findOne({
-		Request: UserSince,
-		Result: SpentRow,
-		execute: ({ user, since }) => sql`
-			select coalesce(sum(cost_usd), 0)::float8 as usd from charged_runs
-			where "user" = ${user} and created_at >= ${since}`,
+	const findCheck = SqlSchema.findOne({
+		Request: UserDaySince,
+		Result: CheckRow,
+		execute: ({ user, day, since }) => sql`
+			select
+				coalesce((select sum(cost_usd) from charged_runs where "user" = ${user} and created_at >= ${since}), 0)::float8 as usd,
+				(select daily_credits from credit_limits where user_id = ${user}) as daily_credits,
+				coalesce((select sum(credits) from credit_grants where user_id = ${user} and day = ${day}), 0)::int as extra`,
+	});
+	const findStatus = SqlSchema.findOne({
+		Request: UserDaySince,
+		Result: StatusRow,
+		execute: ({ user, day, since }) => sql`
+			select
+				coalesce((select sum(cost_usd) from charged_runs where "user" = ${user} and created_at >= ${since}), 0)::float8 as usd,
+				(select daily_credits from credit_limits where user_id = ${user}) as daily_credits,
+				coalesce((select sum(credits) from credit_grants where user_id = ${user} and day = ${day}), 0)::int as extra,
+				req.status as req_status,
+				req.created_at as req_created_at,
+				req.credits as req_credits
+			from (select 1) as _
+			left join lateral (
+				select status, created_at, credits from credit_requests
+				where user_id = ${user} and (status = 'pending' or decided_at >= ${since})
+				order by created_at desc limit 1
+			) req on true`,
 	});
 	const findOrgSpent = SqlSchema.findOne({
 		Request: Schema.Date,
@@ -137,42 +181,74 @@ const make = Effect.gen(function* () {
 			from credit_limits join users on users.id = credit_limits.user_id order by users.email`,
 	});
 
+	const orgSpentCache = yield* Ref.make(Option.none<{ day: string; usd: number; at: number }>());
+
 	const ownLimit = Effect.fn("Credits.ownLimit")(function* (user: string) {
 		const row = yield* findOwn(user).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		return Option.map(row, (found) => found.daily_credits);
 	});
 
-	const orgSpent = Effect.fn("Credits.orgSpent")(function* (since: Date, creditsPerUsd: number) {
+	const orgSpent = Effect.fn("Credits.orgSpent")(function* (since: Date, day: string, now: number, creditsPerUsd: number) {
+		const cached = yield* Ref.get(orgSpentCache);
+		if (Option.isSome(cached) && cached.value.day === day && now >= cached.value.at && now - cached.value.at < ORG_SPENT_CACHE_MS) {
+			return toCredits(cached.value.usd, creditsPerUsd);
+		}
 		const spent = yield* findOrgSpent(since).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die }));
+		yield* Ref.set(orgSpentCache, Option.some({ day, usd: spent.usd, at: now }));
 		return toCredits(spent.usd, creditsPerUsd);
 	});
 
-	const status = Effect.fn("Credits.status")(function* (user: string) {
-		const { start, day, resetsAt } = utcDay(new Date(yield* Clock.currentTimeMillis));
-		const current = yield* settings.get;
-		const { spent, orgUsed, own, extra, request } = yield* Effect.all(
-			{
-				// A sum always has a row; one that does not decode is not Ponder's database.
-				spent: findSpent({ user, since: start }).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die })),
-				own: ownLimit(user),
-				extra: extraCredits.extraCredits(user, day),
-				request: extraCredits.currentRequest(user, start),
-				orgUsed: current.orgDailyCredits === null ? Effect.succeed(0) : orgSpent(start, current.creditsPerUsd),
-			},
-			{ concurrency: "unbounded" },
+	const addOrgSpend = Effect.fnUntraced(function* (usd: number) {
+		if (!(usd > 0)) return;
+		const { day } = utcDay(new Date(yield* Clock.currentTimeMillis));
+		yield* Ref.update(
+			orgSpentCache,
+			Option.map((entry) => (entry.day === day ? { ...entry, usd: entry.usd + usd } : entry)),
 		);
-		const limit = Option.getOrElse(own, () => current.defaultDailyCredits) + extra;
-		const used = toCredits(spent.usd, current.creditsPerUsd);
+	});
+
+	const compute = (row: typeof CheckRow.Type, orgUsed: number, current: Settings.AppSettings, resetsAt: Date): CreditCheck => {
+		const limit = (row.daily_credits ?? current.defaultDailyCredits) + row.extra;
+		const used = toCredits(row.usd, current.creditsPerUsd);
 		const orgLimitReached = current.orgDailyCredits !== null && orgUsed >= current.orgDailyCredits;
 		return {
 			limit,
 			used,
 			remaining: orgLimitReached ? 0 : Math.max(0, Math.round((limit - used) * 10) / 10),
 			resetsAt: resetsAt.toISOString(),
-			extra,
-			request,
+			extra: row.extra,
 			...(orgLimitReached && { orgLimitReached: true as const }),
-		} satisfies CreditStatus;
+		};
+	};
+
+	const check = Effect.fn("Credits.check")(function* (user: string) {
+		const now = yield* Clock.currentTimeMillis;
+		const { start, day, resetsAt } = utcDay(new Date(now));
+		const current = yield* settings.get;
+		const [row, orgUsed] = yield* Effect.all(
+			[
+				findCheck({ user, day, since: start }).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die })),
+				current.orgDailyCredits === null ? Effect.succeed(0) : orgSpent(start, day, now, current.creditsPerUsd),
+			],
+			{ concurrency: "unbounded" },
+		);
+		return compute(row, orgUsed, current, resetsAt);
+	});
+
+	const status = Effect.fn("Credits.status")(function* (user: string) {
+		const now = yield* Clock.currentTimeMillis;
+		const { start, day, resetsAt } = utcDay(new Date(now));
+		const current = yield* settings.get;
+		const [row, orgUsed] = yield* Effect.all(
+			[
+				findStatus({ user, day, since: start }).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die })),
+				current.orgDailyCredits === null ? Effect.succeed(0) : orgSpent(start, day, now, current.creditsPerUsd),
+			],
+			{ concurrency: "unbounded" },
+		);
+		const request: ExtraCredits.CreditRequest | null =
+			row.req_status !== null && row.req_created_at !== null ? { status: row.req_status, createdAt: row.req_created_at.toISOString(), credits: row.req_credits } : null;
+		return { ...compute(row, orgUsed, current, resetsAt), request } satisfies CreditStatus;
 	});
 
 	const request = Effect.fn("Credits.request")(function* (asker: Asker, origin: string) {
@@ -197,7 +273,7 @@ const make = Effect.gen(function* () {
 				on conflict (user_id) do update set daily_credits = excluded.daily_credits, updated_at = now()`;
 	});
 
-	return Credits.of({ migrate, status, request, ownLimit, listDailyCredits, setDailyCredits });
+	return Credits.of({ migrate, status, check, addOrgSpend, request, ownLimit, listDailyCredits, setDailyCredits });
 });
 
 export const layer = Layer.effect(Credits, make);

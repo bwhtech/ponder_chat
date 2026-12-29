@@ -53,7 +53,7 @@ function summarizerWith(generate: Generate, { chosen = "small/summarizer", windo
 					Settings.Settings,
 					Settings.Settings.of({
 						migrate: Effect.void,
-						get: Effect.succeed({ defaultDailyCredits: 1000, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: chosen, titleModel: Settings.DEFAULT_TITLE_MODEL, suggestionsModel: Settings.DEFAULT_SUGGESTIONS_MODEL, suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10 }),
+						get: Effect.succeed({ defaultDailyCredits: 1000, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: chosen, titleModel: Settings.DEFAULT_TITLE_MODEL, suggestionsModel: Settings.DEFAULT_SUGGESTIONS_MODEL, suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: 10, maxDocumentMb: 10 }),
 						update: () => unused,
 						setOrgDailyCredits: () => unused,
 						setPdfTextOnServer: () => unused,
@@ -64,6 +64,8 @@ function summarizerWith(generate: Generate, { chosen = "small/summarizer", windo
 						setAutoCostTier: () => unused,
 						setSchedulesEnabled: () => unused,
 						setMaxSchedulesPerUser: () => unused,
+						setMaxFileMb: () => unused,
+						setMaxDocumentMb: () => unused,
 					}),
 				),
 			),

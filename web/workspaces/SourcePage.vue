@@ -1,3 +1,31 @@
+<script lang="ts">
+type Mark = { x: number; y: number; w: number; h: number };
+
+const MAX_CACHED_MARKS = 200;
+const quoteMarksCache = new Map<string, Mark[]>();
+
+function quoteMarkKey(workspaceId: string, sourceId: string, page: number, quote: string) {
+	return `${workspaceId}\0${sourceId}\0${page}\0${quote}`;
+}
+
+function cachedMarks(key: string) {
+	const found = quoteMarksCache.get(key);
+	if (!found) return undefined;
+	quoteMarksCache.delete(key);
+	quoteMarksCache.set(key, found);
+	return found;
+}
+
+function storeMarks(key: string, value: Mark[]) {
+	quoteMarksCache.delete(key);
+	quoteMarksCache.set(key, value);
+	if (quoteMarksCache.size > MAX_CACHED_MARKS) {
+		const oldest = quoteMarksCache.keys().next().value;
+		if (oldest !== undefined) quoteMarksCache.delete(oldest);
+	}
+}
+</script>
+
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
 import type { CitedPage } from "../side-panel/panel";
@@ -14,8 +42,6 @@ import { fetchQuoteMarks, sourcePageImage } from "./documents";
  * also in the dark theme, and a theme colour (dark in the dark theme) would hide the words.
  * When the page and its marks are in, the first mark scrolls into view.
  */
-type Mark = { x: number; y: number; w: number; h: number };
-
 const props = defineProps<{ page: CitedPage }>();
 
 const marks = ref<Mark[]>([]);
@@ -23,13 +49,26 @@ const failed = ref(false);
 const loaded = ref(false);
 const sheet = ref<HTMLElement | null>(null);
 
+async function loadQuoteMarks(page: CitedPage, quote: string): Promise<Mark[]> {
+	const key = quoteMarkKey(page.workspaceId, page.sourceId, page.page, quote);
+	const hit = cachedMarks(key);
+	if (hit) return hit;
+	try {
+		const found = await fetchQuoteMarks(page.workspaceId, page.sourceId, page.page, quote);
+		storeMarks(key, found);
+		return found;
+	} catch {
+		return [];
+	}
+}
+
 watch(
 	() => props.page,
 	async (page) => {
 		marks.value = [];
 		failed.value = false;
 		loaded.value = false;
-		const found = await Promise.all(page.quotes.map((quote) => fetchQuoteMarks(page.workspaceId, page.sourceId, page.page, quote).catch((): Mark[] => [])));
+		const found = await Promise.all(page.quotes.map((quote) => loadQuoteMarks(page, quote)));
 		// Another citation opened meanwhile.
 		if (page !== props.page) return;
 		marks.value = found.flat();
@@ -57,7 +96,13 @@ async function revealFirstMark() {
 	<div class="flex min-h-full flex-col items-center gap-3 p-4 sm:p-6" data-slot="source-page">
 		<p v-if="failed" class="py-10 text-p-sm text-ink-gray-6">This page can't be shown. The document may have been removed.</p>
 		<div v-else ref="sheet" class="relative w-full max-w-3xl overflow-hidden rounded-4 bg-surface-white shadow-sm">
-			<img :src="sourcePageImage(page.workspaceId, page.sourceId, page.page)" :alt="`Page ${page.page} of ${page.sourceName}`" class="block w-full" @load="onLoad" @error="failed = true" />
+			<img
+				:src="sourcePageImage(page.workspaceId, page.sourceId, page.page)"
+				:alt="`Page ${page.page} of ${page.sourceName}`"
+				class="block w-full"
+				@load="onLoad"
+				@error="failed = true"
+			/>
 			<span
 				v-for="(mark, index) in marks"
 				:key="index"
@@ -67,6 +112,8 @@ async function revealFirstMark() {
 				aria-hidden="true"
 			/>
 		</div>
-		<blockquote v-for="(quote, index) in page.quotes" :key="index" class="w-full max-w-3xl border-l-2 border-outline-gray-2 pl-3 text-p-sm text-ink-gray-6">“{{ quote }}”</blockquote>
+		<blockquote v-for="(quote, index) in page.quotes" :key="index" class="w-full max-w-3xl border-l-2 border-outline-gray-2 pl-3 text-p-sm text-ink-gray-6">
+			“{{ quote }}”
+		</blockquote>
 	</div>
 </template>

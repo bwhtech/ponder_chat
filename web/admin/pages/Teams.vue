@@ -9,7 +9,7 @@ import TeamFormDialog from "../components/TeamFormDialog.vue";
 import EmptyState from "../../EmptyState.vue";
 import { count, plural } from "../../numbers";
 import { isMobile } from "../lib/viewport";
-import { scope } from "../store";
+import { guideTeams, scope } from "../store";
 
 /**
  * Teams (server/teams/Teams.ts): named groups of people, such as HR. Org admins see every
@@ -28,6 +28,7 @@ async function load() {
 		const data = await unwrap(admin.teams.$get());
 		if (mine !== asked) return;
 		teams.value = data.teams;
+		if (!orgAdmin.value) guideTeams.value = data.teams;
 		status.value = { kind: "loaded" };
 	} catch (e) {
 		if (mine !== asked) return;
@@ -78,7 +79,6 @@ const creating = ref(false);
 	</PageHeader>
 
 	<div class="mx-auto w-full max-w-5xl px-3 pb-16 pt-4 sm:px-5 md:pt-6">
-
 		<div v-if="teams.length" class="flex pb-3">
 			<TextInput v-model="search" type="search" placeholder="Search" aria-label="Search teams" class="w-full md:ml-auto md:w-60">
 				<template #prefix><span class="lucide-search size-4 text-ink-gray-5" aria-hidden="true" /></template>
@@ -102,7 +102,10 @@ const creating = ref(false);
 		</List>
 
 		<!-- Desktop: a table. A row is a link stretched under the row. -->
-		<div v-else-if="status.kind !== 'error' && (loading || rows.length)" class="scroll-fade-x scrollbar-thin -mx-3 overflow-x-auto [--scroll-fade-range:24px] [--scroll-fade-size:24px]">
+		<div
+			v-else-if="status.kind !== 'error' && (loading || rows.length)"
+			class="scroll-fade-x scrollbar-thin -mx-3 overflow-x-auto [--scroll-fade-range:24px] [--scroll-fade-size:24px]"
+		>
 			<List :columns="['minmax(14rem,1fr)', '7rem', '7rem', '7rem']" :row-height="60" class="min-w-[40rem] list-row-px-3">
 				<ListHeader>
 					<ListHeaderCell>Team</ListHeaderCell>

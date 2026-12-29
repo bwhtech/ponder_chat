@@ -43,9 +43,9 @@ export class NoOne extends Schema.TaggedError<NoOne>()("NoOne", {}) {
 }
 
 /** The last admin can't become a user. */
-export class LastAdmin extends Schema.TaggedError<LastAdmin>()("LastAdmin", {}) {
+export class LastAdmin extends Schema.TaggedError<LastAdmin>()("LastAdmin", { appName: Schema.optional(Schema.String) }) {
 	override get message() {
-		return "Ponder Chat needs at least one admin.";
+		return `${this.appName ?? Branding.DEFAULT_APP_NAME} needs at least one admin.`;
 	}
 }
 
@@ -115,6 +115,8 @@ export class AdminActions extends Context.Service<
 		readonly setSchedulesEnabled: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** The most Schedules one person may have, within Settings.MAX_SCHEDULES_RANGE. */
 		readonly setMaxSchedulesPerUser: (actor: Actor, max: number) => Effect.Effect<Settings.AppSettings, SqlError>;
+		readonly setMaxFileMb: (actor: Actor, mb: number) => Effect.Effect<Settings.AppSettings, SqlError>;
+		readonly setMaxDocumentMb: (actor: Actor, mb: number) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** Saves the key once OpenRouter accepts it: a wrong key would stop every reply. The key's state after it. */
 		readonly setOpenRouterKey: (actor: Actor, key: string) => Effect.Effect<OpenRouterKey.KeyStatus, KeyRefused | SqlError>;
 		/** Sets the organisation's app name (branding/Branding.ts). Empty resets to "Ponder Chat". Returns the effective name. */
@@ -146,7 +148,10 @@ export class AdminActions extends Context.Service<
 		/** Removes the saved SMTP sender so Ponder falls back to Cloudflare (if set) or logs. */
 		readonly removeSmtp: (actor: Actor) => Effect.Effect<EmailSettings.EmailStatus, SqlError>;
 		/** Sends a test email using the given SMTP settings (or the active saved sender). */
-		readonly testEmail: (input: { to: string; smtp?: EmailSettings.SaveSmtpInput }) => Effect.Effect<
+		readonly testEmail: (input: {
+			to: string;
+			smtp?: EmailSettings.SaveSmtpInput;
+		}) => Effect.Effect<
 			{ to: string; via: "smtp" | "cloudflare"; provider: string | null; host: string | null },
 			EmailSettings.InvalidEmailSettings | Mailer.EmailNotSent | SqlError
 		>;
@@ -184,9 +189,7 @@ const make = Effect.gen(function* () {
 
 	/** A person's own daily limit, or an invite's (by email). null for the default. */
 	const ownDailyCredits = (id: string) =>
-		id.includes("@")
-			? Effect.map(invites.inviteCredits(id), (limit) => Option.getOrNull(limit))
-			: Effect.map(credits.ownLimit(id), (limit) => Option.getOrNull(limit));
+		id.includes("@") ? Effect.map(invites.inviteCredits(id), (limit) => Option.getOrNull(limit)) : Effect.map(credits.ownLimit(id), (limit) => Option.getOrNull(limit));
 
 	/** False when there is no such person or invite. */
 	const saveDailyCredits = Effect.fnUntraced(function* (id: string, dailyCredits: number | null) {
@@ -210,7 +213,7 @@ const make = Effect.gen(function* () {
 	});
 
 	const setRole = Effect.fn("AdminActions.setRole")(function* (headers: Headers, userId: string, role: Accounts.Role) {
-		if (role === "user" && (yield* reports.admins).every((admin) => admin.id === userId)) return yield* new LastAdmin();
+		if (role === "user" && (yield* reports.admins).every((admin) => admin.id === userId)) return yield* new LastAdmin({ appName: yield* branding.appName });
 		yield* auth.call((api) => api.setRole({ body: { userId, role }, headers }));
 	});
 
@@ -234,7 +237,11 @@ const make = Effect.gen(function* () {
 		for (const email of emails) {
 			yield* mailer.send(Mailer.inviteEmail(email, origin, withMicrosoft)).pipe(
 				Effect.catchTags({
-					EmailNotSent: (error) => Effect.andThen(logEmailError(error), Effect.sync(() => notSent.push(email))),
+					EmailNotSent: (error) =>
+						Effect.andThen(
+							logEmailError(error),
+							Effect.sync(() => notSent.push(email)),
+						),
 				}),
 			);
 		}
@@ -356,6 +363,20 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
+	const setMaxFileMb = Effect.fn("AdminActions.setMaxFileMb")(function* (actor: Actor, mb: number) {
+		const before = { maxFileMb: (yield* settings.get).maxFileMb };
+		yield* settings.setMaxFileMb(mb, actor.id);
+		yield* record(actor, "set-max-file-size", { before, after: { maxFileMb: mb } });
+		return yield* settings.get;
+	});
+
+	const setMaxDocumentMb = Effect.fn("AdminActions.setMaxDocumentMb")(function* (actor: Actor, mb: number) {
+		const before = { maxDocumentMb: (yield* settings.get).maxDocumentMb };
+		yield* settings.setMaxDocumentMb(mb, actor.id);
+		yield* record(actor, "set-max-document-size", { before, after: { maxDocumentMb: mb } });
+		return yield* settings.get;
+	});
+
 	const setOpenRouterKey = Effect.fn("AdminActions.setOpenRouterKey")(function* (actor: Actor, key: string) {
 		const problem = yield* openRouterKey.check(key);
 		if (Option.isSome(problem)) return yield* new KeyRefused({ reason: problem.value });
@@ -422,7 +443,9 @@ const make = Effect.gen(function* () {
 		const before = yield* emailSettings.status;
 		const after = yield* emailSettings.saveSmtp(input, actor.id);
 		const summary = (smtp: EmailSettings.EmailStatus["smtp"]) =>
-			smtp ? { provider: smtp.provider, host: smtp.host, fromEmail: smtp.fromEmail, senderName: smtp.senderName } : { provider: null, host: null, fromEmail: null, senderName: null };
+			smtp
+				? { provider: smtp.provider, host: smtp.host, fromEmail: smtp.fromEmail, senderName: smtp.senderName }
+				: { provider: null, host: null, fromEmail: null, senderName: null };
 		yield* record(actor, "set-email-smtp", {
 			before: summary(before.smtp),
 			after: { ...summary(after.smtp), ...(input.password?.trim() && { passwordChanged: true }) },
@@ -489,6 +512,8 @@ const make = Effect.gen(function* () {
 		setAutoCostTier,
 		setSchedulesEnabled,
 		setMaxSchedulesPerUser,
+		setMaxFileMb,
+		setMaxDocumentMb,
 		setOpenRouterKey,
 		setAppName,
 		setLogo,

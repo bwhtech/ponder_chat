@@ -10,16 +10,18 @@ import type { WorkspaceSummary } from "./store";
 // frappe-ui and its AI elements ship TypeScript sources, which the test runner cannot load: stand-ins render their slots.
 const stubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
-	const slotted = (name: string) => vue.defineComponent({ name, setup: (_, { slots }) => () => vue.h("div", { "data-stub": name }, slots.default?.()) });
+	const slotted = (name: string) =>
+		vue.defineComponent({
+			name,
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h("div", { "data-stub": name }, slots.default?.()),
+		});
 	const ToolHeader = vue.defineComponent({
 		name: "ToolHeader",
 		props: { title: { type: String, default: "" }, state: { type: String, default: "" } },
 		setup: (props) => () => vue.h("header", { "data-stub": "ToolHeader", "data-state": props.state }, props.title),
-	});
-	const ToolOutput = vue.defineComponent({
-		name: "ToolOutput",
-		props: { errorText: { type: String, default: "" } },
-		setup: (props) => () => vue.h("output", { "data-stub": "ToolOutput" }, props.errorText),
 	});
 	const Response = vue.defineComponent({
 		name: "Response",
@@ -31,38 +33,41 @@ const stubs = await vi.hoisted(async () => {
 		name: "HoverCard",
 		props: { open: Boolean },
 		emits: ["update:open"],
-		setup: (props, { slots, emit }) => () =>
-			vue.h("div", { "data-stub": "HoverCard", "data-open": String(props.open) }, [
-				slots.trigger?.(),
-				vue.h("button", { type: "button", "data-card-open": "", onClick: () => emit("update:open", true) }),
-				vue.h("button", { type: "button", "data-card-shut": "", onClick: () => emit("update:open", false) }),
-				slots.default?.(),
-			]),
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("div", { "data-stub": "HoverCard", "data-open": String(props.open) }, [
+					slots.trigger?.(),
+					vue.h("button", { type: "button", "data-card-open": "", onClick: () => emit("update:open", true) }),
+					vue.h("button", { type: "button", "data-card-shut": "", onClick: () => emit("update:open", false) }),
+					slots.default?.(),
+				]),
 	});
 	type Option = { label: string; onClick: () => void; slots?: { prefix?: () => VNodeChild; suffix?: () => VNodeChild } };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
 		props: { options: { type: Array as () => { options: Option[] }[], default: () => [] } },
-		setup: (props, { slots }) => () =>
-			vue.h("div", { "data-stub": "Dropdown" }, [
-				slots.default?.(),
-				...props.options.flatMap((group) =>
-					group.options.map((option) =>
-						vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, [
-							option.slots?.prefix?.(),
-							option.label,
-							option.slots?.suffix?.(),
-						]),
+		setup:
+			(props, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Dropdown" }, [
+					slots.default?.(),
+					...props.options.flatMap((group) =>
+						group.options.map((option) =>
+							vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, [option.slots?.prefix?.(), option.label, option.slots?.suffix?.()]),
+						),
 					),
-				),
-			]),
+				]),
 	});
 	const Button = vue.defineComponent({
 		name: "Button",
 		props: { label: { type: String, default: "" } },
-		setup: (props, { slots }) => () => vue.h("button", { type: "button", "data-stub": "Button" }, [props.label, slots.default?.()]),
+		setup:
+			(props, { slots }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "Button" }, [props.label, slots.default?.()]),
 	});
-	return { slotted, ToolHeader, ToolOutput, Response, HoverCard, Dropdown, Button };
+	return { slotted, ToolHeader, Response, HoverCard, Dropdown, Button };
 });
 
 const quoteMarks = vi.hoisted(() => vi.fn<(workspaceId: string, sourceId: string, page: number, quote: string) => Promise<{ x: number; y: number; w: number; h: number }[]>>());
@@ -72,7 +77,6 @@ vi.mock("frappe-ui-ai-elements", () => ({
 	Tool: stubs.slotted("Tool"),
 	ToolContent: stubs.slotted("ToolContent"),
 	ToolHeader: stubs.ToolHeader,
-	ToolOutput: stubs.ToolOutput,
 	Response: stubs.Response,
 	getToolName: (part: { type: string }) => part.type.slice(5),
 	getToolPhase: (state: string, context: { streaming?: boolean } = {}) => {
@@ -129,20 +133,29 @@ describe("SourceToolPart", () => {
 	});
 
 	it("titles a listing and a read, and shows a failure", () => {
-		expect(mount(SourceToolPart, { props: { part: part("list_sources", "input-streaming"), streaming: true } }).get("header").text()).toBe("Listing Sources");
+		expect(
+			mount(SourceToolPart, { props: { part: part("list_sources", "input-streaming"), streaming: true } })
+				.get("header")
+				.text(),
+		).toBe("Listing Sources");
 		const listed = mount(SourceToolPart, { props: { part: part("list_sources", "output-available", { output: { sources: [{ name: "A.pdf" }] } }) } });
 		expect(listed.get("header").text()).toBe("Listed Sources");
 		expect(listed.text()).toContain("A.pdf");
 
 		const read = (input: Record<string, number>, output?: Record<string, string>) =>
-			mount(SourceToolPart, { props: { part: part("read_pages", output ? "output-available" : "input-available", { input, output }), streaming: !output } }).get("header").text();
+			mount(SourceToolPart, { props: { part: part("read_pages", output ? "output-available" : "input-available", { input, output }), streaming: !output } })
+				.get("header")
+				.text();
 		expect(read({})).toBe("Reading pages");
 		expect(read({ from: 2 })).toBe("Reading page 2");
 		expect(read({ from: 2, to: 2 })).toBe("Reading page 2");
 		expect(read({ from: 2, to: 5 }, { sourceName: "Handbook.pdf" })).toBe("Read pages 2–5 of Handbook.pdf");
 
-		const failed = mount(SourceToolPart, { props: { part: part("read_pages", "output-error", { errorText: "No such page" }) } });
-		expect(failed.get("output").text()).toBe("No such page");
+		for (const tool of ["read_pages", "list_sources", "search_sources"]) {
+			const failed = mount(SourceToolPart, { props: { part: part(tool, "output-error", { errorText: "Internal workflow error" }) } });
+			expect(failed.text()).toContain("Couldn’t");
+			expect(failed.text()).not.toContain("Internal workflow error");
+		}
 	});
 });
 
@@ -183,13 +196,16 @@ describe("AskSourcesPart", () => {
 		await hover?.get("[data-card-shut]").trigger("click");
 		expect(hover?.attributes("data-open")).toBe("false");
 
-		// A click opens the page; its card stays shut until the pointer leaves the chip.
+		// A click opens the page; its card stays shut until the pointer comes back to the chip, also when the closing panel focuses it.
 		await chips[0]?.trigger("click");
 		expect(panelItem.value?.type).toBe("page");
 		await hover?.get("[data-card-open]").trigger("click");
 		expect(hover?.attributes("data-open")).toBe("false");
-		await chips[1]?.trigger("pointerleave");
 		await chips[0]?.trigger("pointerleave");
+		await hover?.get("[data-card-open]").trigger("click");
+		expect(hover?.attributes("data-open")).toBe("false");
+		await chips[1]?.trigger("pointerenter");
+		await chips[0]?.trigger("pointerenter");
 		await hover?.get("[data-card-open]").trigger("click");
 		expect(hover?.attributes("data-open")).toBe("true");
 	});
@@ -216,9 +232,11 @@ describe("AskSourcesPart", () => {
 		expect(missing.text()).toContain("Tea?");
 		expect(missing.text()).toContain("Looked for: tea; cups");
 
-		const failed = mount(AskSourcesPart, { props: { part: part("ask_sources", "output-error", { errorText: "Down" }) } });
-		expect(failed.get("header").text()).toBe("Could not search Sources");
-		expect(failed.get("output").text()).toBe("Down");
+		const failed = mount(AskSourcesPart, {
+			props: { part: part("ask_sources", "output-error", { input: { question: "Tea?" }, errorText: "sourceToolStep failed after 3 retries: JSON Parse error" }) },
+		});
+		expect(failed.text()).toBe("Couldn’t get an answer from Sources.");
+		expect(failed.find("button").exists()).toBe(false);
 
 		const odd = mount(AskSourcesPart, { props: { part: part("ask_sources", "output-available", { output: { other: true } }) } });
 		expect(odd.get("header").text()).toBe("Searching Sources");
@@ -262,6 +280,20 @@ describe("SourcePage", () => {
 		await flushPromises();
 		expect(wrapper.findAll("[data-slot=quote-mark]")).toHaveLength(0);
 		await wrapper.get("img").trigger("load");
+	});
+
+	it("reuses cached quote marks when revisiting the same cited page", async () => {
+		quoteMarks.mockResolvedValue([{ x: 0.2, y: 0.3, w: 0.4, h: 0.05 }]);
+		const first = mount(SourcePage, { props: { page: page(["cached-quote"], 7) } });
+		await flushPromises();
+		expect(first.findAll("[data-slot=quote-mark]")).toHaveLength(1);
+		first.unmount();
+
+		const second = mount(SourcePage, { props: { page: page(["cached-quote"], 7) } });
+		await flushPromises();
+		expect(second.findAll("[data-slot=quote-mark]")).toHaveLength(1);
+		expect(quoteMarks).toHaveBeenCalledTimes(1);
+		second.unmount();
 	});
 });
 

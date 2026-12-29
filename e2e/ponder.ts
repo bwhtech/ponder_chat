@@ -37,6 +37,8 @@ export function ponderEnv(port: number, databaseUrl: string): NodeJS.ProcessEnv 
 		WORKFLOW_TARGET_WORLD: "@workflow/world-postgres",
 		WORKFLOW_POSTGRES_URL: databaseUrl,
 		WORKFLOW_POSTGRES_APPLICATION_MANAGED_SHUTDOWN: "1",
+		WORKFLOW_POSTGRES_MAX_POOL_SIZE: "20",
+		WORKFLOW_POSTGRES_WORKER_CONCURRENCY: "15",
 		BETTER_AUTH_SECRET: "e2e-secret-for-tests-only-0123456789abcdef",
 		PORT: String(port),
 		// Both loopbacks: the tests use 127.0.0.1, and the embed host, embed.localhost, resolves to ::1 first on Linux.

@@ -36,7 +36,7 @@ const adminSplit = {
 };
 
 describe("chunksOf", () => {
-	it("lists the chat's later code and what a tap waits for, without the first page's files or the panel's", () => {
+	it("lists the chat's later code and what a tap waits for, without the first page's files, the panel's, or rarely-opened modals", () => {
 		const { later, panel } = chunksOf(chat, adminWhole);
 		assert.deepStrictEqual(panel, ["/assets/ChatsPanel.js", "/assets/panel-list.js"]);
 		assert.deepStrictEqual(later, [
@@ -46,25 +46,20 @@ describe("chunksOf", () => {
 			"/assets/transcript.css",
 			"/assets/model-selector.js",
 			"/assets/dialogs-host.js",
-			"/assets/SettingsModal.js",
-			"/assets/SettingsModal.css",
 		]);
 	});
 
-	it("lists /admin's entry, its imports, its styles and the overview, whether or not it is split", () => {
+	it("lists /admin's entry, its imports and its styles without pulling Overview's chart bundle", () => {
 		assert.deepStrictEqual(chunksOf(chat, adminWhole).admin, ["/assets/admin.js", "/assets/admin.css"]);
-		assert.deepStrictEqual(chunksOf(chat, adminSplit).admin, [
-			"/assets/admin.js",
-			"/assets/admin.css",
-			"/assets/frappe-ui.js",
-			"/assets/Overview.js",
-			"/assets/Overview.css",
-			"/assets/chart.js",
-		]);
+		assert.deepStrictEqual(chunksOf(chat, adminSplit).admin, ["/assets/admin.js", "/assets/admin.css", "/assets/frappe-ui.js"]);
 	});
 
 	it("leaves out an admin file the chat's build made too", () => {
-		const admin = { "admin.html": { file: "assets/admin.js", imports: ["_vue.js", "_shared.js"] }, "_vue.js": { file: "assets/vue.js" }, "_shared.js": { file: "assets/shared.js" } };
+		const admin = {
+			"admin.html": { file: "assets/admin.js", imports: ["_vue.js", "_shared.js"] },
+			"_vue.js": { file: "assets/vue.js" },
+			"_shared.js": { file: "assets/shared.js" },
+		};
 		assert.deepStrictEqual(chunksOf(chat, admin).admin, ["/assets/admin.js"]);
 	});
 

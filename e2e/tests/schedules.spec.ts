@@ -41,7 +41,8 @@ async function createSchedule(page: Page, title: string, prompt: string) {
 
 const settingsDialog = (page: Page) => page.getByRole("dialog", { name: "Settings" });
 const scheduleRow = (page: Page, title: string) => settingsDialog(page).locator(`[data-schedule="${title}"]`);
-const sidebarRow = (page: Page, title: string) => page.locator('[data-slot="thread-group"]').getByRole("button").filter({ hasText: title });
+/** A run's chat by its accessible name: the row shows no date under Today, and its name keeps it. */
+const sidebarRow = (page: Page, title: string) => page.locator('[data-slot="thread-group"]').getByRole("button", { name: new RegExp(`^${title}`) });
 
 async function openSchedules(page: Page) {
 	await page.goto("/?settings=schedules");
@@ -72,6 +73,19 @@ async function runNow(page: Page, fake: Fake, title: string, prompt: string, rep
 	await expect(row.getByRole("img", { name: "Unread" })).toBeVisible();
 	return row;
 }
+
+test("the toast of Run now opens the run's chat from Settings", async ({ page, fake }) => {
+	const title = unique("Morning brief ");
+	const prompt = `Summarise the weather. ${unique("weather-")}`;
+	await createSchedule(page, title, prompt);
+	await fake.chat({ match: prompt, steps: [{ text: "Sunny all day.", cost: 0.005 }] });
+	await openSchedules(page);
+	await openSchedule(page, title);
+	await settingsDialog(page).getByRole("button", { name: "Run now" }).click();
+	await page.getByRole("button", { name: "Open chat", includeHidden: true }).click();
+	await expect(settingsDialog(page)).toHaveCount(0);
+	await expect(chat.reply(page)).toContainText("Sunny all day.");
+});
 
 test("a schedule asked for in a chat shows its card, is saved once approved, and is listed in Settings", async ({ page, fake }) => {
 	const title = unique("Kolkata digest ");

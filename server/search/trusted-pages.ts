@@ -1,5 +1,5 @@
 import type { ModelMessage, UIMessage } from "ai";
-import { WEB_FETCH, WEB_SEARCH } from "./schema.ts";
+import { WEB_FETCH, WEB_SEARCH } from "../../shared/web-tools.ts";
 
 /**
  * Which pages web_fetch may read without asking the person first.

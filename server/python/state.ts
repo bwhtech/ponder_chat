@@ -1,4 +1,5 @@
-import { gunzipSync, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,8 @@ import { SavedState, type PythonState as State } from "./pyodide.ts";
 const StateRow = Schema.Struct({ data: Schema.Uint8Array });
 const StateOfThread = Schema.Struct({ threadId: Schema.String, owner: Schema.String });
 const decodeState = Schema.decodeUnknownSync(Schema.fromJsonString(SavedState));
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
 
 export class PythonState extends Context.Service<
 	PythonState,
@@ -53,11 +56,13 @@ const make = Effect.gen(function* () {
 	// A row that does not decode was not written by save: a defect.
 	const load = Effect.fn("PythonState.load")(function* (threadId: string, owner: string) {
 		const row = yield* findState({ threadId, owner }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
-		return Option.map(row, (found) => decodeState(gunzipSync(found.data).toString("utf8")));
+		if (Option.isNone(row)) return Option.none();
+		const unzipped = yield* Effect.promise(() => gunzipAsync(row.value.data));
+		return Option.some(decodeState(unzipped.toString("utf8")));
 	});
 
 	const save = Effect.fn("PythonState.save")(function* (threadId: string, owner: string, state: State) {
-		const data = gzipSync(JSON.stringify(state));
+		const data = yield* Effect.promise(() => gzipAsync(JSON.stringify(state), { level: 3 }));
 		yield* sql`
 			insert into python_state (thread_id, owner, data)
 			select ${threadId}, ${owner}, ${data} where exists (select 1 from threads where id = ${threadId} and owner = ${owner})

@@ -78,3 +78,95 @@ export function cookieValue(header: string | undefined, name: string) {
 	}
 	return undefined;
 }
+
+export type EmbedAuthzInvalidation = {
+	readonly all?: boolean;
+	readonly sessionId?: string;
+	readonly userId?: string;
+	readonly workspaceId?: string;
+	readonly dashboardId?: string;
+	readonly sharedConnectorId?: string;
+	readonly connectionId?: string;
+};
+
+export type CachedEmbedAuthz = {
+	readonly sessionId: string;
+	readonly dashboardId: string;
+	readonly userId: string;
+	readonly workspaceId: string;
+	readonly sharedConnectorId: string;
+	readonly connectionId: string;
+	readonly frappeOrigin: string;
+	readonly accessToken: string;
+	readonly until: number;
+};
+
+const MAX_AUTHZ_ENTRIES = 2_000;
+
+/** Key for a verified embed session + dashboard + connector + origin tuple. */
+export function embedAuthzKey(session: Omit<EmbedSession, "parentOrigin">): string {
+	return `${session.sessionId}\0${session.dashboardId}\0${session.userId}\0${session.workspaceId}\0${session.sharedConnectorId}\0${session.frappeOrigin}`;
+}
+
+/** Whether a cached or in-flight embed session matches an invalidation filter (AND across provided fields). */
+export function matchesAuthzInvalidation(
+	target: Pick<EmbedSession, "sessionId" | "dashboardId" | "userId" | "workspaceId" | "sharedConnectorId"> & { readonly connectionId?: string },
+	filter: EmbedAuthzInvalidation,
+): boolean {
+	if (filter.all) return true;
+	const hasField =
+		filter.sessionId !== undefined ||
+		filter.userId !== undefined ||
+		filter.workspaceId !== undefined ||
+		filter.dashboardId !== undefined ||
+		filter.sharedConnectorId !== undefined ||
+		filter.connectionId !== undefined;
+	if (!hasField) return false;
+	if (filter.sessionId !== undefined && target.sessionId !== filter.sessionId) return false;
+	if (filter.userId !== undefined && target.userId !== filter.userId) return false;
+	if (filter.workspaceId !== undefined && target.workspaceId !== filter.workspaceId) return false;
+	if (filter.dashboardId !== undefined && target.dashboardId !== filter.dashboardId) return false;
+	if (filter.sharedConnectorId !== undefined && target.sharedConnectorId !== filter.sharedConnectorId) return false;
+	// In-flight lookups do not know connectionId yet: evict conservatively when a connectionId is invalidated.
+	if (filter.connectionId !== undefined && target.connectionId !== undefined && target.connectionId !== filter.connectionId) return false;
+	return true;
+}
+
+/** Short-lived, invalidating in-process cache of verified Dashboard embed authorizations. */
+export class EmbedAuthzCache {
+	private entries = new Map<string, CachedEmbedAuthz>();
+	private epoch = 0;
+
+	get currentEpoch() {
+		return this.epoch;
+	}
+
+	get(key: string, now: number): string | undefined {
+		const found = this.entries.get(key);
+		if (!found) return undefined;
+		if (found.until > now) return found.accessToken;
+		this.entries.delete(key);
+		return undefined;
+	}
+
+	set(key: string, entry: CachedEmbedAuthz, startEpoch: number, now: number) {
+		if (startEpoch !== this.epoch || entry.until <= now) return;
+		this.entries.delete(key);
+		if (this.entries.size >= MAX_AUTHZ_ENTRIES) {
+			const oldest = this.entries.keys().next().value;
+			if (oldest !== undefined) this.entries.delete(oldest);
+		}
+		this.entries.set(key, entry);
+	}
+
+	invalidate(filter: EmbedAuthzInvalidation) {
+		this.epoch++;
+		if (filter.all) {
+			this.entries.clear();
+			return;
+		}
+		for (const [key, entry] of this.entries) {
+			if (matchesAuthzInvalidation(entry, filter)) this.entries.delete(key);
+		}
+	}
+}

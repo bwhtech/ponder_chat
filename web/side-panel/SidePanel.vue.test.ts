@@ -4,48 +4,68 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
 import type { WorkspaceDocument } from "../workspaces/documents";
 import { panelStandIn } from "./look";
-import { closePanel, panelItem, viewArtifact, viewCitedPage, viewDocumentDetails, viewFile, type Artifact } from "./panel";
+import { closePanel, panelItem, viewArtifact, viewCitedPage, viewDocumentDetails, viewFile, viewWorkspaceChats, viewWorkspaceSources, type Artifact } from "./panel";
 
 // frappe-ui ships its TypeScript sources, which the test runner cannot load: stand-ins render their slots.
 const stubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
 	const named = (name: string) =>
-		vue.defineComponent({ name, inheritAttrs: false, setup: (_, { slots, attrs }) => () => vue.h("div", { "data-stub": name, "data-props": JSON.stringify(attrs) }, slots.default?.()) });
+		vue.defineComponent({
+			name,
+			inheritAttrs: false,
+			setup:
+				(_, { slots, attrs }) =>
+				() =>
+					vue.h("div", { "data-stub": name, "data-props": JSON.stringify(attrs) }, slots.default?.()),
+		});
 	const Button = vue.defineComponent({
 		name: "Button",
 		props: { label: { type: String, default: "" }, disabled: Boolean, tooltip: { type: String, default: "" } },
 		emits: ["click"],
-		setup: (props, { emit }) => () =>
-			vue.h("button", { type: "button", "data-stub": "Button", "data-tooltip": props.tooltip, disabled: props.disabled, onClick: () => emit("click") }, props.label),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "Button", "data-tooltip": props.tooltip, disabled: props.disabled, onClick: () => emit("click") }, props.label),
 	});
 	const TabButtons = vue.defineComponent({
 		name: "TabButtons",
 		props: { modelValue: { type: String, default: "" } },
 		emits: ["update:modelValue"],
-		setup: (_, { emit }) => () => vue.h("button", { type: "button", "data-stub": "TabButtons", onClick: () => emit("update:modelValue", "code") }),
+		setup:
+			(_, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "TabButtons", onClick: () => emit("update:modelValue", "code") }),
 	});
 	const TableView = vue.defineComponent({
 		name: "TableView",
 		emits: ["rows"],
-		setup: (_, { emit }) => () => vue.h("button", { type: "button", "data-stub": "TableView", onClick: () => emit("rows", 42) }),
+		setup:
+			(_, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "TableView", onClick: () => emit("rows", 42) }),
 	});
 	const PresentMode = vue.defineComponent({
 		name: "PresentMode",
 		emits: ["close"],
-		setup: (_, { emit }) => () => vue.h("button", { type: "button", "data-stub": "PresentMode", onClick: () => emit("close") }),
+		setup:
+			(_, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "PresentMode", onClick: () => emit("close") }),
 	});
 	return { named, Button, TabButtons, TableView, PresentMode };
 });
 
 vi.mock("frappe-ui", () => ({ Button: stubs.Button, TabButtons: stubs.TabButtons, Skeleton: stubs.named("Skeleton") }));
-vi.mock("../artifacts/DocumentView.vue", () => ({ default: stubs.named("DocumentView") }));
-vi.mock("../artifacts/HtmlView.vue", () => ({ default: stubs.named("HtmlView") }));
-vi.mock("../artifacts/PresentMode.vue", () => ({ default: stubs.PresentMode }));
-vi.mock("../artifacts/SlidesView.vue", () => ({ default: stubs.named("SlidesView") }));
+vi.mock("../artifacts/DocumentView.vue", () => ({ __esModule: true, default: stubs.named("DocumentView") }));
+vi.mock("../artifacts/HtmlView.vue", () => ({ __esModule: true, default: stubs.named("HtmlView") }));
+vi.mock("../artifacts/PresentMode.vue", () => ({ __esModule: true, default: stubs.PresentMode }));
+vi.mock("../artifacts/SlidesView.vue", () => ({ __esModule: true, default: stubs.named("SlidesView") }));
 vi.mock("./PdfPages.vue", () => ({ __esModule: true, default: stubs.named("PdfPages") }));
-vi.mock("./TableView.vue", () => ({ default: stubs.TableView }));
-vi.mock("./TextView.vue", () => ({ default: stubs.named("TextView") }));
+vi.mock("./TableView.vue", () => ({ __esModule: true, default: stubs.TableView }));
+vi.mock("./TextView.vue", () => ({ __esModule: true, default: stubs.named("TextView") }));
 vi.mock("../workspaces/DocumentDetails.vue", () => ({ __esModule: true, default: stubs.named("DocumentDetails") }));
+vi.mock("../workspaces/SourcesPanel.vue", () => ({ __esModule: true, default: stubs.named("SourcesPanel") }));
+vi.mock("../workspaces/WorkspaceChatsPanel.vue", () => ({ __esModule: true, default: stubs.named("WorkspaceChatsPanel") }));
 // Loaded with import(): the loader takes `default` from an ES module only.
 vi.mock("../workspaces/SourcePage.vue", () => ({ __esModule: true, default: stubs.named("SourcePage") }));
 
@@ -74,13 +94,36 @@ function details() {
 	viewDocumentDetails({ workspaceId: "w1", document: doc, current: () => doc, onChanged: () => undefined }, null);
 }
 
+function sources() {
+	viewWorkspaceSources({
+		workspaceId: "w1",
+		workspaceName: "Audit",
+		editable: true,
+		documents: () => [doc],
+		onChanged: () => undefined,
+		onUpload: async () => undefined,
+	});
+}
+
+function chats() {
+	viewWorkspaceChats({
+		workspaceId: "w1",
+		workspaceName: "Audit",
+		shared: true,
+		chats: () => [],
+		onOpen: () => undefined,
+	});
+}
+
 let narrow = false;
 
 beforeEach(() => {
 	narrow = false;
-	vi.stubGlobal("matchMedia", () => ({ get matches() {
-		return narrow;
-	} }));
+	vi.stubGlobal("matchMedia", () => ({
+		get matches() {
+			return narrow;
+		},
+	}));
 });
 
 afterEach(() => {
@@ -133,6 +176,20 @@ describe("SidePanel", () => {
 		await log.trigger("click");
 		expect(wrapper.get("[data-stub=DocumentDetails]").attributes("data-props")).toContain('"log-open":true');
 
+		sources();
+		await flushPromises();
+		expect(wrapper.find("[data-stub=SourcesPanel]").exists()).toBe(true);
+		expect(wrapper.find("[data-slot=sources-panel-upload]").exists()).toBe(true);
+		viewFile({ url: "/from-sources.pdf", name: "spec.pdf", mediaType: "application/pdf" });
+		await flushPromises();
+		await wrapper.get("[data-slot=panel-back]").trigger("click");
+		await flushPromises();
+		expect(wrapper.find("[data-stub=SourcesPanel]").exists()).toBe(true);
+
+		chats();
+		await flushPromises();
+		expect(wrapper.find("[data-stub=WorkspaceChatsPanel]").exists()).toBe(true);
+
 		await wrapper.findAll("[data-stub=Button]").at(-1)?.trigger("click");
 		expect(panelItem.value).toBeNull();
 		wrapper.unmount();
@@ -149,6 +206,7 @@ describe("SidePanel", () => {
 
 		const present = wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "Present");
 		await present?.trigger("click");
+		await flushPromises();
 		expect(wrapper.find("[data-stub=PresentMode]").exists()).toBe(true);
 		// Escape is Present mode's while it shows.
 		document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -207,6 +265,8 @@ describe("PanelPlaceholder", () => {
 			[() => viewArtifact("a", artifact({ title: "" })), "Untitled"],
 			[() => viewArtifact("b", artifact({ kind: "document", title: "Notes" })), "Notes"],
 			[details, "Details"],
+			[sources, "Sources"],
+			[chats, "Your chats"],
 			[() => viewCitedPage({ workspaceId: "w", sourceId: "s", sourceName: "Report", page: 4, quotes: [] }), "Page 4"],
 			[() => viewFile({ url: "/t.csv", name: "t.csv", mediaType: "text/csv" }), "t.csv"],
 			[() => viewFile({ url: "/i.png", name: "i.png", mediaType: "image/png" }), "i.png"],

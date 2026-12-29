@@ -56,15 +56,18 @@ const stubs = await vi.hoisted(async () => {
 		setup: (props) => () => vue.h("p", { "data-stub": "ErrorMessage" }, props.message),
 	});
 	type Option = { label: string; onClick: () => void };
+	type Group = { group: string; options: Option[] };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
-		props: { options: { type: Array as () => Option[], default: () => [] } },
+		props: { options: { type: Array as () => (Option | Group)[], default: () => [] } },
 		setup:
 			(props, { slots }) =>
 			() =>
 				vue.h("div", { "data-stub": "Dropdown" }, [
 					slots.trigger?.(),
-					...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+					...props.options
+						.flatMap((item) => ("group" in item ? item.options : [item]))
+						.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
 				]),
 	});
 	const SidebarItem = vue.defineComponent({
@@ -134,6 +137,9 @@ const mocks = vi.hoisted(() => ({
 	updateWorkspace: vi.fn<(id: string, changes: { instructions?: string }) => Promise<WorkspaceDetail>>(),
 	uploadDocument: vi.fn<(workspaceId: string, file: File) => Promise<WorkspaceDocument>>(),
 	pinWorkspace: vi.fn<(id: string, pinned: boolean) => Promise<void>>(),
+	deleteWorkspace: vi.fn<(id: string) => Promise<void>>(),
+	refreshThreads: vi.fn<() => Promise<void>>(),
+	danger: vi.fn<(args: { message: string; onConfirm: () => Promise<void> }) => void>(),
 	prefetchWorkspace: vi.fn<(workspace: { id: string; slug: string }) => void>(),
 	prefetchWorkspaceChats: vi.fn<(id: string) => void>(),
 	toastSuccess: vi.fn<(message: string) => void>(),
@@ -176,6 +182,7 @@ vi.mock("frappe-ui", () => ({
 	SidebarItem: stubs.SidebarItem,
 	SidebarLabel: stubs.slotted("SidebarLabel"),
 	Skeleton: stubs.slotted("Skeleton"),
+	Tooltip: stubs.slotted("Tooltip"),
 	Avatar: stubs.slotted("Avatar"),
 }));
 vi.mock("frappe-ui-ai-elements", () => ({
@@ -211,7 +218,11 @@ vi.mock("../markdown", async () => {
 	return { Markdown: shallowRef<unknown>(undefined), loadMarkdown: () => mocks.loadMarkdown() };
 });
 vi.mock("../toasts", () => ({ toast: { success: mocks.toastSuccess, error: vi.fn<(message: string) => void>() } }));
-vi.mock("../threads", () => ({ prefetchWorkspaceChats: (id: string) => mocks.prefetchWorkspaceChats(id) }));
+vi.mock("../threads", () => ({
+	prefetchWorkspaceChats: (id: string) => mocks.prefetchWorkspaceChats(id),
+	useThreads: () => ({ prefetch: vi.fn(), refresh: () => mocks.refreshThreads() }),
+}));
+vi.mock("../dialogs", () => ({ dialog: { danger: mocks.danger } }));
 vi.mock("../preload", () => ({ preloadChat: () => mocks.preloadChat() }));
 vi.mock("../drafts", () => ({ useDraft: () => undefined }));
 vi.mock("../lazy-alert", () => ({ OutOfCredits: stubs.slotted("OutOfCredits") }));
@@ -234,25 +245,26 @@ vi.mock("./store", async (importOriginal) => ({
 	createWorkspace: (input: { name: string; instructions: string }) => mocks.createWorkspace(input),
 	updateWorkspace: (id: string, changes: { instructions?: string }) => mocks.updateWorkspace(id, changes),
 	pinWorkspace: (id: string, pinned: boolean) => mocks.pinWorkspace(id, pinned),
+	deleteWorkspace: (id: string) => mocks.deleteWorkspace(id),
 	prefetchWorkspace: (workspace: { id: string; slug: string }) => mocks.prefetchWorkspace(workspace),
 }));
 
 import { me } from "../account";
 import { Markdown } from "../markdown";
 import { openWorkspaceDialog, workspaceDialog } from "./dialogs";
-import { introHidden } from "./intro";
 import { setupStep } from "./onboarding";
 import { foldedWorkspaces, readFolded } from "./tree";
-import { workspaces, workspacesLoaded } from "./store";
+import { openWorkspaceKey, workspaces, workspacesLoaded } from "./store";
+import type { ThreadSummary } from "../threads";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
+import WorkspaceChats from "./WorkspaceChats.vue";
+import WorkspaceChatsPanel from "./WorkspaceChatsPanel.vue";
 import WorkspaceComposer from "./WorkspaceComposer.vue";
 import WorkspaceDialogPlaceholder from "./WorkspaceDialogPlaceholder.vue";
 import WorkspaceFormDialog from "./WorkspaceFormDialog.vue";
 import WorkspaceInstructions from "./WorkspaceInstructions.vue";
 import WorkspaceInstructionsDialog from "./WorkspaceInstructionsDialog.vue";
-import WorkspaceOnboarding from "./WorkspaceOnboarding.vue";
 import WorkspaceRows from "./WorkspaceRows.vue";
-import WorkspaceSetup from "./WorkspaceSetup.vue";
 import WorkspaceSkeleton from "./WorkspaceSkeleton.vue";
 
 function detail(overrides: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
@@ -326,9 +338,9 @@ afterEach(() => {
 });
 
 describe("WorkspaceAbout", () => {
-	it("shows the empty sections to an editor, and uploads files dropped on it", async () => {
+	it("shows the unified right card with empty sections to an editor, and uploads files dropped on it", async () => {
 		mocks.uploadDocument.mockResolvedValue(doc("new"));
-		const wrapper = mount(WorkspaceAbout, { props: { workspace: detail(), setup: false } });
+		const wrapper = mount(WorkspaceAbout, { props: { workspace: detail() } });
 		await nextTick();
 		expect(wrapper.find("[data-slot=workspace-about]").exists()).toBe(true);
 		expect(wrapper.find("[data-slot=workspace-add-instructions]").exists()).toBe(true);
@@ -345,14 +357,10 @@ describe("WorkspaceAbout", () => {
 		const handle = wrapper.vm as unknown as { upload: (files: File[]) => Promise<void> };
 		await handle.upload([file]);
 		expect(mocks.uploadDocument).toHaveBeenCalledTimes(2);
-
-		// While the setup cards are visible, empty sections stay hidden.
-		const duringSetup = mount(WorkspaceAbout, { props: { workspace: detail(), setup: true } });
-		expect(duringSetup.find("[data-slot=workspace-about]").exists()).toBe(false);
 	});
 
 	it("shows nothing for someone who can only ask in a bare workspace, and the sections once there is something", async () => {
-		const bare = mount(WorkspaceAbout, { props: { workspace: detail({ access: "ask" }), setup: false } });
+		const bare = mount(WorkspaceAbout, { props: { workspace: detail({ access: "ask" }) } });
 		expect(bare.find("[data-slot=workspace-about]").exists()).toBe(false);
 		await bare.setProps({ workspace: detail({ access: "ask", instructions: "Be brief", documents: [doc("a")], memberCount: 2, members: undefined }) });
 		await nextTick();
@@ -535,201 +543,74 @@ describe("WorkspaceComposer", () => {
 	});
 });
 
-describe("WorkspaceOnboarding and WorkspaceSetup", () => {
-	const steps = (workspace: WorkspaceDetail) => mount(WorkspaceOnboarding, { props: { workspace }, attachTo: document.body });
-
-	const connector = (id = "c1") =>
-		({
-			id,
-			scope: "workspace",
-			workspaceId: "w1",
-			name: "Linear",
-			url: "https://mcp.linear.app/mcp",
-			host: "mcp.linear.app",
-			transport: "http",
-			auth: "oauth",
-			headerNames: [],
-			oauthClientId: null,
-			serverName: null,
-			icon: null,
-			createdAt: "",
-			status: "not_connected",
-			connectionId: null,
-			enabled: true,
-			lastError: null,
-			toolsCheckedAt: null,
-			lastUsedAt: null,
-			tools: [],
-		}) as WorkspaceDetail["connectors"][number];
-
-	it("shows a card for each step without a progress counter, acts on them, and says what each step added", async () => {
-		const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
-		const wrapper = steps(detail());
-		await nextTick();
-		expect(wrapper.find("[data-slot=workspace-setup-progress]").exists()).toBe(false);
-		expect(wrapper.find("[data-slot=workspace-setup-count]").exists()).toBe(false);
-		const cards = () => wrapper.findAll("[data-slot=workspace-setup-step]");
-		expect(cards().length).toBe(4);
-		for (const card of cards()) await card.get("button").trigger("click");
-		expect(wrapper.emitted("instructions")).toHaveLength(1);
-		expect(wrapper.emitted("connectors")).toHaveLength(1);
-		expect(wrapper.emitted("share")).toHaveLength(1);
-		expect(click).toHaveBeenCalled();
-
-		await wrapper.setProps({ workspace: detail({ instructions: "Be brief" }) });
-		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Instructions added.");
-		// Share open: what it did is said once it closes.
-		workspaceDialog.open = true;
-		await wrapper.setProps({ workspace: detail({ instructions: "Be brief", orgAccess: "ask" }) });
-		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Instructions added.");
-		workspaceDialog.open = false;
-		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Shared with everyone in the organisation.");
-
-		await wrapper.setProps({ workspace: detail({ instructions: "Be brief", orgAccess: "ask", connectors: [connector()] }) });
-		await nextTick();
-		expect(wrapper.get("[role=status]").text()).toBe("Connector added.");
-		click.mockRestore();
-		wrapper.unmount();
+describe("WorkspaceChats and WorkspaceChatsPanel", () => {
+	const chat = (index: number, title = `Chat ${index}`): ThreadSummary => ({
+		id: `c${index}`,
+		title,
+		updatedAt: "2026-12-20T10:00:00Z",
+		messages: 2,
 	});
 
-	it("uploads picked and dropped files, keeps refusals in view, and says when the workspace is set up", async () => {
-		mocks.uploadDocument.mockResolvedValueOnce(doc("a")).mockRejectedValueOnce(new Error("Too big"));
-		const wrapper = steps(detail({ instructions: "x", connectors: [connector()], memberCount: 1 }));
-		await nextTick();
-		const picker = wrapper.get<HTMLInputElement>("[data-slot=document-picker]");
-		Object.defineProperty(picker.element, "files", { configurable: true, value: [new File(["a"], "a.pdf")] });
-		await picker.trigger("change");
-		await flushPromises();
-		expect(wrapper.emitted("documents")?.[0]?.[0]).toEqual([doc("a")]);
-		// Cancelled: nothing picked.
-		Object.defineProperty(picker.element, "files", { configurable: true, value: [] });
-		await picker.trigger("cancel");
-		await flushPromises();
-
-		const setup = wrapper.get("[data-slot=workspace-setup]").element;
-		setup.dispatchEvent(drag("drop", [new File(["b"], "b.pdf")]));
-		await flushPromises();
-		expect(wrapper.get("[data-slot=document-upload-errors]").text()).toBe("Too big");
-		// The setup asks for the message box when no card can take focus.
-		wrapper.findComponent(WorkspaceSetup).vm.$emit("askNext");
-		expect(wrapper.emitted("finished")).toHaveLength(1);
-
-		await wrapper.setProps({ workspace: detail({ instructions: "x", connectors: [connector()], memberCount: 1, documents: [doc("a")] }) });
-		await flushPromises();
-		expect(wrapper.get("[role=status]").text()).toBe("Sources added. Workspace set up.");
-		const handle = wrapper.vm as unknown as { upload: (files: File[]) => Promise<void> };
-		await handle.upload([]);
-		wrapper.unmount();
+	it("shows a quiet empty state with monochrome art when there are no chats", () => {
+		const wrapper = mount(WorkspaceChats, { props: { chats: [], shared: true, workspaceName: "HQ" } });
+		expect(wrapper.get("[data-slot=workspace-chats-empty]").text()).toContain("No chats yet");
+		expect(wrapper.find("[data-slot=workspace-chats-private]").exists()).toBe(true);
+		expect(wrapper.find("[data-slot=chats-browse-all]").exists()).toBe(false);
 	});
 
-	/** Real transitions, so a card's leave hooks run; with no CSS durations they end on the next frames. */
-	const TRANSITIONS = { global: { stubs: { transition: false, "transition-group": false } } };
-	const frames = () => new Promise((resolve) => setTimeout(resolve, 60));
+	it("says when chats could not load, instead of none, and offers Try again", async () => {
+		const wrapper = mount(WorkspaceChats, { props: { chats: [], shared: false, failed: true } });
+		const failed = wrapper.get("[data-slot=workspace-chats-failed]");
+		expect(failed.attributes("role")).toBe("alert");
+		expect(wrapper.find("[data-slot=workspace-chats-empty]").exists()).toBe(false);
+		await failed.get("button").trigger("click");
+		expect(wrapper.emitted("retry")).toHaveLength(1);
+	});
 
-	it("moves focus to the message box once the last card leaves, after Share closes", async () => {
-		const wrapper = mount(WorkspaceOnboarding, {
-			props: { workspace: detail({ instructions: "x", documents: [doc("a")], connectors: [connector()] }) },
-			attachTo: document.body,
-			...TRANSITIONS,
+	it("holds the list's place while chats are asked for, not 'No chats yet', and shows them when they come", async () => {
+		const wrapper = mount(WorkspaceChats, { props: { chats: [], shared: false, loading: true } });
+		expect(wrapper.find("[data-slot=workspace-chats-loading]").exists()).toBe(true);
+		expect(wrapper.text()).not.toContain("No chats yet");
+		// The person's own list has none here: one row, as "No chats yet" will likely take one.
+		await wrapper.setProps({ loadingRows: 1 });
+		expect(wrapper.get("[data-slot=workspace-chats-loading]").element.children).toHaveLength(1);
+		await wrapper.setProps({ chats: [chat(1)] });
+		expect(wrapper.find("[data-slot=workspace-chats-loading]").exists()).toBe(false);
+		expect(wrapper.findAll("li")).toHaveLength(1);
+		await wrapper.setProps({ chats: [], loading: false });
+		expect(wrapper.text()).toContain("No chats yet");
+	});
+
+	it("caps inline chats at 5, opens a chat on click, and emits browse for overflow", async () => {
+		const many = [1, 2, 3, 4, 5, 6, 7].map((n) => chat(n));
+		const wrapper = mount(WorkspaceChats, { props: { chats: many, shared: false, workspaceName: "HQ" } });
+		expect(wrapper.findAll("li")).toHaveLength(5);
+		await wrapper.findAll("li button")[0]?.trigger("click");
+		expect(wrapper.emitted("open")).toEqual([["c1"]]);
+		const browse = wrapper.get("[data-slot=chats-browse-all]");
+		expect(browse.text()).toContain("View all 7 chats");
+		await browse.trigger("click");
+		expect(wrapper.emitted("browse")).toHaveLength(1);
+	});
+
+	it("filters chats live in WorkspaceChatsPanel, clears search, and opens a chat", async () => {
+		const onOpen = vi.fn<(id: string) => void>();
+		const list = [chat(1, "Quarterly revenue"), chat(2, "Support triage")];
+		const wrapper = mount(WorkspaceChatsPanel, {
+			props: { request: { workspaceId: "w1", workspaceName: "HQ", shared: true, chats: () => list, onOpen } },
 		});
-		await nextTick();
-		wrapper.get<HTMLButtonElement>("[data-step=people] button").element.focus();
-		workspaceDialog.open = true;
-		await wrapper.setProps({ workspace: detail({ instructions: "x", documents: [doc("a")], connectors: [connector()], memberCount: 1 }) });
-		await frames();
-		await flushPromises();
-		expect(wrapper.emitted("finished")).toBeUndefined();
-		workspaceDialog.open = false;
-		await nextTick();
-		expect(wrapper.emitted("finished")).toHaveLength(1);
-		wrapper.unmount();
-	});
+		expect(wrapper.find("[data-slot=workspace-chats-panel-private]").exists()).toBe(true);
+		expect(wrapper.findAll("[data-slot=workspace-chats-panel-list] li")).toHaveLength(2);
 
-	it("moves focus to the next card when one leaves, and asks for the message box when none can take it", async () => {
-		const upload = vi.fn<(files: File[]) => Promise<void>>().mockResolvedValue(undefined);
-		const all = [setupStep("instructions"), setupStep("documents"), setupStep("people")];
-		const wrapper = mount(WorkspaceSetup, { props: { steps: all, uploading: 0, upload }, attachTo: document.body, ...TRANSITIONS });
-		await nextTick();
-		wrapper.get<HTMLButtonElement>("[data-step=instructions] button").element.focus();
-		await wrapper.setProps({ steps: [setupStep("instructions", true), setupStep("documents"), setupStep("people")] });
-		await frames();
-		await flushPromises();
-		expect(document.activeElement?.closest("[data-step]")?.getAttribute("data-step")).toBe("documents");
+		await wrapper.get("[data-slot=chats-search]").setValue("revenue");
+		expect(wrapper.findAll("[data-slot=workspace-chats-panel-list] li")).toHaveLength(1);
+		await wrapper.get("[data-slot=workspace-chats-panel-list] button").trigger("click");
+		expect(onOpen).toHaveBeenCalledWith("c1");
 
-		wrapper.unmount();
-
-		// The last card leaves: no card can take focus.
-		const last = mount(WorkspaceSetup, {
-			props: { steps: [setupStep("instructions", true), setupStep("documents", true), setupStep("people")], uploading: 0, upload },
-			attachTo: document.body,
-			...TRANSITIONS,
-		});
-		await nextTick();
-		last.get<HTMLButtonElement>("[data-step=people] button").element.focus();
-		await last.setProps({ steps: [setupStep("instructions", true), setupStep("documents", true), setupStep("people", true)] });
-		await frames();
-		await flushPromises();
-		expect(last.emitted("askNext")).toHaveLength(1);
-		last.unmount();
-	});
-
-	it("says nothing for someone who can only ask", () => {
-		expect(
-			steps(detail({ access: "ask" }))
-				.find("[data-slot=workspace-setup]")
-				.exists(),
-		).toBe(false);
-	});
-
-	it("draws one step as a row, and the steps as rows in a narrow column", async () => {
-		observed = { width: 300, height: 100 };
-		const all: SetupStep[] = [setupStep("instructions"), setupStep("documents"), setupStep("people")];
-		const upload = vi.fn<(files: File[]) => Promise<void>>().mockResolvedValue(undefined);
-		const narrow = mount(WorkspaceSetup, { props: { steps: all, uploading: 0, upload }, attachTo: document.body });
-		await nextTick();
-		expect(narrow.findAll("[data-layout=row]").length).toBe(3);
-		await narrow.get("[data-step=instructions] button").trigger("click");
-		expect(narrow.emitted("instructions")).toHaveLength(1);
-
-		// The file picker closed with nothing picked: the Sources step is forgotten.
-		const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
-		await narrow.get("[data-step=documents] button").trigger("click");
-		await narrow.get("[data-slot=document-picker]").trigger("cancel");
-		await flushPromises();
-		expect(upload).not.toHaveBeenCalled();
-		click.mockRestore();
-
-		// Focus on a step's button moves to the same step's new button when the layout changes.
-		narrow.get<HTMLButtonElement>("[data-step=documents] button").element.focus();
-		await narrow.setProps({ steps: [setupStep("instructions", true), setupStep("documents"), setupStep("people", true)] });
-		await flushPromises();
-		expect((narrow.vm as unknown as { holdsFocus: () => boolean }).holdsFocus()).toBe(true);
-
-		// Files dragged over the page: the Sources step takes them, and says so while its files go up.
-		await narrow.setProps({ dragging: true, uploading: 1, steps: [setupStep("instructions", true), setupStep("documents", true), setupStep("people", true)] });
-		expect(narrow.text()).toContain("Uploading…");
-		narrow.unmount();
-
-		observed = { width: 900, height: 0 };
-		const wide = mount(WorkspaceSetup, { props: { steps: all, uploading: 0, upload } });
-		await nextTick();
-		expect(wide.findAll("[data-layout=card]").length).toBe(3);
-		expect((wide.vm as unknown as { holdsFocus: () => boolean }).holdsFocus()).toBe(false);
-	});
-
-	it("forgets the step acted on when its dialog closes with the step still to do", async () => {
-		const upload = vi.fn<(files: File[]) => Promise<void>>().mockResolvedValue(undefined);
-		const wrapper = mount(WorkspaceSetup, { props: { steps: [setupStep("instructions"), setupStep("people")], uploading: 0, upload } });
-		await nextTick();
-		workspaceDialog.open = true;
-		await wrapper.get("[data-step=instructions] button").trigger("click");
-		expect((wrapper.vm as unknown as { holdsFocus: () => boolean }).holdsFocus()).toBe(true);
-		workspaceDialog.open = false;
-		await flushPromises();
-		expect((wrapper.vm as unknown as { holdsFocus: () => boolean }).holdsFocus()).toBe(false);
+		await wrapper.get("[data-slot=chats-search]").setValue("no-match");
+		expect(wrapper.get("[data-slot=workspace-chats-panel-empty]").text()).toContain("No matching chats");
+		await wrapper.get("[data-slot=workspace-chats-panel-empty] [data-stub=Button]").trigger("click");
+		expect(wrapper.findAll("[data-slot=workspace-chats-panel-list] li")).toHaveLength(2);
 	});
 });
 
@@ -740,7 +621,8 @@ describe("WorkspaceRows", () => {
 	afterEach(() => {
 		workspaces.value = [];
 		workspacesLoaded.value = false;
-		introHidden.value = false;
+		openWorkspaceKey.value = "";
+		me.value = null;
 	});
 
 	it("lists the workspaces with Pin and Unpin, prefetches one, and opens it", async () => {
@@ -748,20 +630,58 @@ describe("WorkspaceRows", () => {
 		workspacesLoaded.value = true;
 		workspaces.value = [summary("a", true), summary("b")];
 		const wrapper = mount(WorkspaceRows, { props: { highlight: true } });
+		const rows = wrapper.findAll("[data-stub=SidebarItem]");
+		await rows[0]?.trigger("pointerenter");
 		await wrapper.get("[data-option=Unpin]").trigger("click");
+		await rows[1]?.trigger("pointerenter");
 		await wrapper.get("[data-option=Pin]").trigger("click");
 		expect(mocks.pinWorkspace.mock.calls).toEqual([
 			["a", false],
 			["b", true],
 		]);
-		const row = wrapper.findAll("[data-stub=SidebarItem]")[0];
-		await row?.trigger("pointerenter");
+		const row = rows[0];
 		expect(mocks.prefetchWorkspace).toHaveBeenCalled();
 		expect(mocks.prefetchWorkspaceChats).toHaveBeenCalledWith("a");
 		await row?.trigger("click");
 		expect(wrapper.emitted("select")).toEqual([["s-a"]]);
 		await wrapper.findAll("[data-stub=Button]")[0]?.trigger("click");
 		expect(wrapper.emitted("create")).toHaveLength(1);
+	});
+
+	it("deletes a workspace once confirmed, and says so only when it was the open one", async () => {
+		workspacesLoaded.value = true;
+		workspaces.value = [summary("a"), summary("b")];
+		openWorkspaceKey.value = "s-a";
+		mocks.deleteWorkspace.mockImplementation(async (id) => void (workspaces.value = workspaces.value.filter((workspace) => workspace.id !== id)));
+		const wrapper = mount(WorkspaceRows, { props: { highlight: true } });
+		const remove = async (row: number) => {
+			await wrapper.findAll("[data-stub=SidebarItem]")[row]?.trigger("pointerenter");
+			await wrapper.get("[data-option=Delete]").trigger("click");
+			await mocks.danger.mock.lastCall?.[0].onConfirm();
+		};
+		await remove(1);
+		expect(mocks.danger.mock.lastCall?.[0].message).toContain("“Space b”");
+		expect(mocks.deleteWorkspace).toHaveBeenLastCalledWith("b");
+		expect(mocks.refreshThreads).toHaveBeenCalledTimes(1);
+		expect(wrapper.emitted("openDeleted")).toBeUndefined();
+		await remove(0);
+		expect(mocks.deleteWorkspace).toHaveBeenLastCalledWith("a");
+		expect(wrapper.emitted("openDeleted")).toHaveLength(1);
+	});
+
+	it("offers Delete to an admin only while the workspace is open to everyone", async () => {
+		me.value = { user: { id: "u1", role: "admin" }, credits: { remaining: 5 } } as unknown as Me;
+		workspacesLoaded.value = true;
+		workspaces.value = [
+			{ ...summary("a"), access: "ask", orgAccess: "ask" },
+			{ ...summary("b"), access: "edit" },
+		];
+		const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
+		const rows = wrapper.findAll("[data-stub=SidebarItem]");
+		await rows[0]?.trigger("pointerenter");
+		expect(wrapper.findAll("[data-option]").map((option) => option.text())).toEqual(["Pin", "Delete"]);
+		await rows[1]?.trigger("pointerenter");
+		expect(wrapper.findAll("[data-option]").map((option) => option.text())).toEqual(["Pin"]);
 	});
 
 	describe("its Dashboards", () => {
@@ -816,15 +736,11 @@ describe("WorkspaceRows", () => {
 		});
 	});
 
-	it("shows the intro with no workspace, and New workspace once it is hidden", async () => {
+	it("shows a New workspace row with no workspace", async () => {
 		workspacesLoaded.value = true;
 		const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
-		await wrapper.get("[data-slot=workspace-intro-create]").trigger("click");
-		expect(wrapper.emitted("create")).toHaveLength(1);
-		await wrapper.get("[aria-label=Hide]").trigger("click");
-		expect(introHidden.value).toBe(true);
 		await wrapper.get("[data-slot=workspace-new]").trigger("click");
-		expect(wrapper.emitted("create")).toHaveLength(2);
+		expect(wrapper.emitted("create")).toHaveLength(1);
 	});
 });
 

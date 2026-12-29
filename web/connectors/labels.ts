@@ -1,8 +1,9 @@
 import { toast } from "../toasts";
+import { brandName } from "../brand";
 import { getToolIcon, type ToolLabel, type ToolLabeler } from "frappe-ui-ai-elements";
-import { CONNECTOR_CALL, CONNECTOR_SEARCH } from "../../shared/connectors";
+import { CONNECTOR_CALL, CONNECTOR_SEARCH, CONNECTOR_SKILL } from "../../shared/connectors";
 import { changeWorkspaceConnectorSettings, findWorkspaceTool } from "../workspaces/connectors";
-import { changeConnector, findTool, toolTitle } from "./api";
+import { changeConnector, findSkill, findTool, toolTitle } from "./api";
 
 /**
  * Connector steps in a reply. The model finds connector tools with connector_search and
@@ -16,6 +17,7 @@ type Part = Parameters<ToolLabeler>[1];
 
 export function connectorLabel(name: string, part: Part, workspaceId?: string | null): ToolLabel | undefined {
 	if (name === CONNECTOR_SEARCH) return searchLabel(part);
+	if (name === CONNECTOR_SKILL) return skillLabel(part);
 	if (name === CONNECTOR_CALL) {
 		const input = part?.input as { tool?: unknown; input?: unknown } | undefined;
 		const label = typeof input?.tool === "string" ? toolLabel(input.tool, workspaceId) : undefined;
@@ -23,6 +25,18 @@ export function connectorLabel(name: string, part: Part, workspaceId?: string | 
 		return label ? { ...label, input: input?.input ?? {} } : { title: "Using a connector" };
 	}
 	return toolLabel(name, workspaceId);
+}
+
+function skillLabel(part: Part): ToolLabel {
+	const input = part?.input as { skill?: unknown; file?: unknown } | undefined;
+	const id = typeof input?.skill === "string" ? input.skill : "";
+	const file = typeof input?.file === "string" && input.file.trim() ? input.file.trim() : "";
+	const running = part?.state === "input-streaming" || part?.state === "input-available";
+	const found = id ? findSkill(id) : undefined;
+	const subject = found ? `${found.connector.name} · ${found.skill.name}` : id;
+	const action = file ? (running ? "Reading" : "Read") : running ? "Loading skill" : "Loaded skill";
+	const title = subject ? (file ? `${action} ${subject}/${file}` : `${action} ${subject}`) : running ? "Loading connector skill" : "Loaded connector skill";
+	return { title, action: "read", icon: "lucide-book-open" };
 }
 
 function searchLabel(part: Part): ToolLabel {
@@ -42,12 +56,12 @@ function toolLabel(modelName: string, workspaceId?: string | null): ToolLabel | 
 		const { connector, tool } = wsFound;
 		return {
 			title: `${connector.name} · ${toolTitle(tool)}`,
-			question: `Allow Ponder to use ${connector.name}: ${toolTitle(tool)}?`,
+			question: `Allow ${brandName.value} to use ${connector.name}: ${toolTitle(tool)}?`,
 			action: tool.readOnly ? "read" : "write",
 			icon: getToolIcon(tool.name),
 			alwaysAllow: async () => {
 				await changeWorkspaceConnectorSettings(workspaceId, connector.id, { rules: { [tool.name]: "allow" } });
-				toast.success(`Ponder now uses ${toolTitle(tool)} in ${connector.name} without asking. You can change this on the workspace page.`);
+				toast.success(`${brandName.value} now uses ${toolTitle(tool)} in ${connector.name} without asking. You can change this on the workspace page.`);
 			},
 		};
 	}
@@ -56,13 +70,13 @@ function toolLabel(modelName: string, workspaceId?: string | null): ToolLabel | 
 	const { connector, tool } = found;
 	return {
 		title: `${connector.name} · ${toolTitle(tool)}`,
-		question: `Allow Ponder to use ${connector.name}: ${toolTitle(tool)}?`,
+		question: `Allow ${brandName.value} to use ${connector.name}: ${toolTitle(tool)}?`,
 		action: tool.readOnly ? "read" : "write",
 		// The icon a step of its own got from its name: a plus for add_note, a page for find_order.
 		icon: getToolIcon(tool.name),
 		alwaysAllow: async () => {
 			await changeConnector(connector.id, { rules: { [tool.name]: "allow" } });
-			toast.success(`Ponder now uses ${toolTitle(tool)} in ${connector.name} without asking. You can change this in Settings, Connectors.`);
+			toast.success(`${brandName.value} now uses ${toolTitle(tool)} in ${connector.name} without asking. You can change this in Settings, Connectors.`);
 		},
 	};
 }

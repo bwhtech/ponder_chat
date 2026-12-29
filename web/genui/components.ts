@@ -24,8 +24,16 @@ type ColNode = { props?: { label?: string; key?: string; format?: Format } };
 type Format = "text" | "number" | "currency" | "percent" | "date" | "badge";
 
 const BOX = "rounded-4 border border-outline-gray-1 bg-surface-elevation-2";
-// Charts move as /admin's do, and not at all with reduced motion.
-const chartMotion = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? { animation: false } : { animationDuration: 250, animationDurationUpdate: 200 });
+// Charts move as /admin's do, and not at all while streaming or with reduced motion.
+// Hoisted to stable module-level references so ECharts does not see fresh option objects on every delta.
+const NO_MOTION = { animation: false } as const;
+const CHART_MOTION = { animationDuration: 250, animationDurationUpdate: 200 } as const;
+
+function useChartMotion() {
+	const streaming = useIsStreaming();
+	const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+	return () => (reduced || streaming.value ? NO_MOTION : CHART_MOTION);
+}
 
 const Stack = ({ props, renderNode }: Render<{ children: unknown[] }>) => h("div", { class: "flex min-w-0 flex-col gap-4" }, [renderNode(props.children)]);
 
@@ -62,8 +70,7 @@ const ButtonNode = defineComponent({
 	},
 });
 
-const Buttons = ({ props, renderNode }: Render<{ buttons: unknown[] }>) =>
-	h("div", { class: "flex flex-wrap gap-2 [@media(pointer:coarse)]:gap-4" }, [renderNode(props.buttons)]);
+const Buttons = ({ props, renderNode }: Render<{ buttons: unknown[] }>) => h("div", { class: "flex flex-wrap gap-2 [@media(pointer:coarse)]:gap-4" }, [renderNode(props.buttons)]);
 
 /**
  * Tabs bound to a $variable: a click sets it, and the parts of the card that read it change.
@@ -80,7 +87,14 @@ const TabButtonsNode = defineComponent({
 		const options = computed(() => (Array.isArray(attrs.props.options) ? attrs.props.options.filter((option) => option != null).map(String) : []));
 		const field = computed(() => {
 			void version.value;
-			return resolveStateField<string>("tabs", attrs.props.value, openui.store, openui.evaluationContext, () => own.value, (_, next) => (own.value = String(next)));
+			return resolveStateField<string>(
+				"tabs",
+				attrs.props.value,
+				openui.store,
+				openui.evaluationContext,
+				() => own.value,
+				(_, next) => (own.value = String(next)),
+			);
 		});
 		const current = computed(() => {
 			const value = field.value.value;
@@ -112,30 +126,55 @@ function chartBox(chart: VNode) {
 	return h("div", { class: `${BOX} h-72 min-w-0 p-3 md:p-4`, "data-slot": "dashboard" }, [chart]);
 }
 
-const axisProps = (props: Partial<{ data: Row[]; x: string; y: string | string[]; title: string }>) => ({
+const axisProps = (props: Partial<{ data: Row[]; x: string; y: string | string[]; title: string }>, echartOptions: typeof NO_MOTION | typeof CHART_MOTION) => ({
 	data: Array.isArray(props.data) ? props.data : [],
 	x: props.x ?? "",
 	y: props.y ?? [],
 	title: props.title ?? undefined,
-	echartOptions: chartMotion(),
+	echartOptions,
 });
 
-const BarChartNode = ({ props }: Render<{ data: Row[]; x: string; y: string | string[]; title: string; stacked: boolean; horizontal: boolean }>) =>
-	chartBox(h(BarChart, { ...axisProps(props), stacked: props.stacked ?? undefined, horizontal: props.horizontal ?? undefined, palette: "categorical" } as never));
+const BarChartNode = defineComponent({
+	props: ["props", "renderNode"],
+	setup(attrs: Render<{ data: Row[]; x: string; y: string | string[]; title: string; stacked: boolean; horizontal: boolean }>) {
+		const motion = useChartMotion();
+		return () =>
+			chartBox(
+				h(BarChart, {
+					...axisProps(attrs.props, motion()),
+					stacked: attrs.props.stacked ?? undefined,
+					horizontal: attrs.props.horizontal ?? undefined,
+					palette: "categorical",
+				} as never),
+			);
+	},
+});
 
-const LineChartNode = ({ props }: Render<{ data: Row[]; x: string; y: string | string[]; title: string }>) => chartBox(h(LineChart, axisProps(props) as never));
+const LineChartNode = defineComponent({
+	props: ["props", "renderNode"],
+	setup(attrs: Render<{ data: Row[]; x: string; y: string | string[]; title: string }>) {
+		const motion = useChartMotion();
+		return () => chartBox(h(LineChart, axisProps(attrs.props, motion()) as never));
+	},
+});
 
-const DonutChartNode = ({ props }: Render<{ data: Row[]; category: string; value: string; title: string }>) =>
-	chartBox(
-		h(DonutChart, {
-			data: Array.isArray(props.data) ? props.data : [],
-			category: props.category ?? "",
-			value: props.value ?? "",
-			title: props.title ?? undefined,
-			format: count,
-			echartOptions: chartMotion(),
-		} as never),
-	);
+const DonutChartNode = defineComponent({
+	props: ["props", "renderNode"],
+	setup(attrs: Render<{ data: Row[]; category: string; value: string; title: string }>) {
+		const motion = useChartMotion();
+		return () =>
+			chartBox(
+				h(DonutChart, {
+					data: Array.isArray(attrs.props.data) ? attrs.props.data : [],
+					category: attrs.props.category ?? "",
+					value: attrs.props.value ?? "",
+					title: attrs.props.title ?? undefined,
+					format: count,
+					echartOptions: motion(),
+				} as never),
+			);
+	},
+});
 
 const ListRowNode = ({ props, renderNode }: Render<{ title: string; description: string; aside: unknown }>) =>
 	h(ListRow, null, () => [
@@ -172,9 +211,7 @@ const TableNode = ({ props }: Render<{ data: Row[]; columns: ColNode[]; title: s
 					h(ListHeader, null, () => columns.map((col) => h(ListHeaderCell, { class: NUMERIC.includes(col.format) ? "justify-end" : undefined }, () => col.label))),
 					...rows.map((row) =>
 						h(ListRow, null, () =>
-							columns.map((col) =>
-								h(ListCell, { class: ["py-2 text-base text-ink-gray-8", NUMERIC.includes(col.format) && "justify-end tabular-nums"] }, () => cell(row, col)),
-							),
+							columns.map((col) => h(ListCell, { class: ["py-2 text-base text-ink-gray-8", NUMERIC.includes(col.format) && "justify-end tabular-nums"] }, () => cell(row, col))),
 						),
 					),
 				]),

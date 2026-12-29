@@ -8,7 +8,7 @@ import type { TitleHandle } from "./handles";
  * empty name is not taken. Everyone else sees plain text. The heading keeps the name as its
  * accessible name either way. Rename in the page's ⋯ menu starts the same edit (`start`).
  */
-const props = defineProps<{ name: string; editable: boolean }>();
+const props = withDefaults(defineProps<{ name: string; editable: boolean; tapToRename?: boolean }>(), { tapToRename: true });
 const emit = defineEmits<{ rename: [name: string] }>();
 
 const editing = ref(false);
@@ -62,12 +62,13 @@ function onEnter(event: KeyboardEvent) {
 				@blur="finish(true)"
 			/>
 		</span>
+		<span v-else-if="!tapToRename" class="truncate">{{ name }}</span>
 		<button
 			v-else
 			ref="trigger"
 			type="button"
 			aria-label="Rename"
-			class="relative -ml-[5px] flex h-7 min-w-0 max-w-[calc(100%+5px)] items-center rounded-4 border border-transparent px-1 text-start transition-colors duration-150 ease-out-strong after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] hover:bg-surface-gray-2 focus-visible:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3 motion-reduce:transition-none"
+			class="relative -ml-[5px] flex h-7 min-w-0 max-w-[calc(100%+5px)] items-center rounded-4 border border-transparent px-1 text-start transition-colors duration-150 ease-out-strong after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] can-hover:hover:bg-surface-gray-2 active:bg-surface-gray-2 focus-visible:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-3 motion-reduce:transition-none"
 			@click="start"
 		>
 			<span class="truncate">{{ name }}</span>

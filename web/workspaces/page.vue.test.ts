@@ -21,16 +21,40 @@ const stubs = await vi.hoisted(async () => {
 				vue.h("button", { type: "button", "data-stub": "Button", disabled: props.disabled, onClick: () => emit("click"), onFocus: () => emit("focus") }, props.label),
 	});
 	type Option = { label: string; onClick: () => void };
+	// frappe-ui menus take options or groups of them ({ group, options }): the stand-in lists every option.
+	type Group = { group: string; options: Option[] };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
-		props: { options: { type: Array as () => Option[], default: () => [] } },
+		props: { options: { type: Array as () => (Option | Group)[], default: () => [] } },
 		setup:
 			(props, { slots }) =>
 			() =>
 				vue.h("div", { "data-stub": "Dropdown" }, [
 					slots.default?.(),
-					...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+					...props.options
+						.flatMap((item) => ("group" in item ? item.options : [item]))
+						.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
 				]),
+	});
+	const Popover = vue.defineComponent({
+		name: "Popover",
+		setup:
+			(_, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Popover" }, [slots.trigger?.(), slots.default?.()]),
+	});
+	const BottomSheet = vue.defineComponent({
+		name: "BottomSheet",
+		props: { open: Boolean },
+		setup:
+			(props, { slots }) =>
+			() =>
+				props.open ? vue.h("div", { "data-stub": "BottomSheet" }, slots.default?.()) : null,
+	});
+	const Avatar = vue.defineComponent({
+		name: "Avatar",
+		props: { label: { type: String, default: "" } },
+		setup: (props) => () => vue.h("span", { "data-stub": "Avatar" }, props.label),
 	});
 	const plain = (name: string) => vue.defineComponent({ name, setup: () => () => vue.h("div", { "data-stub": name }) });
 	/** A section: a button for each event it sends, and an `upload` (or `focus`) for the page to call. */
@@ -52,20 +76,17 @@ const stubs = await vi.hoisted(async () => {
 					);
 			},
 		});
-	return { Button, Dropdown, plain, section };
+	return { Button, Dropdown, Popover, BottomSheet, Avatar, plain, section };
 });
 
 const mocks = vi.hoisted(() => ({
 	openingWorkspace: vi.fn<(key: string) => Promise<WorkspaceDetail>>(),
 	fetchWorkspace: vi.fn<(id: string) => Promise<WorkspaceDetail>>(),
 	updateWorkspace: vi.fn<(id: string, changes: { name?: string }) => Promise<WorkspaceDetail>>(),
-	deleteWorkspace: vi.fn<(id: string) => Promise<void>>(),
 	loadWorkspaces: vi.fn<() => Promise<void>>(),
 	takeMadeWorkspace: vi.fn<(slug: string) => WorkspaceDetail | undefined>(),
 	workspaceByKey: vi.fn<(key: string) => WorkspaceSummary | undefined>(),
 	replaceWorkspaceKey: vi.fn<(opened: string, slug: string) => void>(),
-	refreshThreads: vi.fn<() => Promise<void>>(),
-	danger: vi.fn<(args: { message: string; onConfirm: () => Promise<void> }) => void>(),
 	toastError: vi.fn<(message: string) => void>(),
 	toastSuccess: vi.fn<(message: string) => void>(),
 	openWorkspaceDialog:
@@ -87,24 +108,21 @@ const threads = await vi.hoisted(async () => {
 });
 
 vi.mock("frappe-ui", () => ({
-	Popover: stubs.plain("Popover"),
-	BottomSheet: stubs.plain("BottomSheet"),
+	Popover: stubs.Popover,
+	BottomSheet: stubs.BottomSheet,
+	Avatar: stubs.Avatar,
 	Button: stubs.Button,
 	Dropdown: stubs.Dropdown,
 	Skeleton: stubs.plain("Skeleton"),
 }));
-vi.mock("./WorkspaceAbout.vue", () => ({ default: stubs.section("WorkspaceAbout", ["instructions", "documents"], { documents: [] }) }));
-vi.mock("./WorkspaceChats.vue", () => ({ default: stubs.section("WorkspaceChats", ["open"], { open: "chat-1" }) }));
+vi.mock("./WorkspaceAbout.vue", () => ({ default: stubs.section("WorkspaceAbout", ["instructions", "documents", "connectors", "browseSources"], { documents: [] }) }));
+vi.mock("./WorkspaceChats.vue", () => ({ default: stubs.section("WorkspaceChats", ["open", "browse"], { open: "chat-1", browse: null }) }));
 vi.mock("./WorkspaceComposer.vue", () => ({ default: stubs.section("WorkspaceComposer", ["ask"], { ask: { text: "Hi" } }) }));
-vi.mock("./WorkspaceOnboarding.vue", () => ({
-	default: stubs.section("WorkspaceOnboarding", ["instructions", "connectors", "share", "documents", "finished"], { documents: [] }),
-}));
 vi.mock("./WorkspaceSkeleton.vue", () => ({ default: stubs.plain("WorkspaceSkeleton") }));
 vi.mock("../threads", () => ({
-	useThreads: () => ({ refresh: () => mocks.refreshThreads() }),
+	useThreads: () => ({}),
 	useWorkspaceThreads: () => ({ chats: threads.chats, loaded: threads.loaded }),
 }));
-vi.mock("../dialogs", () => ({ dialog: { danger: mocks.danger } }));
 vi.mock("../toasts", () => ({ toast: { error: mocks.toastError, success: mocks.toastSuccess } }));
 vi.mock("./dialogs", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./dialogs")>()),
@@ -115,18 +133,16 @@ vi.mock("./store", async (importOriginal) => ({
 	openingWorkspace: (key: string) => mocks.openingWorkspace(key),
 	fetchWorkspace: (id: string) => mocks.fetchWorkspace(id),
 	updateWorkspace: (id: string, changes: { name?: string }) => mocks.updateWorkspace(id, changes),
-	deleteWorkspace: (id: string) => mocks.deleteWorkspace(id),
 	loadWorkspaces: () => mocks.loadWorkspaces(),
 	takeMadeWorkspace: (slug: string) => mocks.takeMadeWorkspace(slug),
 	workspaceByKey: (key: string) => mocks.workspaceByKey(key),
 	replaceWorkspaceKey: (opened: string, slug: string) => mocks.replaceWorkspaceKey(opened, slug),
 }));
 
-import { me, type Me } from "../account";
+import { closePanel, panelItem } from "../side-panel/panel";
 import { forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
 import WorkspaceHeading from "./WorkspaceHeading.vue";
-import WorkspaceOnboarding from "./WorkspaceOnboarding.vue";
 import WorkspacePage from "./WorkspacePage.vue";
 import WorkspaceTitle from "./WorkspaceTitle.vue";
 
@@ -146,6 +162,7 @@ function detail(overrides: Partial<WorkspaceDetail> = {}): WorkspaceDetail {
 		instructions: "",
 		documents: [],
 		connectors: [],
+		dashboards: [],
 		owner: { id: "u1", name: "Ada", email: "ada@example.com" },
 		...overrides,
 	} as unknown as WorkspaceDetail;
@@ -173,18 +190,6 @@ function deferred<T>() {
 	return { promise, resolve, reject };
 }
 
-/** The message box's row: measured once as it is watched. */
-type Measured = (entries: { borderBoxSize: { blockSize: number }[]; contentRect: { height: number } }[]) => void;
-class Observer {
-	constructor(private readonly measured: Measured) {}
-	observe() {
-		this.measured([{ borderBoxSize: [], contentRect: { height: 80.4 } }]);
-		this.measured([]);
-	}
-	unobserve() {}
-	disconnect() {}
-}
-
 let unmounts: (() => void)[] = [];
 function page(key = "research") {
 	const wrapper = mount(WorkspacePage, { props: { slugOrId: key } });
@@ -203,10 +208,8 @@ beforeEach(() => {
 	counter = 0;
 	for (const mock of Object.values(mocks)) mock.mockReset();
 	mocks.loadWorkspaces.mockResolvedValue(undefined);
-	mocks.refreshThreads.mockResolvedValue(undefined);
 	threads.chats.value = [];
 	threads.loaded.value = true;
-	vi.stubGlobal("ResizeObserver", Observer);
 	vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
 	forgetWorkspace("w1");
 	forgetWorkspace("w2");
@@ -215,27 +218,27 @@ beforeEach(() => {
 afterEach(() => {
 	for (const unmount of unmounts) unmount();
 	unmounts = [];
+	closePanel();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
 describe("WorkspacePage", () => {
-	it("loads the workspace, greets with the setup the first time, and replaces an older link's key", async () => {
+	it("loads the workspace, shows the centered prompt stage, and replaces an older link's key", async () => {
 		vi.useFakeTimers();
 		const answer = deferred<WorkspaceDetail>();
 		mocks.openingWorkspace.mockReturnValue(answer.promise);
 		const wrapper = page("w1");
 		expect(wrapper.find("[data-slot=workspace-view]").exists()).toBe(true);
+		expect(wrapper.get("[data-slot=workspace-prompt-heading]").text()).toBe("How can I help you today?");
 		vi.advanceTimersByTime(200);
 		await nextTick();
 		expect(wrapper.find("[data-stub=WorkspaceSkeleton]").exists()).toBe(true);
 		answer.resolve(detail());
 		await flushPromises();
 		expect(mocks.replaceWorkspaceKey).toHaveBeenCalledWith("w1", "research");
-		expect(wrapper.find("[data-greet]").exists()).toBe(true);
-		vi.advanceTimersByTime(600);
-		await nextTick();
-		expect(wrapper.find("[data-greet]").exists()).toBe(false);
+		expect(wrapper.find("[data-stub=WorkspaceChats]").exists()).toBe(true);
+		expect(wrapper.find("[data-stub=WorkspaceAbout]").exists()).toBe(true);
 		expect(peekWorkspace("research")?.id).toBe("w1");
 
 		// The slug of the workspace shown: nothing to load.
@@ -294,13 +297,20 @@ describe("WorkspacePage", () => {
 		expect(wrapper.findComponent(WorkspaceHeading).props("workspace").name).toBe("Cached");
 	});
 
-	it("shows the chats while waiting for nothing, and opens one", async () => {
+	it("shows the chats, opens one, and opens the searchable Chats panel on browse", async () => {
 		threads.chats.value = [{ id: "chat-1", title: "Hello" } as unknown as ThreadSummary];
 		mocks.openingWorkspace.mockResolvedValue(detail({ instructions: "Be brief" }));
 		const wrapper = page();
 		await flushPromises();
 		await wrapper.get("[data-stub=WorkspaceChats] [data-open]").trigger("click");
 		expect(wrapper.emitted("openChat")).toEqual([["chat-1"]]);
+		await wrapper.get("[data-stub=WorkspaceChats] [data-browse]").trigger("click");
+		expect(panelItem.value).toMatchObject({ type: "chats", key: "chats:w1" });
+		if (panelItem.value?.type === "chats") {
+			panelItem.value.chats.onOpen("chat-1");
+			expect(panelItem.value).toBeNull();
+			expect(wrapper.emitted("openChat")).toEqual([["chat-1"], ["chat-1"]]);
+		}
 		await wrapper.get("[data-stub=WorkspaceComposer] [data-ask]").trigger("click");
 		expect(wrapper.emitted("ask")).toHaveLength(1);
 	});
@@ -310,10 +320,9 @@ describe("WorkspacePage", () => {
 		mocks.takeMadeWorkspace.mockReturnValue(detail());
 		mocks.openingWorkspace.mockResolvedValue(detail({ name: "Saved" }));
 		const wrapper = page();
-		expect(wrapper.find("[data-stub=WorkspaceOnboarding]").exists()).toBe(true);
+		expect(wrapper.find("[data-stub=WorkspaceAbout]").exists()).toBe(true);
 		await flushPromises();
 		expect(wrapper.findComponent(WorkspaceHeading).props("workspace").name).toBe("Saved");
-		await wrapper.get("[data-stub=WorkspaceOnboarding] [data-finished]").trigger("click");
 	});
 
 	it("renames, and brings the old name back when saving fails", async () => {
@@ -338,27 +347,15 @@ describe("WorkspacePage", () => {
 		mocks.openingWorkspace.mockResolvedValue(detail());
 		const wrapper = page();
 		await flushPromises();
-		await wrapper.get("[data-stub=WorkspaceOnboarding] [data-instructions]").trigger("click");
-		const instructions = mocks.openWorkspaceDialog.mock.calls[0]?.[0];
-		expect(instructions).toMatchObject({ kind: "instructions", quiet: true });
-		instructions?.onSaved(detail({ instructions: "Be brief" }));
 		await wrapper.get("[data-stub=WorkspaceAbout] [data-instructions]").trigger("click");
-		expect(mocks.openWorkspaceDialog.mock.calls[1]?.[0]).toMatchObject({ kind: "instructions", quiet: false });
+		const instructions = mocks.openWorkspaceDialog.mock.calls[0]?.[0];
+		expect(instructions).toMatchObject({ kind: "instructions" });
+		instructions?.onSaved(detail({ instructions: "Be brief" }));
 
-		await wrapper.get("[data-stub=WorkspaceOnboarding] [data-share]").trigger("click");
-		const share = mocks.openWorkspaceDialog.mock.calls[2]?.[0];
+		await wrapper.get("[data-slot=workspace-share-action]").trigger("click");
+		const share = mocks.openWorkspaceDialog.mock.calls[1]?.[0];
 		share?.onSaved(detail({ memberCount: 1 }));
 		await nextTick();
-
-		await wrapper.get("[data-stub=WorkspaceOnboarding] [data-connectors]").trigger("click");
-		const connectorDialog = mocks.openWorkspaceDialog.mock.calls[3]?.[0];
-		expect(connectorDialog).toMatchObject({ kind: "connector", workspaceId: "w1" });
-		const addedConnector = { id: "wc-1", name: "Linear" };
-		connectorDialog?.onSaved(addedConnector);
-		await nextTick();
-		connectorDialog?.onAuthenticateNow?.(addedConnector);
-		const aboutVm = wrapper.findComponent(WorkspaceAbout).vm as unknown as { authenticateConnector: ReturnType<typeof vi.fn> };
-		expect(aboutVm.authenticateConnector).toHaveBeenCalledWith(addedConnector);
 
 		mocks.openingWorkspace.mockRejectedValueOnce(new ApiError("Gone", 403));
 		share?.onGone?.();
@@ -367,19 +364,6 @@ describe("WorkspacePage", () => {
 
 		share?.onSaved(detail({ access: "none" }));
 		expect(mocks.toastSuccess).toHaveBeenCalledWith("You left “Research”");
-		expect(wrapper.emitted("deleted")).toHaveLength(1);
-	});
-
-	it("deletes the workspace once confirmed", async () => {
-		mocks.openingWorkspace.mockResolvedValue(detail());
-		mocks.deleteWorkspace.mockResolvedValue(undefined);
-		const wrapper = page();
-		await flushPromises();
-		await wrapper.get("[data-option=Delete]").trigger("click");
-		expect(mocks.danger.mock.calls[0]?.[0].message).toContain("“Research”");
-		await mocks.danger.mock.calls[0]?.[0].onConfirm();
-		expect(mocks.deleteWorkspace).toHaveBeenCalledWith("w1");
-		expect(mocks.refreshThreads).toHaveBeenCalled();
 		expect(wrapper.emitted("deleted")).toHaveLength(1);
 	});
 
@@ -458,7 +442,7 @@ describe("WorkspacePage", () => {
 		expect(mocks.fetchWorkspace).toHaveBeenCalledTimes(3);
 	});
 
-	it("uploads files dropped on the page to the setup or the sections, and refuses them otherwise", async () => {
+	it("uploads files dropped on the page to the context card, and refuses them otherwise", async () => {
 		mocks.openingWorkspace.mockResolvedValue(detail());
 		const wrapper = page();
 		const view = () => wrapper.get("[data-slot=workspace-view]").element;
@@ -473,7 +457,7 @@ describe("WorkspacePage", () => {
 		view().dispatchEvent(drag("dragenter").event);
 		view().dispatchEvent(drag("dragenter", [], ["text/plain"]).event);
 		await nextTick();
-		expect(wrapper.get("[data-stub=WorkspaceOnboarding]").attributes("data-attrs")).toContain('"dragging":true');
+		expect(wrapper.get("[data-stub=WorkspaceAbout]").attributes("data-attrs")).toContain('"dragging":true');
 		const over = drag("dragover");
 		view().dispatchEvent(over.event);
 		expect(over.dataTransfer.dropEffect).toBe("copy");
@@ -485,25 +469,19 @@ describe("WorkspacePage", () => {
 		const overBox = drag("dragover");
 		wrapper.get("[data-slot=workspace-dock]").element.dispatchEvent(overBox.event);
 		await nextTick();
-		expect(wrapper.get("[data-stub=WorkspaceOnboarding]").attributes("data-attrs")).toContain('"dragging":false');
+		expect(wrapper.get("[data-stub=WorkspaceAbout]").attributes("data-attrs")).toContain('"dragging":false');
 		view().dispatchEvent(drag("dragleave").event);
 		view().dispatchEvent(drag("dragleave", [], ["text/plain"]).event);
 
-		const onboarding = wrapper.findComponent(WorkspaceOnboarding).vm as unknown as { upload: ReturnType<typeof vi.fn> };
+		const about = wrapper.findComponent(WorkspaceAbout).vm as unknown as { upload: ReturnType<typeof vi.fn> };
 		view().dispatchEvent(drag("drop", [file]).event);
-		expect(onboarding.upload).toHaveBeenCalledWith([file]);
+		expect(about.upload).toHaveBeenCalledWith([file]);
 		view().dispatchEvent(drag("drop", []).event);
 		view().dispatchEvent(drag("drop", [file], ["text/plain"]).event);
 		const taken = drag("drop", [file]);
 		taken.event.preventDefault();
 		view().dispatchEvent(taken.event);
-		expect(onboarding.upload).toHaveBeenCalledTimes(1);
-
-		threads.chats.value = [{ id: "chat-1" } as unknown as ThreadSummary];
-		await nextTick();
-		const about = wrapper.findComponent(WorkspaceAbout).vm as unknown as { upload: ReturnType<typeof vi.fn> };
-		view().dispatchEvent(drag("drop", [file]).event);
-		expect(about.upload).toHaveBeenCalledWith([file]);
+		expect(about.upload).toHaveBeenCalledTimes(1);
 	});
 
 	it("draws the header from the sidebar's row while it loads, and a skeleton without one", async () => {
@@ -520,7 +498,7 @@ describe("WorkspacePage", () => {
 describe("WorkspaceHeading", () => {
 	type Listener = () => void;
 
-	it("shares, renames from the menu once focus is back on ⋯, and deletes", async () => {
+	it("on a phone, renames from the menu once focus is back on ⋯; wider, the title does it and there is no menu", async () => {
 		vi.useFakeTimers();
 		let wide = false;
 		const listeners = new Set<Listener>();
@@ -531,46 +509,40 @@ describe("WorkspaceHeading", () => {
 			addEventListener: (_: string, listener: Listener) => listeners.add(listener),
 			removeEventListener: (_: string, listener: Listener) => listeners.delete(listener),
 		}));
-		const wrapper = mount(WorkspaceHeading, { props: { workspace: detail(), ready: true }, attachTo: document.body });
-		await wrapper.get("[data-option=Share]").trigger("click");
-		expect(wrapper.emitted("share")).toHaveLength(1);
-		wide = true;
-		for (const listener of listeners) listener();
-		await nextTick();
-		expect(wrapper.find("[data-option=Share]").exists()).toBe(false);
-		await wrapper
-			.findAll("[data-stub=Button]")
-			.find((button) => button.text() === "Share")
-			?.trigger("click");
-		expect(wrapper.emitted("share")).toHaveLength(2);
+		const ws = detail();
+		const wrapper = mount(WorkspaceHeading, { props: { workspace: ws, detail: ws, ready: true }, attachTo: document.body });
+		expect(wrapper.findAll("[data-option]").map((option) => option.text())).toEqual(["Rename", "Change icon"]);
 
 		const menu = wrapper.findAll("[data-stub=Button]").find((button) => button.text() === "");
 		// Focus with no rename asked does nothing.
 		await menu?.trigger("focus");
-		expect(wrapper.find("input").exists()).toBe(false);
+		expect(wrapper.find("input[aria-label='Workspace name']").exists()).toBe(false);
 		await wrapper.get("[data-option=Rename]").trigger("click");
 		await menu?.trigger("focus");
 		await flushPromises();
-		expect(wrapper.find("input").exists()).toBe(true);
-		await wrapper.get("input").setValue("Plans");
-		await wrapper.get("input").trigger("keydown", { key: "Enter" });
+		expect(wrapper.find("input[aria-label='Workspace name']").exists()).toBe(true);
+		await wrapper.get("input[aria-label='Workspace name']").setValue("Plans");
+		await wrapper.get("input[aria-label='Workspace name']").trigger("keydown", { key: "Enter" });
 		expect(wrapper.emitted("rename")).toEqual([["Plans"]]);
 		await wrapper.get("[data-option=Rename]").trigger("click");
 		vi.advanceTimersByTime(1000);
 		await menu?.trigger("focus");
-		expect(wrapper.find("input").exists()).toBe(false);
+		expect(wrapper.find("input[aria-label='Workspace name']").exists()).toBe(false);
 
-		await wrapper.get("[data-option=Delete]").trigger("click");
-		expect(wrapper.emitted("delete")).toHaveLength(1);
+		wide = true;
+		for (const listener of listeners) listener();
+		await nextTick();
+		expect(wrapper.find("[data-stub=Dropdown]").exists()).toBe(false);
+		await wrapper.get("[data-slot=workspace-share-action]").trigger("click");
+		expect(wrapper.emitted("share")).toHaveLength(1);
+		await wrapper.get("button[aria-label=Rename]").trigger("click");
+		expect(wrapper.find("input[aria-label='Workspace name']").exists()).toBe(true);
 		wrapper.unmount();
 	});
 
-	it("shows no actions to someone who can only ask, and Delete to an admin of an open workspace", () => {
+	it("shows no actions to someone who can only ask", () => {
+		vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
 		const asking = mount(WorkspaceHeading, { props: { workspace: detail({ access: "ask" }), ready: true } });
 		expect(asking.find("[data-stub=Dropdown]").exists()).toBe(false);
-		me.value = { user: { id: "a", role: "admin" } } as unknown as Me;
-		const admin = mount(WorkspaceHeading, { props: { workspace: detail({ access: "ask", orgAccess: "ask" }), ready: true } });
-		expect(admin.findAll("[data-option]").map((option) => option.text())).toEqual(["Delete"]);
-		me.value = undefined;
 	});
 });

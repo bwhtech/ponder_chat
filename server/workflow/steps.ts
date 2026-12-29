@@ -89,7 +89,7 @@ export async function turnContextStep(
 			thread = undefined;
 			throw error;
 		}));
-	const [memory, catalog, skills, trustedPages, workspace] = await Promise.all([
+	const [memory, catalog, skills, trustedPages, workspace, appName] = await Promise.all([
 		gatherContext("memory", `thread ${threadId}`, { guidance: "", recalled: "" }, async () => {
 			const Memory = await import("../memory.ts");
 			const loaded = await messages();
@@ -112,24 +112,34 @@ export async function turnContextStep(
 			? gatherContext("workspace", `workspace ${workspaceId}`, null, async () => {
 					const Option = await import("effect/Option");
 					const { workspaceTurn } = await import("../workspaces/documents/turn.ts");
-					return Option.getOrNull(await runStep(workspaceTurn({ owner, workspaceId, threadId, research: turn.web === "research" })));
+					const research = turn.web === "research";
+					return Option.getOrNull(await runStep(workspaceTurn({ owner, workspaceId, threadId, research, ...(research && { messages: await messages() }) })));
 				})
 			: null,
+		gatherContext("branding", "app name", "Ponder Chat", async () => {
+			const Branding = await import("../branding/Branding.ts");
+			return runStep(Branding.currentAppName);
+		}),
 	]);
 	// The Dashboard the person writes from goes with the <connectors> note: with the latest message only, never summarized.
 	const { dashboardNote } = await import("../workspaces/prompt.ts");
 	const connectors = [connectorNote(catalog), dashboardNote(turn.dashboard)].filter(Boolean).join("\n\n");
 	const { loadThreadContext } = await import("./thread-messages.ts");
+	const loaded = await messages();
 	const context = await runStep(
-		loadThreadContext(threadId, {
-			owner,
-			modelId: options.modelId,
-			recalled: memory.recalled,
-			skills,
-			connectors,
-			excerpts: workspace?.excerpts ?? "",
-			keepReasoningOf: options.keepReasoningOf,
-		}),
+		loadThreadContext(
+			threadId,
+			{
+				owner,
+				modelId: options.modelId,
+				recalled: memory.recalled,
+				skills,
+				connectors,
+				excerpts: workspace?.excerpts ?? "",
+				keepReasoningOf: options.keepReasoningOf,
+			},
+			loaded,
+		),
 	);
 	if (context.through) await writeCompactionState(writable, { state: "done", through: context.through });
 	const sourcesOnly = Boolean(workspace) && turn.web === "off";
@@ -144,8 +154,10 @@ export async function turnContextStep(
 		trustedPages,
 		sources: Boolean(workspace?.sources.length),
 		sourcesOnly,
+		...(ReplyTools.isUnattended(turn) && { unattended: true }),
 	};
-	const system = ReplyTools.systemPrompt(turn, { guidance: memory.guidance, workspace, sourcesOnly, skills, catalog });
+	const { shortAppName } = await import("../branding/Branding.ts");
+	const system = ReplyTools.systemPrompt(turn, { guidance: memory.guidance, workspace, sourcesOnly, skills, catalog, brandName: shortAppName(appName) });
 	return { memory, catalog, skills, trustedPages, workspace, context, system, connectors, toolsTurn, tools: await ReplyTools.toolSetup(toolsTurn) };
 }
 
@@ -229,14 +241,7 @@ export async function webFetchStep(input: WebFetchInput) {
 	return runStep(executeWebFetch(input));
 }
 
-export async function saveReplyStep(
-	threadId: string,
-	owner: string,
-	runId: string,
-	model: string,
-	failed = false,
-	continued: Continued | null = null,
-) {
+export async function saveReplyStep(threadId: string, owner: string, runId: string, model: string, failed = false, continued: Continued | null = null) {
 	"use step";
 	const { runStep } = await import("../runtime/step.ts");
 	const { saveRunReply } = await import("./reply.ts");
@@ -285,20 +290,22 @@ export async function planToolCallsStep(turn: ToolsTurn, calls: ModelToolCall[],
  * email twice. After a crash in the middle of the call, the workflow runtime fails the
  * step instead of running it again (a step with no retries runs once).
  */
-export async function callConnectorToolStep(
-	connectionId: string,
-	toolName: string,
-	input: unknown,
-	owner: string,
-	approved: boolean,
-	workspaceId?: string,
-): Promise<string> {
+export async function callConnectorToolStep(connectionId: string, toolName: string, input: unknown, owner: string, approved: boolean, workspaceId?: string): Promise<string> {
 	"use step";
 	const { runStep } = await import("../runtime/step.ts");
 	const WorkspaceConnectors = await import("../mcp/WorkspaceConnectors.ts");
 	return runStep(WorkspaceConnectors.WorkspaceConnectors.use((connectors) => connectors.callTool(connectionId, toolName, input, owner, approved, workspaceId)));
 }
 callConnectorToolStep.maxRetries = 0;
+
+/** Lazily reads and verifies one MCP skill file from a connector (SEP-2640). Read-only. */
+export async function readConnectorSkillStep(connectionId: string, uri: string, file: string | undefined, owner: string, workspaceId?: string): Promise<string> {
+	"use step";
+	const { runStep } = await import("../runtime/step.ts");
+	const WorkspaceConnectors = await import("../mcp/WorkspaceConnectors.ts");
+	return runStep(WorkspaceConnectors.WorkspaceConnectors.use((connectors) => connectors.readSkill(connectionId, uri, file, owner, workspaceId)));
+}
+readConnectorSkillStep.maxRetries = 1;
 
 /** list_schedules: the person's own Schedules (server/schedules/tool-steps.ts). */
 export async function listSchedulesStep(owner: string) {

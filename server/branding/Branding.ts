@@ -25,12 +25,21 @@ import { pgCode } from "../runtime/Database.ts";
  */
 
 export const DEFAULT_APP_NAME = "Ponder Chat";
+export const DEFAULT_BRAND_NAME = "Ponder";
 export const MAX_APP_NAME_LENGTH = 80;
 const NAME_CACHE_MS = 60_000;
 
+/** Short name for UI and prompt copy: "Ponder" on the default app name, or the configured app name. */
+export function shortAppName(appName: string): string {
+	return appName === DEFAULT_APP_NAME ? DEFAULT_BRAND_NAME : appName;
+}
+
 /** Strips line breaks, trims outer whitespace, and caps length. Empty means use DEFAULT_APP_NAME. */
 export function normalizeAppName(raw: string): string {
-	return raw.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_APP_NAME_LENGTH);
+	return raw
+		.replace(/[\r\n]+/g, " ")
+		.trim()
+		.slice(0, MAX_APP_NAME_LENGTH);
 }
 
 export const THEMES = ["light", "dark"] as const;
@@ -144,9 +153,7 @@ const make = Effect.gen(function* () {
 			onSome: (found) => normalizeAppName(found.app_name) || DEFAULT_APP_NAME,
 		});
 		const loadedAt = yield* Clock.currentTimeMillis;
-		yield* Ref.update(cachedName, (state) =>
-			state.changes === known.changes ? { changes: state.changes, entry: Option.some({ appName: effective, at: loadedAt }) } : state,
-		);
+		yield* Ref.update(cachedName, (state) => (state.changes === known.changes ? { changes: state.changes, entry: Option.some({ appName: effective, at: loadedAt }) } : state));
 		return effective;
 	});
 
@@ -202,6 +209,16 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(Branding, make);
+
+/** Reads the configured app name when Branding is in scope, falling back to DEFAULT_APP_NAME. */
+export const currentAppName: Effect.Effect<string> = Effect.serviceOption(Branding).pipe(
+	Effect.flatMap(
+		Option.match({
+			onNone: () => Effect.succeed(DEFAULT_APP_NAME),
+			onSome: (branding) => branding.appName.pipe(Effect.catch(() => Effect.succeed(DEFAULT_APP_NAME))),
+		}),
+	),
+);
 
 /** Stand-in with Ponder's default branding, for unit tests that run without Postgres. */
 export const defaults = (name = DEFAULT_APP_NAME) =>

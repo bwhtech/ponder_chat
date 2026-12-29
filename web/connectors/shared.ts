@@ -79,6 +79,8 @@ export async function runSharedOAuthSignIn(options: {
 	start: () => Promise<string>;
 	reload: () => Promise<SharedConnector[]>;
 	onUpdated?: (fresh: SharedConnector[]) => void;
+	/** Aborted before the sign-in page's address comes (the person left the page that asked): nothing opens, and this tab stays. */
+	signal?: AbortSignal;
 }): Promise<boolean> {
 	if (currentAuth && currentAuth.key === options.key && !(currentAuth.popup?.closed ?? false)) {
 		currentAuth.popup?.focus();
@@ -91,10 +93,17 @@ export async function runSharedOAuthSignIn(options: {
 	const attempt = { key: options.key, popup, stop };
 	currentAuth = attempt;
 	stop.signal.addEventListener("abort", () => popup?.close(), { once: true });
+	// The page that asked was left: the next sign-in for this connector need not wait for this one.
+	options.signal?.addEventListener("abort", () => currentAuth === attempt && (currentAuth = undefined), { once: true });
 
 	try {
 		const authorizeUrl = await options.start();
 		if (stop.signal.aborted) return false;
+		if (options.signal?.aborted) {
+			popup?.close();
+			if (currentAuth === attempt) currentAuth = undefined;
+			return false;
+		}
 		goToSignIn(popup, authorizeUrl);
 		if (!popup) return false;
 		toast.info(`Authenticate with ${options.connector.name} in the new window.`);

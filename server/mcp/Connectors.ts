@@ -10,7 +10,7 @@ import * as NetGuard from "../net/NetGuard.ts";
 import type { UnreadableSecret } from "../secrets/Secrets.ts";
 import * as Tracing from "../tracing/Tracing.ts";
 import type { ConnectorView } from "../../shared/connectors.ts";
-import { SIGN_IN_AGAIN, SIGN_IN_AGAIN_WORKSPACE, type CatalogConnector, type CatalogData, type CatalogTool, type OffTool } from "./catalog.ts";
+import { SIGN_IN_AGAIN, SIGN_IN_AGAIN_WORKSPACE, type CatalogConnector, type CatalogData, type CatalogSkill, type CatalogTool, type OffTool } from "./catalog.ts";
 import * as ConnectorOAuth from "./ConnectorOAuth.ts";
 import { CALLBACK_PATH } from "./ConnectorOAuth.ts";
 import * as ConnectorStore from "./ConnectorStore.ts";
@@ -18,6 +18,7 @@ import type { AuthKind, Connection, Credentials, Rule, Transport } from "./Conne
 import { ConnectorFailed, ConnectorProblem, describeError, isTransient, NeedsSignIn } from "./errors.ts";
 import { fetchIcon } from "./icon.ts";
 import * as McpClients from "./McpClients.ts";
+import { assignSkillIds, formatSkillContent, skillRelativeFiles } from "./skills.ts";
 import { modelToolName, resultText, ruleOf, slugFor } from "./tools.ts";
 
 /**
@@ -54,6 +55,13 @@ export function view(connection: Connection): ConnectorView {
 			readOnly: tool.readOnly,
 			rule: ruleOf(connection, tool),
 			modelName: modelToolName(connection.slug, tool.name),
+		})),
+		skills: assignSkillIds(connection.slug, connection.skills ?? []).map(({ id, skill }) => ({
+			name: skill.frontmatter.name,
+			description: skill.frontmatter.description,
+			uri: skill.uri,
+			files: skillRelativeFiles(skill),
+			modelName: id,
 		})),
 	};
 }
@@ -151,6 +159,12 @@ export class Connectors extends Context.Service<
 		 * the call was approved, however the call got here.
 		 */
 		readonly callConnectorTool: (connectionId: string, tool: string, input: unknown, userId: string, approved: boolean) => Effect.Effect<string, SqlError>;
+		/**
+		 * Lazily reads and verifies one file of a connector's MCP skill (SKILL.md when `file` is
+		 * omitted). Never fails except on the database: a failure is the result, so the model can
+		 * continue without it.
+		 */
+		readonly readConnectorSkill: (connectionId: string, uri: string, file: string | undefined, userId: string) => Effect.Effect<string, SqlError>;
 	}
 >()("ponder/mcp/Connectors") {}
 
@@ -203,7 +217,7 @@ const make = Effect.gen(function* () {
 			const draft = { name, url, transport: input.transport, oauthClientId: input.clientId || null };
 			return { authorizeUrl: yield* oauth.startSignIn({ userId, origin, url, connectionId: null, credentials, draft }) };
 		}
-		const { tools, serverInfo, icons } = yield* clients.inspect({ url, transport: input.transport, headers: credentials.headers });
+		const { tools, skills, serverInfo, icons } = yield* clients.inspect({ url, transport: input.transport, headers: credentials.headers });
 		const connection = yield* store.insertConnection({
 			userId,
 			name,
@@ -215,6 +229,7 @@ const make = Effect.gen(function* () {
 			credentials,
 			serverInfo,
 			tools,
+			skills,
 			icon: yield* fetchIcon(guard.fetch, url, icons),
 		});
 		if (Option.isNone(connection)) return yield* new ConnectorProblem({ reason: "duplicate" });
@@ -225,7 +240,7 @@ const make = Effect.gen(function* () {
 		const connection = yield* mine(userId, id);
 		if (connection.auth !== "oauth") return yield* new ConnectorProblem({ reason: "no-sign-in" });
 		const credentials = yield* store.readCredentials(connection).pipe(
-			Effect.map((saved): Credentials => ({ headers: saved.headers, client: saved.client, clientIsDynamic: saved.clientIsDynamic, authServer: saved.authServer })),
+			Effect.map((saved): Credentials => ({ headers: saved.headers, client: saved.client, clientIsDynamic: saved.clientIsDynamic, discoveryState: saved.discoveryState })),
 			Effect.catchTags({
 				UnreadableSecret: () => (connection.oauthClientId ? Effect.fail(new ConnectorProblem({ reason: "app-secret-unreadable" })) : Effect.succeed<Credentials>({})),
 			}),
@@ -242,7 +257,7 @@ const make = Effect.gen(function* () {
 		yield* clients.forget(connection.id);
 		return yield* clients.targetFor(connection).pipe(
 			Effect.flatMap(clients.inspect),
-			Effect.tap(({ tools, serverInfo }) => store.saveTools(connection.id, tools, serverInfo)),
+			Effect.tap(({ tools, skills, serverInfo }) => store.saveTools(connection.id, tools, serverInfo, skills)),
 			Effect.tapError((error) => {
 				if (error instanceof NeedsSignIn) return Effect.void;
 				if (options.background && connection.status === "connected" && isTransient(error)) return store.setLastError(connection.id, describeError(error));
@@ -276,7 +291,7 @@ const make = Effect.gen(function* () {
 
 		const draft = result.draft!;
 		const provider = oauth.unsaved(result.credentials, CALLBACK_PATH);
-		const { tools, serverInfo, icons } = yield* clients.inspect({ url: draft.url, transport: draft.transport, headers: result.credentials.headers, oauth: provider });
+		const { tools, skills, serverInfo, icons } = yield* clients.inspect({ url: draft.url, transport: draft.transport, headers: result.credentials.headers, oauth: provider });
 		const connection = yield* store.insertConnection({
 			userId,
 			name: draft.name,
@@ -288,6 +303,7 @@ const make = Effect.gen(function* () {
 			credentials: provider.credentials,
 			serverInfo,
 			tools,
+			skills,
 			icon: yield* fetchIcon(guard.fetch, draft.url, icons),
 		});
 		if (Option.isNone(connection)) return yield* new ConnectorProblem({ reason: "duplicate" });
@@ -311,9 +327,9 @@ const make = Effect.gen(function* () {
 			const credentials = { ...saved, headers: Object.keys(headers).length ? headers : undefined };
 			// The new headers go with the connection's sign-in, if it has one.
 			const target = connection.auth === "oauth" ? yield* clients.targetFor(connection) : { url: connection.url, transport: connection.transport };
-			const { tools, serverInfo } = yield* clients.inspect({ ...target, headers: credentials.headers });
+			const { tools, skills, serverInfo } = yield* clients.inspect({ ...target, headers: credentials.headers });
 			yield* store.saveCredentials(id, credentials, { status: "connected" });
-			yield* store.saveTools(id, tools, serverInfo);
+			yield* store.saveTools(id, tools, serverInfo, skills);
 			yield* clients.forget(id);
 		}
 		let toolRules: Record<string, Rule> | undefined;
@@ -365,7 +381,8 @@ const make = Effect.gen(function* () {
 		if (!info) return `${connection.name} has no tool named ${toolLabel(tool)} now.`;
 		const rule = ruleOf(connection, info);
 		if (rule === "off") return `The person turned ${toolLabel(tool)} off ${where}.`;
-		if (rule === "ask" && !approved) return `${toolLabel(tool)} asks the person first, and they did not approve this call, so it did not run. Tell the person: it will ask them on their next message.`;
+		if (rule === "ask" && !approved)
+			return `${toolLabel(tool)} asks the person first, and they did not approve this call, so it did not run. Tell the person: it will ask them on their next message.`;
 		return yield* clients.call(connection, tool, (input ?? {}) as Record<string, unknown>).pipe(
 			Effect.tap((called) => (called.isError ? Tracing.annotate({ "ponder.outcome": "tool_error" }) : Effect.void)),
 			// The tool's name as its server gives it, never its input or result, nor the connector's name.
@@ -385,6 +402,31 @@ const make = Effect.gen(function* () {
 		);
 	});
 
+	const readConnectorSkill = Effect.fn("Connectors.readConnectorSkill")(function* (connectionId: string, uri: string, file: string | undefined, userId: string) {
+		const found = yield* store.getConnection(connectionId, userId);
+		if (Option.isNone(found)) return "This connector was removed.";
+		const connection = found.value;
+		if (!connection.enabled) return `${connection.name} is turned off in Settings, Connectors.`;
+		if (connection.status === "needs_sign_in") return needsSignIn(connection);
+		const assigned = assignSkillIds(connection.slug, connection.skills ?? []);
+		const entry = assigned.find((each) => each.skill.uri === uri);
+		if (!entry) return `${connection.name} no longer lists that skill.`;
+		return yield* clients.readSkill(connection, entry.skill, file).pipe(
+			Effect.withSpan("mcp.read_skill"),
+			Effect.tap(() => store.markUsed(connection.id)),
+			Effect.map(({ skill, file: loaded }) => formatSkillContent({ connectorSlug: connection.slug, connectorName: connection.name, skillId: entry.id, skill, file, loaded })),
+			Effect.catchCause((cause) => {
+				if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause as Cause.Cause<never>);
+				const error = Cause.squash(cause);
+				if (error instanceof NeedsSignIn) return Effect.succeed(needsSignIn(connection));
+				return Effect.as(
+					Effect.logWarning(`connectors: ${connection.name} skill ${entry.skill.frontmatter.name}: ${describeError(error)}`),
+					`${connection.name} could not load skill ${entry.id}: ${describeError(error)}`,
+				);
+			}),
+		);
+	});
+
 	return Connectors.of({
 		listConnectors,
 		addConnector,
@@ -395,6 +437,7 @@ const make = Effect.gen(function* () {
 		removeConnector,
 		connectorCatalogFor,
 		callConnectorTool,
+		readConnectorSkill,
 	});
 });
 
@@ -407,14 +450,17 @@ export const layer = Layer.effect(Connectors, make);
 export function catalogFrom(connections: Connection[], extraUnavailable: CatalogConnector[] = []): CatalogData {
 	const signedIn = connections.filter((connection) => connection.status === "connected");
 	const off = offTools(signedIn);
+	const skills = signedIn.flatMap(catalogSkills).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 	const perConnection = signedIn.map(catalogTools);
 	const total = perConnection.reduce((sum, list) => sum + list.length, 0);
-	const kept = fairShare(perConnection, MAX_CATALOG_CHARS - JSON.stringify(off).length).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+	const reserved = JSON.stringify(off).length + (skills.length ? JSON.stringify(skills).length : 0);
+	const kept = fairShare(perConnection, Math.max(0, MAX_CATALOG_CHARS - reserved)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 	return {
 		tools: kept,
-		connectors: [...connections.map((connection) => catalogConnector(connection, kept)), ...extraUnavailable],
+		connectors: [...connections.map((connection) => catalogConnector(connection, kept, skills)), ...extraUnavailable],
 		leftOut: total - kept.length,
 		off,
+		...(skills.length && { skills }),
 	};
 }
 
@@ -479,15 +525,31 @@ function catalogTools(connection: Connection): CatalogTool[] {
 		}));
 }
 
-function catalogConnector(connection: Connection, tools: CatalogTool[]): CatalogConnector {
+function catalogSkills(connection: Connection): CatalogSkill[] {
+	const connector = { slug: connection.slug, name: connection.name, server: serverName(connection) };
+	return assignSkillIds(connection.slug, connection.skills ?? []).map(({ id, skill }) => ({
+		id,
+		name: skill.frontmatter.name.slice(0, MAX_SERVER_TEXT),
+		description: skill.frontmatter.description.slice(0, MAX_SKILL_DESCRIPTION),
+		uri: skill.uri,
+		files: skillRelativeFiles(skill),
+		...(skill.resources === "dynamic" && { dynamic: true }),
+		connector,
+		connectionId: connection.id,
+	}));
+}
+
+function catalogConnector(connection: Connection, tools: CatalogTool[], skills: CatalogSkill[]): CatalogConnector {
 	const notes = connection.serverInfo?.instructions?.trim().slice(0, MAX_NOTES_CHARS);
 	const server = serverName(connection);
+	const skillCount = skills.filter((skill) => skill.connectionId === connection.id).length;
 	return {
 		slug: connection.slug,
 		name: connection.name,
 		...(server && { server }),
 		...(notes && { notes }),
 		tools: tools.filter((tool) => tool.connectionId === connection.id).length,
+		...(skillCount && { skills: skillCount }),
 		...(connection.status === "needs_sign_in" && { unavailable: "sign-in" as const }),
 		...(connection.status === "error" && { unavailable: "error" as const }),
 		...(connection.sharedConnectorId && { workspace: true }),
@@ -498,6 +560,7 @@ const serverName = (connection: Connection) => (connection.serverInfo?.title ?? 
 
 /** At most this much of a name or title that a server wrote goes into the catalog. */
 const MAX_SERVER_TEXT = 200;
+const MAX_SKILL_DESCRIPTION = 1_024;
 
 /** A tool's name for Ponder's own sentences: not its title, which the server wrote. */
 const toolLabel = (tool: string) => (tool.length > 64 ? `${tool.slice(0, 64)}…` : tool);

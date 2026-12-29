@@ -16,8 +16,21 @@ const Workspaces = () => import("./pages/Workspaces.vue");
 const Activity = () => import("./pages/Activity.vue");
 const Settings = () => import("./pages/Settings.vue");
 
-/** Every page's code. Once the first page is drawn, main.ts loads the rest while the browser is idle, so a tap later opens its page at once. */
+/** Every page's code. */
 export const pages = [Overview, Requests, People, Person, Skills, SkillEdit, Teams, Team, Workspaces, Activity, Settings];
+
+/**
+ * The pages worth warming while the browser is idle for this viewer and viewport.
+ * Excludes SkillEdit (heavy CodeMirror editor), desktop Settings (opens as a dialog instead),
+ * and org-only routes for team admins.
+ */
+export function warmablePages(adminScope: "org" | "team" | null | undefined, mobile: boolean) {
+	if (adminScope === "team") return [Teams, Team];
+	if (adminScope !== "org") return [];
+	return mobile
+		? [Overview, Requests, People, Person, Skills, Teams, Team, Workspaces, Activity, Settings]
+		: [Overview, Requests, People, Person, Skills, Teams, Team, Workspaces, Activity];
+}
 
 export const routes: RouteRecordRaw[] = [
 	{ path: "/", component: Overview },

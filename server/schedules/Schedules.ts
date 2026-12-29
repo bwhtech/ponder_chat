@@ -515,6 +515,7 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table schedule_runs add column if not exists busy_retries int not null default 0`;
 		yield* sql`create index if not exists idx_schedule_runs_schedule on schedule_runs (schedule_id, created_at desc)`;
 		yield* sql`create index if not exists idx_schedule_runs_inflight on schedule_runs (status, created_at) where status in ('claimed', 'started')`;
+		yield* sql`create index if not exists idx_schedule_runs_busy_retries on schedule_runs (created_at, scheduled_for) where status = 'skipped_busy' and busy_retries = 0`;
 		// A run that failed because a connector needs a new sign-in (report.ts), for Reconnect.
 		yield* sql`alter table schedule_runs add column if not exists reconnect boolean not null default false`;
 		// When the run's email was sent (#109); null until then.
@@ -580,21 +581,19 @@ const make = Effect.gen(function* () {
 			limit ${limit + 1} offset ${offset}`);
 		const rate = yield* creditsPerUsd;
 		return {
-			runs: rows.slice(0, limit).map(
-				(row): ScheduleRunView => ({
-					id: row.id,
-					scheduledFor: row.scheduled_for.toISOString(),
-					threadId: row.thread_id,
-					status: row.status,
-					error: row.error,
-					startedAt: row.started_at?.toISOString() ?? null,
-					finishedAt: row.finished_at?.toISOString() ?? null,
-					durationMs: row.duration_ms,
-					costUsd: row.cost_usd,
-					credits: row.cost_usd === null ? null : toCredits(row.cost_usd, rate),
-					reconnect: row.reconnect,
-				}),
-			),
+			runs: rows.slice(0, limit).map((row): ScheduleRunView => ({
+				id: row.id,
+				scheduledFor: row.scheduled_for.toISOString(),
+				threadId: row.thread_id,
+				status: row.status,
+				error: row.error,
+				startedAt: row.started_at?.toISOString() ?? null,
+				finishedAt: row.finished_at?.toISOString() ?? null,
+				durationMs: row.duration_ms,
+				costUsd: row.cost_usd,
+				credits: row.cost_usd === null ? null : toCredits(row.cost_usd, rate),
+				reconnect: row.reconnect,
+			})),
 			nextOffset: rows.length > limit ? offset + limit : null,
 		} satisfies RunsPage;
 	});
@@ -830,17 +829,15 @@ const make = Effect.gen(function* () {
 				-- Waits for an approval, and its chat ran again since: the person may have answered it.
 				or (r.status = 'needs_approval' and tr.run_id <> r.run_id and tr.finished_at is not null))
 			order by r.created_at limit ${REPORT_LIMIT}`);
-		return rows.map(
-			(row): FinishedRun => ({
-				runId: row.id,
-				scheduleId: row.schedule_id,
-				owner: row.owner,
-				threadId: row.thread_id,
-				end: row.end,
-				awaiting: row.awaiting,
-				latestMessageId: row.latest_message_id,
-			}),
-		);
+		return rows.map((row): FinishedRun => ({
+			runId: row.id,
+			scheduleId: row.schedule_id,
+			owner: row.owner,
+			threadId: row.thread_id,
+			end: row.end,
+			awaiting: row.awaiting,
+			latestMessageId: row.latest_message_id,
+		}));
 	}).pipe(Effect.withSpan("Schedules.finishedRuns"));
 
 	/**
@@ -955,22 +952,20 @@ const make = Effect.gen(function* () {
 			where r.notified_at is null and r.status in ('done', 'needs_approval', 'failed')
 				and r.finished_at >= now() - make_interval(secs => ${NOTIFY_WINDOW_MS / 1000})
 			order by r.finished_at limit ${REPORT_LIMIT}`);
-		return rows.map(
-			(row): RunToNotify => ({
-				runId: row.id,
-				scheduleId: row.schedule_id,
-				threadId: row.thread_id,
-				status: row.status,
-				error: row.error,
-				finishedAt: row.finished_at,
-				title: row.title,
-				timezone: row.timezone,
-				notify: row.notify,
-				includeReplyEmail: row.include_reply_email,
-				pausedReason: row.paused_reason,
-				email: row.email,
-			}),
-		);
+		return rows.map((row): RunToNotify => ({
+			runId: row.id,
+			scheduleId: row.schedule_id,
+			threadId: row.thread_id,
+			status: row.status,
+			error: row.error,
+			finishedAt: row.finished_at,
+			title: row.title,
+			timezone: row.timezone,
+			notify: row.notify,
+			includeReplyEmail: row.include_reply_email,
+			pausedReason: row.paused_reason,
+			email: row.email,
+		}));
 	}).pipe(Effect.withSpan("Schedules.toNotify"));
 
 	const claimNotice = Effect.fn("Schedules.claimNotice")(function* (runId: string) {

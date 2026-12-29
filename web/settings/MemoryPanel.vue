@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Alert, Badge, Button, Dropdown, TabButtons } from "frappe-ui";
 import { dialog } from "../dialogs";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { brandName } from "../brand";
 import { canUndo, fetchMemory, forgetMemory, KIND_LABELS, undoSave, updateMemory, type Memory, type MemoryOverview, type MemorySave } from "../memory";
 import { when } from "../dates";
 import EmptyState from "../EmptyState.vue";
@@ -53,7 +54,7 @@ function menu(memory: Memory) {
 function askEdit(memory: Memory) {
 	dialog.prompt({
 		title: "Edit memory",
-		fields: [{ name: "text", label: "What Ponder remembers", type: "textarea", defaultValue: memory.text, required: true }],
+		fields: [{ name: "text", label: `What ${brandName.value} remembers`, type: "textarea", defaultValue: memory.text, required: true }],
 		confirmLabel: "Save",
 		onConfirm: async ({ values }) => {
 			await updateMemory(memory.id, String(values.text));
@@ -65,7 +66,7 @@ function askEdit(memory: Memory) {
 function askForget(memory: Memory) {
 	dialog.danger({
 		title: "Forget this?",
-		message: `Ponder will stop using "${memory.text}" in new chats. You can undo this under Decisions.`,
+		message: `${brandName.value} will stop using "${memory.text}" in new chats. You can undo this under Decisions.`,
 		confirmLabel: "Forget",
 		onConfirm: async () => {
 			await forgetMemory(memory.id);
@@ -75,6 +76,7 @@ function askForget(memory: Memory) {
 }
 
 const OP_LABELS = { add: "Remembered", update: "Updated", forget: "Forgot" } as const;
+const emptyMemoryBody = computed(() => `Tell ${brandName.value} about your work or how you like answers, or say "remember that…", and it will.`);
 
 function applied(save: MemorySave) {
 	return save.operations.filter((op) => op.status === "applied");
@@ -102,7 +104,6 @@ async function undo(save: MemorySave) {
 	<PanelHeader title="Memory" :description="MEMORY_INTRO" />
 	<PanelBody>
 		<div data-slot="memory-view" class="space-y-5 pt-5">
-
 			<EmptyState v-if="loadError" icon="lucide-circle-alert" title="Your memory could not load" :body="loadError" alert>
 				<Button label="Try again" @click="load" />
 			</EmptyState>
@@ -143,17 +144,12 @@ async function undo(save: MemorySave) {
 							</Dropdown>
 						</li>
 					</ul>
-					<EmptyState
-						v-else
-						icon="lucide-brain"
-						title="Nothing remembered yet"
-						body="Tell Ponder about your work or how you like answers, or say &quot;remember that…&quot;, and it will."
-					/>
+					<EmptyState v-else icon="lucide-brain" title="Nothing remembered yet" :body="emptyMemoryBody" />
 				</div>
 
 				<div v-else-if="tab === 'decisions'" class="space-y-2">
 					<p class="text-p-sm text-ink-gray-6">
-						After every reply, Ponder decides whether the chat held anything worth remembering. Most of the time it doesn't. These are its latest decisions.
+						After every reply, {{ brandName }} decides whether the chat held anything worth remembering. Most of the time it doesn't. These are its latest decisions.
 					</p>
 					<Alert v-if="undoError" theme="red" :title="undoError" />
 					<ul v-if="overview.saves.length" class="divide-y divide-outline-gray-1 rounded-6 border border-outline-gray-2">
@@ -175,17 +171,14 @@ async function undo(save: MemorySave) {
 							</ul>
 							<p v-if="save.error" class="pl-6 text-p-sm text-ink-red-6">{{ save.error }}</p>
 							<div class="flex flex-wrap gap-x-1 pl-6 text-sm text-ink-gray-6">
-								<button
-									v-if="threadTitle(save.threadId)"
-									type="button"
-									class="truncate hover:text-ink-gray-8 hover:underline"
-									@click="emit('openThread', save.threadId!)"
-								>
+								<button v-if="threadTitle(save.threadId)" type="button" class="truncate hover:text-ink-gray-8 hover:underline" @click="emit('openThread', save.threadId!)">
 									“{{ threadTitle(save.threadId) }}”
 								</button>
 								<span v-if="threadTitle(save.threadId)" aria-hidden="true">·</span>
 								<span>{{ when(save.createdAt) }}</span>
-								<template v-if="save.model"><span aria-hidden="true">·</span><span>{{ save.model }}</span></template>
+								<template v-if="save.model"
+									><span aria-hidden="true">·</span><span>{{ save.model }}</span></template
+								>
 							</div>
 						</li>
 					</ul>

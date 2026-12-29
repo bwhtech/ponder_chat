@@ -24,6 +24,9 @@ import { documentStore } from "./store.ts";
 /** The longest an answer takes is a few minutes, with every planner round. */
 const ASK_TIMEOUT = "6 minutes";
 const TOOL_TIMEOUT = "30 seconds";
+/** Run errors that RAG Max caches permanently under the run's key: retrying the same key replays the failure, so ask_sources retries once with a fresh deterministic key. */
+const CACHED_RUN_ERRORS = new Set(["model_error", "interrupted"]);
+const ASK_RUN_ATTEMPTS = 2;
 
 /** The tools a workspace chat has. Not view_page: a page picture as a tool result needs a model that reads images there. */
 export const SOURCE_TOOL_NAMES = ["ask_sources", "search_sources", "read_pages", "list_sources"] as const satisfies ReadonlyArray<SourceToolName>;
@@ -40,7 +43,7 @@ export const ASK_SOURCES_DESCRIPTION =
 	"Answers a question from the person's sources (their uploaded documents). Returns a finished answer with citations; every quote was " +
 	"checked against its page. Use it for any question the sources may answer. Write `question` in the person's own words and keep its " +
 	"scope: add no part they did not ask (such as conditions, exceptions or other cases), and no document name they did not give. This tool " +
-	"does not see the conversation: when the question depends on earlier messages (\"and for the UK?\", \"what does it cost?\"), add only the " +
+	'does not see the conversation: when the question depends on earlier messages ("and for the UK?", "what does it cost?"), add only the ' +
 	"names, dates and subjects those messages established, so that it stands alone. An answer that is found is shown to the person as it " +
 	"is, with its citations, and ends your reply. When the result says `found: false`, the sources do not hold the answer: say so, and do " +
 	"not answer from your own knowledge as if it came from the sources.";
@@ -92,8 +95,6 @@ export const runSourceTool = Effect.fn("workspace.source-tool")(function* (scope
 	// Only the sources of the workspace's Ready documents, in a fixed order, so a step that runs again asks the same.
 	const store = documentStore(yield* PgClient.PgClient, yield* ObjectStore.ObjectStore);
 	const sources = [...(yield* store.readySources(scope.workspaceId))];
-	const tools = sourceTools(rag.knowledgeBase(scope.workspaceId), { turnKey: call.turnKey, sources, answerModel: Option.getOrUndefined(rag.answerModel), searchDeadlineMs: 5_000 });
-	const tool: SourceTool = tools[call.name];
 	const shown = (answer: AskSourcesOutput["answer"]): SourceAnswer => ({
 		found: answer.found,
 		text: answer.text,
@@ -103,30 +104,51 @@ export const runSourceTool = Effect.fn("workspace.source-tool")(function* (scope
 		correctedFrom: answer.verification?.revisedFrom ?? null,
 		workspaceId: scope.workspaceId,
 	});
-	// Once the checked answer is on the page, the steps that follow do not take its place.
-	let checked = false;
-	const onRunEvent = (event: RunEvent) => {
-		if (event.type === "checked") {
-			checked = true;
-			onDraft({ answer: shown(event.answer) });
-		} else if (checked) return;
-		else if (event.type === "draft") onDraft({ text: event.text });
-		else if (event.type === "step" && event.step.status === "running") onDraft({ stage: event.step.name });
+	const maxAttempts = call.name === "ask_sources" ? ASK_RUN_ATTEMPTS : 1;
+	const executeAttempt = (turnKey: string) => {
+		const tool: SourceTool = sourceTools(rag.knowledgeBase(scope.workspaceId), {
+			turnKey,
+			sources,
+			answerModel: Option.getOrUndefined(rag.answerModel),
+			searchDeadlineMs: 5_000,
+		})[call.name];
+		// Once the checked answer is on the page, the steps that follow do not take its place.
+		let checked = false;
+		const onRunEvent = (event: RunEvent) => {
+			if (event.type === "checked") {
+				checked = true;
+				onDraft({ answer: shown(event.answer) });
+			} else if (checked) return;
+			else if (event.type === "draft") onDraft({ text: event.text });
+			else if (event.type === "step" && event.step.status === "running") onDraft({ stage: event.step.name });
+		};
+		return Rag.attempt(() => tool.execute(call.input, { toolCallId: call.toolCallId, onRunEvent })).pipe(
+			// A server that stops sending, or an answer that never ends, must not hold the reply. The step runs again,
+			// and the same key finds the same run.
+			Effect.timeoutOrElse({
+				duration: call.name === "ask_sources" ? ASK_TIMEOUT : TOOL_TIMEOUT,
+				orElse: () => Effect.fail(new Rag.RagFailed({ code: "unavailable", reason: "RAG Max took too long to answer.", retryable: true })),
+			}),
+		);
 	};
-	const result = yield* Rag.attempt(() => tool.execute(call.input, { toolCallId: call.toolCallId, onRunEvent })).pipe(
-		// A server that stops sending, or an answer that never ends, must not hold the reply. The step runs again,
-		// and the same key finds the same run.
-		Effect.timeoutOrElse({
-			duration: call.name === "ask_sources" ? ASK_TIMEOUT : TOOL_TIMEOUT,
-			orElse: () => Effect.fail(new Rag.RagFailed({ code: "unavailable", reason: "RAG Max took too long to answer.", retryable: true })),
-		}),
-		Effect.map((value) => ({ ok: true as const, value })),
-		// What will not go better on another try is the model's to read: a bad input, a source that is gone, a run that failed.
-		Effect.catchIf(
-			(error) => !error.retryable,
-			(error) => Effect.succeed({ ok: false as const, text: error.message }),
-		),
-	);
+	let result: { ok: true; value: Awaited<ReturnType<SourceTool["execute"]>> } | { ok: false; text: string } = { ok: false, text: "The source tool did not run." };
+	for (let attempt = 0; attempt < maxAttempts; attempt++) {
+		const turnKey = attempt === 0 ? call.turnKey : `${call.turnKey}:retry-${attempt}`;
+		const retryRun = attempt + 1 < maxAttempts;
+		const outcome = yield* executeAttempt(turnKey).pipe(
+			Effect.map((value) => ({ status: "ok" as const, value })),
+			// What will not go better on the same key is either retried once with a fresh deterministic key (model_error /
+			// interrupted) or returned to the model as a tool error. Transport errors (unavailable) still fail the step so
+			// Workflow retries on the same key.
+			Effect.catchIf(
+				(error) => !error.retryable || (call.name === "ask_sources" && CACHED_RUN_ERRORS.has(error.code)),
+				(error) => Effect.succeed(error.retryable && retryRun ? { status: "retry" as const } : { status: "failed" as const, text: error.message }),
+			),
+		);
+		if (outcome.status === "retry") continue;
+		result = outcome.status === "ok" ? { ok: true, value: outcome.value } : { ok: false, text: outcome.text };
+		break;
+	}
 	if (!result.ok) return failed(result.text);
 	const { output, usage, runId, completesReply } = result.value;
 	if (call.name === "ask_sources") {
@@ -163,7 +185,9 @@ const run = (spender: Spender, usage: Usage, functionId: string, model: string, 
 
 /** A search of the documents, as the app's spend for the asker. */
 export const recordSearch = (spender: Spender, usage: Usage): Effect.Effect<void, SqlError, Runs.Runs> =>
-	usage.calls === 0 ? Effect.void : Runs.Runs.use((runs) => runs.put(run(spender, usage, "workspace-search", usage.byModel.map((model) => model.model).join(", ") || "rag-max", "stop")));
+	usage.calls === 0
+		? Effect.void
+		: Runs.Runs.use((runs) => runs.put(run(spender, usage, "workspace-search", usage.byModel.map((model) => model.model).join(", ") || "rag-max", "stop")));
 
 /** An answer from the documents: it is the person's reply, so it costs credits. One row for the run, replaced when the step runs again. */
 const recordAnswer = (spender: Spender, usage: Usage, profile: string, endedReply: boolean): Effect.Effect<void, SqlError, Runs.Runs> =>

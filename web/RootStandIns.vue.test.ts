@@ -6,17 +6,21 @@ import { nextTick } from "vue";
 const uiStubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
 	const slotted = (name: string, tag = "div") =>
-		vue.defineComponent({ name, setup: (_, { slots }) => () => vue.h(tag, { "data-stub": name }, slots.default?.()) });
+		vue.defineComponent({
+			name,
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h(tag, { "data-stub": name }, slots.default?.()),
+		});
 	const Button = vue.defineComponent({
 		name: "Button",
 		props: { variant: String, size: String, iconLeft: String, iconRight: String, label: String },
 		emits: ["click"],
-		setup: (props, { slots, emit, attrs }) => () =>
-			vue.h(
-				"button",
-				{ ...attrs, type: "button", onClick: (event: MouseEvent) => emit("click", event) },
-				slots.default?.() ?? props.label ?? "",
-			),
+		setup:
+			(props, { slots, emit, attrs }) =>
+			() =>
+				vue.h("button", { ...attrs, type: "button", onClick: (event: MouseEvent) => emit("click", event) }, slots.default?.() ?? props.label ?? ""),
 	});
 	const SidebarHeader = vue.defineComponent({
 		name: "SidebarHeader",
@@ -41,6 +45,7 @@ vi.mock("frappe-ui", () => uiStubs);
 
 import BreadcrumbsStandIn from "./BreadcrumbsStandIn.vue";
 import ChatsPanel from "./ChatsPanel.vue";
+import CreditMeter from "./CreditMeter.vue";
 import CreditRequestWatch from "./CreditRequestWatch.vue";
 import ModelMenuPlaceholder from "./ModelMenuPlaceholder.vue";
 import PageOpening from "./PageOpening.vue";
@@ -70,13 +75,7 @@ describe("BreadcrumbsStandIn", () => {
 		expect(onClick).toHaveBeenCalledTimes(1);
 
 		// Middle click or modifier clicks do not prevent default or call onClick.
-		for (const init of [
-			{ button: 1 },
-			{ button: 0, metaKey: true },
-			{ button: 0, ctrlKey: true },
-			{ button: 0, shiftKey: true },
-			{ button: 0, altKey: true },
-		]) {
+		for (const init of [{ button: 1 }, { button: 0, metaKey: true }, { button: 0, ctrlKey: true }, { button: 0, shiftKey: true }, { button: 0, altKey: true }]) {
 			const ev = new MouseEvent("click", { ...init, bubbles: true, cancelable: true });
 			link.element.dispatchEvent(ev);
 			expect(ev.defaultPrevented).toBe(false);
@@ -103,7 +102,7 @@ describe("ChatsPanel", () => {
 		ThreadList: {
 			props: ["scroll", "highlight"],
 			emits: ["select"],
-			template: "<div data-stub='thread-list'><button data-emit='select' @click=\"$emit('select', 't1')\" /><slot /></div>",
+			template: "<div data-stub='thread-list'><slot name='action' /><button data-emit='select' @click=\"$emit('select', 't1')\" /><slot /></div>",
 		},
 		WorkspaceRows: {
 			props: ["highlight"],
@@ -128,7 +127,10 @@ describe("ChatsPanel", () => {
 		await wrapper.get("[data-emit='select']").trigger("click");
 		await wrapper.get("[data-emit='ws-select']").trigger("click");
 		await wrapper.get("[data-emit='ws-create']").trigger("click");
-		await wrapper.findAll("button").find((b) => b.text().includes("New chat"))?.trigger("click");
+		await wrapper
+			.findAll("button")
+			.find((b) => b.text().includes("New chat"))
+			?.trigger("click");
 		wrapper.get("[data-stub='credit-meter']").element.parentElement?.click();
 
 		expect(wrapper.emitted("select")).toEqual([["t1"]]);
@@ -148,7 +150,10 @@ describe("ChatsPanel", () => {
 		await wrapper.get("[data-emit='select']").trigger("click");
 		await wrapper.get("[data-emit='ws-select']").trigger("click");
 		await wrapper.get("[data-emit='ws-create']").trigger("click");
-		await wrapper.findAll("button").find((b) => b.text().includes("New chat"))?.trigger("click");
+		await wrapper
+			.findAll("button")
+			.find((b) => b.text().includes("New chat"))
+			?.trigger("click");
 		wrapper.get("[data-stub='credit-meter']").element.parentElement?.click();
 
 		expect(wrapper.emitted("select")).toEqual([["t1"]]);
@@ -159,63 +164,71 @@ describe("ChatsPanel", () => {
 	});
 });
 
-describe("ToastsHost", () => {
-	let callback: (() => void) | undefined;
-	const observe = vi.fn();
-	const disconnect = vi.fn();
+describe("CreditMeter", () => {
+	const resetsAt = new Date(Date.now() + 3600_000).toISOString();
 
-	beforeEach(() => {
-		callback = undefined;
-		observe.mockReset();
-		disconnect.mockReset();
-		vi.stubGlobal(
-			"ResizeObserver",
-			class {
-				constructor(cb: () => void) {
-					callback = cb;
-				}
-				observe(el: Element) {
-					observe(el);
-				}
-				disconnect() {
-					disconnect();
-				}
-			},
-		);
+	it("hides the refill line in compact mode while healthy and reveals it when low or empty", () => {
+		const healthy = mount(CreditMeter, {
+			props: { credits: { used: 10, limit: 100, remaining: 90, extra: 0, resetsAt, request: null }, compact: true },
+		});
+		expect(healthy.text()).toContain("90 credits left");
+		expect(healthy.text()).not.toContain("Refills");
+		expect(healthy.get("[data-slot='credit-meter']").attributes("title")).toContain("Refills");
+
+		const low = mount(CreditMeter, {
+			props: { credits: { used: 85, limit: 100, remaining: 15, extra: 0, resetsAt, request: null }, compact: true },
+		});
+		expect(low.text()).toContain("15 credits left");
+		expect(low.text()).toContain("Refills");
+		expect(low.get("[data-slot='credit-meter']").attributes("title")).toBeUndefined();
+
+		const oneLeft = mount(CreditMeter, {
+			props: { credits: { used: 99, limit: 100, remaining: 1, extra: 0, resetsAt, request: null }, compact: true },
+		});
+		expect(oneLeft.text()).toContain("1 credit left");
+
+		const empty = mount(CreditMeter, {
+			props: { credits: { used: 100, limit: 100, remaining: 0, extra: 0, resetsAt, request: null }, compact: true },
+		});
+		expect(empty.text()).toContain("Out of credits");
+		expect(empty.text()).toContain("Refills");
+
+		const full = mount(CreditMeter, {
+			props: { credits: { used: 10, limit: 100, remaining: 90, extra: 0, resetsAt, request: null } },
+		});
+		expect(full.text()).toContain("Credits left");
+		expect(full.text()).toContain("Refills");
 	});
+});
+
+describe("ToastsHost", () => {
+	const lift = () => document.documentElement.style.getPropertyValue("--toast-offset-bottom");
 
 	afterEach(() => {
 		vi.unstubAllGlobals();
 		document.body.innerHTML = "";
-		document.documentElement.style.removeProperty("--toast-centre-x");
 	});
 
-	it("centres toasts on chat-column, removes property when zero width, and cleans up on unmount", () => {
-		const column = document.createElement("main");
-		column.setAttribute("data-slot", "chat-column");
-		let rect = { left: 256, width: 800 };
-		column.getBoundingClientRect = () =>
-			({ ...rect, top: 0, right: rect.left + rect.width, bottom: 600, height: 600, x: rect.left, y: 0, toJSON: () => ({}) }) as DOMRect;
-		document.body.appendChild(column);
+	it("lifts toasts over a message box in their corner, and leaves them down beside any other", () => {
+		vi.stubGlobal("innerWidth", 1440);
+		vi.stubGlobal("innerHeight", 900);
+		const box = document.createElement("form");
+		box.dataset.slot = "prompt-input";
+		let rect = new DOMRect(508, 790, 680, 90);
+		box.getBoundingClientRect = () => rect;
+		document.body.append(box);
 
 		const wrapper = mount(ToastsHost);
-		expect(observe).toHaveBeenCalledWith(column);
-		expect(document.documentElement.style.getPropertyValue("--toast-centre-x")).toBe("656px");
+		// 8px over the box, less the 24px a toast keeps from the window's edge.
+		expect(lift()).toBe("94px");
 
-		rect = { left: 0, width: 0 };
-		callback?.();
-		expect(document.documentElement.style.getPropertyValue("--toast-centre-x")).toBe("");
-
+		// Clear of the corner, on a wide window; then high on the page, as a workspace's is.
+		for (const elsewhere of [new DOMRect(200, 790, 680, 90), new DOMRect(508, 150, 680, 90)]) {
+			rect = elsewhere;
+			dispatchEvent(new Event("resize"));
+			expect(lift()).toBe("");
+		}
 		wrapper.unmount();
-		expect(disconnect).toHaveBeenCalledTimes(1);
-	});
-
-	it("handles missing chat-column cleanly", () => {
-		const wrapper = mount(ToastsHost);
-		expect(observe).not.toHaveBeenCalled();
-		expect(document.documentElement.style.getPropertyValue("--toast-centre-x")).toBe("");
-		wrapper.unmount();
-		expect(disconnect).toHaveBeenCalledTimes(1);
 	});
 });
 

@@ -69,7 +69,9 @@ type GenerationCost = { usd: number; inputTokens: number; outputTokens: number }
 // OpenRouter's answer, of which only these fields are read, when they are numbers.
 const GenerationAnswer = Schema.Struct({
 	data: Schema.optional(
-		Schema.NullOr(Schema.Struct({ total_cost: Schema.optional(Schema.Unknown), tokens_prompt: Schema.optional(Schema.Unknown), tokens_completion: Schema.optional(Schema.Unknown) })),
+		Schema.NullOr(
+			Schema.Struct({ total_cost: Schema.optional(Schema.Unknown), tokens_prompt: Schema.optional(Schema.Unknown), tokens_completion: Schema.optional(Schema.Unknown) }),
+		),
 	),
 });
 const CostRow = Schema.Struct({ id: Schema.String, generation_id: Schema.String });
@@ -184,7 +186,9 @@ const make = Effect.gen(function* () {
 			const { data } = yield* HttpClientResponse.filterStatusOk(response).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(GenerationAnswer)));
 			const number = (value: unknown) => (Predicate.isNumber(value) ? value : undefined);
 			const usd = number(data?.total_cost);
-			return usd === undefined ? Option.none<GenerationCost>() : Option.some({ usd, inputTokens: number(data?.tokens_prompt) ?? 0, outputTokens: number(data?.tokens_completion) ?? 0 });
+			return usd === undefined
+				? Option.none<GenerationCost>()
+				: Option.some({ usd, inputTokens: number(data?.tokens_prompt) ?? 0, outputTokens: number(data?.tokens_completion) ?? 0 });
 		});
 
 	/** What OpenRouter billed for one generation. None while it can't tell yet, or when the request fails. */
@@ -213,20 +217,25 @@ const make = Effect.gen(function* () {
 
 	const fillCosts = Effect.gen(function* () {
 		const rows = yield* findCostless(undefined).pipe(Effect.catchTags({ SchemaError: Effect.die }));
-		for (const row of rows) {
-			const cost = yield* generationCost(row.generation_id);
-			if (Option.isNone(cost)) {
-				yield* sql`
-					update runs set cost_tries = cost_tries + 1,
-						cost_next_at = now() + make_interval(mins => least(power(2, cost_tries), ${MAX_COST_WAIT_MINUTES})::int)
-					where id = ${row.id}`;
-				continue;
-			}
-			yield* sql`
-				update runs set cost_usd = ${cost.value.usd}, input_tokens = greatest(input_tokens, ${cost.value.inputTokens}),
-					output_tokens = greatest(output_tokens, ${cost.value.outputTokens}), cost_tries = cost_tries + 1
-				where id = ${row.id}`;
-		}
+		yield* Effect.forEach(
+			rows,
+			(row) =>
+				Effect.gen(function* () {
+					const cost = yield* generationCost(row.generation_id);
+					if (Option.isNone(cost)) {
+						yield* sql`
+							update runs set cost_tries = cost_tries + 1,
+								cost_next_at = now() + make_interval(mins => least(power(2, cost_tries), ${MAX_COST_WAIT_MINUTES})::int)
+							where id = ${row.id}`;
+						return;
+					}
+					yield* sql`
+						update runs set cost_usd = ${cost.value.usd}, input_tokens = greatest(input_tokens, ${cost.value.inputTokens}),
+							output_tokens = greatest(output_tokens, ${cost.value.outputTokens}), cost_tries = cost_tries + 1
+						where id = ${row.id}`;
+				}),
+			{ concurrency: 5, discard: true },
+		);
 	}).pipe(Effect.withSpan("ModelCalls.fillCosts"));
 
 	return ModelCalls.of({ record, settleEarlierAttempts, settle, stop, fillCosts });

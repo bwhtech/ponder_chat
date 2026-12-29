@@ -1,39 +1,48 @@
 <script setup lang="ts">
 import { Button, TabButtons } from "frappe-ui";
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import DocumentView from "../artifacts/DocumentView.vue";
-import HtmlView from "../artifacts/HtmlView.vue";
-import PresentMode from "../artifacts/PresentMode.vue";
-import SlidesView from "../artifacts/SlidesView.vue";
 import { slideCount } from "../artifacts/slides";
 import { panelHeader } from "./header";
 import { panelStandIn } from "./look";
-import { closePanel, fileKind, panelItem } from "./panel";
+import { closePanel, fileKind, panelBack, panelItem, returnToSources } from "./panel";
 import PdfPagesPlaceholder from "./PdfPagesPlaceholder.vue";
-import TableView from "./TableView.vue";
-import TextView from "./TextView.vue";
 import DocumentDetailsPlaceholder from "../workspaces/DocumentDetailsPlaceholder.vue";
+import { workspaceUploadQueue } from "../workspaces/upload";
 import "./slide.css";
 
 /**
  * The panel at the right of the chat, for a file, an artifact or a workspace document's
  * Details. On a wide screen it sits beside the chat; on a narrower one it covers the page.
- * Mount it once, in the shell's row. pdf.js loads the first time a PDF opens, not with the
- * app, and Details' code the first time they open. The first time, the panel slides in,
- * unless its stand-in (PanelPlaceholder.vue) already has while this code loaded. While pdf.js
- * or Details load, their skeleton shows at once (no delay).
+ * Mount it once, in the shell's row. Each viewer loads on demand when its item type opens,
+ * not with the panel shell. The first time, the panel slides in, unless its stand-in
+ * (PanelPlaceholder.vue) already has while this code loaded. While pdf.js or Details load,
+ * their skeleton shows at once (no delay).
  *
  * `embedded`: inside a Dashboard's chat drawer (DashboardChatDrawer.vue), over its chat. It
  * fills the drawer, takes focus as it opens, and "Back to chat" (or Escape) closes it, in
  * place of ×.
  */
 const props = defineProps<{ embedded?: boolean }>();
+const DocumentView = defineAsyncComponent(() => import("../artifacts/DocumentView.vue"));
+const HtmlView = defineAsyncComponent(() => import("../artifacts/HtmlView.vue"));
+const PresentMode = defineAsyncComponent(() => import("../artifacts/PresentMode.vue"));
+const SlidesView = defineAsyncComponent(() => import("../artifacts/SlidesView.vue"));
+const TableView = defineAsyncComponent(() => import("./TableView.vue"));
+const TextView = defineAsyncComponent(() => import("./TextView.vue"));
 const PdfPages = defineAsyncComponent({ loader: () => import("./PdfPages.vue"), loadingComponent: PdfPagesPlaceholder, delay: 0 });
 const DocumentDetails = defineAsyncComponent({ loader: () => import("../workspaces/DocumentDetails.vue"), loadingComponent: DocumentDetailsPlaceholder, delay: 0 });
+const SourcesPanel = defineAsyncComponent(() => import("../workspaces/SourcesPanel.vue"));
+const WorkspaceChatsPanel = defineAsyncComponent(() => import("../workspaces/WorkspaceChatsPanel.vue"));
 const SourcePage = defineAsyncComponent(() => import("../workspaces/SourcePage.vue"));
+const ReplySourcesPanel = defineAsyncComponent(() => import("./ReplySourcesPanel.vue"));
 
 const item = panelItem;
 const details = computed(() => (item.value?.type === "details" ? item.value.details : null));
+const sources = computed(() => (item.value?.type === "sources" ? item.value.sources : null));
+const chats = computed(() => (item.value?.type === "chats" ? item.value.chats : null));
+const replySources = computed(() => (item.value?.type === "reply-sources" ? item.value.reply : null));
+const sourcesPanel = ref<{ pick: () => void; stopSelecting: () => boolean }>();
+const sourcesUploads = workspaceUploadQueue(() => sources.value?.workspaceId ?? "");
 // Details show their log when the Log button in the header is on; each item starts with it off.
 const logOpen = ref(false);
 const artifact = computed(() => (item.value?.type === "artifact" ? item.value.artifact.value : null));
@@ -49,11 +58,12 @@ const pageViews = [
 	{ value: "code", label: "Code" },
 ];
 // Below lg the panel covers the page, and the page behind it is inert (Shell.vue): focus moves
-// into the panel, so the keyboard and screen readers start there. Beside the chat it stays put.
+// into the panel, so the keyboard and screen readers start there, also when an item opens from a
+// row in the panel, which leaves with its list. Beside the chat it stays put.
 const aside = ref<HTMLElement>();
 const covers = matchMedia("(max-width: 1023.98px)");
 watch(
-	() => Boolean(item.value),
+	() => item.value?.key,
 	(open) => open && (props.embedded || covers.matches) && void nextTick(() => aside.value?.focus({ preventScroll: true })),
 	{ immediate: true },
 );
@@ -77,11 +87,12 @@ async function copy() {
 	copiedTimer = setTimeout(() => (copied.value = false), 2000);
 }
 
-/** Escape closes the panel, unless something else uses the key: a field, a menu or a dialog. */
+/** Escape closes the panel, unless something else uses the key: a field, a menu, a dialog, or Sources while selecting. */
 function onKeydown(event: KeyboardEvent) {
 	if (event.key !== "Escape" || event.defaultPrevented || !item.value || presenting.value) return;
 	const target = event.target as HTMLElement | null;
 	if (target?.closest("input, textarea, select, [contenteditable], dialog, [role=dialog], [role=menu]")) return;
+	if (sources.value && sourcesPanel.value?.stopSelecting()) return;
 	closePanel();
 }
 // Immediate: the panel's code first loads after its first item is set.
@@ -109,7 +120,7 @@ onBeforeUnmount(() => {
 			:class="
 				embedded
 					? 'outline-none flex min-h-0 flex-1 flex-col bg-surface-base'
-					: 'outline-none fixed inset-0 z-30 flex flex-col bg-surface-base pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] pt-[env(safe-area-inset-top,0px)] lg:static lg:z-auto lg:w-[clamp(380px,46vw,880px)] lg:shrink-0 lg:border-l lg:border-outline-gray-1 lg:p-0'
+					: 'outline-none fixed inset-0 z-30 flex flex-col bg-surface-base pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] pt-[env(safe-area-inset-top,0px)] lg:static lg:z-auto lg:min-w-0 lg:flex-1 lg:p-0'
 			"
 		>
 			<header class="flex min-h-12 shrink-0 items-center gap-2 border-b border-outline-gray-1 pr-2" :class="embedded ? 'pl-2' : 'pl-4 sm:pl-5'">
@@ -122,12 +133,34 @@ onBeforeUnmount(() => {
 					data-slot="drawer-preview-back"
 					@click="closePanel"
 				/>
-				<span v-if="!embedded" :class="[header.icon, header.ink, 'size-4 shrink-0']" aria-hidden="true" />
+				<Button
+					v-else-if="panelBack"
+					variant="ghost"
+					icon="lucide-arrow-left"
+					tooltip="Back to Sources"
+					aria-label="Back to Sources"
+					class="touch-target -ml-1.5 shrink-0"
+					data-slot="panel-back"
+					@click="returnToSources"
+				/>
+				<span v-if="!embedded && !panelBack" :class="[header.icon, header.ink, 'size-4 shrink-0']" aria-hidden="true" />
 				<h2 class="min-w-0 truncate text-base-medium text-ink-gray-9" :title="header.title">{{ header.title }}</h2>
 				<span v-if="header.meta" class="shrink-0 whitespace-nowrap text-sm text-ink-gray-5">{{ header.meta }}</span>
 				<div class="ml-auto flex shrink-0 items-center gap-0.5 pl-2 [@media(pointer:coarse)]:gap-4">
 					<TabButtons v-if="artifact?.kind === 'html' && !artifact.writing" v-model="pageView" :options="pageViews" class="mr-1" />
 					<Button v-if="canPresent" variant="ghost" icon-left="lucide-play" label="Present" class="mr-1" @click="presenting = true" />
+					<!-- Beside a page with no sources yet, the page's own Upload files card is the one that shows. -->
+					<Button
+						v-if="sources?.editable"
+						variant="ghost"
+						icon-left="lucide-upload"
+						label="Upload"
+						class="touch-target mr-1"
+						:class="{ 'lg:hidden': !sources.documents().length && !sourcesUploads.items.value.length }"
+						:loading="sourcesUploads.activeCount.value > 0"
+						data-slot="sources-panel-upload"
+						@click="sourcesPanel?.pick()"
+					/>
 					<Button
 						v-if="details"
 						:variant="logOpen ? 'subtle' : 'ghost'"
@@ -167,6 +200,9 @@ onBeforeUnmount(() => {
 
 			<div :key="item.key" class="min-h-0 flex-1 overflow-auto overscroll-contain" :class="header.inset ? 'bg-surface-gray-1' : ''">
 				<DocumentDetails v-if="details" :request="details" :log-open="logOpen" />
+				<SourcesPanel v-else-if="sources" ref="sourcesPanel" :request="sources" />
+				<WorkspaceChatsPanel v-else-if="chats" :request="chats" />
+				<ReplySourcesPanel v-else-if="replySources" :request="replySources" />
 				<SourcePage v-else-if="citedPage" :page="citedPage" />
 				<DocumentView v-else-if="artifact?.kind === 'document'" :artifact="artifact" />
 				<SlidesView v-else-if="artifact?.kind === 'slides'" :artifact="artifact" class="p-4 sm:p-6" />

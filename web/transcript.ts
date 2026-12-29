@@ -14,6 +14,7 @@ export {
 	MessageActions,
 	MessageContent,
 	MessageCopyAction,
+	MessageEdit,
 	MessageParts,
 } from "frappe-ui-ai-elements";
 export { default as CitationChip } from "./cite/CitationChip.vue";
@@ -24,5 +25,7 @@ export { findSource, resolveRange } from "./cite/text";
 export { default as CompactionDivider } from "./CompactionDivider.vue";
 export { default as PromptRail } from "./PromptRail.vue";
 export { default as ReplyFeedback } from "./ReplyFeedback.vue";
+export { default as ReplySourcesButton } from "./ReplySourcesButton.vue";
 export { default as SkillChip } from "./skills/SkillChip.vue";
 export { default as ToolContext } from "./ToolContext.vue";
+export { default as NamedPages } from "./workspaces/NamedPages.vue";

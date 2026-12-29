@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as CompactionStore from "../compaction/store.ts";
 import { withSummary } from "../compaction/summary.ts";
-import { estimate, type Estimate } from "../compaction/tokens.ts";
+import type { Estimate } from "../compaction/tokens.ts";
 import { resolveFileParts } from "../file-context.ts";
 import * as AutoRouter from "../models/AutoRouter.ts";
 import { MODELS } from "../models/Models.ts";
@@ -14,6 +14,7 @@ import { openAnswersSettled } from "./answered-again.ts";
 import { citationPartText } from "./citations.ts";
 import { addConnectorNote, connectorCallsInHistory } from "./connector-messages.ts";
 import { addRecalledMemory, addWorkspaceExcerpts, dropOtherModelsReasoning, trimOldToolResults } from "./context.ts";
+import { estimateWithFiles } from "./deferred-files.ts";
 import { skillPartText } from "./skills.ts";
 
 /** Who and what a reply's messages are for. */
@@ -47,32 +48,37 @@ export type ThreadContext = {
  * The thread as the model reads it, with its saved summary in place of the messages it covers.
  * Untraced, as these were before: thread.load and file_context.resolve stay the step's children.
  */
-export const loadThreadContext = Effect.fnUntraced(function* (threadId: string, options: MessageOptions) {
+export const loadThreadContext = Effect.fnUntraced(function* (threadId: string, options: MessageOptions, preloaded?: UIMessage[]) {
 	const store = yield* CompactionStore.CompactionStore;
-	const thread = yield* Threads.Threads.use((threads) => threads.load(threadId));
-	const summary = Option.getOrUndefined(yield* store.loadSummary(threadId, thread));
+	const thread = preloaded ?? (yield* Threads.Threads.use((threads) => threads.load(threadId)));
+	const [summaryOpt, ratio, windowOpt] = yield* Effect.all(
+		[store.loadSummary(threadId, thread), store.tokenRatio(threadId, options.modelId), AutoRouter.AutoRouter.use((router) => router.modelWindow(options.modelId))],
+		{ concurrency: "unbounded" },
+	);
+	const summary = Option.getOrUndefined(summaryOpt);
 	const messages = yield* modelMessages(withSummary(thread, summary), options);
 	return {
 		messages,
-		estimate: estimate(messages),
-		ratio: yield* store.tokenRatio(threadId, options.modelId),
-		window: Option.getOrNull(yield* AutoRouter.AutoRouter.use((router) => router.modelWindow(options.modelId))),
+		estimate: estimateWithFiles(messages),
+		ratio,
+		window: Option.getOrNull(windowOpt),
 		...(summary && { through: thread[summary.covers - 1]?.id }),
 	} satisfies ThreadContext;
 });
 
 /**
  * Messages as the model reads them: the owner's attached files swapped for their content
- * (file-context.ts), the skills they chose with $name swapped for their instructions (skills.ts),
- * the reply text they cited marked as a quote (citations.ts), the reasoning of replies
- * another model wrote left out, tool results of earlier turns trimmed, and what memory
- * recalled, the workspace's excerpts and the person's connectors added to the person's
- * latest message (context.ts, connector-messages.ts).
+ * (file-context.ts, with binary images/PDFs deferred as ponder-file: links until
+ * model-attempt.ts), the skills they chose with $name swapped for their instructions
+ * (skills.ts), the reply text they cited marked as a quote (citations.ts), the reasoning
+ * of replies another model wrote left out, tool results of earlier turns trimmed, and what
+ * memory recalled, the workspace's excerpts and the person's connectors added to the
+ * person's latest message (context.ts, connector-messages.ts).
  */
 export const modelMessages = Effect.fnUntraced(function* (thread: UIMessage[], { owner, modelId, recalled, skills, connectors, excerpts = "", keepReasoningOf }: MessageOptions) {
 	const readsPdf = MODELS.find((model) => model.id === modelId)?.readsPdf ?? false;
 	const pdfAsText = !readsPdf && (yield* Settings.Settings.use((settings) => settings.get)).pdfTextOnServer;
-	const resolved = yield* resolveFileParts(dropOtherModelsReasoning(openAnswersSettled(thread), modelId, keepReasoningOf), owner, { pdfAsText });
+	const resolved = yield* resolveFileParts(dropOtherModelsReasoning(openAnswersSettled(thread), modelId, keepReasoningOf), owner, { pdfAsText, deferBinary: true });
 	// The SDK's conversion fails only on messages it can't read: a bug, thrown as itself.
 	const messages: ModelMessage[] = yield* Effect.promise(() =>
 		convertToModelMessages(resolved, {

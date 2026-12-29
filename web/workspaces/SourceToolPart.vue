@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { getToolName, getToolPhase, Tool, ToolContent, ToolHeader, ToolOutput, type ToolMessagePart } from "frappe-ui-ai-elements";
+import { getToolName, getToolPhase, Tool, ToolContent, ToolHeader, type ToolMessagePart } from "frappe-ui-ai-elements";
 
 /**
  * A search or a read of the workspace's Sources (search_sources, read_pages, list_sources:
@@ -34,12 +34,14 @@ const found = computed(() => {
 </script>
 
 <template>
-	<Tool>
+	<p v-if="part.state === 'output-error'" class="text-p-sm text-ink-gray-6">
+		{{ name === "read_pages" ? "Couldn’t read the requested pages." : name === "list_sources" ? "Couldn’t list Sources." : "Couldn’t search Sources." }}
+	</p>
+	<Tool v-else>
 		<ToolHeader :state="part.state" :tool-name="name" :title="title" :icon="name === 'search_sources' ? 'lucide-file-search' : 'lucide-file-text'" :streaming="streaming" />
 		<ToolContent>
 			<p v-for="line in found" :key="line" class="truncate text-p-sm text-ink-gray-6">{{ line }}</p>
 			<p v-if="name === 'search_sources' && output && !found.length" class="text-p-sm text-ink-gray-6">No passage matched.</p>
-			<ToolOutput v-if="part.state === 'output-error'" :output="undefined" :error-text="part.errorText" />
 		</ToolContent>
 	</Tool>
 </template>

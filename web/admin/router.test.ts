@@ -7,7 +7,7 @@ for (const page of ["Overview", "Requests", "People", "Person", "Skills", "Skill
 	vi.doMock(`./pages/${page}.vue`, () => ({ default: { name: page } }));
 }
 
-const { pages, routes } = await import("./router");
+const { pages, routes, warmablePages } = await import("./router");
 const { settingsOpen } = await import("./store");
 
 afterEach(() => {
@@ -58,6 +58,16 @@ describe("routes", () => {
 			"Activity",
 			"Settings",
 		]);
+	});
+
+	it("warms only reachable, lightweight pages for each admin scope and viewport", async () => {
+		const names = async (loaders: (() => Promise<unknown>)[]) =>
+			(await Promise.all(loaders.map((page) => page()))).map((module) => (module as { default: { name: string } }).default.name);
+
+		expect(await names(warmablePages("org", false))).toEqual(["Overview", "Requests", "People", "Person", "Skills", "Teams", "Team", "Workspaces", "Activity"]);
+		expect(await names(warmablePages("org", true))).toEqual(["Overview", "Requests", "People", "Person", "Skills", "Teams", "Team", "Workspaces", "Activity", "Settings"]);
+		expect(await names(warmablePages("team", false))).toEqual(["Teams", "Team"]);
+		expect(await names(warmablePages(null, false))).toEqual([]);
 	});
 });
 

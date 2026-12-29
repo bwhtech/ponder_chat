@@ -25,10 +25,7 @@ describe("web/side-panel/header", () => {
 	});
 
 	it("builds headers for writing and finished document, slides, and html artifacts", () => {
-		const writingDoc = panelHeader(
-			makeArtifactItem({ id: "a1", kind: "document", title: "", content: "Hello world", writing: true }),
-			null,
-		);
+		const writingDoc = panelHeader(makeArtifactItem({ id: "a1", kind: "document", title: "", content: "Hello world", writing: true }), null);
 		expect(writingDoc).toMatchObject({
 			title: "Untitled",
 			label: "Untitled",
@@ -38,10 +35,7 @@ describe("web/side-panel/header", () => {
 			inset: false,
 		});
 
-		const doneDoc = panelHeader(
-			makeArtifactItem({ id: "a2", kind: "document", title: 'Q1/Report:*?"<>|', content: "Hello", writing: false }),
-			null,
-		);
+		const doneDoc = panelHeader(makeArtifactItem({ id: "a2", kind: "document", title: 'Q1/Report:*?"<>|', content: "Hello", writing: false }), null);
 		expect(doneDoc.meta).toBe("1 word");
 		expect(doneDoc.download?.name).toBe("Q1 Report.md");
 		expect(doneDoc.download?.url).toContain("data:text/markdown;charset=utf-8,");
@@ -62,10 +56,7 @@ describe("web/side-panel/header", () => {
 		expect(doneSlides.download?.name).toBe("artifact.html");
 		expect(doneSlides.download?.url).toContain("data:text/html;charset=utf-8,");
 
-		const doneHtml = panelHeader(
-			makeArtifactItem({ id: "a4", kind: "html", title: "Dashboard", content: "<div>Hi</div>", writing: false }),
-			null,
-		);
+		const doneHtml = panelHeader(makeArtifactItem({ id: "a4", kind: "html", title: "Dashboard", content: "<div>Hi</div>", writing: false }), null);
 		expect(doneHtml.meta).toBe("");
 		expect(doneHtml.copyLabel).toBe("Copy HTML");
 		expect(doneHtml.inset).toBe(false);
@@ -73,10 +64,7 @@ describe("web/side-panel/header", () => {
 	});
 
 	it("builds headers for file, details, and cited page panel items", () => {
-		const tableFile = panelHeader(
-			{ type: "file", key: "f1", file: { url: "/f.csv", name: "sales.csv", mediaType: "text/csv" } },
-			42,
-		);
+		const tableFile = panelHeader({ type: "file", key: "f1", file: { url: "/f.csv", name: "sales.csv", mediaType: "text/csv" } }, 42);
 		expect(tableFile).toMatchObject({
 			title: "sales.csv",
 			label: "sales.csv",
@@ -85,17 +73,11 @@ describe("web/side-panel/header", () => {
 			inset: false,
 		});
 
-		const pdfFile = panelHeader(
-			{ type: "file", key: "f2", file: { url: "/f.pdf", name: "doc.pdf", mediaType: "application/pdf" } },
-			null,
-		);
+		const pdfFile = panelHeader({ type: "file", key: "f2", file: { url: "/f.pdf", name: "doc.pdf", mediaType: "application/pdf" } }, null);
 		expect(pdfFile.meta).toBe("");
 		expect(pdfFile.inset).toBe(true);
 
-		const unknownFile = panelHeader(
-			{ type: "file", key: "f3", file: { url: "/f.bin", name: "blob.bin", mediaType: "application/octet-stream" } },
-			10,
-		);
+		const unknownFile = panelHeader({ type: "file", key: "f3", file: { url: "/f.bin", name: "blob.bin", mediaType: "application/octet-stream" } }, 10);
 		expect(unknownFile.icon).toBe("lucide-image");
 
 		const doc: WorkspaceDocument = {
@@ -154,6 +136,23 @@ describe("web/side-panel/header", () => {
 			meta: "Page 7",
 			download: null,
 			inset: true,
+		});
+
+		const chats = panelHeader(
+			{
+				type: "chats",
+				key: "chats:w1",
+				chats: { workspaceId: "w1", workspaceName: "HQ", shared: true, chats: () => [], onOpen: () => undefined },
+			},
+			null,
+		);
+		expect(chats).toMatchObject({
+			title: "Your chats",
+			label: "Chats in “HQ”",
+			meta: "",
+			icon: "lucide-message-circle",
+			download: null,
+			inset: false,
 		});
 	});
 });

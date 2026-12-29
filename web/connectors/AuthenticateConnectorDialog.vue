@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Alert, Button, Dialog } from "frappe-ui";
 import { computed, ref, watch } from "vue";
+import { brandName } from "../brand";
 import { toast } from "../toasts";
 import type { Header } from "./api";
 import ConnectorAvatar from "./ConnectorAvatar.vue";
@@ -81,22 +82,14 @@ async function submit() {
 			<Alert v-if="errorMessage" theme="red" :title="errorMessage" />
 
 			<p class="text-p-sm text-ink-gray-6">
-				Enter your personal API key for {{ connector.name }}. Ponder checks it with {{ connector.host }} and saves it encrypted for your account only.
+				Enter your personal API key for {{ connector.name }}. {{ brandName }} checks it with {{ connector.host }} and saves it encrypted for your account only.
 			</p>
 
 			<HeadersInput v-model="rows" names-fixed />
 
 			<div class="flex justify-end gap-2 pt-2">
 				<Button variant="ghost" label="Cancel" @click="open = false" />
-				<Button
-					type="submit"
-					variant="solid"
-					theme="gray"
-					:label="changingKey ? 'Save' : 'Authenticate'"
-					:loading="saving"
-					:disabled="!canSubmit"
-					data-slot="connector-auth-btn"
-				/>
+				<Button type="submit" variant="solid" theme="gray" :label="changingKey ? 'Save' : 'Authenticate'" :loading="saving" :disabled="!canSubmit" data-slot="connector-auth-btn" />
 			</div>
 		</form>
 	</Dialog>

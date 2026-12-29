@@ -87,6 +87,9 @@ export type SharedConnectorEntry = {
 	connection: Connection | null;
 };
 
+/** Event emitted when a shared connector template changes or is removed. */
+export type SharedConnectorChange = { readonly sharedConnectorId?: string; readonly workspaceId?: string };
+
 const SharedConnectorRow = Schema.Struct({
 	id: Schema.String,
 	workspace_id: Schema.NullOr(Schema.String),
@@ -128,6 +131,65 @@ const fromRow = (row: typeof SharedConnectorRow.Type): SharedConnector => ({
 
 const IdRow = Schema.Struct({ id: Schema.String });
 const credentialsContext = (id: string) => `shared_connectors:${id}:credentials`;
+
+/** Joined template + optional personal connection row returned by listForUser in a single query. */
+const JoinedEntryRow = Schema.Struct({
+	...SharedConnectorRow.fields,
+	conn_id: Schema.NullOr(Schema.String),
+	conn_user_id: Schema.NullOr(Schema.String),
+	conn_shared_connector_id: Schema.NullOr(Schema.String),
+	conn_name: Schema.NullOr(Schema.String),
+	conn_slug: Schema.NullOr(Schema.String),
+	conn_url: Schema.NullOr(Schema.String),
+	conn_transport: Schema.NullOr(TransportSchema),
+	conn_auth: Schema.NullOr(AuthKindSchema),
+	conn_status: Schema.NullOr(ConnectionRow.fields.status),
+	conn_enabled: Schema.NullOr(Schema.Boolean),
+	conn_credentials: Schema.NullOr(Schema.String),
+	conn_header_names: Schema.NullOr(Schema.mutable(Schema.Array(Schema.String))),
+	conn_oauth_client_id: Schema.NullOr(Schema.String),
+	conn_expires_at: Schema.NullOr(Schema.Date),
+	conn_server_info: Schema.NullOr(ServerInfoSchema),
+	conn_tools: Schema.NullOr(Schema.mutable(Schema.Array(ToolInfoSchema))),
+	conn_skills: Schema.NullOr(ConnectionRow.fields.skills),
+	conn_tools_checked_at: Schema.NullOr(Schema.Date),
+	conn_tool_rules: Schema.NullOr(ConnectionRow.fields.tool_rules),
+	conn_last_error: Schema.NullOr(Schema.String),
+	conn_last_used_at: Schema.NullOr(Schema.Date),
+	conn_icon: Schema.NullOr(Schema.String),
+	conn_created_at: Schema.NullOr(Schema.Date),
+	conn_updated_at: Schema.NullOr(Schema.Date),
+});
+
+function connectionFromJoined(row: typeof JoinedEntryRow.Type): Connection | null {
+	if (row.conn_id === null) return null;
+	return connectionFromRow({
+		id: row.conn_id,
+		user_id: row.conn_user_id!,
+		shared_connector_id: row.conn_shared_connector_id,
+		name: row.conn_name!,
+		slug: row.conn_slug!,
+		url: row.conn_url!,
+		transport: row.conn_transport!,
+		auth: row.conn_auth!,
+		status: row.conn_status!,
+		enabled: row.conn_enabled!,
+		credentials: row.conn_credentials,
+		header_names: row.conn_header_names!,
+		oauth_client_id: row.conn_oauth_client_id,
+		expires_at: row.conn_expires_at,
+		server_info: row.conn_server_info,
+		tools: row.conn_tools!,
+		skills: row.conn_skills!,
+		tools_checked_at: row.conn_tools_checked_at,
+		tool_rules: row.conn_tool_rules!,
+		last_error: row.conn_last_error,
+		last_used_at: row.conn_last_used_at,
+		icon: row.conn_icon,
+		created_at: row.conn_created_at!,
+		updated_at: row.conn_updated_at!,
+	});
+}
 
 /** One shared connector template combined with this member's personal connection state. */
 export function sharedConnectorView(connector: SharedConnector, connection: Connection | null): SharedConnectorView {
@@ -221,12 +283,18 @@ export class SharedConnectorStore extends Context.Service<
 		readonly removeAllForWorkspace: (workspaceId: string) => Effect.Effect<string[], SqlError>;
 		/** Member connections in `scope` that are on and in error longer than waitMs, for background retry. */
 		readonly connectionsToRetry: (userId: string, scope: SharedScope, waitMs: number) => Effect.Effect<Connection[], SqlError>;
+		/** Subscribes to template updates/removals (used to invalidate embed authz cache). */
+		readonly onChange?: (listener: (event: SharedConnectorChange) => void) => () => void;
 	}
 >()("ponder/mcp/SharedConnectorStore") {}
 
 const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
 	const secrets = yield* Secrets.Secrets;
+	const changeListeners = new Set<(event: SharedConnectorChange) => void>();
+	const notifyChange = (event: SharedConnectorChange) => {
+		for (const listener of changeListeners) listener(event);
+	};
 
 	const decodeCredentials = Schema.decodeUnknownEffect(CredentialsJson);
 	const decodeConnector = Schema.decodeUnknownEffect(SharedConnectorRow);
@@ -274,30 +342,47 @@ const make = Effect.gen(function* () {
 	});
 
 	const listForUser = Effect.fn("SharedConnectorStore.listForUser")(function* (scope: SharedScope, userId: string) {
-		const connectors = yield* decodeAll(
-			scope.scope === "workspace"
-				? sql`select * from shared_connectors where workspace_id = ${scope.workspaceId} order by created_at, id`
-				: sql`select * from shared_connectors where workspace_id is null order by created_at, id`,
-			SharedConnectorRow,
-		);
-		if (!connectors.length) return [] as SharedConnectorEntry[];
-		const connections = yield* decodeAll(
+		const joined = yield* decodeAll(
 			scope.scope === "workspace"
 				? sql`
-					select c.* from mcp_connections c
-					join shared_connectors sc on sc.id = c.shared_connector_id
-					where c.user_id = ${userId} and sc.workspace_id = ${scope.workspaceId}`
+					select
+						sc.id, sc.workspace_id, sc.name, sc.url, sc.transport, sc.auth, sc.credentials,
+						sc.header_names, sc.oauth_client_id, sc.server_info, sc.tools, sc.tools_checked_at,
+						sc.icon, sc.created_by, sc.created_at, sc.updated_at,
+						c.id as conn_id, c.user_id as conn_user_id, c.shared_connector_id as conn_shared_connector_id,
+						c.name as conn_name, c.slug as conn_slug, c.url as conn_url, c.transport as conn_transport,
+						c.auth as conn_auth, c.status as conn_status, c.enabled as conn_enabled,
+						c.credentials as conn_credentials, c.header_names as conn_header_names,
+						c.oauth_client_id as conn_oauth_client_id, c.expires_at as conn_expires_at,
+						c.server_info as conn_server_info, c.tools as conn_tools, c.skills as conn_skills,
+						c.tools_checked_at as conn_tools_checked_at, c.tool_rules as conn_tool_rules,
+						c.last_error as conn_last_error, c.last_used_at as conn_last_used_at,
+						c.icon as conn_icon, c.created_at as conn_created_at, c.updated_at as conn_updated_at
+					from shared_connectors sc
+						left join mcp_connections c on c.shared_connector_id = sc.id and c.user_id = ${userId}
+					where sc.workspace_id = ${scope.workspaceId}
+					order by sc.created_at, sc.id`
 				: sql`
-					select c.* from mcp_connections c
-					join shared_connectors sc on sc.id = c.shared_connector_id
-					where c.user_id = ${userId} and sc.workspace_id is null`,
-			ConnectionRow,
+					select
+						sc.id, sc.workspace_id, sc.name, sc.url, sc.transport, sc.auth, sc.credentials,
+						sc.header_names, sc.oauth_client_id, sc.server_info, sc.tools, sc.tools_checked_at,
+						sc.icon, sc.created_by, sc.created_at, sc.updated_at,
+						c.id as conn_id, c.user_id as conn_user_id, c.shared_connector_id as conn_shared_connector_id,
+						c.name as conn_name, c.slug as conn_slug, c.url as conn_url, c.transport as conn_transport,
+						c.auth as conn_auth, c.status as conn_status, c.enabled as conn_enabled,
+						c.credentials as conn_credentials, c.header_names as conn_header_names,
+						c.oauth_client_id as conn_oauth_client_id, c.expires_at as conn_expires_at,
+						c.server_info as conn_server_info, c.tools as conn_tools, c.skills as conn_skills,
+						c.tools_checked_at as conn_tools_checked_at, c.tool_rules as conn_tool_rules,
+						c.last_error as conn_last_error, c.last_used_at as conn_last_used_at,
+						c.icon as conn_icon, c.created_at as conn_created_at, c.updated_at as conn_updated_at
+					from shared_connectors sc
+						left join mcp_connections c on c.shared_connector_id = sc.id and c.user_id = ${userId}
+					where sc.workspace_id is null
+					order by sc.created_at, sc.id`,
+			JoinedEntryRow,
 		);
-		const byConnector = new Map(connections.map((row) => [row.shared_connector_id!, connectionFromRow(row)]));
-		return connectors.map((row) => {
-			const connector = fromRow(row);
-			return { connector, connection: byConnector.get(connector.id) ?? null };
-		});
+		return joined.map((row): SharedConnectorEntry => ({ connector: fromRow(row), connection: connectionFromJoined(row) }));
 	});
 
 	const get = Effect.fn("SharedConnectorStore.get")(function* (scope: SharedScope, id: string, options?: { forUpdate?: boolean }) {
@@ -375,6 +460,7 @@ const make = Effect.gen(function* () {
 				where shared_connector_id = ${id}`;
 		}
 		const connectionIds = (yield* findConnectionIds(id).pipe(Effect.catchTags({ SchemaError: Effect.die }))).map((row) => row.id);
+		notifyChange({ sharedConnectorId: id, ...(updated.value.workspaceId !== null && { workspaceId: updated.value.workspaceId }) });
 		return Option.some({ connector: updated.value, connectionIds });
 	});
 
@@ -412,12 +498,14 @@ const make = Effect.gen(function* () {
 		} else {
 			yield* sql`delete from shared_connectors where workspace_id is null and id = ${id}`;
 		}
+		notifyChange({ sharedConnectorId: id, ...(found.value.workspaceId !== null && { workspaceId: found.value.workspaceId }) });
 		return Option.some({ connector: found.value, connectionIds });
 	});
 
 	const removeAllForWorkspace = Effect.fn("SharedConnectorStore.removeAllForWorkspace")(function* (workspaceId: string) {
 		const connectionIds = (yield* findWorkspaceConnectionIds(workspaceId).pipe(Effect.catchTags({ SchemaError: Effect.die }))).map((row) => row.id);
 		yield* sql`delete from shared_connectors where workspace_id = ${workspaceId}`;
+		notifyChange({ workspaceId });
 		return connectionIds;
 	});
 
@@ -439,6 +527,13 @@ const make = Effect.gen(function* () {
 		return found.map(connectionFromRow);
 	});
 
+	const onChange = (listener: (event: SharedConnectorChange) => void) => {
+		changeListeners.add(listener);
+		return () => {
+			changeListeners.delete(listener);
+		};
+	};
+
 	return SharedConnectorStore.of({
 		readCredentials,
 		listForUser,
@@ -451,6 +546,7 @@ const make = Effect.gen(function* () {
 		remove,
 		removeAllForWorkspace,
 		connectionsToRetry,
+		onChange,
 	});
 });
 

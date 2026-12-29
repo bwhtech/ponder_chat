@@ -76,22 +76,62 @@ describe("the OpenRouter search backend", () => {
 				{ title: "First", url: "https://a.example/1", text: "x".repeat(3_000) },
 				{ title: "https://b.example/2", url: "https://b.example/2", text: "" },
 			]);
-			assert.deepStrictEqual({ cost: reply.costUsd, model: reply.model, input: reply.inputTokens, output: reply.outputTokens }, { cost: 0.0123, model: "test/answered-by", input: 40, output: 2 });
+			assert.deepStrictEqual(
+				{ cost: reply.costUsd, model: reply.model, input: reply.inputTokens, output: reply.outputTokens },
+				{ cost: 0.0123, model: "test/answered-by", input: 40, output: 2 },
+			);
 
 			const [request] = requests;
 			assert.strictEqual(request?.url, "http://fake.test/api/v1/chat/completions");
 			assert.strictEqual(request?.authorization, "Bearer sk-test");
-			const body = request?.body as { model: string; messages: { role: string; content: string }[]; tools: unknown[]; usage: unknown };
+			const body = request?.body as {
+				model: string;
+				messages: { role: string; content: string }[];
+				tools: unknown[];
+				usage: unknown;
+				max_tokens?: number;
+				reasoning?: unknown;
+				provider?: unknown;
+			};
 			assert.strictEqual(body.model, "test/search-model");
 			assert.deepStrictEqual(body.messages.at(-1), { role: "user", content: "best ramen in Pune" });
 			assert.deepStrictEqual(body.tools, [{ type: "openrouter:web_search", parameters: { engine: "exa", max_results: 6, max_uses: 1 } }]);
 			assert.deepStrictEqual(body.usage, { include: true });
+			assert.strictEqual(body.max_tokens, 64);
+			assert.deepStrictEqual(body.reasoning, { effort: "none" });
+			assert.deepStrictEqual(body.provider, { zdr: true, data_collection: "deny", sort: "throughput" });
+		}).pipe(Effect.provide(layer));
+	});
+
+	it.effect("retries without disabling reasoning when the search endpoint requires reasoning", () => {
+		let calls = 0;
+		const { requests, layer } = world(
+			() =>
+				Effect.succeed(
+					calls++ === 0
+						? json({ error: { message: "Reasoning is mandatory for this endpoint and cannot be disabled." } }, 400)
+						: json(completion([citation("https://a.example/1", "First", "body")])),
+				),
+			{ PONDER_SEARCH_MODEL: "test/mandatory-reasoning-search" },
+		);
+		return Effect.gen(function* () {
+			const reply = yield* search("test query");
+			assert.strictEqual(reply.results.length, 1);
+			assert.strictEqual(requests.length, 2);
+			assert.deepStrictEqual((requests[0]?.body as { reasoning?: unknown }).reasoning, { effort: "none" });
+			assert.isUndefined((requests[1]?.body as { reasoning?: unknown }).reasoning);
 		}).pipe(Effect.provide(layer));
 	});
 
 	it.effect("reads an answer with no choices, usage or model as no results at no known cost", () =>
 		Effect.gen(function* () {
-			for (const answer of [{}, { choices: null, usage: null, model: null }, { choices: [] }, { choices: [{ message: null }] }, { choices: [{ message: { annotations: null } }] }]) {
+			for (const answer of [
+				{},
+				{ choices: null, usage: null, model: null },
+				{ choices: [] },
+				{ choices: [{ message: null }] },
+				{ choices: [{ message: { annotations: null } }] },
+			]) {
 				const reply = yield* search("q").pipe(Effect.provide(world(() => Effect.succeed(json(answer))).layer));
 				assert.deepStrictEqual(reply, { results: [], costUsd: null, model: "test/search-model", inputTokens: 0, outputTokens: 0 });
 			}
@@ -129,9 +169,7 @@ describe("the OpenRouter search backend", () => {
 	it.effect("fails with the cause and no status when OpenRouter can't be reached", () =>
 		Effect.gen(function* () {
 			const down = new Error("connect ECONNREFUSED");
-			const { layer } = world((request) =>
-				Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause: down }) })),
-			);
+			const { layer } = world((request) => Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause: down }) })));
 			const failed = yield* search("q").pipe(Effect.provide(layer), Effect.flip);
 			assert.instanceOf(failed, SearchFailed);
 			assert.isUndefined(failed.status);

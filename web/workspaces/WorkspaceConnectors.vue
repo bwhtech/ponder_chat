@@ -19,7 +19,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ changed: [connectors: WorkspaceConnector[]] }>();
 
-const ADD = setupStep("connectors");
+const ADD = computed(() => setupStep("connectors"));
 const adapter = computed(() => workspaceConnectorAdapter(props.workspaceId));
 const section = ref<ConnectorsHandle>();
 
@@ -39,7 +39,7 @@ defineExpose<ConnectorsHandle>({
 		@changed="emit('changed', $event)"
 	>
 		<template #empty="{ add }">
-			<WorkspaceSetupCard :step="ADD" untitled :compact="compact" class="flex-1" data-slot="workspace-add-connector" @act="add" />
+			<WorkspaceSetupCard :step="ADD" untitled :compact="compact" :art-size="compact ? 'sm' : undefined" class="flex-1" data-slot="workspace-add-connector" @act="add" />
 		</template>
 	</SharedConnectorsSection>
 </template>

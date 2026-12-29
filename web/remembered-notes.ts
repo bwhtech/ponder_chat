@@ -5,6 +5,58 @@ export type Remembered = { save: MemorySave; operations: MemoryOperation[] };
 
 export const MEMORY_LABELS = { add: "Remembered", update: "Updated memory", forget: "Forgot" } as const;
 
+const MAX_CACHED_THREADS = 50;
+const savesCache = new Map<string, MemorySave[]>();
+const inflightSaves = new Map<string, Promise<MemorySave[]>>();
+
+function rememberSaves(threadId: string, saves: MemorySave[]) {
+	savesCache.delete(threadId);
+	savesCache.set(threadId, saves);
+	if (savesCache.size > MAX_CACHED_THREADS) {
+		const oldest = savesCache.keys().next().value;
+		if (oldest !== undefined) savesCache.delete(oldest);
+	}
+}
+
+function readThreadSaves(threadId: string, wait: boolean): Promise<MemorySave[]> {
+	if (!wait) {
+		const cached = savesCache.get(threadId);
+		if (cached) return Promise.resolve(cached);
+		const pending = inflightSaves.get(threadId);
+		if (pending) return pending;
+	} else {
+		savesCache.delete(threadId);
+	}
+	let request: Promise<MemorySave[]> | undefined = undefined;
+	request = (async () => {
+		try {
+			const { fetchThreadSaves } = await import("./memory");
+			const saves = await fetchThreadSaves(threadId, { wait });
+			rememberSaves(threadId, saves);
+			return saves;
+		} finally {
+			if (!wait && request && inflightSaves.get(threadId) === request) inflightSaves.delete(threadId);
+		}
+	})();
+	if (!wait) inflightSaves.set(threadId, request);
+	return request;
+}
+
+/** Prefetches a thread's memory decisions in parallel with opening an uncached thread. */
+export function prefetchRememberedNotes(threadId: string) {
+	if (savesCache.has(threadId) || inflightSaves.has(threadId)) return;
+	void readThreadSaves(threadId, false).catch(() => undefined);
+}
+
+export function invalidateRememberedNotes(threadId: string) {
+	savesCache.delete(threadId);
+}
+
+export function clearRememberedNotesCache() {
+	savesCache.clear();
+	inflightSaves.clear();
+}
+
 /**
  * The notes under a chat's replies: what each reply added to memory, by message id, one
  * entry per save so each can be undone. Memory saves after the reply, so the chat loads
@@ -19,8 +71,7 @@ export function useRememberedNotes(threadId: string) {
 
 	// The calls to the server (memory.ts) load with the first: a new chat makes none.
 	async function load({ wait = false } = {}) {
-		const { fetchThreadSaves } = await import("./memory");
-		const notes = notesByMessage(await fetchThreadSaves(threadId, { wait }));
+		const notes = notesByMessage(await readThreadSaves(threadId, wait));
 		const ids = [...notes.values()].flat().map(({ save }) => save.id);
 		fresh.value = new Set(loaded ? ids.filter((id) => !shown.has(id)) : []);
 		for (const id of ids) shown.add(id);
@@ -32,6 +83,7 @@ export function useRememberedNotes(threadId: string) {
 		try {
 			await (await import("./memory")).undoSave(save.id);
 		} finally {
+			invalidateRememberedNotes(threadId);
 			await load();
 		}
 	}

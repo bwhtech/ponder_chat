@@ -24,7 +24,9 @@ describe.skipIf(!url)("@effect/sql-pg for Ponder", () => {
 				yield* sql`create extension if not exists vector`;
 				// The second one makes a NOTICE ("already exists, skipping"), which the client drops.
 				yield* sql`create extension if not exists vector`;
-				yield* sql.unsafe(`create table if not exists ${table} (id text primary key, messages jsonb not null default '[]', at timestamptz not null default now(), n bigint, embedding vector, words tsvector)`);
+				yield* sql.unsafe(
+					`create table if not exists ${table} (id text primary key, messages jsonb not null default '[]', at timestamptz not null default now(), n bigint, embedding vector, words tsvector)`,
+				);
 				yield* sql.unsafe(`create table if not exists ${table} (id text primary key)`);
 			}),
 		);
@@ -32,7 +34,9 @@ describe.skipIf(!url)("@effect/sql-pg for Ponder", () => {
 		it.effect("keeps jsonb as it was written, with sql.json", () =>
 			Effect.gen(function* () {
 				const sql = yield* PgClient.PgClient;
-				const messages = [{ id: "m1", role: "user", parts: [{ type: "text", text: 'Hi "wörld" \\ \n ✓ 🎉  ' }], metadata: { big: 12345678901234, nested: [null, true, { b: 1, a: 2 }] } }];
+				const messages = [
+					{ id: "m1", role: "user", parts: [{ type: "text", text: 'Hi "wörld" \\ \n ✓ 🎉  ' }], metadata: { big: 12345678901234, nested: [null, true, { b: 1, a: 2 }] } },
+				];
 				yield* sql`insert into ${sql(table)} (id, messages) values (${"json"}, ${sql.json(messages)})`;
 				const [row] = yield* sql<{ messages: unknown }>`select messages from ${sql(table)} where id = ${"json"}`;
 				assert.deepStrictEqual(row.messages, messages);
@@ -65,7 +69,10 @@ describe.skipIf(!url)("@effect/sql-pg for Ponder", () => {
 		it.effect("writes pgvector vectors and searches them; a raw vector or tsvector can't be read, ::text can", () =>
 			Effect.gen(function* () {
 				const sql = yield* PgClient.PgClient;
-				yield* sql`insert into ${sql(table)} ${sql.insert([{ id: "v1", embedding: "[1,2,3]" }, { id: "v2", embedding: "[3,2,1]" }])}`;
+				yield* sql`insert into ${sql(table)} ${sql.insert([
+					{ id: "v1", embedding: "[1,2,3]" },
+					{ id: "v2", embedding: "[3,2,1]" },
+				])}`;
 				const [nearest] = yield* sql<{ id: string; distance: number }>`
 					select id, embedding <=> ${"[1,2,4]"}::vector as distance from ${sql(table)} where embedding is not null order by distance limit 1`;
 				assert.strictEqual(nearest.id, "v1");
@@ -116,16 +123,16 @@ describe.skipIf(!url)("@effect/sql-pg for Ponder", () => {
 			}),
 		);
 
-		it.effect("shares a pool of at most 10 connections", () =>
+		it.effect("shares a pool of at most 25 connections", () =>
 			Effect.gen(function* () {
 				const sql = yield* PgClient.PgClient;
 				yield* Effect.all(
-					Array.from({ length: 25 }, () => sql`select pg_sleep(0.02)`),
+					Array.from({ length: 40 }, () => sql`select pg_sleep(0.02)`),
 					{ concurrency: "unbounded" },
 				);
 				const stats = yield* sql.poolStats;
-				assert.strictEqual(stats.max, 10);
-				assert.isAtMost(stats.idle + stats.used, 10);
+				assert.strictEqual(stats.max, 25);
+				assert.isAtMost(stats.idle + stats.used, 25);
 			}),
 		);
 

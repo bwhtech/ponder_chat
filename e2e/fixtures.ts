@@ -247,7 +247,7 @@ export async function invite(db: postgres.Sql, email: string) {
  * sign-in API. sign-in.spec.ts tests the sign-in page itself. `baseUrl` is the Ponder
  * that the page uses, when it is not the shared one.
  */
-export async function signIn(page: Page, db: postgres.Sql, fake: Fake, email: string, baseUrl = e2e.baseUrl): Promise<Person> {
+export async function firstSignIn(page: Page, db: postgres.Sql, fake: Fake, email: string, baseUrl = e2e.baseUrl): Promise<Person> {
 	await invite(db, email);
 	const headers = { origin: baseUrl };
 	const sent = await page.request.post("/api/auth/email-otp/send-verification-otp", { data: { email, type: "sign-in" }, headers });
@@ -257,6 +257,13 @@ export async function signIn(page: Page, db: postgres.Sql, fake: Fake, email: st
 	expect(signed.ok(), await signed.text()).toBe(true);
 	const { user } = await jsonOf<{ user: { id: string } }>(signed);
 	return { id: user.id, email };
+}
+
+/** Most tests start as a returning person. First-login tests use firstSignIn directly. */
+export async function signIn(page: Page, db: postgres.Sql, fake: Fake, email: string, baseUrl = e2e.baseUrl): Promise<Person> {
+	const person = await firstSignIn(page, db, fake, email, baseUrl);
+	await db`insert into user_onboarding (user_id, area) values (${person.id}, 'chat'), (${person.id}, 'org'), (${person.id}, 'team') on conflict do nothing`;
+	return person;
 }
 
 /** The prompt field, and the chat's messages. */

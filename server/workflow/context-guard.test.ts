@@ -10,6 +10,7 @@ import type { ModelMessage, ToolResultPart, UIMessage } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompactRequest, CompactResult } from "../compaction/compaction.ts";
 import { estimate } from "../compaction/tokens.ts";
+import { deferredFileUrl, estimateWithFiles } from "./deferred-files.ts";
 import type { ThreadContext } from "./thread-messages.ts";
 
 const summarizer = vi.hoisted(() => ({ requests: [] as CompactRequest[], answer: undefined as ((request: CompactRequest) => CompactResult) | undefined }));
@@ -70,7 +71,9 @@ describe("ContextGuard.initialMessages", () => {
 	it("refuses a message the summary can't bring under the limit", async () => {
 		const messages = [user("a".repeat(2_000))];
 		summarizer.answer = () => ({ kind: "over-limit", tokens: 600_000, limit: 270_000 });
-		await expect(guardFor(messages).initialMessages("x")).rejects.toThrow(new ContextOverLimitError("This message is too long for Test Model. Shorten it, or attach the text as a file."));
+		await expect(guardFor(messages).initialMessages("x")).rejects.toThrow(
+			new ContextOverLimitError("This message is too long for Test Model. Shorten it, or attach the text as a file."),
+		);
 
 		// Unchanged and still over the limit: refused too.
 		summarizer.answer = () => ({ kind: "unchanged" });
@@ -166,6 +169,27 @@ describe("ContextGuard.beforeCall", () => {
 		const messages = [user("hello")];
 		expect(await guardFor(messages, { window: null }).initialMessages("x")).toBe(messages);
 	});
+
+	it("counts deferred binary files by their metadata byte size and reuses initialMessages estimate on step 1", async () => {
+		const messages: ModelMessage[] = [
+			{
+				role: "user",
+				content: [
+					{ type: "text", text: "read this" },
+					{ type: "file", mediaType: "application/pdf", filename: "plan.pdf", data: new URL(deferredFileUrl("pdf1", 600_000)) },
+					{ type: "file", mediaType: "image/png", filename: "chart.png", data: new URL(deferredFileUrl("img1", 200_000)) },
+				],
+			},
+		];
+		const context: ThreadContext = { messages, estimate: estimateWithFiles(messages), ratio: 1, window: WINDOW };
+		expect(context.estimate.media).toBe(50_000 + 1_600);
+		const guard = new ContextGuard(base, context, 10, new WritableStream<ModelCallStreamPart>(), "Test Model");
+		const initial = await guard.initialMessages("Be brief.");
+		expect(initial).toBe(messages);
+		const kept = await guard.beforeCall("Be brief.", initial, { first: true, measured: 0 });
+		expect(kept).toBe(messages);
+		expect(guard.estimate.media).toBe(51_600);
+	});
 });
 
 describe("foldCanFit and trimEarlierSteps", () => {
@@ -249,9 +273,21 @@ describe("addRecalledMemory and addWorkspaceExcerpts", () => {
 		const thread = [user("first"), reply("ok"), user("second")];
 		const withMemory = Context.addRecalledMemory(thread, "1. likes tea");
 		expect(withMemory.slice(0, 2)).toEqual(thread.slice(0, 2));
-		expect(withMemory[2]).toEqual({ role: "user", content: [{ type: "text", text: "<memory>\n1. likes tea\n</memory>" }, { type: "text", text: "second" }] });
+		expect(withMemory[2]).toEqual({
+			role: "user",
+			content: [
+				{ type: "text", text: "<memory>\n1. likes tea\n</memory>" },
+				{ type: "text", text: "second" },
+			],
+		});
 
-		const parts: ModelMessage = { role: "user", content: [{ type: "text", text: "look" }, { type: "image", image: new URL("https://example.com/a.png") }] };
+		const parts: ModelMessage = {
+			role: "user",
+			content: [
+				{ type: "text", text: "look" },
+				{ type: "image", image: new URL("https://example.com/a.png") },
+			],
+		};
 		const withExcerpts = Context.addWorkspaceExcerpts([parts], "<workspace_excerpts>x</workspace_excerpts>");
 		expect(withExcerpts[0]?.content).toEqual([{ type: "text", text: "<workspace_excerpts>x</workspace_excerpts>" }, ...(Array.isArray(parts.content) ? parts.content : [])]);
 	});

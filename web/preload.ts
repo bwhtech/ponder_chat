@@ -13,13 +13,20 @@ export function preloadChat() {
 	return Promise.all([loadChatSdk(), loadTranscript()]).catch(() => undefined);
 }
 
+/** True when the browser's Data Saver preference is enabled, so idle prefetch should not burn data. */
+function saveDataOn() {
+	const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+	return Boolean(connection?.saveData);
+}
+
 /**
  * Downloads the chat's later code, without running it: the server lists its files (boot.ts).
- * The list also has what a first tap waits for (settings, memory, the side panel, a dialog, the
- * model menu), and for an admin the /admin page's files, so those open from the cache.
+ * The list also has what a first tap waits for (the side panel, a dialog, the
+ * model menu), and for an admin the /admin shell's files, so those open from the cache.
  * Without the list (npm run dev), it loads the chat's later code instead.
  */
 export function prefetchChat() {
+	if (saveDataOn()) return;
 	const files = fromBoot("prefetch");
 	if (!files?.length) return void preloadChat();
 	// Safari has no <link rel="prefetch">. There the files are fetched into the HTTP cache, one

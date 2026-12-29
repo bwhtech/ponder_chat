@@ -1,4 +1,5 @@
 import type { UIMessage } from "ai";
+import { brandName } from "./brand";
 
 /**
  * The question on the card when web_fetch waits for the person: a page that they did not
@@ -17,7 +18,7 @@ export function fetchApprovalQuestion(messages: UIMessage[]): string {
 		return typeof url === "string" ? [url] : [];
 	});
 	// With two pages waiting, both cards would show one address: name neither.
-	if (waiting.length !== 1) return `Allow Ponder to read this page? ${WHY} Show details has its address.`;
+	if (waiting.length !== 1) return `Allow ${brandName.value} to read this page? ${WHY} Show details has its address.`;
 	const url = waiting[0]!;
-	return `Allow Ponder to read ${url.length > MAX_SHOWN ? `${url.slice(0, MAX_SHOWN)}…` : url}? ${WHY}`;
+	return `Allow ${brandName.value} to read ${url.length > MAX_SHOWN ? `${url.slice(0, MAX_SHOWN)}…` : url}? ${WHY}`;
 }

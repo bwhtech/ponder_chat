@@ -14,6 +14,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text as bodyText } from "node:stream/consumers";
+import { gzipSync } from "node:zlib";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
@@ -64,7 +65,7 @@ type Site = {
 	/** Subjects whose tokens last 30 seconds, so every use refreshes them (ConnectorOAuth refreshes a minute early). */
 	shortLived: Set<string>;
 	/** Subjects the site accepts only for MCP (Frappe's scope "mcp"). */
-	restricted: Set<string>;
+	restricted: Map<string, string>;
 	/** Subjects the site takes for Guest. */
 	guests: Set<string>;
 	/** Subjects that are Website Users. */
@@ -98,13 +99,13 @@ function rpc(message: { id?: number | string; method: string; params?: Record<st
 }
 
 /** A fake Frappe site. `frappe: false` makes /api/method/ping answer as another kind of server. */
-async function fakeSite({ frappe = true } = {}): Promise<Site> {
+async function fakeSite({ frappe = true, mcpOnly = false } = {}): Promise<Site> {
 	const site = {
 		tokens: new Map(),
 		refreshTokens: new Map(),
 		codes: new Map(),
 		shortLived: new Set(),
-		restricted: new Set(),
+		restricted: new Map(),
 		guests: new Set(),
 		websiteUsers: new Set(),
 		mcpScoped: new Set(),
@@ -114,9 +115,13 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		nextSubject: "nobody",
 	} as unknown as Site;
 
-	const issue = (subject: string) => {
+	const mcpClients = new Set<string>();
+	const siteClients = new Set<string>();
+	const mcpTokens = new Set<string>();
+	const issue = (subject: string, client: string) => {
 		const access = `at-${subject}-${randomBytes(4).toString("hex")}`;
 		const refresh = `rt-${subject}-${randomBytes(4).toString("hex")}`;
+		if (mcpClients.has(client)) mcpTokens.add(access);
 		site.tokens.set(access, subject);
 		site.refreshTokens.set(refresh, subject);
 		return {
@@ -125,6 +130,7 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 			token_type: "Bearer",
 			expires_in: site.shortLived.has(subject) ? 30 : 3600,
 			...(site.mcpScoped.has(subject) && { scope: "openid mcp" }),
+			...(mcpTokens.has(access) && { scope: "mcp" }),
 		};
 	};
 
@@ -132,8 +138,13 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		const url = new URL(request.url!, site.base);
 		const path = url.pathname;
 		const body = request.method === "POST" || request.method === "PUT" ? await bodyText(request) : "";
-		const subject = site.tokens.get((request.headers.authorization ?? "").replace(/^Bearer /, ""));
+		const token = (request.headers.authorization ?? "").replace(/^Bearer /, "");
+		const subject = site.tokens.get(token);
 
+		// Frappe always publishes MCP-only metadata at this path, even when its challenge points to the site root.
+		if (path === "/.well-known/oauth-protected-resource/api/v2/mcp")
+			return send(response, 200, { resource: `${site.base}/api/v2/mcp`, authorization_servers: [`${site.base}/as`], scopes_supported: ["mcp"] });
+		if (path === "/.well-known/oauth-protected-resource") return send(response, 200, { resource: site.base, authorization_servers: [`${site.base}/as`] });
 		if (path === "/.well-known/oauth-protected-resource/mcp") return send(response, 200, { resource: `${site.base}/mcp`, authorization_servers: [`${site.base}/as`] });
 		if (path === "/.well-known/oauth-authorization-server/as")
 			return send(response, 200, {
@@ -146,9 +157,17 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 				code_challenge_methods_supported: ["S256"],
 				token_endpoint_auth_methods_supported: ["none"],
 			});
-		if (path === "/as/register") return send(response, 201, { ...parseJson<Record<string, unknown>>(body), client_id: `dyn-${randomBytes(4).toString("hex")}` });
+		if (path === "/as/register") {
+			const client = parseJson<Record<string, unknown>>(body);
+			const id = `dyn-${randomBytes(4).toString("hex")}`;
+			if (client.scope === "mcp") mcpClients.add(id);
+			return send(response, 201, { ...client, client_id: id });
+		}
 		if (path === "/as/authorize") {
 			const q = url.searchParams;
+			const client = q.get("client_id")!;
+			if (q.get("scope") === "mcp") mcpClients.add(client);
+			if (q.get("resource") === site.base) siteClients.add(client);
 			const code = `code-${randomBytes(8).toString("hex")}`;
 			site.codes.set(code, { challenge: q.get("code_challenge")!, redirectUri: q.get("redirect_uri")!, subject: site.nextSubject });
 			const back = new URL(q.get("redirect_uri")!);
@@ -157,6 +176,8 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		}
 		if (path === "/as/token") {
 			const form = new URLSearchParams(body);
+			const client = form.get("client_id")!;
+			if (siteClients.has(client) && form.get("resource") !== site.base) return send(response, 400, { error: "invalid_target" });
 			if (form.get("grant_type") === "refresh_token") {
 				// Slow, so that requests at once overlap the refresh. A refresh token is good once (rotation).
 				await new Promise((resolve) => setTimeout(resolve, 300));
@@ -164,19 +185,24 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 				if (!owner) return send(response, 400, { error: "invalid_grant" });
 				site.refreshTokens.delete(form.get("refresh_token")!);
 				site.refreshes.push(owner);
-				return send(response, 200, issue(owner));
+				return send(response, 200, issue(owner, client));
 			}
 			const code = site.codes.get(form.get("code") ?? "");
 			site.codes.delete(form.get("code") ?? "");
 			if (!code || sha(form.get("code_verifier") ?? "") !== code.challenge || code.redirectUri !== form.get("redirect_uri")) return send(response, 400, { error: "invalid_grant" });
-			return send(response, 200, issue(code.subject));
+			return send(response, 200, issue(code.subject, client));
 		}
 		if (path === "/open") {
 			if (request.method !== "POST") return send(response, 405);
 			const message = parseJson<Parameters<typeof rpc>[0]>(body);
 			return message.id === undefined ? send(response, 202) : send(response, 200, rpc(message));
 		}
-		if (path === "/mcp") {
+		if (path === "/api/v2/mcp" && !subject) {
+			const resource = `${site.base}/.well-known/oauth-protected-resource`;
+			const challenge = mcpOnly ? `Bearer resource_metadata="${resource}/api/v2/mcp", scope="mcp"` : `Bearer resource_metadata="${resource}"`;
+			return send(response, 401, { error: "unauthorized" }, { "www-authenticate": challenge });
+		}
+		if (path === "/mcp" || path === "/api/v2/mcp") {
 			if (!subject)
 				return send(response, 401, { error: "unauthorized" }, { "www-authenticate": `Bearer resource_metadata="${site.base}/.well-known/oauth-protected-resource/mcp"` });
 			if (request.method !== "POST") return send(response, 405);
@@ -188,8 +214,8 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 		site.seen.push({ method: request.method ?? "GET", path: `${path}${url.search}`, headers: request.headers, body });
 		if (!subject) return send(response, 401, { exc_type: "AuthenticationError" });
 		if (path === "/api/method/frappe.auth.get_logged_user") {
-			if (site.restricted.has(subject)) return send(response, 403, { exc_type: "PermissionError", exception: "frappe.exceptions.PermissionError: Not permitted with scope mcp" });
-			if (site.mcpScoped.has(subject)) return send(response, 401, { exc_type: "AuthenticationError" });
+			if (site.restricted.has(subject)) return send(response, 403, { exc_type: "PermissionError", exception: site.restricted.get(subject) });
+			if (mcpTokens.has(token) || site.mcpScoped.has(subject)) return send(response, 401, { exc_type: "AuthenticationError" });
 			return send(response, 200, { message: site.guests.has(subject) ? "Guest" : `${subject}@site.test` });
 		}
 		if (path === "/api/method/frappe.client.get_value" && site.cannotReadUser.has(subject)) return send(response, 403, { exc_type: "PermissionError" });
@@ -215,6 +241,12 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-disposition": 'attachment; filename="report.html"' });
 			return response.end("<html><head></head><body>Report</body></html>");
 		}
+		if (path === "/app/compressed") {
+			const html = `<!doctype html><html><head><title>Gzip</title></head><body>Gzipped ${subject}</body></html>`;
+			const gz = gzipSync(Buffer.from(html));
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-encoding": "gzip", "content-length": String(gz.byteLength) });
+			return response.end(gz);
+		}
 		if (path.startsWith("/app")) {
 			response.writeHead(200, {
 				"content-type": "text/html; charset=utf-8",
@@ -224,6 +256,21 @@ async function fakeSite({ frappe = true } = {}): Promise<Site> {
 				"x-page": "desk",
 			});
 			return response.end(`<!doctype html><html><head><title>Desk</title></head><body>Hello ${subject}</body></html>`);
+		}
+		if (path === "/assets/bundle.js") {
+			const etag = '"bundle-v1"';
+			if (request.headers["if-none-match"] === etag) {
+				response.writeHead(304, { etag, "content-type": "application/javascript" });
+				return response.end();
+			}
+			const gz = gzipSync(Buffer.from("console.log('bundled-desk')"));
+			response.writeHead(200, {
+				"content-type": "application/javascript",
+				"content-encoding": "gzip",
+				"content-length": String(gz.byteLength),
+				etag,
+			});
+			return response.end(gz);
 		}
 		if (path === "/assets/app.js") {
 			response.writeHead(200, { "content-type": "application/javascript" });
@@ -279,8 +326,18 @@ const connectors = <A, E>(work: (service: typeof WorkspaceConnectors.WorkspaceCo
 const dashboards = <A, E>(work: (service: typeof Dashboards.Dashboards.Service) => Effect.Effect<A, E>) => runPromise(Dashboards.Dashboards.use(work));
 
 /** Signs `person` in to the workspace Connector on the fake site, as `subject`. */
-async function signIn(person: Who, workspaceId: string, connectorId: string, subject: string, on: Site = site) {
-	const started = await connectors((s) => s.authenticate(who[person], CHAT, workspaceId, connectorId));
+async function signIn(person: Who, workspaceId: string, connectorId: string, subject: string, on: Site = site, options?: { forDashboard?: boolean; viaHttp?: boolean }) {
+	const started =
+		options?.forDashboard || options?.viaHttp
+			? (
+					await call<{ authorizeUrl: string }>(
+						person,
+						"POST",
+						`/api/workspaces/${workspaceId}/connectors/${connectorId}/authenticate`,
+						options.forDashboard ? { forDashboard: true } : {},
+					)
+				).body
+			: await connectors((s) => s.authenticate(who[person], CHAT, workspaceId, connectorId));
 	assert.isTrue("authorizeUrl" in started);
 	on.nextSubject = subject;
 	const redirect = await fetch((started as { authorizeUrl: string }).authorizeUrl, { redirect: "manual" });
@@ -345,7 +402,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 	beforeAll(async () => {
 		site = await fakeSite();
 		notFrappe = await fakeSite({ frappe: false });
-		otherSite = await fakeSite();
+		otherSite = await fakeSite({ mcpOnly: true });
 		await database((sql) =>
 			Effect.gen(function* () {
 				yield* sql.unsafe(`create schema if not exists ${schema}`);
@@ -550,6 +607,48 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 	});
 
 	describe("launching", () => {
+		it("uses Frappe's site resource once a Connector has a Dashboard, including replacing an older MCP-only client", async () => {
+			const { workspaceId } = await setup("discovery");
+			const connector = await connectors((s) => s.add(actor("ana"), workspaceId, { name: "Frappe", url: `${site.base}/api/v2/mcp`, transport: "http", auth: "oauth" }));
+			await signIn("ana", workspaceId, connector.id, "discovery-member", site, { viaHttp: true });
+			const dashboard = await dashboards((s) => s.create(actor("ana"), workspaceId, { title: "Desk", description: "", sharedConnectorId: connector.id, path: "/app" }));
+			const first = await launch("ana", workspaceId, dashboard.id);
+			assert.strictEqual(first.body.ok === false && first.body.reason, "needs_sign_in");
+			await signIn("ana", workspaceId, connector.id, "discovery-member", site, { viaHttp: true });
+			const cookie = await session("ana", workspaceId, dashboard.id);
+			assert.include(await (await embed("/app", cookie)).text(), "Hello discovery-member");
+			site.shortLived.add("new-member");
+			await signIn("bob", workspaceId, connector.id, "new-member", site, { viaHttp: true });
+			const bobCookie = await session("bob", workspaceId, dashboard.id);
+			assert.include(await (await embed("/app", bobCookie)).text(), "Hello new-member");
+		});
+
+		it("grants the site resource before a Dashboard is saved only for editors, preserves it on reconnect, and does not loop if refused", async () => {
+			const { workspaceId } = await setup("scoped-site");
+			const connector = await connectors((s) => s.add(actor("ana"), workspaceId, { name: "Scoped", url: `${otherSite.base}/api/v2/mcp`, transport: "http", auth: "oauth" }));
+			// Before a Dashboard exists, a non-editor cannot opt into the site resource; an editor preparing a Dashboard can.
+			await signIn("bob", workspaceId, connector.id, "scoped-viewer", otherSite, { forDashboard: true });
+			await signIn("ana", workspaceId, connector.id, "scoped-editor", otherSite, { forDashboard: true });
+			const dashboard = await dashboards((s) => s.create(actor("ana"), workspaceId, { title: "Desk", description: "", sharedConnectorId: connector.id, path: "/app" }));
+			const viewerLaunch = await launch("bob", workspaceId, dashboard.id);
+			assert.strictEqual(viewerLaunch.body.ok === false && viewerLaunch.body.reason, "needs_sign_in");
+			const editorCookie = await session("ana", workspaceId, dashboard.id);
+			assert.include(await (await embed("/app", editorCookie)).text(), "Hello scoped-editor");
+
+			// Re-authenticating from settings preserves an existing site-resource grant even if the Dashboard was removed temporarily.
+			await dashboards((s) => s.remove(actor("ana"), workspaceId, dashboard.id));
+			await signIn("ana", workspaceId, connector.id, "scoped-editor", otherSite, { viaHttp: true });
+			const restored = await dashboards((s) => s.create(actor("ana"), workspaceId, { title: "Desk", description: "", sharedConnectorId: connector.id, path: "/app" }));
+			const restoredCookie = await session("ana", workspaceId, restored.id);
+			assert.include(await (await embed("/app", restoredCookie)).text(), "Hello scoped-editor");
+
+			// A site can still refuse page access after a fresh consent. Don't loop.
+			otherSite.restricted.set("scoped-editor", "Not permitted with scope mcp");
+			const refused = await launch("ana", workspaceId, restored.id);
+			assert.strictEqual(refused.body.ok === false && refused.body.reason, "scope_restricted");
+			assert.notInclude(JSON.stringify(refused.body), "additional_mcp_roles");
+		});
+
 		it("checks the person with the Frappe site and gives a launch URL on the embed host, good once", async () => {
 			const { workspaceId, dashboard } = await setup("launch");
 			const launched = await launch("ana", workspaceId, dashboard.id);
@@ -604,7 +703,10 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			});
 			site.guests.delete("blocked-bob");
 
-			site.restricted.add("blocked-bob");
+			site.restricted.set("blocked-bob", "No permission for this scope. Contact the MCP administrator.");
+			const unrelated = await launch("bob", workspaceId, dashboard.id);
+			assert.strictEqual(unrelated.body.ok === false && unrelated.body.reason, "needs_sign_in");
+			site.restricted.set("blocked-bob", "frappe.exceptions.PermissionError: Not permitted with scope mcp");
 			const scoped = await launch("bob", workspaceId, dashboard.id);
 			assert.strictEqual(scoped.body.ok === false && scoped.body.reason, "scope_restricted");
 			assert.match((scoped.body as { message: string }).message, /scope "mcp"/);
@@ -852,8 +954,9 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			const addressBar = { "sec-fetch-site": "none", "sec-fetch-dest": "document" };
 			assert.strictEqual((await embed("/app/home", cookie, { headers: addressBar })).status, 200);
 
-			// Sign-out deletes the session's row (Better Auth); the next request finds it gone, with no cache in between.
+			// Sign-out deletes the session's row (Better Auth) and notifies embed authz invalidation immediately.
 			await database((sql) => sql`delete from sessions where id = ${laptop}`);
+			await dashboards((s) => s.invalidateAuthz({ sessionId: laptop }));
 			const before = site.seen.length;
 			const page = await embed("/app/home", cookie, { headers: addressBar });
 			assert.strictEqual(page.status, 401);
@@ -862,6 +965,99 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			assert.strictEqual(site.seen.length, before);
 			// Ana's other session goes on, and its own frames with it.
 			assert.strictEqual((await embed("/app/home", await session("ana", workspaceId, dashboard.id), { headers: addressBar })).status, 200);
+		});
+
+		it("deduplicates identity lookup between launch and openLaunch, and still supports legacy null rows", async () => {
+			const { workspaceId, dashboard } = await setup("dedup");
+			const beforeIdentity = site.seen.filter((each) => each.path === "/api/method/frappe.auth.get_logged_user").length;
+			const launched = (await launch("ana", workspaceId, dashboard.id)).body as Extract<DashboardLaunchResult, { ok: true }>;
+			const afterLaunch = site.seen.filter((each) => each.path === "/api/method/frappe.auth.get_logged_user").length;
+			assert.strictEqual(afterLaunch - beforeIdentity, 1);
+
+			const opened = await open(launched.launchUrl);
+			assert.strictEqual(opened.response.status, 200);
+			assert.isTrue(opened.setCookies.some((each) => each.startsWith("user_id=dedup-ana%40site.test;")));
+			assert.isTrue(opened.setCookies.some((each) => each.startsWith("system_user=yes;")));
+			// openLaunch reused the persisted identity without calling Frappe again.
+			assert.strictEqual(site.seen.filter((each) => each.path === "/api/method/frappe.auth.get_logged_user").length, afterLaunch);
+
+			// Legacy launch row with null frappe_user/system_user falls back to identity().
+			const legacyLaunched = (await launch("ana", workspaceId, dashboard.id)).body as Extract<DashboardLaunchResult, { ok: true }>;
+			await database((sql) => sql`update dashboard_embed_launches set frappe_user = null, "system_user" = null where dashboard_id = ${dashboard.id}`);
+			const beforeFallback = site.seen.filter((each) => each.path === "/api/method/frappe.auth.get_logged_user").length;
+			const fallbackOpened = await open(legacyLaunched.launchUrl);
+			assert.strictEqual(fallbackOpened.response.status, 200);
+			assert.isTrue(fallbackOpened.setCookies.some((each) => each.startsWith("user_id=dedup-ana%40site.test;")));
+			assert.strictEqual(site.seen.filter((each) => each.path === "/api/method/frappe.auth.get_logged_user").length - beforeFallback, 1);
+		});
+
+		it("invalidates warmed embed authz cache immediately on upstream 401, ban, dashboard update/delete, and workspace removal", async () => {
+			const { workspaceId, connectorId, dashboard } = await setup("cache-evict");
+			await signIn("bob", workspaceId, connectorId, "cache-evict-bob");
+			const anaCookie = await session("ana", workspaceId, dashboard.id);
+			const bobCookie = await session("bob", workspaceId, dashboard.id);
+
+			// Warm both sessions in the in-process embed authz cache.
+			assert.strictEqual((await embed("/api/method/whoami", anaCookie)).status, 200);
+			assert.strictEqual((await embed("/api/method/whoami", bobCookie)).status, 200);
+
+			// Ban Bob + Auth invalidation takes effect immediately on the warmed session.
+			await database((sql) => sql`update users set banned = true where id = ${who.bob}`);
+			await dashboards((s) => s.invalidateAuthz({ userId: who.bob }));
+			assert.strictEqual((await embed("/api/method/whoami", bobCookie)).status, 404);
+			await database((sql) => sql`update users set banned = false where id = ${who.bob}`);
+			assert.strictEqual((await embed("/api/method/whoami", bobCookie)).status, 200);
+
+			// Upstream 401 evicts Ana's cached token immediately so the next request re-checks Postgres.
+			for (const [token, subject] of site.tokens) if (subject === "cache-evict-ana") site.tokens.delete(token);
+			await database((sql) => sql`update mcp_connections set status = 'needs_sign_in' where user_id = ${who.ana} and shared_connector_id = ${connectorId}`);
+			assert.strictEqual((await embed("/api/method/whoami", anaCookie)).status, 401);
+			const hitsAfter401 = site.seen.length;
+			// Next request fails locally at authorizeSession without hitting Frappe again.
+			assert.strictEqual((await embed("/api/method/whoami", anaCookie)).status, 401);
+			assert.strictEqual(site.seen.length, hitsAfter401);
+
+			// Removing Bob from the workspace via Workspaces evicts his warmed session immediately.
+			assert.strictEqual((await embed("/api/method/whoami", bobCookie)).status, 200);
+			await workspaces((s) => s.removeMember(actor("ana"), workspaceId, who.bob));
+			assert.strictEqual((await embed("/api/method/whoami", bobCookie)).status, 404);
+		});
+
+		it("passes compressed static assets through with conditional caching and decompresses gzipped HTML pages for route injection", async () => {
+			const { workspaceId, dashboard } = await setup("compress");
+			const cookie = await session("ana", workspaceId, dashboard.id);
+
+			// Non-HTML static asset: forwards sanitized Accept-Encoding, preserves gzip bytes + Content-Length + ETag, uses private no-cache.
+			const asset = await embed("/assets/bundle.js", cookie, { headers: { "accept-encoding": "gzip, zstd, br" } });
+			assert.strictEqual(asset.status, 200);
+			assert.strictEqual(asset.headers.get("content-encoding"), "gzip");
+			assert.strictEqual(asset.headers.get("cache-control"), "private, no-cache");
+			assert.strictEqual(asset.headers.get("etag"), '"bundle-v1"');
+			const expectedGz = gzipSync(Buffer.from("console.log('bundled-desk')"));
+			assert.strictEqual(asset.headers.get("content-length"), String(expectedGz.byteLength));
+			assert.deepStrictEqual(Buffer.from(await asset.arrayBuffer()), expectedGz);
+			const seenAsset = site.seen.filter((each) => each.path === "/assets/bundle.js").at(-1)!;
+			assert.strictEqual(seenAsset.headers["accept-encoding"], "gzip, br");
+
+			// Conditional revalidation returns 304 Not Modified.
+			const revalidated = await embed("/assets/bundle.js", cookie, { headers: { "if-none-match": '"bundle-v1"' } });
+			assert.strictEqual(revalidated.status, 304);
+			assert.strictEqual(revalidated.headers.get("cache-control"), "private, no-cache");
+			assert.strictEqual(revalidated.headers.get("etag"), '"bundle-v1"');
+
+			// Gzipped HTML page: decompressed to inject the route script, strips content-encoding/content-length, keeps no-store.
+			const htmlRes = await embed("/app/compressed", cookie, { headers: { "accept-encoding": "gzip" } });
+			assert.strictEqual(htmlRes.status, 200);
+			assert.isNull(htmlRes.headers.get("content-encoding"));
+			assert.isNull(htmlRes.headers.get("content-length"));
+			assert.strictEqual(htmlRes.headers.get("cache-control"), "no-store");
+			const html = await htmlRes.text();
+			assert.include(html, "Gzipped compress-ana");
+			assert.include(html, 'data-ponder-embed="1"');
+
+			// API responses stay no-store.
+			const apiRes = await embed("/api/method/whoami", cookie);
+			assert.strictEqual(apiRes.headers.get("cache-control"), "no-store");
 		});
 
 		it("opens nothing for a launch from a session that ended, or that is not the person's", async () => {
@@ -901,21 +1097,21 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			const launchUrl = async (dashboardId: string) => ((await launch("ana", workspaceId, dashboardId)).body as Extract<DashboardLaunchResult, { ok: true }>).launchUrl;
 
 			const fresh = await open(await launchUrl(dashboard.id));
-			assert.strictEqual(fresh.response.headers.get("clear-site-data"), '"storage"');
+			assert.strictEqual(fresh.response.headers.get("clear-site-data"), '"cache", "storage"');
 			const reload = await open(await launchUrl(dashboard.id), fresh.cookie);
 			assert.strictEqual(reload.response.status, 200);
 			assert.isNull(reload.response.headers.get("clear-site-data"));
 			// A forged or ended cookie counts as none.
-			assert.strictEqual((await open(await launchUrl(dashboard.id), "ponder_embed=s1.forged")).response.headers.get("clear-site-data"), '"storage"');
+			assert.strictEqual((await open(await launchUrl(dashboard.id), "ponder_embed=s1.forged")).response.headers.get("clear-site-data"), '"cache", "storage"');
 			const switched = await open(await launchUrl(elsewhere.id), reload.cookie);
 			assert.strictEqual(switched.response.status, 200);
-			assert.strictEqual(switched.response.headers.get("clear-site-data"), '"storage"');
+			assert.strictEqual(switched.response.headers.get("clear-site-data"), '"cache", "storage"');
 			assert.deepStrictEqual(switched.setCookies.map((each) => each.split("=")[0]).sort(), ["ponder_embed", "system_user", "user_id"]);
 			// Another person or another Ponder session on the same Frappe site clears storage too.
 			await signIn("bob", workspaceId, connectorId, "clear-bob");
 			const bobs = await open(((await launch("bob", workspaceId, dashboard.id)).body as Extract<DashboardLaunchResult, { ok: true }>).launchUrl, reload.cookie);
 			assert.strictEqual(bobs.response.status, 200);
-			assert.strictEqual(bobs.response.headers.get("clear-site-data"), '"storage"');
+			assert.strictEqual(bobs.response.headers.get("clear-site-data"), '"cache", "storage"');
 			const secondSession = `clear-ana-2-${tag}`;
 			await database(
 				(sql) => sql`insert into sessions (id, token, "userId", "expiresAt") values (${secondSession}, ${`token-${secondSession}`}, ${who.ana}, now() + interval '1 day')`,
@@ -925,7 +1121,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 				reload.cookie,
 			);
 			assert.strictEqual(reSigned.response.status, 200);
-			assert.strictEqual(reSigned.response.headers.get("clear-site-data"), '"storage"');
+			assert.strictEqual(reSigned.response.headers.get("clear-site-data"), '"cache", "storage"');
 		});
 
 		it("passes a page too big for the route script through as it came, and never adds it to a download", async () => {

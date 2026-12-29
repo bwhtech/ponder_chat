@@ -7,14 +7,17 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("./memory", () => mocks);
 
-const { MEMORY_LABELS, canUndo, useRememberedNotes } = await import("./remembered-notes");
+const { MEMORY_LABELS, canUndo, clearRememberedNotesCache, useRememberedNotes } = await import("./remembered-notes");
 
 const op = (status: MemoryOperation["status"], op: MemoryOperation["op"] = "add"): MemoryOperation => ({ op, memoryId: "m", reason: "r", status });
 function save(id: number, messageId: string | null, operations: MemoryOperation[], fields: Partial<MemorySave> = {}): MemorySave {
 	return { id, threadId: "t", messageId, summary: "", operations, model: null, ok: true, error: null, createdAt: "", undoneAt: null, undoOf: null, ...fields };
 }
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+	clearRememberedNotesCache();
+	vi.clearAllMocks();
+});
 
 describe("canUndo", () => {
 	it("is true for a save with an applied change that was not undone", () => {
@@ -61,6 +64,16 @@ describe("useRememberedNotes", () => {
 		mocks.undoSave.mockRejectedValueOnce(new Error("No"));
 		await expect(notes.undo(save(5, "a", [op("applied")]))).rejects.toThrow("No");
 		expect(mocks.fetchThreadSaves).toHaveBeenCalledTimes(2);
+	});
+
+	it("reuses cached saves on revisit without re-fetching until invalidated", async () => {
+		mocks.fetchThreadSaves.mockResolvedValueOnce([save(1, "a", [op("applied")])]);
+		const first = useRememberedNotes("t-cached");
+		await first.load();
+		const second = useRememberedNotes("t-cached");
+		await second.load();
+		expect(mocks.fetchThreadSaves).toHaveBeenCalledTimes(1);
+		expect(second.byMessage.value.get("a")?.map(({ save }) => save.id)).toEqual([1]);
 	});
 
 	it("labels each operation", () => {

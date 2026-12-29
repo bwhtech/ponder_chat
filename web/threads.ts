@@ -4,6 +4,10 @@ import { nameFromFirstMessage } from "../shared/thread-name";
 import { client, unwrap, type Answer } from "./api";
 import { fromBoot } from "./boot";
 import { isRecord } from "./json";
+import { newThreadInHistory } from "./new-thread";
+import { invalidateRememberedNotes, prefetchRememberedNotes } from "./remembered-notes";
+import { prefetchReplyFeedback } from "./reply-feedback";
+import { invalidateReplySuggestions, prefetchReplySuggestions } from "./reply-suggestions";
 import { forgetThread, peekThread, readThread, threadFrom, writeThread, type CachedThread } from "./thread-cache";
 import { forgetChat, peekWorkspaceChats, writeWorkspaceChats } from "./workspaces/cache";
 import { openDashboardKey, openWorkspaceKey } from "./workspaces/store";
@@ -11,7 +15,9 @@ import { openDashboardKey, openWorkspaceKey } from "./workspaces/store";
 /**
  * The person's threads and the one open now. The open thread lives in the URL
  * (`?t=<id>`), so a link, a reload and Back / Forward all land on it. Switching
- * loads the thread's messages without reloading the page.
+ * loads the thread's messages without reloading the page. A new thread has a plain URL
+ * until its first message goes out: its id waits in the history entry's state, so a reload
+ * and Back / Forward still land on it, and on its draft.
  *
  * A thread kept on this device (thread-cache.ts) shows at once, and the server is
  * asked afterwards: a 304 when nothing changed, or the newer thread, which replaces
@@ -26,6 +32,10 @@ const LIST_KEY = "ponder-chat:threads";
 const threads = ref<ThreadSummary[]>([]);
 /** The list came from the server, or from this device: until then the sidebar shows skeleton rows. */
 const listLoaded = ref(false);
+/** The first load could not reach the server and this device had no cached list to keep. */
+const listFailed = ref(false);
+/** A manual retry after an initial load failure is in flight (keeps the button mounted & pending). */
+const listRetrying = ref(false);
 const current = ref("");
 const messages = shallowRef<UIMessage[]>([]);
 /** Fetching a thread this device does not have: the chat shows a skeleton. */
@@ -57,6 +67,8 @@ export function useThreads() {
 	return {
 		threads,
 		listLoaded,
+		listFailed,
+		listRetrying,
 		current,
 		currentThread,
 		currentWorkspace,
@@ -86,31 +98,56 @@ async function init() {
 	// Read now, not on load: signing in (account.ts) may have just cleared another person's list.
 	threads.value = storedList();
 	listLoaded.value = threads.value.length > 0;
+	await Promise.all([refresh(), openFromHistory()]);
+	addEventListener("popstate", () => void openFromHistory());
+}
+
+/** Opens the thread of the history entry the page is on: the one in its URL, its new one, or else a new one. */
+async function openFromHistory() {
 	const params = new URL(location.href).searchParams;
 	const id = params.get("t");
+	if (id) return open(id, { push: false });
 	// A workspace page has no thread open until one is picked or started.
-	await Promise.all([refresh(), id ? open(id, { push: false }) : params.has("w") ? undefined : start({ push: false })]);
-	addEventListener("popstate", () => {
-		const params = new URL(location.href).searchParams;
-		const id = params.get("t");
-		if (id && id !== current.value) void open(id, { push: false });
-		else if (!id && !params.has("w")) start({ push: false });
-	});
+	if (params.has("w")) return;
+	const started = newThreadInHistory();
+	if (!started) return start({ push: false });
+	if (started !== current.value) await load(started);
+	// Its first message went out after the person left this entry, as when its files were still uploading.
+	if (started === newThreadInHistory() && (messages.value.length || threads.value.some((thread) => thread.id === started))) setUrl(started, false);
 }
 
 async function refresh() {
+	const wasFailed = listFailed.value && !listLoaded.value;
+	if (wasFailed) {
+		if (listRetrying.value) return;
+		listRetrying.value = true;
+	} else {
+		listFailed.value = false;
+	}
 	try {
 		const fresh: ThreadSummary[] | undefined = fromBoot("threads") ?? (await fetchList());
-		if (!fresh) return;
+		if (!fresh) {
+			if (threads.value.length) listLoaded.value = true;
+			else listFailed.value = true;
+			return;
+		}
 		for (const id of pending.keys()) if (fresh.some((thread) => thread.id === id)) pending.delete(id);
 		threads.value = [...pending.values(), ...fresh];
-		localStorage.setItem(LIST_KEY, JSON.stringify(fresh));
+		listLoaded.value = true;
+		listFailed.value = false;
+		try {
+			localStorage.setItem(LIST_KEY, JSON.stringify(fresh));
+		} catch {
+			// Private windows or full storage: keep the loaded list in memory.
+		}
 		// The open chat is read, even when its run ended after it opened.
 		markRead(current.value);
 	} catch {
-		// Offline: keep the list this device has.
+		// Offline: keep the list this device has, or flag the failure when there is none.
+		if (threads.value.length) listLoaded.value = true;
+		else listFailed.value = true;
 	} finally {
-		listLoaded.value = true;
+		listRetrying.value = false;
 	}
 }
 
@@ -131,6 +168,10 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 	const fetched = ref<ThreadSummary[]>([]);
 	/** The workspace whose list has been asked for once, answered or not: until then, no chats does not mean none. */
 	const askedFor = ref("");
+	/** The last ask failed and there was no list to keep: no chats then means "could not load", not "none". */
+	const loadFailed = ref(false);
+	/** The workspace whose list did come, from the server or this page's cache: a failure then keeps it. */
+	let listFor = "";
 	// Each ask takes a number; a slower answer for another workspace, or an older one, is dropped.
 	let asking = 0;
 	async function ask() {
@@ -142,14 +183,28 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 		if (cached) {
 			fetched.value = cached;
 			askedFor.value = id;
+			listFor = id;
 		}
 		const fresh = await fetchWorkspaceChats(id);
 		// Asked for before a chat changed: the ask that change started has the newer list.
 		if (token !== asking || fresh === "older") return;
-		if (fresh) fetched.value = fresh;
+		if (fresh) {
+			fetched.value = fresh;
+			listFor = id;
+		}
+		loadFailed.value = !fresh && listFor !== id;
 		askedFor.value = id;
 	}
-	watch([workspaceId, threads, chatsChanged], ask, { immediate: true });
+	// Only re-ask when this workspace's own threads change in the sidebar list, not on unrelated chats.
+	const workspaceThreadsKey = computed(() => {
+		const id = workspaceId();
+		if (!id) return "";
+		return threads.value
+			.filter((thread) => thread.workspaceId === id)
+			.map((thread) => `${thread.id}:${thread.updatedAt}:${thread.title}`)
+			.join("|");
+	});
+	watch([workspaceId, workspaceThreadsKey, chatsChanged], ask, { immediate: true });
 	const chats = computed(() => {
 		const id = workspaceId();
 		if (!id) return [];
@@ -158,7 +213,7 @@ export function useWorkspaceThreads(workspaceId: () => string) {
 		return [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	});
 	const loaded = computed(() => Boolean(workspaceId()) && askedFor.value === workspaceId());
-	return { chats, loaded };
+	return { chats, loaded, failed: computed(() => loadFailed.value && chats.value.length === 0), retry: ask };
 }
 
 /**
@@ -241,6 +296,14 @@ async function load(id: string) {
 	if (token !== opening) return;
 	if (cached && !peeked) show(cached);
 
+	// On an uncached open, fetch auxiliary thread data in parallel with GET /api/threads/:id
+	// instead of waiting for ChatView to mount after the thread arrives.
+	if (!cached) {
+		prefetchRememberedNotes(id);
+		prefetchReplyFeedback(id);
+		prefetchReplySuggestions(id);
+	}
+
 	const fresh = await fetchThread(id, cached?.etag ?? null);
 	if (token !== opening) return;
 	loading.value = false;
@@ -259,6 +322,8 @@ async function load(id: string) {
  * another tab, or an earlier reply, went ahead of this page (ChatView.vue).
  */
 async function reload(id: string) {
+	invalidateRememberedNotes(id);
+	invalidateReplySuggestions(id);
 	const fresh = await fetchThread(id, null);
 	if (!fresh || fresh === "same" || id !== current.value) return;
 	show(fresh);
@@ -284,6 +349,8 @@ function prefetch(id: string) {
 
 /** The chat's own messages after a reply, so coming back to the thread is instant. */
 function remember(id: string, thread: Omit<CachedThread, "etag">) {
+	invalidateRememberedNotes(id);
+	invalidateReplySuggestions(id);
 	writeThread(id, { ...thread, etag: null });
 }
 
@@ -324,7 +391,15 @@ function show(thread: CachedThread) {
 }
 
 function sameThread(a: CachedThread, b: CachedThread) {
-	return a.running === b.running && !!a.failed === !!b.failed && JSON.stringify(a.messages) === JSON.stringify(b.messages);
+	if (a.running !== b.running || !!a.failed !== !!b.failed) return false;
+	if (a.messages === b.messages) return true;
+	if (a.messages.length !== b.messages.length) return false;
+	for (let index = 0; index < a.messages.length; index++) {
+		const left = a.messages[index]!;
+		const right = b.messages[index]!;
+		if (left.id !== right.id || left.role !== right.role || left.parts.length !== right.parts.length) return false;
+	}
+	return JSON.stringify(a.messages) === JSON.stringify(b.messages);
 }
 
 /** A new, empty thread. It joins the list when its first message goes out (added). */
@@ -337,15 +412,17 @@ function start({ push = true } = {}) {
 	loading.value = false;
 	threadWorkspace.value = null;
 	current.value = id;
-	setUrl(id, push);
+	setUrl(id, push, { sent: false });
 }
 
 /**
- * A new thread's first message went out: the thread joins the top of the list now, named by
- * that message, as the server names it until it has a title. The server names it with a cheap
- * model a moment later (server/thread-title.ts), so the list is asked again until the name changes.
+ * A new thread's first message went out: its id goes in the URL, unless the person has left it,
+ * and the thread joins the top of the list now, named by that message, as the server names it
+ * until it has a title. The server names it with a cheap model a moment later
+ * (server/thread-title.ts), so the list is asked again until the name changes.
  */
 function added(id: string, text: string, workspaceId?: string) {
+	if (newThreadInHistory() === id) setUrl(id, false);
 	if (threads.value.some((thread) => thread.id === id)) return;
 	const thread = { id, title: nameFromFirstMessage(text), updatedAt: new Date().toISOString(), messages: 1, ...(workspaceId && { workspaceId }) };
 	pending.set(id, thread);
@@ -366,7 +443,7 @@ async function waitForTitle(id: string, untitled: string) {
 }
 
 async function rename(id: string, title: string) {
-	await unwrap(client.api.threads[":id"].$patch({ param: { id: encodeURIComponent(id) }, json: { title } }), "The thread could not be renamed.");
+	await unwrap(client.api.threads[":id"].$patch({ param: { id: encodeURIComponent(id) }, json: { title } }), "The chat could not be renamed.");
 	chatChanged();
 	await refresh();
 }
@@ -403,7 +480,11 @@ async function restore(id: string) {
 function markRead(id: string) {
 	if (!threads.value.some((thread) => thread.id === id && thread.unread)) return;
 	threads.value = threads.value.map((thread) => (thread.id === id ? { ...thread, unread: undefined } : thread));
-	localStorage.setItem(LIST_KEY, JSON.stringify(threads.value.filter((thread) => !pending.has(thread.id))));
+	try {
+		localStorage.setItem(LIST_KEY, JSON.stringify(threads.value.filter((thread) => !pending.has(thread.id))));
+	} catch {
+		// Private windows or full storage: keep the read state in memory.
+	}
 	void client.api.threads[":id"].read.$post({ param: { id: encodeURIComponent(id) } }).catch(() => undefined);
 }
 
@@ -429,13 +510,16 @@ function isThreadSummary(value: unknown): value is ThreadSummary {
 	);
 }
 
-function setUrl(id: string, push: boolean) {
+/** Puts the thread in the URL, or only in the history entry's state while nothing is sent in it. */
+function setUrl(id: string, push: boolean, { sent = true } = {}) {
 	const url = new URL(location.href);
 	url.searchParams.delete("w");
 	url.searchParams.delete("d");
 	openWorkspaceKey.value = "";
 	openDashboardKey.value = "";
-	url.searchParams.set("t", id);
-	if (push) history.pushState(null, "", url);
-	else history.replaceState(null, "", url);
+	if (sent) url.searchParams.set("t", id);
+	else url.searchParams.delete("t");
+	const state = sent ? null : { newThread: id };
+	if (push) history.pushState(state, "", url);
+	else history.replaceState(state, "", url);
 }

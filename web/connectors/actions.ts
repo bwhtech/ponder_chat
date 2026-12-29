@@ -1,4 +1,5 @@
 import { toast } from "../toasts";
+import { brandName } from "../brand";
 import { dialog } from "../dialogs";
 import { loadConnectors, removeConnector, startSignIn, type Connector, type SignInMessage } from "./api";
 import { goToSignIn, openSignInWindow, waitForSignIn } from "./sign-in";
@@ -50,7 +51,7 @@ export function confirmRemove(connector: Connector): Promise<boolean> {
 	return new Promise((resolve) => {
 		dialog.danger({
 			title: `Remove ${connector.name}?`,
-			message: `Ponder forgets its sign-in and its tools. Chats keep what ${connector.name} already returned.`,
+			message: `${brandName.value} forgets its sign-in and its tools. Chats keep what ${connector.name} already returned.`,
 			confirmLabel: "Remove",
 			onConfirm: async () => {
 				await removeConnector(connector.id);

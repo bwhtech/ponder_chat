@@ -24,21 +24,43 @@ const COLUMN = 720;
 /** The reply preview shows three lines: read no more of a long reply than that needs. */
 const REPLY_PREVIEW_CHARS = 1_500;
 
+const promptTextCache = new WeakMap<UIMessage, string>();
+const replyTextCache = new WeakMap<UIMessage, string>();
+
 /** The person's messages in order, each with the reply that followed it. */
 export function railItems(messages: readonly UIMessage[]): RailItem[] {
 	const items: RailItem[] = [];
-	for (const message of messages) {
+	const lastIndex = messages.length - 1;
+	for (let index = 0; index < messages.length; index++) {
+		const message = messages[index]!;
 		if (message.role === "user") {
-			items.push({ id: message.id, turn: [message.id], prompt: promptText(message), reply: "" });
+			items.push({ id: message.id, turn: [message.id], prompt: cachedPromptText(message), reply: "" });
 			continue;
 		}
 		const item = items.at(-1);
 		if (!item) continue;
 		item.turn.push(message.id);
-		const reply = message.role === "assistant" ? lastText(message) : "";
+		// Skip caching the final message in case it is actively streaming deltas in place.
+		const reply = message.role === "assistant" ? (index < lastIndex ? cachedLastText(message) : lastText(message)) : "";
 		if (reply) item.reply = reply;
 	}
 	return items;
+}
+
+function cachedPromptText(message: UIMessage) {
+	const cached = promptTextCache.get(message);
+	if (cached !== undefined) return cached;
+	const text = promptText(message);
+	promptTextCache.set(message, text);
+	return text;
+}
+
+function cachedLastText(message: UIMessage) {
+	const cached = replyTextCache.get(message);
+	if (cached !== undefined) return cached;
+	const text = lastText(message);
+	replyTextCache.set(message, text);
+	return text;
 }
 
 function promptText(message: UIMessage) {

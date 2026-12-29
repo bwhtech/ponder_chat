@@ -64,16 +64,24 @@ const make = Effect.gen(function* () {
 	});
 
 	const execute = Effect.fn("RunPython.execute")(function* ({ code, inputs }: RunPythonInput, context: Context_) {
-		const sandboxFiles: SandboxFile[] = [];
 		const names = new Set<string>();
 		for (const item of inputs) {
 			if (!NAME.test(item.name)) return { error: `Input name "${item.name}" must be snake_case letters, digits and _.` };
 			if (names.has(item.name)) return { error: `Two inputs are named "${item.name}".` };
 			names.add(item.name);
-			const file = yield* files.load(item.file_id, context.owner);
+		}
+		const loaded = yield* Effect.forEach(inputs, (item) => Effect.map(files.load(item.file_id, context.owner), (file) => ({ item, file })), { concurrency: 6 });
+		const sandboxFiles: SandboxFile[] = [];
+		for (const { item, file } of loaded) {
 			if (Option.isNone(file)) return { error: `No attachment with id "${item.file_id}". Use the id its message names.` };
 			const { name, data } = file.value;
-			const extension = name.includes(".") ? name.split(".").pop()!.toLowerCase().replace(/[^a-z0-9]/g, "") : "bin";
+			const extension = name.includes(".")
+				? name
+						.split(".")
+						.pop()!
+						.toLowerCase()
+						.replace(/[^a-z0-9]/g, "")
+				: "bin";
 			sandboxFiles.push({ path: `/work/inputs/${item.name}.${extension}`, base64: data.toString("base64") });
 		}
 

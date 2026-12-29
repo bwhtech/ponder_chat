@@ -26,6 +26,7 @@ import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as Credits from "../credits/Credits.ts";
 import * as ExtraCredits from "../credits/ExtraCredits.ts";
+import * as Files from "../files.ts";
 import * as AutoRouter from "../models/AutoRouter.ts";
 import * as Models from "../models/Models.ts";
 import * as Notify from "../notify/Notify.ts";
@@ -38,6 +39,7 @@ import * as Settings from "../settings/Settings.ts";
 import * as ModelCalls from "../telemetry/ModelCalls.ts";
 import * as Runs from "../telemetry/Runs.ts";
 import type { ModelCall } from "./model-call.ts";
+import { deferredFileUrl } from "./deferred-files.ts";
 import * as ModelAttempt from "./model-attempt.ts";
 import { FIRST_CHUNK_MS, RESEARCH_FIRST_CHUNK_MS, NEXT_CHUNK_MS } from "./model-errors.ts";
 import * as ChatModels from "./model.ts";
@@ -101,7 +103,11 @@ const answer = (generationId: string): LanguageModelV4StreamPart[] => [
 	{ type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage, providerMetadata: { openrouter: { usage: { cost: 0.00042 } } } },
 ];
 
-const config = PonderConfig.layerFromEnv({ DATABASE_URL: url ?? "postgres://ponder@127.0.0.1:9/none", OPENROUTER_API_KEY: "sk-or-v1-test", OPENROUTER_BASE_URL: "http://fake.test/api" });
+const config = PonderConfig.layerFromEnv({
+	DATABASE_URL: url ?? "postgres://ponder@127.0.0.1:9/none",
+	OPENROUTER_API_KEY: "sk-or-v1-test",
+	OPENROUTER_BASE_URL: "http://fake.test/api",
+});
 
 /** The services of an attempt, with the fake model, and Workflow saying the run has `status`. */
 const layerWith = (model: MockLanguageModelV4, status: WorkflowRuns.RunStatus = "running") =>
@@ -120,7 +126,15 @@ const layerWith = (model: MockLanguageModelV4, status: WorkflowRuns.RunStatus = 
 		Layer.mergeAll(ModelCalls.layer, Runs.layer, AutoRouter.layer, CompactionStore.layer).pipe(
 			Layer.provide(Layer.mergeAll(Models.layer, OpenRouterKey.layer, Settings.layer)),
 			Layer.provide(Layer.mergeAll(OpenRouter.layer, Secrets.layer)),
-			Layer.provideMerge(Layer.mergeAll(Database.layer, Layer.succeed(HttpClient.HttpClient, HttpClient.make((request) => Effect.die(`no request in this test: ${request.url}`))))),
+			Layer.provideMerge(
+				Layer.mergeAll(
+					Database.layer,
+					Layer.succeed(
+						HttpClient.HttpClient,
+						HttpClient.make((request) => Effect.die(`no request in this test: ${request.url}`)),
+					),
+				),
+			),
 			Layer.provide(config),
 		),
 	);
@@ -130,7 +144,11 @@ describe("a model call's stall timeout", () => {
 		Effect.gen(function* () {
 			const fake = fakeModel();
 			const { writable, written } = fakeWritable("none");
-			const attempt = yield* ModelAttempt.run(call("wrun_stall_first"), writable, { stepId: "step_1", attempt: 1 }).pipe(Effect.provide(layerWith(fake.model)), Effect.flip, Effect.forkChild);
+			const attempt = yield* ModelAttempt.run(call("wrun_stall_first"), writable, { stepId: "step_1", attempt: 1 }).pipe(
+				Effect.provide(layerWith(fake.model)),
+				Effect.flip,
+				Effect.forkChild,
+			);
 			const options = yield* Deferred.await(fake.called);
 			yield* TestClock.adjust(Duration.millis(FIRST_CHUNK_MS - 1));
 			assert.isUndefined(attempt.pollUnsafe(), "the attempt stalled before its time");
@@ -167,7 +185,11 @@ describe("a model call's stall timeout", () => {
 		Effect.gen(function* () {
 			const fake = fakeModel();
 			const { writable, written, wrote } = fakeWritable("text-delta");
-			const attempt = yield* ModelAttempt.run(call("wrun_stall_next"), writable, { stepId: "step_1", attempt: 1 }).pipe(Effect.provide(layerWith(fake.model)), Effect.flip, Effect.forkChild);
+			const attempt = yield* ModelAttempt.run(call("wrun_stall_next"), writable, { stepId: "step_1", attempt: 1 }).pipe(
+				Effect.provide(layerWith(fake.model)),
+				Effect.flip,
+				Effect.forkChild,
+			);
 			yield* Deferred.await(fake.called);
 			// Well past the first wait, but the model answers in time.
 			yield* TestClock.adjust(Duration.millis(FIRST_CHUNK_MS - 1));
@@ -194,7 +216,11 @@ describe("a model call's stall timeout", () => {
 			const writable = new WritableStream<ModelCallStreamPart>({
 				write: (part) => (part.type === "reset-step" ? undefined : (Deferred.doneUnsafe(started, Exit.void), new Promise<void>(() => {}))),
 			});
-			const attempt = yield* ModelAttempt.run(call("wrun_stall_write"), writable, { stepId: "step_1", attempt: 1 }).pipe(Effect.provide(layerWith(fake.model)), Effect.flip, Effect.forkChild);
+			const attempt = yield* ModelAttempt.run(call("wrun_stall_write"), writable, { stepId: "step_1", attempt: 1 }).pipe(
+				Effect.provide(layerWith(fake.model)),
+				Effect.flip,
+				Effect.forkChild,
+			);
 			const options = yield* Deferred.await(fake.called);
 			fake.send({ type: "stream-start", warnings: [] }, { type: "text-start", id: "t" });
 			yield* Deferred.await(started);
@@ -203,6 +229,63 @@ describe("a model call's stall timeout", () => {
 			assert.instanceOf(error, ModelAttempt.ModelCallRetry);
 			assert.strictEqual(error.message, "The model's stream stopped for 120 seconds.");
 			assert.isTrue(options.abortSignal?.aborted, "the request was not aborted");
+		}),
+	);
+
+	it.effect("resolves deferred binary files before streamText, caches bytes per owner, and handles missing files", () =>
+		Effect.gen(function* () {
+			const loads: string[] = [];
+			const pdfBytes = Buffer.from("%PDF-1.7 test");
+			const fakeFiles = Files.Files.of({
+				migrate: Effect.void,
+				save: () => Effect.die("unused"),
+				store: () => Effect.die("unused"),
+				load: () => Effect.die("load should not be used when loadBytes is present"),
+				loadBytes: (id, owner) =>
+					Effect.sync(() => {
+						loads.push(`${owner}:${id}`);
+						return id === `doc-${tag}` && owner === `owner-a-${tag}` ? Option.some(pdfBytes) : Option.none();
+					}),
+				pdfText: () => Effect.succeed(""),
+			});
+			const runWithFile = (owner: string, fileId: string) =>
+				Effect.gen(function* () {
+					const fake = fakeModel();
+					const { writable } = fakeWritable("none");
+					const attempt = yield* ModelAttempt.run(
+						{
+							...call(`wrun_file_${owner}_${fileId}`),
+							owner,
+							messages: [
+								{
+									role: "user",
+									content: [
+										{ type: "text", text: "summarize" },
+										{ type: "file", mediaType: "application/pdf", filename: "doc.pdf", data: new URL(deferredFileUrl(fileId, pdfBytes.length)) },
+									],
+								},
+							],
+						},
+						writable,
+						{ stepId: "step_1", attempt: 1 },
+					).pipe(Effect.provide(Layer.mergeAll(layerWith(fake.model), Layer.succeed(Files.Files, fakeFiles))), Effect.forkChild);
+					const options = yield* Deferred.await(fake.called);
+					yield* Fiber.interrupt(attempt);
+					return options.prompt;
+				});
+
+			const firstPrompt = yield* runWithFile(`owner-a-${tag}`, `doc-${tag}`);
+			const secondPrompt = yield* runWithFile(`owner-a-${tag}`, `doc-${tag}`);
+			// Second call hit the in-process bytes cache for the same owner.
+			assert.deepStrictEqual(loads, [`owner-a-${tag}:doc-${tag}`]);
+			const firstUser = firstPrompt.find((message) => message.role === "user");
+			assert.isTrue(firstUser?.role === "user" && firstUser.content.some((part) => part.type === "file" && part.data.type === "data" && part.data.data instanceof Uint8Array));
+			assert.deepStrictEqual(secondPrompt, firstPrompt);
+
+			// Another owner does not hit owner-a's cached bytes and gets the unavailable note.
+			const otherPrompt = yield* runWithFile(`owner-b-${tag}`, `doc-${tag}`);
+			assert.deepStrictEqual(loads, [`owner-a-${tag}:doc-${tag}`, `owner-b-${tag}:doc-${tag}`]);
+			assert.include(JSON.stringify(otherPrompt), "no longer available");
 		}),
 	);
 });
@@ -215,7 +298,11 @@ describe.skipIf(!url)("a last attempt's stall", () => {
 			const { writable } = fakeWritable("none");
 			// Its own table: this test runs before the `runs` row tests make it, on a fresh database (CI).
 			yield* Runs.Runs.use((runs) => runs.migrate).pipe(Effect.provide(layerWith(fake.model)));
-			const attempt = yield* ModelAttempt.run(call(`wrun_stall_last_${tag}`), writable, { stepId: "step_1", attempt: 3 }).pipe(Effect.provide(layerWith(fake.model)), Effect.flip, Effect.forkChild);
+			const attempt = yield* ModelAttempt.run(call(`wrun_stall_last_${tag}`), writable, { stepId: "step_1", attempt: 3 }).pipe(
+				Effect.provide(layerWith(fake.model)),
+				Effect.flip,
+				Effect.forkChild,
+			);
 			yield* Deferred.await(fake.called);
 			yield* TestClock.adjust(Duration.millis(FIRST_CHUNK_MS));
 			const error = yield* Fiber.join(attempt);
@@ -228,7 +315,9 @@ describe.skipIf(!url)("a last attempt's stall", () => {
 describe("how a failed attempt reaches Workflow", () => {
 	it("throws a RetryableError with the wait, or a FatalError, with the reason as the message", async () => {
 		const before = Date.now();
-		const retry = await runStep(Effect.fail(new ModelAttempt.ModelCallRetry({ reason: "Provider returned error", afterMs: 8_500 })), ModelAttempt.rules).catch((error: unknown) => error);
+		const retry = await runStep(Effect.fail(new ModelAttempt.ModelCallRetry({ reason: "Provider returned error", afterMs: 8_500 })), ModelAttempt.rules).catch(
+			(error: unknown) => error,
+		);
 		const after = Date.now();
 		assert.isTrue(RetryableError.is(retry));
 		assert.strictEqual((retry as RetryableError).message, "Provider returned error");
@@ -291,10 +380,15 @@ describe.skipIf(!url)("a model call's `runs` row", () => {
 		}),
 	);
 
-	it.live("finishes a call whose stream ends without a finish part as the SDK closes it: \"other\"", () =>
+	it.live('finishes a call whose stream ends without a finish part as the SDK closes it: "other"', () =>
 		Effect.gen(function* () {
 			const fake = fakeModel();
-			fake.send({ type: "stream-start", warnings: [] }, { type: "response-metadata", id: `gen-end-${tag}` }, { type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: "Hel" });
+			fake.send(
+				{ type: "stream-start", warnings: [] },
+				{ type: "response-metadata", id: `gen-end-${tag}` },
+				{ type: "text-start", id: "t" },
+				{ type: "text-delta", id: "t", delta: "Hel" },
+			);
 			fake.end();
 			const response = yield* runAttempt(`wrun_end_${tag}`, fake);
 			assert.strictEqual(response.finishReason, "other");
@@ -340,7 +434,11 @@ describe.skipIf(!url)("a model call's `runs` row", () => {
 	it.live("leaves the attempt a retry replaces out of its credit check", () =>
 		Effect.gen(function* () {
 			const retry = { ...call(`wrun_spent_${tag}`), owner: `test-spender-${tag}` };
-			const credits = Credits.layer.pipe(Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer, Branding.defaults())), Layer.provideMerge(database), Layer.provide(config));
+			const credits = Credits.layer.pipe(
+				Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer, Branding.defaults())),
+				Layer.provideMerge(database),
+				Layer.provide(config),
+			);
 			yield* Credits.Credits.use((service) => Effect.andThen(service.migrate, service.setDailyCredits(retry.owner, 1))).pipe(Effect.provide(credits));
 			const fake = fakeModel();
 			// The first attempt costs 2 credits, then the server stops before the step saves its result.
@@ -357,7 +455,12 @@ describe.skipIf(!url)("a model call's `runs` row", () => {
 			const { writable, wrote } = fakeWritable("text-delta");
 			const attempt = yield* ModelAttempt.run(call(`wrun_cut_${tag}`), writable, { stepId: "step_1", attempt: 1 }).pipe(Effect.provide(layerWith(fake.model)), Effect.forkChild);
 			const options = yield* Deferred.await(fake.called);
-			fake.send({ type: "stream-start", warnings: [] }, { type: "response-metadata", id: `gen-cut-${tag}` }, { type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: "Hel" });
+			fake.send(
+				{ type: "stream-start", warnings: [] },
+				{ type: "response-metadata", id: `gen-cut-${tag}` },
+				{ type: "text-start", id: "t" },
+				{ type: "text-delta", id: "t", delta: "Hel" },
+			);
 			yield* Deferred.await(wrote);
 			yield* Fiber.interrupt(attempt);
 			assert.isTrue(options.abortSignal?.aborted, "the request was not aborted");

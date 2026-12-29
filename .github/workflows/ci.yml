@@ -119,8 +119,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    name: unit (${{ matrix.shard }}/2)
+        shard: [1, 2, 3]
+    name: unit (${{ matrix.shard }}/3)
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
@@ -146,9 +146,9 @@ jobs:
                 console.log("run=false");
               } else if (plan.unitMode === "full") {
                 console.log("run=true");
-                console.log("args=--shard=" + shard + "/2");
+                console.log("args=--shard=" + shard + "/3");
               } else {
-                const mine = plan.unitFiles.filter((_, idx) => (idx % 2) + 1 === shard);
+                const mine = plan.unitFiles.filter((_, idx) => (idx % 3) + 1 === shard);
                 if (mine.length === 0) {
                   console.log("run=false");
                 } else {
@@ -159,7 +159,7 @@ jobs:
             ' >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "args=--shard=${{ matrix.shard }}/2" >> "$GITHUB_OUTPUT"
+            echo "args=--shard=${{ matrix.shard }}/3" >> "$GITHUB_OUTPUT"
           fi
         env:
           SHARD: ${{ matrix.shard }}
@@ -176,7 +176,7 @@ jobs:
           done
           cat /tmp/pg.log; docker logs pg; exit 1
 
-      - name: Run unit test shard ${{ matrix.shard }} of 2 with Postgres
+      - name: Run unit test shard ${{ matrix.shard }} of 3 with Postgres
         if: steps.select.outputs.run == 'true'
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
@@ -197,7 +197,7 @@ jobs:
           retention-days: 1
 
   # End-to-end tests split into 6 time-balanced shards (e2e/shard.ts).
-  # Total PR jobs = 11 (fast-checks + vue-checks + build + 2 unit + 6 e2e), cutting
+  # Total PR jobs = 12 (fast-checks + vue-checks + build + 3 unit + 6 e2e), cutting
   # concurrency nearly in half vs 20 jobs while keeping full-suite e2e under 2 minutes.
   # On PRs, only specs reachable from the diff run; on merge_group/develop/main, all 6 shards run.
   e2e:

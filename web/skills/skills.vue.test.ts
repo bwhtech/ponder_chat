@@ -46,7 +46,10 @@ vi.mock("frappe-ui-ai-elements", async () => {
 				return () =>
 					h(
 						"div",
-						{ "data-stub": name, ...Object.fromEntries(props.map((prop) => [`data-${prop}`, typeof attrs[prop] === "string" ? attrs[prop] : JSON.stringify(attrs[prop] ?? null)])) },
+						{
+							"data-stub": name,
+							...Object.fromEntries(props.map((prop) => [`data-${prop}`, typeof attrs[prop] === "string" ? attrs[prop] : JSON.stringify(attrs[prop] ?? null)])),
+						},
 						allSlots(slots),
 					);
 			},
@@ -143,6 +146,9 @@ describe("SkillMenu", () => {
 		await flushPromises();
 		expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
 		expect(scrolled.mock.contexts[0]).toBe(options[1]?.element);
+		expect(wrapper.get('[data-slot="skill-menu"]').classes()).toContain("bottom-full");
+		await wrapper.setProps({ placement: "below" });
+		expect(wrapper.get('[data-slot="skill-menu"]').classes()).toContain("top-full");
 		wrapper.unmount();
 	});
 

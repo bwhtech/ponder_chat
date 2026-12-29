@@ -15,7 +15,7 @@ const stubs = await vi.hoisted(async () => {
 });
 
 type Viewport = { width: number; height: number };
-type FakePage = { getViewport: (options: { scale: number }) => Viewport; render: () => { promise: Promise<void> } };
+type FakePage = { getViewport: (options: { scale: number }) => Viewport; render: () => { promise: Promise<void>; cancel: () => void } };
 
 /** pdf.js as the viewer uses it: a document whose pages draw, or fail, as each test says. */
 const pdf = vi.hoisted(() => ({
@@ -24,6 +24,7 @@ const pdf = vi.hoisted(() => ({
 	failDraws: 0,
 	destroy: vi.fn<() => Promise<void>>(),
 	load: null as Promise<void> | null,
+	renderHook: null as (() => { promise: Promise<void>; cancel: () => void }) | null,
 }));
 
 vi.mock("frappe-ui", () => ({ Skeleton: stubs.Skeleton }));
@@ -32,7 +33,7 @@ vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worke
 vi.mock("pdfjs-dist", () => {
 	const page: FakePage = {
 		getViewport: ({ scale }) => ({ width: 600 * scale, height: 800 * scale }),
-		render: () => ({ promise: pdf.failDraws-- > 0 ? Promise.reject(new Error("draw")) : Promise.resolve() }),
+		render: () => (pdf.renderHook ? pdf.renderHook() : { promise: pdf.failDraws-- > 0 ? Promise.reject(new Error("draw")) : Promise.resolve(), cancel: () => undefined }),
 	};
 	const document = { numPages: 0, getPage: () => Promise.resolve(page) };
 	return {
@@ -107,11 +108,22 @@ describe("TableView", () => {
 		expect(wrapper.findAll("th")[2]?.classes()).toContain("text-right");
 	});
 
-	it("says how many rows it left out", async () => {
-		respond(["n", ...Array.from({ length: 2100 }, (_, index) => String(index))].join("\n"));
+	it("says how many rows it left out and virtualizes large tables on scroll", async () => {
+		respond(["n", ...Array.from({ length: 2100 }, (_, index) => `row-${index + 1}`)].join("\n"));
 		const wrapper = mount(TableView, { props: { url: "/t.csv", name: "t.csv", mediaType: "text/csv" } });
 		await flushPromises();
 		expect(wrapper.text()).toContain("Showing the first 2,000 rows of 2,100");
+		const initialRows = wrapper.findAll("tbody tr:not([data-slot=table-spacer])");
+		expect(initialRows.length).toBeGreaterThan(20);
+		expect(initialRows.length).toBeLessThanOrEqual(65);
+		expect(wrapper.text()).toContain("row-1");
+		expect(wrapper.text()).not.toContain("row-1000");
+
+		const scroller = wrapper.get("[data-slot=table-scroller]");
+		Object.defineProperty(scroller.element, "scrollTop", { configurable: true, value: 1000 * 33 });
+		await scroller.trigger("scroll");
+		expect(wrapper.text()).toContain("row-1001");
+		expect(wrapper.text()).not.toContain("row-1\n");
 	});
 
 	it("says when a file is empty or could not be fetched", async () => {
@@ -133,7 +145,7 @@ describe("PdfPages", () => {
 	const observe = vi.fn<(element: Element) => void>();
 
 	beforeEach(() => {
-		Object.assign(pdf, { numPages: 2, failLoad: false, failDraws: 0, load: null });
+		Object.assign(pdf, { numPages: 2, failLoad: false, failDraws: 0, load: null, renderHook: null });
 		pdf.destroy.mockReset().mockResolvedValue(undefined);
 		observe.mockReset();
 		onVisible = undefined;
@@ -229,5 +241,54 @@ describe("PdfPages", () => {
 		failing.unmount();
 		finish();
 		await flushPromises();
+	});
+
+	it("evicts off-window canvases LRU past 12 drawn pages and re-observes them", async () => {
+		pdf.numPages = 14;
+		const wrapper = mount(PdfPages, { props: { url: "/long.pdf", name: "long.pdf" } });
+		await flushPromises();
+		const pageEls = wrapper.findAll("[data-page]");
+		for (let i = 0; i < 14; i++) {
+			onVisible?.([{ isIntersecting: true, target: pageEls[i]!.element }]);
+			await flushPromises();
+		}
+		// Pages 1 and 2 were evicted LRU (back to skeleton and canvas cleared) while pages 3..14 stay drawn.
+		expect(pageEls[0]!.find("[data-stub=Skeleton]").exists()).toBe(true);
+		expect(pageEls[1]!.find("[data-stub=Skeleton]").exists()).toBe(true);
+		expect(pageEls[2]!.find("[data-stub=Skeleton]").exists()).toBe(false);
+		expect(pageEls[13]!.find("[data-stub=Skeleton]").exists()).toBe(false);
+		expect((pageEls[0]!.get("canvas").element as HTMLCanvasElement).width).toBe(0);
+		wrapper.unmount();
+	});
+
+	it("caps concurrent renders to 2 and cancels active tasks on unmount", async () => {
+		pdf.numPages = 4;
+		let active = 0;
+		let maxActive = 0;
+		const cancelled = vi.fn();
+		const resolvers: (() => void)[] = [];
+		pdf.renderHook = () => {
+			active++;
+			maxActive = Math.max(maxActive, active);
+			return {
+				promise: new Promise<void>((resolve) => {
+					resolvers.push(() => {
+						active--;
+						resolve();
+					});
+				}),
+				cancel: cancelled,
+			};
+		};
+		const wrapper = mount(PdfPages, { props: { url: "/many.pdf", name: "many.pdf" } });
+		await flushPromises();
+		const pageEls = wrapper.findAll("[data-page]");
+		onVisible?.(pageEls.map((p) => ({ isIntersecting: true, target: p.element })));
+		await flushPromises();
+		expect(maxActive).toBe(2);
+		expect(resolvers).toHaveLength(2);
+
+		wrapper.unmount();
+		expect(cancelled).toHaveBeenCalledTimes(2);
 	});
 });

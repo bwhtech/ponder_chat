@@ -18,6 +18,20 @@ export type CatalogTool = Rankable & {
 	readOnly: boolean;
 };
 
+export type CatalogSkill = {
+	/** Model-facing id: "<slug>/<name>", disambiguated by path if one connector repeats a name. */
+	id: string;
+	name: string;
+	description: string;
+	uri: string;
+	/** Supporting file paths relative to the skill root (excluding SKILL.md). */
+	files: string[];
+	/** True when the server serves this skill with resources: "dynamic" (no upfront file list). */
+	dynamic?: boolean;
+	connector: { slug: string; name: string; server?: string };
+	connectionId: string;
+};
+
 export type CatalogConnector = {
 	slug: string;
 	/** The name the person gave it. */
@@ -27,6 +41,8 @@ export type CatalogConnector = {
 	/** What the server says about itself (MCP instructions). The server wrote it: data, not instructions. */
 	notes?: string;
 	tools: number;
+	/** Number of MCP skills exposed by this connector. Omitted when 0. */
+	skills?: number;
 	/**
 	 * On, but it has no tools now: its sign-in ended ("sign-in"), its server failed ("error";
 	 * Ponder tries it again every few minutes), or it is a workspace connector this member has
@@ -48,6 +64,8 @@ export type CatalogData = {
 	 * person turned off while its approval waited. Older recorded runs have none.
 	 */
 	off?: OffTool[];
+	/** MCP skills exposed by connected servers (SEP-2640). Omitted when none. */
+	skills?: CatalogSkill[];
 };
 
 /** A tool the person turned off, by name only: its title is the server's text, and the model reads Ponder's sentence about it. */
@@ -87,23 +105,63 @@ const MAX_OUTPUT_CHARS = 20_000;
 /** The result of checking a connector_call: the tool and its input; a tool the person turned off, which never runs; or what the model should read. */
 export type Checked = { tool: CatalogTool; input: Record<string, unknown> } | { off: OffTool } | { problem: string };
 
+/** The result of checking a connector_skill call: the skill and optional file, or a message for the model. */
+export type CheckedSkill = { skill: CatalogSkill; file?: string } | { problem: string };
+
 export class Catalog {
 	private byName: Map<string, CatalogTool>;
 
 	private offByName: Map<string, OffTool>;
 
+	private skillsById: Map<string, CatalogSkill>;
+
 	constructor(readonly data: CatalogData) {
 		this.byName = new Map(data.tools.map((tool) => [tool.name, tool]));
 		this.offByName = new Map((data.off ?? []).map((tool) => [tool.name, tool]));
+		this.skillsById = new Map((data.skills ?? []).map((skill) => [skill.id, skill]));
 	}
 
-	/** True when the person has a connector that is on: then the model gets the two catalog tools. */
+	/** True when the person has a connector that is on: then the model gets the catalog tools. */
 	get inUse() {
 		return this.data.connectors.length > 0;
 	}
 
+	/** True when at least one connected server exposes MCP skills. */
+	get hasSkills() {
+		return this.skillsById.size > 0;
+	}
+
 	get(name: string) {
 		return this.byName.get(name);
+	}
+
+	skill(id: string) {
+		return this.skillsById.get(id);
+	}
+
+	/** Validates a connector_skill call against the recorded skill catalog. */
+	checkSkill(call: { skill?: unknown; file?: unknown }): CheckedSkill {
+		if (typeof call.skill !== "string" || !call.skill) return { problem: "Name the skill to load, as the <connectors> note lists it." };
+		if (call.skill.length > MAX_TOOL_NAME) return { problem: "That is not a valid skill id." };
+		const found = this.skillsById.get(call.skill);
+		if (!found) {
+			const slug = call.skill.includes("/") ? call.skill.slice(0, call.skill.indexOf("/")) : undefined;
+			const connector = this.data.connectors.find((each) => each.slug === slug);
+			if (connector?.unavailable) return { problem: `${unavailableText(connector)} Tell the person, and don't try its skills again in this reply.` };
+			const known = [...this.skillsById.keys()].slice(0, 20);
+			const hint = known.length ? `Available connector skills: ${known.join(", ")}.` : "No connector skills are available.";
+			const shown = call.skill.length > MAX_NAME_SHOWN ? `${call.skill.slice(0, MAX_NAME_SHOWN)}…` : call.skill;
+			return { problem: `No connector skill is named "${shown}". ${hint}` };
+		}
+		if (call.file === undefined || call.file === "") return { skill: found };
+		if (typeof call.file !== "string" || call.file.length > MAX_SKILL_FILE) return { problem: "The supporting file path is not valid." };
+		const file = call.file.replace(/^\.\//, "");
+		if (file === "SKILL.md") return { skill: found };
+		if (!found.dynamic && !found.files.includes(file)) {
+			const hint = found.files.length ? `Available files: ${found.files.join(", ")}.` : "This skill has no supporting files.";
+			return { problem: `"${file}" is not a file of ${found.id}. ${hint}` };
+		}
+		return { skill: found, file };
 	}
 
 	search(text: string, limit = DEFAULT_LIMIT): SearchOutput {
@@ -118,7 +176,9 @@ export class Catalog {
 		const output = this.fit(found.slice(0, count).map(toResult), {
 			searched: scoped.tools.length,
 			...(unavailable.length && { unavailable }),
-			...(!found.length && { message: this.data.tools.length ? "Nothing matched. Try other words, or a connector's slug followed by __." : "The person's connectors have no tools on." }),
+			...(!found.length && {
+				message: this.data.tools.length ? "Nothing matched. Try other words, or a connector's slug followed by __." : "The person's connectors have no tools on.",
+			}),
 		});
 		return { ...output, remaining: found.length - output.results.length };
 	}
@@ -176,7 +236,9 @@ export class Catalog {
 
 	private notesFor(results: SearchResult[]) {
 		const slugs = new Set(results.map((result) => result.connector));
-		const serverNotes = this.data.connectors.filter((connector) => slugs.has(connector.slug) && connector.notes).map((connector) => ({ connector: connector.slug, notes: connector.notes! }));
+		const serverNotes = this.data.connectors
+			.filter((connector) => slugs.has(connector.slug) && connector.notes)
+			.map((connector) => ({ connector: connector.slug, notes: connector.notes! }));
 		return serverNotes.length ? { serverNotes } : {};
 	}
 }
@@ -221,3 +283,5 @@ export const MAX_TOOL_NAME = 200;
 
 /** At most this much of a tool name the model wrote goes back to it in an error. */
 const MAX_NAME_SHOWN = 100;
+/** Maximum length of a supporting file path in a connector_skill call. */
+export const MAX_SKILL_FILE = 300;

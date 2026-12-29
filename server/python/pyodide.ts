@@ -31,6 +31,10 @@ const RUN_TIMEOUT = Duration.millis(RUN_TIMEOUT_MS);
 const MEMORY_CHECK = Duration.millis(250);
 /** What is kept of stderr, for the error of a run that failed. */
 const MAX_STDERR = 20_000;
+/** Hard safety cap on the nonce reply line (far above max outputs + state base64). */
+const MAX_REPLY_CHARS = 128 * 1024 * 1024;
+/** Idle lifetime for the single pre-warmed worker before it is retired. */
+const WARM_IDLE_MS = 5 * 60_000;
 
 export const SandboxFile = Schema.Struct({ path: Schema.String, base64: Schema.String });
 export type SandboxFile = typeof SandboxFile.Type;
@@ -90,6 +94,93 @@ const make = Effect.gen(function* () {
 	const slots = yield* Semaphore.make(Number.isNaN(config.pythonMaxRuns) ? Number.POSITIVE_INFINITY : config.pythonMaxRuns);
 
 	const answer = yield* Deferred.make<boolean>();
+	let warmEnabled = false;
+	let disposed = false;
+	let warm: SandboxProcess | undefined;
+	let warmTimer: ReturnType<typeof setTimeout> | undefined;
+
+	const clearWarmTimer = () => {
+		if (warmTimer !== undefined) {
+			clearTimeout(warmTimer);
+			warmTimer = undefined;
+		}
+	};
+
+	const dropWarm = () => {
+		clearWarmTimer();
+		const idle = warm;
+		warm = undefined;
+		if (idle && idle.isAlive()) idle.kill();
+	};
+
+	const spawnWorker = () =>
+		new SandboxProcess(
+			spawn(
+				deno,
+				[
+					"run",
+					"--no-prompt",
+					"--cached-only",
+					`--allow-read=${dir}node_modules/pyodide,${dir}vendor`,
+					"--v8-flags=--max-old-space-size=512",
+					// deno.json in the folder maps "pyodide" to node_modules.
+					`${dir}runner.ts`,
+				],
+				// No environment from the server: only what Deno needs to start.
+				{
+					cwd: dir,
+					env: { PATH: config.path, DENO_DIR: Option.getOrElse(config.denoDir, () => `${dir}.deno`), NO_COLOR: "1" },
+					stdio: ["pipe", "pipe", "pipe"],
+					detached: true,
+				},
+			),
+		);
+
+	const primeWarm = () => {
+		if (!warmEnabled || disposed || warm !== undefined) return;
+		const worker = spawnWorker();
+		warm = worker;
+		const clearIfCurrent = () => {
+			if (warm === worker) {
+				clearWarmTimer();
+				warm = undefined;
+			}
+		};
+		worker.child.once("close", clearIfCurrent);
+		worker.child.once("error", clearIfCurrent);
+		clearWarmTimer();
+		warmTimer = setTimeout(() => {
+			if (warm === worker) {
+				warm = undefined;
+				worker.kill();
+			}
+		}, WARM_IDLE_MS);
+		warmTimer.unref();
+	};
+
+	const takeWorker = (): SandboxProcess => {
+		if (warm !== undefined) {
+			const worker = warm;
+			warm = undefined;
+			clearWarmTimer();
+			if (worker.isAlive()) return worker;
+		}
+		return spawnWorker();
+	};
+
+	yield* Effect.addFinalizer(() =>
+		Effect.gen(function* () {
+			disposed = true;
+			warmEnabled = false;
+			clearWarmTimer();
+			const idle = warm;
+			warm = undefined;
+			if (idle && idle.isAlive()) {
+				idle.kill();
+				yield* Deferred.await(idle.closed);
+			}
+		}),
+	);
 
 	const checkNow = Effect.gen(function* () {
 		if (!config.pythonEnabled) return false;
@@ -105,38 +196,30 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(version)) yield* Effect.logWarning(`python: Deno was not found (${deno}). Set PONDER_DENO. Python is off.`);
 		return Option.isSome(version);
 	});
-	const check = Effect.tap(checkNow, (on) => Deferred.succeed(answer, on));
+	const check = Effect.tap(checkNow, (on) =>
+		Effect.sync(() => {
+			warmEnabled = on;
+			if (!on) dropWarm();
+		}).pipe(Effect.andThen(Deferred.succeed(answer, on))),
+	);
 
 	const runNow = (request: RunRequest) =>
 		Effect.gen(function* () {
 			const nonce = `${randomBytes(12).toString("hex")}:`;
 			const run = yield* Effect.acquireRelease(
-				Effect.sync(() =>
-					startRun(
-						spawn(
-							deno,
-							[
-								"run",
-								"--no-prompt",
-								"--cached-only",
-								`--allow-read=${dir}node_modules/pyodide,${dir}vendor`,
-								"--v8-flags=--max-old-space-size=512",
-								// deno.json in the folder maps "pyodide" to node_modules.
-								`${dir}runner.ts`,
-							],
-							// No environment from the server: only what Deno needs to start.
-							{
-								cwd: dir,
-								env: { PATH: config.path, DENO_DIR: Option.getOrElse(config.denoDir, () => `${dir}.deno`), NO_COLOR: "1" },
-								stdio: ["pipe", "pipe", "pipe"],
-								detached: true,
-							},
-						),
-						JSON.stringify({ nonce, code: request.code, files: request.files, state: request.state }),
-					),
-				),
+				Effect.sync(() => {
+					const worker = takeWorker();
+					worker.send(nonce, JSON.stringify({ nonce, code: request.code, files: request.files, state: request.state }));
+					return worker;
+				}),
 				// Interrupted, or stopped below: nothing the run started is left.
-				(run) => (Deferred.isDoneUnsafe(run.closed) ? Effect.void : Effect.andThen(Effect.sync(() => run.kill()), Deferred.await(run.closed))),
+				(worker) =>
+					Deferred.isDoneUnsafe(worker.closed)
+						? Effect.void
+						: Effect.andThen(
+								Effect.sync(() => worker.kill()),
+								Deferred.await(worker.closed),
+							),
 			);
 
 			// WebAssembly memory is outside V8's heap limit, so the process's resident memory is watched instead.
@@ -156,9 +239,13 @@ const make = Effect.gen(function* () {
 				yield* Deferred.await(run.closed);
 			}
 
-			const line = run.stdout.split("\n").find((text) => text.startsWith(nonce));
-			const reply = line && !stopped ? decodeReply(line.slice(nonce.length)) : Option.none();
-			if (Option.isSome(reply)) return reply.value as RunReply;
+			const line = run.replyPayload();
+			const reply = line !== undefined && !stopped ? decodeReply(line) : Option.none();
+			if (Option.isSome(reply)) {
+				primeWarm();
+				return reply.value as RunReply;
+			}
+			if (stopped) primeWarm();
 			const error =
 				stopped === "time"
 					? `The run was stopped after ${RUN_TIMEOUT_MS / 1000} seconds.`
@@ -184,38 +271,132 @@ const make = Effect.gen(function* () {
 		check,
 		ready: Deferred.await(answer),
 		readyNow: Effect.flatMap(Deferred.isDone(answer), (done) => (done ? Effect.map(Deferred.await(answer), Option.some) : Effect.succeedNone)),
-		turnOff: Effect.asVoid(Deferred.succeed(answer, false)),
+		turnOff: Effect.sync(() => {
+			warmEnabled = false;
+			dropWarm();
+		}).pipe(Effect.andThen(Deferred.succeed(answer, false)), Effect.asVoid),
 		run,
 	});
 });
 
 export const layer = Layer.effect(Sandbox, make);
 
-type Run = { child: ChildProcessWithoutNullStreams; stdout: string; stderr: string; closed: Deferred.Deferred<void>; kill: () => void };
+/**
+ * Extracts only the single stdout line starting with `nonce`, discarding all other stdout
+ * bytes in O(1) memory so runaway non-nonce output cannot bloat the server heap while the
+ * nonce reply (which carries base64 outputs and saved state) is preserved intact.
+ */
+class ReplyLineParser {
+	private state: "start" | "nonce" | "discard" | "done" = "start";
+	private prefix = "";
+	private replyChunks: string[] = [];
+	private replyLength = 0;
+	replyPayload: string | undefined;
 
-/** Listens to the process at once, so no output or exit comes before the listeners, and sends the request. */
-function startRun(child: ChildProcessWithoutNullStreams, request: string): Run {
-	const run: Run = {
-		child,
-		stdout: "",
-		stderr: "",
-		closed: Deferred.makeUnsafe<void>(),
-		kill: () => {
-			try {
-				// The whole process group, so nothing it started is left.
-				process.kill(-child.pid!, "SIGKILL");
-			} catch {}
-		},
-	};
-	child.stdout.on("data", (chunk) => (run.stdout += chunk));
-	child.stderr.on("data", (chunk) => (run.stderr = (run.stderr + chunk).slice(-MAX_STDERR)));
-	child.on("close", () => Deferred.doneUnsafe(run.closed, Effect.void));
-	// Deno could not start: no close follows. The reply says the sandbox failed.
-	child.on("error", () => Deferred.doneUnsafe(run.closed, Effect.void));
-	// A process that ends before it reads its request closes the pipe: the reply says so.
-	child.stdin.on("error", () => {});
-	child.stdin.end(request);
-	return run;
+	constructor(private readonly nonce: string) {}
+
+	push(chunk: string) {
+		let pos = 0;
+		while (pos < chunk.length && this.state !== "done") {
+			const nl = chunk.indexOf("\n", pos);
+			const segment = nl === -1 ? chunk.slice(pos) : chunk.slice(pos, nl);
+			if (this.state === "discard") {
+				if (nl !== -1) this.state = "start";
+			} else if (this.state === "nonce") {
+				this.appendReply(segment);
+				if (nl !== -1 && this.state === "nonce") {
+					this.replyPayload = this.replyChunks.join("");
+					this.replyChunks = [];
+					this.state = "done";
+				}
+			} else {
+				this.prefix += segment;
+				if (this.prefix.length >= this.nonce.length) {
+					if (this.prefix.startsWith(this.nonce)) {
+						const rest = this.prefix.slice(this.nonce.length);
+						this.prefix = "";
+						this.state = "nonce";
+						this.appendReply(rest);
+						if (nl !== -1 && this.state === "nonce") {
+							this.replyPayload = this.replyChunks.join("");
+							this.replyChunks = [];
+							this.state = "done";
+						}
+					} else {
+						this.prefix = "";
+						this.state = nl !== -1 ? "start" : "discard";
+					}
+				} else if (nl !== -1) {
+					this.prefix = "";
+				}
+			}
+			pos = nl === -1 ? chunk.length : nl + 1;
+		}
+	}
+
+	finish() {
+		if (this.state === "nonce") {
+			this.replyPayload = this.replyChunks.join("");
+			this.replyChunks = [];
+			this.state = "done";
+		}
+	}
+
+	private appendReply(segment: string) {
+		this.replyLength += segment.length;
+		if (this.replyLength > MAX_REPLY_CHARS) {
+			this.replyChunks = [];
+			this.replyPayload = undefined;
+			this.state = "done";
+			return;
+		}
+		if (segment.length > 0) this.replyChunks.push(segment);
+	}
+}
+
+/** One single-use Deno sandbox process, spawned cold or pre-warmed idle on stdin. */
+class SandboxProcess {
+	readonly closed = Deferred.makeUnsafe<void>();
+	stderr = "";
+	private parser: ReplyLineParser | undefined;
+
+	constructor(readonly child: ChildProcessWithoutNullStreams) {
+		child.stdout.setEncoding("utf8");
+		child.stdout.on("data", (chunk: string) => {
+			this.parser?.push(chunk);
+		});
+		child.stderr.on("data", (chunk: Buffer) => {
+			this.stderr = (this.stderr + chunk.toString("utf8")).slice(-MAX_STDERR);
+		});
+		child.on("close", () => {
+			this.parser?.finish();
+			Deferred.doneUnsafe(this.closed, Effect.void);
+		});
+		// Deno could not start: no close follows. The reply says the sandbox failed.
+		child.on("error", () => Deferred.doneUnsafe(this.closed, Effect.void));
+		// A process that ends before it reads its request closes the pipe: the reply says so.
+		child.stdin.on("error", () => {});
+	}
+
+	isAlive(): boolean {
+		return !Deferred.isDoneUnsafe(this.closed) && this.child.exitCode === null && !this.child.killed;
+	}
+
+	send(nonce: string, request: string) {
+		this.parser = new ReplyLineParser(nonce);
+		this.child.stdin.end(request);
+	}
+
+	replyPayload(): string | undefined {
+		return this.parser?.replyPayload;
+	}
+
+	kill() {
+		try {
+			// The whole process group, so nothing it started is left.
+			process.kill(-this.child.pid!, "SIGKILL");
+		} catch {}
+	}
 }
 
 /** The process's resident memory in KB, or 0 once it is gone. */

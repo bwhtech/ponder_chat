@@ -181,7 +181,7 @@ const KNOWN_NAMES = [
 	/^(workflow|step|queue|hook|webhook|world)\.[\w.]+( [\w.:/@+-]{1,120})?$/,
 	/^ai\.[\w.]+$/,
 	/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|HTTP)$/,
-	/^(chat\.request|credits\.check|queue\.wait|thread\.load|file_context\.resolve|pdf\.extract_text|memory\.(recall|save)|connectors\.list|mcp\.call_tool|search\.query|web_fetch\.read|python\.run|reply\.save|title\.write|compaction\.run)$/,
+	/^(chat\.request|credits\.check|queue\.wait|thread\.load|file_context\.resolve|pdf\.extract_text|memory\.(recall|save)|connectors\.list|mcp\.(call_tool|read_skill)|search\.query|web_fetch\.read|python\.run|reply\.save|title\.write|compaction\.run)$/,
 	// Effect.fn("Service.operation") in Ponder's services (docs/effect.md), and Effect's SQL transactions.
 	/^[A-Z][A-Za-z]{1,60}\.[a-z][A-Za-z]{1,60}$/,
 	/^sql\.transaction$/,

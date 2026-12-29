@@ -1,6 +1,6 @@
 import { dialog, toast } from "frappe-ui";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { appName } from "../../brand";
+import { appName, DEFAULT_APP_NAME } from "../../brand";
 import { admin, ApiError, unwrap, type EmailData, type EmailProvider, type SmtpSecurity } from "../api";
 import { viewer } from "../store";
 
@@ -182,7 +182,7 @@ export function useEmailForm() {
 	}
 	void load();
 
-	const defaultName = computed(() => appName.value || data.value?.defaultSenderName || "Ponder Chat");
+	const defaultName = computed(() => appName.value || data.value?.defaultSenderName || DEFAULT_APP_NAME);
 	const effectiveSenderName = computed(() => senderName.value.trim() || defaultName.value);
 	const effectiveHost = computed(() => (provider.value === "custom" ? host.value.trim().toLowerCase() : PRESET_SERVERS[provider.value].host));
 	const effectivePort = computed(() => (provider.value === "custom" ? Number(port.value.trim()) : PRESET_SERVERS[provider.value].port));
@@ -207,9 +207,9 @@ export function useEmailForm() {
 		if (!saved) {
 			return Boolean(
 				senderName.value.trim() ||
-					fromEmail.value.trim() ||
-					password.value ||
-					(provider.value === "custom" && (host.value.trim() || username.value.trim() || port.value.trim() !== "587" || tls.value !== "starttls")),
+				fromEmail.value.trim() ||
+				password.value ||
+				(provider.value === "custom" && (host.value.trim() || username.value.trim() || port.value.trim() !== "587" || tls.value !== "starttls")),
 			);
 		}
 		const savedUser = saved.provider === "custom" && saved.username !== saved.fromEmail ? saved.username : "";
@@ -355,8 +355,7 @@ export function useEmailForm() {
 			return;
 		}
 		const submittedFingerprint = configFingerprint();
-		const matchesFreshTest =
-			testResult.value?.kind === "ok" && !testResult.value.stale && testResult.value.fingerprint === submittedFingerprint;
+		const matchesFreshTest = testResult.value?.kind === "ok" && !testResult.value.stale && testResult.value.fingerprint === submittedFingerprint;
 
 		saving.value = true;
 		const mySeq = ++requestSeq;

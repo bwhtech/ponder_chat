@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CONNECTOR_CALL, CONNECTOR_SEARCH } from "../../shared/connectors";
+import { CONNECTOR_CALL, CONNECTOR_SEARCH, CONNECTOR_SKILL } from "../../shared/connectors";
 import type { Connector, ConnectorTool } from "./api";
 
 const toastSuccess = vi.fn<(...args: unknown[]) => void>();
 const findToolMock = vi.fn<(...args: unknown[]) => unknown>();
+const findSkillMock = vi.fn<(...args: unknown[]) => unknown>();
 const changeConnectorMock = vi.fn<(...args: unknown[]) => unknown>();
 const findWorkspaceToolMock = vi.fn<(...args: unknown[]) => unknown>();
 const changeWorkspaceConnectorSettingsMock = vi.fn<(...args: unknown[]) => unknown>();
@@ -21,6 +22,7 @@ vi.mock("./api", async (importOriginal) => {
 	return {
 		...actual,
 		findTool: (...args: unknown[]) => findToolMock(...args),
+		findSkill: (...args: unknown[]) => findSkillMock(...args),
 		changeConnector: (...args: unknown[]) => changeConnectorMock(...args),
 	};
 });
@@ -63,6 +65,7 @@ function makeConnector(overrides: Partial<Connector> = {}): Connector {
 		lastUsedAt: null,
 		createdAt: "2026-01-01T00:00:00Z",
 		tools: [],
+		skills: [],
 		...overrides,
 	};
 }
@@ -70,6 +73,7 @@ function makeConnector(overrides: Partial<Connector> = {}): Connector {
 beforeEach(() => {
 	toastSuccess.mockReset();
 	findToolMock.mockReset();
+	findSkillMock.mockReset();
 	changeConnectorMock.mockReset();
 	findWorkspaceToolMock.mockReset();
 	changeWorkspaceConnectorSettingsMock.mockReset();
@@ -154,9 +158,7 @@ describe("web/connectors/labels", () => {
 		changeConnectorMock.mockResolvedValueOnce(connector);
 		await label?.alwaysAllow?.();
 		expect(changeConnectorMock).toHaveBeenCalledWith("c1", { rules: { create_issue: "allow" } });
-		expect(toastSuccess).toHaveBeenCalledWith(
-			"Ponder now uses Create issue in Linear without asking. You can change this in Settings, Connectors.",
-		);
+		expect(toastSuccess).toHaveBeenCalledWith("Ponder now uses Create issue in Linear without asking. You can change this in Settings, Connectors.");
 
 		// Missing inner input defaults to {}
 		const noInner = connectorLabel(CONNECTOR_CALL, {
@@ -232,8 +234,39 @@ describe("web/connectors/labels", () => {
 		changeWorkspaceConnectorSettingsMock.mockResolvedValueOnce(wsConnector);
 		await label?.alwaysAllow?.();
 		expect(changeWorkspaceConnectorSettingsMock).toHaveBeenCalledWith("ws-1", "wc-1", { rules: { create_issue: "allow" } });
-		expect(toastSuccess).toHaveBeenCalledWith(
-			"Ponder now uses Create issue in Engineering Linear without asking. You can change this on the workspace page.",
-		);
+		expect(toastSuccess).toHaveBeenCalledWith("Ponder now uses Create issue in Engineering Linear without asking. You can change this on the workspace page.");
+	});
+
+	it("labels connector_skill calls for skills and supporting files", () => {
+		const connector = makeConnector({ name: "Sketch" });
+		findSkillMock.mockReturnValue({
+			connector,
+			skill: { name: "design", description: "UI rules", uri: "skill://design/SKILL.md", files: ["references/lists.md"], modelName: "sketch/design" },
+		});
+		expect(
+			connectorLabel(CONNECTOR_SKILL, {
+				type: `tool-${CONNECTOR_SKILL}`,
+				toolCallId: "ts1",
+				state: "input-available",
+				input: { skill: "sketch/design" },
+			}),
+		).toEqual({
+			title: "Loading skill Sketch · design",
+			action: "read",
+			icon: "lucide-book-open",
+		});
+		expect(
+			connectorLabel(CONNECTOR_SKILL, {
+				type: `tool-${CONNECTOR_SKILL}`,
+				toolCallId: "ts2",
+				state: "output-available",
+				input: { skill: "sketch/design", file: "references/lists.md" },
+				output: "ok",
+			}),
+		).toEqual({
+			title: "Read Sketch · design/references/lists.md",
+			action: "read",
+			icon: "lucide-book-open",
+		});
 	});
 });

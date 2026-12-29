@@ -30,21 +30,24 @@ const MAX_QUERY = 4_000;
  */
 export const RETRIEVAL_BUDGET_MS = 5_000;
 
-export type TurnInput = { owner: string; workspaceId: string; threadId: string; research: boolean };
+export type TurnInput = { owner: string; workspaceId: string; threadId: string; research: boolean; messages?: ReadonlyArray<UIMessage> };
 
 /** None when the person can no longer ask in the workspace. Untraced: it runs in the reply's step, under its spans. */
-export const workspaceTurn = Effect.fnUntraced(function* ({ owner, workspaceId, threadId, research }: TurnInput) {
+export const workspaceTurn = Effect.fnUntraced(function* ({ owner, workspaceId, threadId, research, messages }: TurnInput) {
 	const workspace = yield* Workspaces.Workspaces.use((workspaces) => workspaces.instructionsFor(owner, workspaceId));
 	if (Option.isNone(workspace)) return Option.none<WorkspaceTurn>();
 	const store = documentStore(yield* PgClient.PgClient, yield* ObjectStore.ObjectStore);
-	const sources = (yield* store.rows(workspaceId)).filter((row) => row.status === "ready" && row.source_id).map((row) => ({ name: row.name, pages: row.page_count }));
-	const excerpts = research && sources.length ? yield* excerptsFor({ owner, workspaceId, threadId }, [...(yield* store.readySources(workspaceId))]) : "";
+	const ready = (yield* store.rows(workspaceId)).filter((row): row is typeof row & { source_id: string } => row.status === "ready" && row.source_id !== null);
+	const sources = ready.map((row) => ({ name: row.name, pages: row.page_count }));
+	const readySourceIds = ready.map((row) => row.source_id).sort();
+	const excerpts = research && readySourceIds.length ? yield* excerptsFor({ owner, workspaceId, threadId, messages }, readySourceIds) : "";
 	return Option.some<WorkspaceTurn>({ ...workspace.value, sources, excerpts });
 });
 
 /** The <workspace_excerpts> block for the latest message. A search that fails or takes too long leaves it out, and the reply goes on. */
-const excerptsFor = Effect.fnUntraced(function* ({ owner, workspaceId, threadId }: Omit<TurnInput, "research">, sources: string[]) {
-	const query = latestText(yield* Threads.Threads.use((threads) => threads.load(threadId))).slice(0, MAX_QUERY);
+const excerptsFor = Effect.fnUntraced(function* ({ owner, workspaceId, threadId, messages }: Omit<TurnInput, "research">, sources: string[]) {
+	const loaded = messages ?? (yield* Threads.Threads.use((threads) => threads.load(threadId)));
+	const query = latestText(loaded).slice(0, MAX_QUERY);
 	if (!query.trim()) return "";
 	const rag = yield* Rag.Rag;
 	const found = yield* Rag.attempt(() => rag.knowledgeBase(workspaceId).search(query, { sources, deadlineMs: RETRIEVAL_BUDGET_MS })).pipe(

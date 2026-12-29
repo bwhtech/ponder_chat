@@ -56,7 +56,9 @@ function world({ attachments = {}, answer = () => Effect.succeed(reply()) }: { a
 		save: (threadId, _owner, saved) => Effect.sync(() => void states.set(threadId, saved)),
 		forget: () => unused,
 	});
-	const layer = RunPython.layer.pipe(Layer.provide(Layer.mergeAll(Layer.succeed(Files.Files, files), Layer.succeed(Sandbox.Sandbox, sandbox), Layer.succeed(PythonState.PythonState, state))));
+	const layer = RunPython.layer.pipe(
+		Layer.provide(Layer.mergeAll(Layer.succeed(Files.Files, files), Layer.succeed(Sandbox.Sandbox, sandbox), Layer.succeed(PythonState.PythonState, state))),
+	);
 	return { runs, stored, states, layer };
 }
 
@@ -110,7 +112,8 @@ describe("run_python", () => {
 			{ path: "noslash", base64: Buffer.from("n").toString("base64") },
 		];
 		const { stored, layer } = world({
-			answer: () => Effect.succeed(reply({ ok: false, error: "ValueError: bad", stdout: "out", stderr: "warn", outputs, skippedOutputs: ["huge.bin"], stateNote: "Not kept: a socket." })),
+			answer: () =>
+				Effect.succeed(reply({ ok: false, error: "ValueError: bad", stdout: "out", stderr: "warn", outputs, skippedOutputs: ["huge.bin"], stateNote: "Not kept: a socket." })),
 		});
 		return Effect.gen(function* () {
 			const result = yield* execute("make()");
@@ -190,6 +193,56 @@ describe("run_python", () => {
 			yield* Fiber.join(first);
 			yield* Fiber.join(second);
 			assert.deepStrictEqual(order, ["start first", "start other", "end other", "end first", "start second", "end second"]);
+		}).pipe(Effect.provide(layer));
+	});
+
+	it.effect("loads multiple attached inputs in parallel while preserving input order", () => {
+		const secondStarted = Deferred.makeUnsafe<void>();
+		const runs: Run[] = [];
+		const files = Files.Files.of({
+			migrate: unused,
+			save: () => unused,
+			store: () => unused,
+			load: (id) =>
+				Effect.gen(function* () {
+					// File f1 only completes after f2 has started loading; sequential loading would deadlock.
+					if (id === "f1") yield* Deferred.await(secondStarted);
+					if (id === "f2") yield* Deferred.succeed(secondStarted, undefined);
+					return Option.some(attachment(`${id}.csv`, `data-${id}`));
+				}),
+			pdfText: () => unused,
+		});
+		const sandbox = Sandbox.Sandbox.of({
+			enabled: true,
+			check: Effect.succeed(true),
+			ready: Effect.succeed(true),
+			readyNow: Effect.succeed(Option.some(true)),
+			turnOff: Effect.void,
+			run: (request) =>
+				Effect.sync(() => {
+					runs.push({ code: request.code, files: request.files, state: request.state });
+					return reply();
+				}),
+		});
+		const state = PythonState.PythonState.of({
+			migrate: unused,
+			load: () => Effect.succeed(Option.none()),
+			save: () => Effect.void,
+			forget: () => unused,
+		});
+		const layer = RunPython.layer.pipe(
+			Layer.provide(Layer.mergeAll(Layer.succeed(Files.Files, files), Layer.succeed(Sandbox.Sandbox, sandbox), Layer.succeed(PythonState.PythonState, state))),
+		);
+		return Effect.gen(function* () {
+			const result = yield* execute("print(1)", [
+				{ name: "first", file_id: "f1" },
+				{ name: "second", file_id: "f2" },
+			]);
+			assert.deepStrictEqual(result, { ok: true, stdout: "", stderr: "", files: [] });
+			assert.deepStrictEqual(runs[0]?.files, [
+				{ path: "/work/inputs/first.csv", base64: Buffer.from("data-f1").toString("base64") },
+				{ path: "/work/inputs/second.csv", base64: Buffer.from("data-f2").toString("base64") },
+			]);
 		}).pipe(Effect.provide(layer));
 	});
 });

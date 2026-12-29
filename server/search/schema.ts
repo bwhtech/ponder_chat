@@ -1,21 +1,15 @@
 import { z } from "zod";
+import { OFFER_WEB_SEARCH, WEB_FETCH, WEB_SEARCH } from "../../shared/web-tools.ts";
 
 /**
  * What the model sees of web_search and web_fetch: names, descriptions and inputs. These
  * stay the same whatever backend runs a search (backend.ts). Kept apart from tool.ts
  * because the chat workflow imports it, and workflow code cannot load Node modules.
  */
-export const WEB_SEARCH = "web_search";
-export const WEB_FETCH = "web_fetch";
-/** In a workspace chat with the web off: shows the person a button that searches the web for their question. */
-export const OFFER_WEB_SEARCH = "offer_web_search";
+export { OFFER_WEB_SEARCH, WEB_FETCH, WEB_SEARCH };
 
 export const webSearchInput = z.object({
-	query: z
-		.string()
-		.min(2)
-		.max(400)
-		.describe("What to search for, as you would type it in a search engine. Leave out the person's name and other private details."),
+	query: z.string().min(2).max(400).describe("What to search for, as you would type it in a search engine. Leave out the person's name and other private details."),
 });
 
 export const webFetchInput = z.object({
@@ -38,8 +32,7 @@ export const WEB_SEARCH_DESCRIPTION =
 export const SEARCH_LIMIT_REACHED = `This reply has made ${MAX_SEARCHES_PER_REPLY} searches, the most it may. Answer with what you found, and say what is still unknown.`;
 
 export const WEB_FETCH_DESCRIPTION =
-	"Read one web page: returns its title and main text. Use it for an address the person gives, " +
-	"or to read a search result in full when its excerpt is not enough.";
+	"Read one web page: returns its title and main text. Use it for an address the person gives, " + "or to read a search result in full when its excerpt is not enough.";
 
 export const offerWebSearchInput = z.object({
 	missing: z.string().min(1).max(200).describe("What the workspace's documents do not cover, in a few words, like city permits for street events."),

@@ -69,6 +69,24 @@ describe("useThinking", () => {
 		expect(await shown([assistant([{ type: "step-start" }])])).toBe(true);
 	});
 
+	it("stays under folded steps while the next ones think and run", async () => {
+		const found = { type: "tool-search_sources", toolCallId: "1", state: "output-available" };
+		const thought = { type: "reasoning", text: "x", state: "done" };
+		const { thinking, messages } = setup([assistant([thought, found])]);
+		await wait(300);
+		for (const next of [
+			{ ...thought, state: "streaming" },
+			{ ...found, toolCallId: "2", state: "input-available" },
+		]) {
+			messages.value = [assistant([thought, found, next])];
+			await nextTick();
+			expect(thinking.value).toBe(true);
+		}
+		messages.value = [assistant([thought, found, { type: "tool-ask_sources", toolCallId: "3", state: "input-available" }])];
+		await nextTick();
+		expect(thinking.value).toBe(false);
+	});
+
 	it("shows when streaming text stalls, and hides when it moves again", async () => {
 		const streaming = (text: string) => assistant([{ type: "text", text, state: "streaming" }]);
 		const { thinking, messages } = setup([streaming("Hel")]);

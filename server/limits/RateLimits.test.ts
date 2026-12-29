@@ -26,6 +26,21 @@ describe("RateLimits", () => {
 		}).pipe(Effect.provide(RateLimits.layer)),
 	);
 
+	it.effect("allows 300 uploads per 10 minutes and 1,500 per rolling day", () =>
+		Effect.gen(function* () {
+			for (let batch = 0; batch < 5; batch++) {
+				for (let i = 0; i < 300; i++) assert.strictEqual(yield* take("upload", "ana"), 0);
+				if (batch === 0) assert.strictEqual(yield* take("upload", "ana"), 600);
+				yield* TestClock.adjust("10 minutes");
+			}
+			// The first batch was 50 minutes ago and still counts toward the daily limit.
+			assert.strictEqual(yield* take("upload", "ana"), (24 * 60 - 50) * 60);
+			assert.strictEqual(yield* take("upload", "ben"), 0);
+			yield* TestClock.adjust("1390 minutes");
+			assert.strictEqual(yield* take("upload", "ana"), 0);
+		}).pipe(Effect.provide(RateLimits.layer)),
+	);
+
 	it.effect("a refused use is not counted", () =>
 		Effect.gen(function* () {
 			for (let i = 0; i < 3; i++) assert.strictEqual(yield* take("creditRequest", "ana"), 0);

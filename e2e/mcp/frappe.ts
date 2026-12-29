@@ -9,8 +9,7 @@ import express, { type Express, type Request, type Response } from "express";
  * It answers as Frappe does where Ponder depends on it:
  * - GET /api/method/ping: 200 {"message":"pong"}, which tells Ponder it is a Frappe site.
  * - GET /api/method/frappe.auth.get_logged_user: the token's Frappe user, or 401
- *   {"exc_type":"AuthenticationError"}. A token with the scope "mcp" works for /mcp only, as
- *   on a site that sets additional_mcp_roles.
+ *   {"exc_type":"AuthenticationError"}. A token with the scope "mcp" works for /mcp only.
  * - GET /api/method/frappe.client.get_value: {"message":{"user_type":"System User"}}.
  * - POST /api/method/demo.query: the token's user and the site's host, or 404 when the
  *   request names another site in X-Frappe-Site-Name, as a multi-tenant Frappe answers.
