@@ -690,6 +690,32 @@ describe("SharedConnectorDialog full interactions", () => {
 });
 
 describe("SharedConnectorsSection & SharedConnectorRow flows", () => {
+	it("returns to the details from an edit that was opened there, on Back and on Save", async () => {
+		const linear = connector({ id: "wc-1", name: "Linear", auth: "oauth", status: "connected" });
+		const wrapper = mount(WorkspaceConnectors, { props: { workspaceId: "w-1", connectors: [linear], editable: true } });
+		const press = async (label: string) => {
+			await wrapper
+				.findAll("[data-stub=Dialog] button")
+				.find((b) => b.text() === label)!
+				.trigger("click");
+			await flushPromises();
+		};
+		await wrapper.get("button[aria-label='Open Linear']").trigger("click");
+
+		await press("Edit connector");
+		expect(wrapper.text()).toContain("Edit Linear");
+		await press("Back");
+		expect(wrapper.text()).toContain("Details");
+		expect(wrapper.text()).not.toContain("Edit Linear");
+
+		await press("Edit connector");
+		mocks.updateWorkspaceConnector.mockResolvedValueOnce(linear);
+		await wrapper.get("form").trigger("submit");
+		await flushPromises();
+		expect(wrapper.text()).toContain("Details");
+		expect(wrapper.text()).not.toContain("Edit Linear");
+	});
+
 	it("opens detail, edit, key auth, change key, and reverts toggle or reports refresh errors cleanly", async () => {
 		const keyPending = connector({ id: "wc-k", name: "Stripe", auth: "headers", headerNames: ["X-API-Key"], status: "not_connected" });
 		const keyErr = connector({ id: "wc-e", name: "Billing", auth: "headers", headerNames: ["X-API-Key"], status: "error", lastError: "API key invalid" });
@@ -719,6 +745,7 @@ describe("SharedConnectorsSection & SharedConnectorRow flows", () => {
 		await wrapper.get("[data-option='Edit connector']").trigger("click");
 		await nextTick();
 		expect(wrapper.text()).toContain("Edit Stripe");
+		expect(wrapper.findAll("button").some((b) => b.text() === "Back")).toBe(false);
 
 		// Header Add connector button opens the add dialog.
 		const addBtn = wrapper.findAll("button").find((b) => b.text() === "Add connector");

@@ -27,6 +27,7 @@ const emit = defineEmits<{ changed: [connectors: SharedConnector[]] }>();
 
 const addOpen = ref(false);
 const editing = ref<SharedConnector | null>(null);
+const editingFromDetails = ref(false);
 const authOpen = ref(false);
 const authTarget = ref<SharedConnector | null>(null);
 const authChangingKey = ref(false);
@@ -51,12 +52,14 @@ function removeOne(id: string) {
 
 function openAdd() {
 	editing.value = null;
+	editingFromDetails.value = false;
 	addOpen.value = true;
 }
 
-function openEdit(connector: SharedConnector) {
+function openEdit(connector: SharedConnector, fromDetails = false) {
 	detailOpen.value = false;
 	editing.value = connector;
+	editingFromDetails.value = fromDetails;
 	addOpen.value = true;
 }
 
@@ -195,7 +198,15 @@ defineExpose({ openAdd, authenticate });
 			/>
 		</TransitionGroup>
 
-		<AddSharedConnectorDialog v-model:open="addOpen" :adapter="adapter" :connector="editing" @saved="replaceOne" @authenticate-now="authenticate" />
+		<AddSharedConnectorDialog
+			v-model:open="addOpen"
+			:adapter="adapter"
+			:connector="editing"
+			:from-details="editingFromDetails"
+			@saved="replaceOne"
+			@authenticate-now="authenticate"
+			@back="detailOpen = true"
+		/>
 		<AuthenticateConnectorDialog v-model:open="authOpen" :adapter="adapter" :connector="authTarget" :changing-key="authChangingKey" @authenticated="replaceOne" />
 		<SharedConnectorDialog
 			v-model:open="detailOpen"
@@ -207,7 +218,7 @@ defineExpose({ openAdd, authenticate });
 			@removed="removeOne"
 			@authenticate="authenticate"
 			@change-key="openChangeKey"
-			@edit="openEdit"
+			@edit="openEdit($event, true)"
 		/>
 	</section>
 </template>

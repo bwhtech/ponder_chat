@@ -27,10 +27,13 @@ const props = defineProps<{
 	requireAuth?: AuthKind;
 	/** The dialog's title when adding, in place of the scope's own. */
 	addTitle?: string;
+	/** Opened from the connector's details (SharedConnectorDialog.vue): Back and Save return there. */
+	fromDetails?: boolean;
 }>();
 const emit = defineEmits<{
 	saved: [connector: SharedConnector];
 	authenticateNow: [connector: SharedConnector];
+	back: [];
 }>();
 
 type Step = { kind: "form"; error: string } | { kind: "saving" } | { kind: "done"; connector: SharedConnector };
@@ -142,7 +145,7 @@ async function save() {
 			});
 			emit("saved", updated);
 			toast.success(`Saved ${updated.name}`);
-			open.value = false;
+			leave();
 			return;
 		}
 
@@ -161,6 +164,11 @@ async function save() {
 	} catch (problem) {
 		step.value = { kind: "form", error: problem instanceof Error ? problem.message : "The connector could not be saved." };
 	}
+}
+
+function leave() {
+	open.value = false;
+	if (props.fromDetails) emit("back");
 }
 
 function authenticateNow() {
@@ -240,6 +248,7 @@ const dialogTitle = computed(() => {
 						<span class="min-w-0 flex-1 truncate font-mono text-xs text-ink-gray-7" :title="connector.url">{{ connector.url }}</span>
 						<Button variant="ghost" size="sm" icon="lucide-copy" aria-label="Copy the server URL" class="touch-target" @click="copy(connector.url, 'Copied the server URL')" />
 					</div>
+					<p class="text-xs text-ink-gray-6">The URL can't be changed. To use another one, add a new connector.</p>
 				</div>
 
 				<div v-else class="space-y-1.5">
@@ -343,8 +352,9 @@ const dialogTitle = computed(() => {
 
 				<p class="text-xs text-ink-gray-6">Only add servers your team trusts. Tool results are sent to the model.</p>
 
-				<div class="flex justify-end gap-2 pt-2">
-					<Button variant="ghost" label="Cancel" @click="open = false" />
+				<div class="flex gap-2 pt-2" :class="fromDetails ? 'justify-between' : 'justify-end'">
+					<Button v-if="fromDetails" icon-left="lucide-chevron-left" label="Back" :disabled="step.kind === 'saving'" @click="leave" />
+					<Button v-else variant="ghost" label="Cancel" @click="leave" />
 					<Button type="submit" variant="solid" theme="gray" :label="editing ? 'Save' : 'Add connector'" :loading="step.kind === 'saving'" :disabled="!canSave" />
 				</div>
 			</form>
