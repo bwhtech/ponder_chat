@@ -311,17 +311,20 @@ describe("runReply after the person answered approvals", () => {
 				{ id: "a2", toolName: "write_artifact", approved: true },
 				{ id: "a3", toolName: "create_schedule", approved: true, signed: false },
 				{ id: "a4", toolName: "web_fetch", approved: false },
+				{ id: "a5", toolName: "send_email", approved: true },
 			],
 			[{ type: "tool-result", toolCallId: "other", toolName: "write_artifact", output: { type: "text", value: "beside" } }],
 		);
 		fakes.plans.push([{ call: toolCall("a1", "web_fetch", { id: "a1" }), ask: false, step: { tool: "web_fetch", input: { url: "https://ok.example" } } }]);
 		fakes.responses.push(response([]));
-		await runReply({ call, messages, tools: { ...setup, turn }, writable, maxSteps: 2 });
+		const specs = [...setup.specs, { name: "write_artifact", inputSchema: { type: "object" as const } }];
+		await runReply({ call, messages, tools: { ...setup, specs, turn }, writable, maxSteps: 2 });
 
 		expect(fakes.asked.find(([name]) => name === "plan")?.[4]).toBe(true);
-		expect(types(parts)).toEqual(["tool-result", "tool-result", "tool-result", "tool-output-denied", "finish-step", "start-step"]);
+		expect(types(parts)).toEqual(["tool-result", "tool-result", "tool-result", "tool-result", "tool-output-denied", "finish-step", "start-step"]);
 		const outputs = JSON.stringify(parts);
 		expect(outputs).toContain('Tool \\"write_artifact\\" does not require approval');
+		expect(outputs).toContain('Tool \\"send_email\\" is no longer available, so the call did not run.');
 		expect(outputs).toContain("The approval is not valid, so the call did not run.");
 		// Refused calls send no span.
 		expect(fakes.spans).toHaveLength(1);
@@ -335,6 +338,7 @@ describe("runReply after the person answered approvals", () => {
 			["a1", "text"],
 			["a2", "text"],
 			["a3", "text"],
+			["a5", "text"],
 			["a4", "execution-denied"],
 		]);
 		expect(

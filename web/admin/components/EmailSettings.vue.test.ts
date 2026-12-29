@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
 		postTest: vi.fn<
 			(arg: { json: Record<string, unknown> }) => Promise<{ ok: boolean; to: string; via: "smtp" | "cloudflare"; provider: string | null; host: string | null }>
 		>(),
+		putChatEmail: vi.fn<(arg: { json: { enabled: boolean } }) => Promise<{ chatEmailEnabled: boolean }>>(),
 		confirm: vi.fn<(opts: { message?: string; onConfirm: () => Promise<void> | void }) => void>(),
 		toast: { success: vi.fn(), error: vi.fn() },
 		viewerEmail: "admin@example.org",
@@ -92,6 +93,23 @@ vi.mock("frappe-ui", async () => {
 					props.error ? h("span", { "data-error": props.label }, props.error) : null,
 				]),
 		}),
+		SettingsRow: defineComponent({
+			props: { title: String, description: String },
+			setup: (props, { slots }) => () => h("div", { "data-settings-row": props.title }, [h("span", props.title), h("span", props.description), slots.default?.()]),
+		}),
+		Switch: defineComponent({
+			props: { modelValue: Boolean, disabled: Boolean },
+			emits: ["update:modelValue"],
+			setup: (props, { emit, attrs }) => () =>
+				h("input", {
+					type: "checkbox",
+					role: "switch",
+					"aria-label": attrs["aria-label"],
+					checked: props.modelValue,
+					disabled: props.disabled,
+					onChange: (e: Event) => emit("update:modelValue", (e.target as HTMLInputElement).checked),
+				}),
+		}),
 		Skeleton: defineComponent({ setup: () => () => h("div", { "data-skeleton": "" }) }),
 		dialog: { confirm: mocks.confirm },
 		toast: mocks.toast,
@@ -123,13 +141,16 @@ vi.mock("../api", () => ({
 			test: {
 				$post: (arg: { json: Record<string, unknown> }) => mocks.postTest(arg),
 			},
+			"chat-email": {
+				$put: (arg: { json: { enabled: boolean } }) => mocks.putChatEmail(arg),
+			},
 		},
 	},
 	ApiError: mocks.FakeApiError,
 	unwrap: <T>(promise: Promise<T>) => promise,
 }));
 
-const NONE: EmailData = { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" };
+const NONE: EmailData = { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat", chatEmailEnabled: true };
 const OUTLOOK: EmailData = {
 	source: "smtp",
 	smtp: {
@@ -147,6 +168,7 @@ const OUTLOOK: EmailData = {
 	},
 	cloudflareFrom: null,
 	defaultSenderName: "Ponder Chat",
+	chatEmailEnabled: true,
 };
 
 function mountEmailSettings(heading = false) {
@@ -309,5 +331,27 @@ describe("EmailSettings", () => {
 		expect(mocks.deleteSmtp).toHaveBeenCalled();
 		expect(wrapper.get("[data-badge]").text()).toBe("Not set up");
 		expect(mocks.toast.success).toHaveBeenCalledWith("Email account removed");
+	});
+
+	it("toggles Send emails from chat immediately when a sender is configured, and disables it when none is set up", async () => {
+		mocks.get.mockResolvedValue(NONE);
+		const unconfigured = mountEmailSettings();
+		await flushPromises();
+		const disabledSwitch = unconfigured.get('input[aria-label="Send emails from chat"]');
+		expect(disabledSwitch.attributes("disabled")).toBeDefined();
+		expect(unconfigured.text()).toContain("Configure an email sender above");
+
+		mocks.get.mockResolvedValue(OUTLOOK);
+		mocks.putChatEmail.mockResolvedValue({ chatEmailEnabled: false });
+		const configured = mountEmailSettings();
+		await flushPromises();
+		const toggle = configured.get('input[aria-label="Send emails from chat"]');
+		expect(toggle.attributes("disabled")).toBeUndefined();
+		expect((toggle.element as HTMLInputElement).checked).toBe(true);
+
+		await toggle.setValue(false);
+		await flushPromises();
+		expect(mocks.putChatEmail).toHaveBeenCalledWith({ json: { enabled: false } });
+		expect((toggle.element as HTMLInputElement).checked).toBe(false);
 	});
 });

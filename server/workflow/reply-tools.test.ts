@@ -112,9 +112,16 @@ describe("toolSetup and planToolCalls", () => {
 		const names = async (overrides: Partial<ToolsTurn>) => (await toolSetup(turn(overrides))).specs.map((spec) => spec.name);
 		expect(await names({})).toContain("ask_user");
 		expect(await names({ unattended: true })).not.toContain("ask_user");
-		const prompt = (functionId?: string) => systemPrompt(chatTurn({ functionId }), { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG });
+		expect(await names({ email: true })).toContain("send_email");
+		expect(await names({ email: false })).not.toContain("send_email");
+		expect(await names({ email: true, unattended: true })).not.toContain("send_email");
+		const prompt = (functionId?: string, email = false) =>
+			systemPrompt(chatTurn({ functionId }), { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG, email });
 		expect(prompt()).toContain("ask_user");
 		expect(prompt("scheduled-chat")).not.toContain("ask_user");
+		expect(prompt(undefined, true)).toContain("send_email");
+		expect(prompt(undefined, false)).not.toContain("send_email");
+		expect(prompt("scheduled-chat", true)).not.toContain("send_email");
 	});
 
 	it("names the time zone, and leaves it out of a run started without one", () => {

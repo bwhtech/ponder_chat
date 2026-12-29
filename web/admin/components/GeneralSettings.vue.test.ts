@@ -83,7 +83,7 @@ vi.mock("./OpenRouterKeyDialog.vue", async () => {
 
 function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 	const form: SettingsForm = {
-		saved: { defaultDailyCredits: 50, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", titleModel: "m1", suggestionsModel: "m1", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, timezone: "Asia/Kolkata", maxFileMb: 10, maxDocumentMb: 10 },
+		saved: { defaultDailyCredits: 50, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", titleModel: "m1", suggestionsModel: "m1", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, timezone: "Asia/Kolkata", maxFileMb: 10, maxDocumentMb: 10, chatEmailEnabled: true },
 		admins: [{ id: "u/1", name: "Ana", email: "ana@example.org" }],
 		openRouterKey: { source: "settings", unreadable: false, updatedAt: "2026-12-01T10:00:00.000Z", updatedBy: "Ana" },
 		defaultCredits: "50",

@@ -94,6 +94,7 @@ const SETTINGS: Settings.AppSettings = {
 	orgDailyCredits: null,
 	maxFileMb: 10,
 	maxDocumentMb: 10,
+	chatEmailEnabled: true,
 };
 const MODELS: Models.Pickable = { models: [{ id: "m/one", name: "One", provider: "p", description: "d", readsPdf: true }], defaultModel: "m/one" };
 const LOGO = { data: Buffer.from("<svg/>"), mediaType: "image/svg+xml", version: 4 };
@@ -647,7 +648,7 @@ describe("the app", () => {
 		});
 
 		it("logs an answer that does not fit its schema, and answers 500 in the API's shape", async () => {
-			install({ adminActions: { emailSettings: Effect.succeed(expected<EmailSettings.EmailStatus>({ source: "pigeon" })) } });
+			install({ adminActions: { emailSettings: Effect.succeed(expected<EmailSettings.EmailStatus & { chatEmailEnabled: boolean }>({ source: "pigeon" })) } });
 			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 			try {
 				const { status, headers, body } = await call("GET", "/api/admin/email");

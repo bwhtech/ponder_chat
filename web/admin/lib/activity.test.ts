@@ -123,6 +123,8 @@ describe("describe", () => {
 	});
 
 	it("describes SMTP email settings", () => {
+		expect(text("set-chat-email", null, { chatEmailEnabled: true }).text).toBe("Turned sending emails from chat on");
+		expect(text("set-chat-email", null, { chatEmailEnabled: false }).text).toBe("Turned sending emails from chat off");
 		expect(text("set-app-name", { appName: "Ponder Chat" }, { appName: "Foundation AI" })).toEqual({
 			text: "Changed the app name",
 			details: ["Ponder Chat → Foundation AI"],

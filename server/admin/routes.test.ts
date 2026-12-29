@@ -69,6 +69,7 @@ const SETTINGS: Settings.AppSettings = {
 	orgDailyCredits: null,
 	maxFileMb: 10,
 	maxDocumentMb: 10,
+	chatEmailEnabled: true,
 };
 const MICROSOFT: MicrosoftStatus = { enabled: false, tenantId: "", clientId: "", signUps: "invited", allowedDomains: [], hasSecret: false, secretUnreadable: false, updatedAt: null };
 const SKILL: Skills.SkillDetail = { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false, updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: null, body: "Be brief.", source: "---" };
@@ -119,7 +120,7 @@ function install(stubs: Stubs = {}) {
 			setMicrosoftSignIn: (_, settings, secret) => Effect.as(called("setMicrosoftSignIn", settings, secret), { ...MICROSOFT, ...settings }),
 			emailSignIn: () => Effect.succeed({ enabled: true, signedInWithMicrosoft: false }),
 			setEmailSignIn: (_, enabled) => Effect.as(called("setEmailSignIn", enabled), { enabled, signedInWithMicrosoft: true }),
-			emailSettings: Effect.succeed({ source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" }),
+			emailSettings: Effect.succeed({ source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat", chatEmailEnabled: true }),
 			setSmtp: (_, input) =>
 				Effect.as(called("setSmtp", input), {
 					source: "smtp" as const,
@@ -138,8 +139,10 @@ function install(stubs: Stubs = {}) {
 					},
 					cloudflareFrom: null,
 					defaultSenderName: "Ponder Chat",
+					chatEmailEnabled: true,
 				}),
-			removeSmtp: () => Effect.as(called("removeSmtp"), { source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" }),
+			removeSmtp: () => Effect.as(called("removeSmtp"), { source: "none" as const, smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat", chatEmailEnabled: true }),
+			setChatEmailEnabled: (_, on) => Effect.as(called("setChatEmailEnabled", on), { ...SETTINGS, chatEmailEnabled: on }),
 			testEmail: (input) => Effect.as(called("testEmail", input), { to: input.to, via: "smtp" as const, provider: "outlook", host: "smtp.office365.com" }),
 			answer: (actor, origin, id, decision) => called("answer", actor.id, origin, id, decision),
 			...stubs.actions,
@@ -660,7 +663,7 @@ describe("the admin API", () => {
 	describe("outgoing email", () => {
 		it("reads, saves, tests and removes SMTP settings", async () => {
 			install();
-			assert.deepStrictEqual(await call("GET", "/email"), { status: 200, body: { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" } });
+			assert.deepStrictEqual(await call("GET", "/email"), { status: 200, body: { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat", chatEmailEnabled: true } });
 			const saved = await call("PUT", "/email/smtp", { provider: "outlook", fromEmail: "bot@company.org", password: "secret", senderName: "Acme AI" });
 			assert.strictEqual(saved.status, 200);
 			assert.deepStrictEqual(callsTo("setSmtp"), [[{ provider: "outlook", fromEmail: "bot@company.org", password: "secret", senderName: "Acme AI" }]]);
@@ -669,6 +672,8 @@ describe("the admin API", () => {
 				smtp: { provider: "outlook", fromEmail: "bot@company.org", password: "secret", senderName: "Acme AI" },
 			});
 			assert.deepStrictEqual(tested, { status: 200, body: { ok: true, to: "admin@example.org", via: "smtp", provider: "outlook", host: "smtp.office365.com" } });
+			assert.deepStrictEqual(await call("PUT", "/email/chat-email", { enabled: false }), { status: 200, body: { chatEmailEnabled: false } });
+			assert.deepStrictEqual(callsTo("setChatEmailEnabled"), [[false]]);
 			assert.strictEqual((await call("DELETE", "/email/smtp")).status, 200);
 			assert.strictEqual(callsTo("removeSmtp").length, 1);
 		});
@@ -687,7 +692,7 @@ describe("the admin API", () => {
 				updatedAt: null,
 				updatedBy: null,
 			};
-			const status: EmailSettings.EmailStatus = { source: "smtp", smtp, cloudflareFrom: null, defaultSenderName: "Ponder Chat" };
+			const status = { source: "smtp" as const, smtp, cloudflareFrom: null, defaultSenderName: "Ponder Chat", chatEmailEnabled: true };
 			const leaky = Effect.succeed({ ...status, smtp: { ...smtp, password: "hunter2" }, key: "sealed" });
 			install({ actions: { emailSettings: leaky, setSmtp: () => leaky, removeSmtp: () => leaky } });
 			assert.deepStrictEqual(await call("GET", "/email"), { status: 200, body: status });
@@ -696,7 +701,7 @@ describe("the admin API", () => {
 		});
 
 		it("answers 500 when the service's answer does not fit the schema", async () => {
-			install({ actions: { emailSettings: Effect.succeed(expected<EmailSettings.EmailStatus>({ source: "pigeon" })) } });
+			install({ actions: { emailSettings: Effect.succeed(expected<EmailSettings.EmailStatus & { chatEmailEnabled: boolean }>({ source: "pigeon" })) } });
 			assert.strictEqual((await call("GET", "/email")).status, 500);
 		});
 

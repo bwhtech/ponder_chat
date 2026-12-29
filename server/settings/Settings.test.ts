@@ -51,6 +51,7 @@ describe.skipIf(!url)("Settings", () => {
 				yield* settings.setTitleModel("openai/gpt-zdr", "test-admin");
 				yield* settings.setSuggestionsModel("z-ai/glm-5.3", "test-admin");
 				yield* settings.setSuggestionsUseChatModel(true, "test-admin");
+				yield* settings.setChatEmailEnabled(false, "test-admin");
 				const { maxFileMb: _, maxDocumentMb: __, ...changed } = yield* settings.get;
 				assert.deepStrictEqual(changed, {
 					defaultDailyCredits: 321,
@@ -65,6 +66,7 @@ describe.skipIf(!url)("Settings", () => {
 					schedulesEnabled: false,
 					maxSchedulesPerUser: 25,
 					timezone: "Europe/London",
+					chatEmailEnabled: false,
 				});
 				// A change made elsewhere shows after the cache's 5 seconds; one made here, at once.
 				yield* sql`update settings set compaction_model = null where id = 1`;
@@ -90,6 +92,7 @@ describe.skipIf(!url)("Settings", () => {
 				yield* sql`update settings set title_model = ${before.titleModel === Settings.DEFAULT_TITLE_MODEL ? null : before.titleModel} where id = 1`;
 				yield* sql`update settings set suggestions_model = ${before.suggestionsModel === Settings.DEFAULT_SUGGESTIONS_MODEL ? null : before.suggestionsModel} where id = 1`;
 				yield* settings.setSuggestionsUseChatModel(before.suggestionsUseChatModel, "test-admin");
+				yield* settings.setChatEmailEnabled(before.chatEmailEnabled, "test-admin");
 			}),
 		);
 	});

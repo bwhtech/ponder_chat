@@ -99,6 +99,7 @@ function world(options: {
 			orgDailyCredits: null,
 			maxFileMb: 10,
 			maxDocumentMb: 10,
+			chatEmailEnabled: true,
 		} satisfies Settings.AppSettings as Settings.AppSettings,
 		emailOn: options.emailOn ?? true,
 		microsoft: options.microsoft ?? MICROSOFT_OFF,
@@ -158,6 +159,7 @@ function world(options: {
 			get: Effect.sync(() => ({ ...state.settings })),
 			update: (input) => settingsChange((on) => Object.assign(on, input)),
 			setPdfTextOnServer: (on) => settingsChange((settings) => (settings.pdfTextOnServer = on)),
+			setChatEmailEnabled: (on) => settingsChange((settings) => (settings.chatEmailEnabled = on)),
 			setCompactionModel: (model) => settingsChange((settings) => (settings.compactionModel = model)),
 			setTitleModel: (model) => settingsChange((settings) => (settings.titleModel = model)),
 			setSuggestionsModel: (model) => settingsChange((settings) => (settings.suggestionsModel = model)),
@@ -545,6 +547,12 @@ describe("AdminActions", () => {
 			const { state, run } = world();
 			assert.isFalse((await run((actions) => actions.setPdfReading(admin, false))).pdfTextOnServer);
 			assert.deepInclude(state.events[0], { action: "set-pdf-reading", before: { pdfTextOnServer: true }, after: { pdfTextOnServer: false } });
+		});
+
+		it("turns chat email on and off and logs it", async () => {
+			const { state, run } = world();
+			assert.isFalse((await run((actions) => actions.setChatEmailEnabled(admin, false))).chatEmailEnabled);
+			assert.deepInclude(state.events[0], { action: "set-chat-email", before: { chatEmailEnabled: true }, after: { chatEmailEnabled: false } });
 		});
 
 		it("sets a compaction model with a private endpoint", async () => {
