@@ -85,7 +85,7 @@ test("an editor adds a Dashboard, connecting its Frappe site on the way, renames
 		await expect(page).toHaveURL(/[?&]d=sales(&|$)/);
 		await dashboardPage.signedIn(page);
 		await page.locator('[data-slot="dashboard-menu"]').click();
-		await page.getByRole("menuitem", { name: "Edit" }).click();
+		await page.getByRole("menuitem", { name: "Edit" }).press("Enter");
 		const edit = page.getByRole("dialog", { name: "Edit dashboard" });
 		await expect(edit.getByLabel("Page")).toHaveValue("/insights/sales?range=q4");
 		await edit.getByLabel("Title").fill("Sales overview");
@@ -109,8 +109,8 @@ test("an editor adds a Dashboard, connecting its Frappe site on the way, renames
 	await test.step("Deleting the Dashboard keeps the workspace's chats", async () => {
 		const [chatId] = await addChats(db, person.id, workspace.id, 1);
 		await page.locator('[data-slot="dashboard-menu"]').click();
-		await page.getByRole("menuitem", { name: "Delete" }).click();
-		await page.getByRole("dialog", { name: "Delete this dashboard?" }).getByRole("button", { name: "Delete" }).click();
+		await page.getByRole("menuitem", { name: "Delete" }).press("Enter");
+		await page.getByRole("dialog", { name: "Delete this dashboard?" }).getByRole("button", { name: "Delete" }).press("Enter");
 		await expect(page).toHaveURL(new RegExp(`[?&]w=${workspace.slug}$`));
 		await expect(dashboardRows(page)).toHaveCount(0);
 		await expect(sidebarRow(page, "Revenue desk").locator('[data-slot="workspace-tree"]')).toHaveCount(0);
@@ -147,8 +147,8 @@ test("a dashboard icon follows the dashboard across the workspace, sidebar, head
 	await dashboardPage.chatToggle(page).click();
 	async function editIcon() {
 		await page.locator('[data-slot="dashboard-menu"]').click();
-		await page.getByRole("menuitem", { name: "Edit" }).click();
-		await choose.click();
+		await page.getByRole("menuitem", { name: "Edit" }).press("Enter");
+		await choose.press("Enter");
 	}
 	await editIcon();
 	await expect(page.getByRole("option", { name: "truck", exact: true })).toHaveAttribute("aria-selected", "true");
