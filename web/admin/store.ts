@@ -22,6 +22,7 @@ export const settings = reactive<Settings>({
 	autoCostTier: "medium",
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
+	timezone: "Asia/Kolkata",
 	maxFileMb: DEFAULT_FILE_MB,
 	maxDocumentMb: DEFAULT_DOCUMENT_MB,
 });

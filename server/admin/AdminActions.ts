@@ -115,6 +115,7 @@ export class AdminActions extends Context.Service<
 		readonly setSchedulesEnabled: (actor: Actor, on: boolean) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** The most Schedules one person may have, within Settings.MAX_SCHEDULES_RANGE. */
 		readonly setMaxSchedulesPerUser: (actor: Actor, max: number) => Effect.Effect<Settings.AppSettings, SqlError>;
+		readonly setTimezone: (actor: Actor, timezone: string) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setMaxFileMb: (actor: Actor, mb: number) => Effect.Effect<Settings.AppSettings, SqlError>;
 		readonly setMaxDocumentMb: (actor: Actor, mb: number) => Effect.Effect<Settings.AppSettings, SqlError>;
 		/** Saves the key once OpenRouter accepts it: a wrong key would stop every reply. The key's state after it. */
@@ -363,6 +364,13 @@ const make = Effect.gen(function* () {
 		return yield* settings.get;
 	});
 
+	const setTimezone = Effect.fn("AdminActions.setTimezone")(function* (actor: Actor, timezone: string) {
+		const before = { timezone: (yield* settings.get).timezone };
+		yield* settings.setTimezone(timezone, actor.id);
+		yield* record(actor, "set-timezone", { before, after: { timezone } });
+		return yield* settings.get;
+	});
+
 	const setMaxFileMb = Effect.fn("AdminActions.setMaxFileMb")(function* (actor: Actor, mb: number) {
 		const before = { maxFileMb: (yield* settings.get).maxFileMb };
 		yield* settings.setMaxFileMb(mb, actor.id);
@@ -512,6 +520,7 @@ const make = Effect.gen(function* () {
 		setAutoCostTier,
 		setSchedulesEnabled,
 		setMaxSchedulesPerUser,
+		setTimezone,
 		setMaxFileMb,
 		setMaxDocumentMb,
 		setOpenRouterKey,

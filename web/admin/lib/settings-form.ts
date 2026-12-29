@@ -36,6 +36,8 @@ export function useSettingsForm() {
 	const schedulesEnabled = ref(true);
 	const maxSchedulesPerUser = ref(10);
 	const savingSchedules = ref(false);
+	const timezone = ref("");
+	const savingTimezone = ref(false);
 	const models = ref<{ label: string; value: string }[]>([]);
 	const saving = ref(false);
 	/** Until the saved values load, no control shows: a default there would read as the setting. */
@@ -70,12 +72,14 @@ export function useSettingsForm() {
 			autoCostTier: next.autoCostTier,
 			schedulesEnabled: next.schedulesEnabled,
 			maxSchedulesPerUser: next.maxSchedulesPerUser,
+			timezone: next.timezone,
 			maxFileMb: next.maxFileMb,
 			maxDocumentMb: next.maxDocumentMb,
 		};
 		Object.assign(settings, saved.value);
 		schedulesEnabled.value = next.schedulesEnabled;
 		maxSchedulesPerUser.value = next.maxSchedulesPerUser;
+		timezone.value = next.timezone;
 		pdfTextOnServer.value = next.pdfTextOnServer;
 		compactionModel.value = next.compactionModel;
 		titleModel.value = next.titleModel;
@@ -297,6 +301,26 @@ export function useSettingsForm() {
 		return saveSchedules({ max });
 	}
 
+	/** The picker saves at once; a failure puts it back. */
+	async function setTimezone(zone: string) {
+		if (!saved.value || zone === saved.value.timezone) return;
+		const before = saved.value.timezone;
+		timezone.value = zone;
+		savingTimezone.value = true;
+		try {
+			const next = await unwrap(admin.settings.timezone.$put({ json: { timezone: zone } }));
+			if (saved.value) saved.value.timezone = next.timezone;
+			settings.timezone = next.timezone;
+			timezone.value = next.timezone;
+			toast.success("Time zone saved");
+		} catch (e) {
+			timezone.value = before;
+			toast.error((e as Error).message);
+		} finally {
+			savingTimezone.value = false;
+		}
+	}
+
 	void load();
 	return reactive({
 		saved,
@@ -322,6 +346,8 @@ export function useSettingsForm() {
 		schedulesEnabled,
 		maxSchedulesPerUser,
 		savingSchedules,
+		timezone,
+		savingTimezone,
 		models,
 		saving,
 		loading,
@@ -342,6 +368,7 @@ export function useSettingsForm() {
 		setAutoCostTier,
 		setSchedulesEnabled,
 		setMaxSchedulesPerUser,
+		setTimezone,
 	});
 }
 

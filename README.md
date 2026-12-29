@@ -400,12 +400,16 @@ A team is a named group of people under the org, such as HR. The plan is in `doc
 - A model call that did not finish is also recorded in `runs` but not charged: a call that a crash cut short (`finish_reason` "interrupted", or "started" until the reply settles it), a call that failed and was tried again ("retried"), and the last failed attempt ("failed"). OpenRouter can bill them, so `deploy/sentinel.sh`'s daily cost, which reads `runs`, includes them. A call that Stop cut short ("stopped") is charged what OpenRouter billed.
 - Each web search is a `runs` row (`function_id` `web-search`) and is charged: about $0.007, so 7 credits.
 - Each summary of a long chat is a `runs` row (`function_id` `compaction`) and is charged. With DeepSeek V4.1 Flash, a summary of 200,000 tokens costs about $0.01, so 10 credits. See "Long chats".
-- The count starts again at midnight UTC.
+- The count starts again at midnight UTC, whatever the system time zone is.
 - Before each reply, the server adds up today's cost. When nothing is left, it answers 402 and the page shows when credits refill.
 - Nothing is reserved before a reply. The server reads the credits again before each later model call of a reply, and ends the reply there when none are left. A person can have 3 replies in flight at once. So the last replies of the day can go past the limit only by the model calls already running.
 - To give one person a different limit, use `/admin`, or run on the server with the app's environment: `npx tsx scripts/credits.ts set someone@example.org 3000`. `reset <email>` puts them back on the default, and `list` shows who has their own limit. An invite can set the limit that the person starts with.
 - A person who has used today's credits can ask the admins for more. The admins get a message on `NOTIFY_URL`, and answer on `/admin`, Requests. An approval adds extra credits to that day's limit only (`credit_grants`). The person gets an email either way. One request can wait at a time, and after an answer they can ask again. An admin can also give extra credits from a person's page, without a request.
 - PDFs: see "Files" below.
+
+### Time zone
+
+The app has one time zone for everyone (`settings.timezone`, `Asia/Kolkata` at first). Admins change it on `/admin`, Settings, General. It sets the day a reply calls today, and the prompt names it as a hint at where the person is. A Schedule's run uses the Schedule's own zone, and a Schedule made in a chat by a person with no saved zone gets the app's.
 
 ### Admin
 

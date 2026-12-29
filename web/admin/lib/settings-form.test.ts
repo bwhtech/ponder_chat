@@ -13,11 +13,12 @@ type Saved = {
 	autoCostTier: "low" | "medium" | "high";
 	schedulesEnabled: boolean;
 	maxSchedulesPerUser: number;
+	timezone: string;
 	maxFileMb: number;
 	maxDocumentMb: number;
 };
 
-const SAVED: Saved = { defaultDailyCredits: 100, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", titleModel: "m1", suggestionsModel: "m1", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: 10, maxDocumentMb: 10 };
+const SAVED: Saved = { defaultDailyCredits: 100, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", titleModel: "m1", suggestionsModel: "m1", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, timezone: "Asia/Kolkata", maxFileMb: 10, maxDocumentMb: 10 };
 
 const mocks = vi.hoisted(() => {
 	const put = () => vi.fn((_input: { json: Record<string, unknown> }) => Promise.resolve({}));
@@ -34,6 +35,7 @@ const mocks = vi.hoisted(() => {
 		tier: put(),
 		schedules: put(),
 		max: put(),
+		timezone: put(),
 		org: put(),
 	};
 });
@@ -57,6 +59,7 @@ vi.mock("../api", () => ({
 			"auto-cost-tier": { $put: mocks.tier },
 			schedules: { $put: mocks.schedules },
 			"max-schedules": { $put: mocks.max },
+			timezone: { $put: mocks.timezone },
 			"org-daily-credits": { $put: mocks.org },
 		},
 	},
@@ -82,7 +85,7 @@ async function loadedForm(overrides: Partial<Saved> = {}) {
 }
 
 beforeEach(() => {
-	for (const fn of [mocks.put, mocks.pdf, mocks.model, mocks.tier, mocks.schedules, mocks.max, mocks.org]) fn.mockImplementation(({ json }) => Promise.resolve({ ...SAVED, ...echo(json) }));
+	for (const fn of [mocks.put, mocks.pdf, mocks.model, mocks.tier, mocks.schedules, mocks.max, mocks.timezone, mocks.org]) fn.mockImplementation(({ json }) => Promise.resolve({ ...SAVED, ...echo(json) }));
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -92,6 +95,7 @@ function echo(json: Record<string, unknown>): Partial<Saved> {
 	if ("model" in json) return { compactionModel: String(json.model) };
 	if ("tier" in json) return { autoCostTier: json.tier === "low" ? "low" : json.tier === "high" ? "high" : "medium" };
 	if ("enabled" in json) return { schedulesEnabled: json.enabled === true };
+	if ("timezone" in json) return { timezone: String(json.timezone) };
 	if ("max" in json) return { maxSchedulesPerUser: Number(json.max) };
 	if ("credits" in json) return { orgDailyCredits: json.credits === null ? null : Number(json.credits) };
 	return { defaultDailyCredits: Number(json.defaultDailyCredits), creditsPerUsd: Number(json.creditsPerUsd) };
@@ -313,6 +317,17 @@ describe("the switches and selects", () => {
 		expect(form.maxSchedulesPerUser).toBe(20);
 		expect(settings.maxSchedulesPerUser).toBe(20);
 		expect(mocks.toast.success).toHaveBeenCalledWith("Schedule limit saved");
+	});
+
+	it("saves the time zone, and puts it back on failure", async () => {
+		const form = await loadedForm();
+		await form.setTimezone("Europe/London");
+		expect(mocks.timezone).toHaveBeenCalledWith({ json: { timezone: "Europe/London" } });
+		expect(form.timezone).toBe("Europe/London");
+		mocks.timezone.mockRejectedValueOnce(new Error("Offline"));
+		await form.setTimezone("Asia/Tokyo");
+		expect(form.timezone).toBe("Europe/London");
+		expect(mocks.toast.error).toHaveBeenCalledWith("Offline");
 	});
 
 	it("puts Schedules back on failure", async () => {

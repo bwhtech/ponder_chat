@@ -90,6 +90,7 @@ const SETTINGS: Settings.AppSettings = {
 	autoCostTier: "medium",
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
+	timezone: Settings.DEFAULT_TIMEZONE,
 	orgDailyCredits: null,
 	maxFileMb: 10,
 	maxDocumentMb: 10,

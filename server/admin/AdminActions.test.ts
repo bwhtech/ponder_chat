@@ -95,6 +95,7 @@ function world(options: {
 			autoCostTier: "medium",
 			schedulesEnabled: true,
 			maxSchedulesPerUser: 10,
+			timezone: Settings.DEFAULT_TIMEZONE,
 			orgDailyCredits: null,
 			maxFileMb: 10,
 			maxDocumentMb: 10,
@@ -164,6 +165,7 @@ function world(options: {
 			setAutoCostTier: (tier) => settingsChange((settings) => (settings.autoCostTier = tier)),
 			setSchedulesEnabled: (on) => settingsChange((settings) => (settings.schedulesEnabled = on)),
 			setMaxSchedulesPerUser: (max) => settingsChange((settings) => (settings.maxSchedulesPerUser = max)),
+			setTimezone: (timezone) => settingsChange((settings) => (settings.timezone = timezone)),
 			setOrgDailyCredits: (credits) => settingsChange((settings) => (settings.orgDailyCredits = credits)),
 		}),
 		stub(Branding.Branding, {
@@ -587,6 +589,12 @@ describe("AdminActions", () => {
 			const { state, run } = world();
 			assert.strictEqual((await run((actions) => actions.setAutoCostTier(admin, "high"))).autoCostTier, "high");
 			assert.deepInclude(state.events[0], { action: "set-auto-cost-tier", before: { autoCostTier: "medium" }, after: { autoCostTier: "high" } });
+		});
+
+		it("sets the time zone", async () => {
+			const { state, run } = world();
+			assert.strictEqual((await run((actions) => actions.setTimezone(admin, "Europe/London"))).timezone, "Europe/London");
+			assert.deepInclude(state.events[0], { action: "set-timezone", before: { timezone: "Asia/Kolkata" }, after: { timezone: "Europe/London" } });
 		});
 
 		it("turns Schedules off and sets the most per person", async () => {

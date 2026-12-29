@@ -64,6 +64,7 @@ export const startClaim = Effect.fn("Schedules.startClaim")(function* (claim: Sc
 			web: claim.web,
 			workspaceId: claim.workspaceId,
 			messageId: `prompt-${claim.runId}`,
+			timezone: claim.timezone,
 		})
 		.pipe(
 			Effect.flatMap(({ runId }) => Effect.as(schedules.markStarted(claim.runId, runId), { status: "started", runId, threadId: claim.threadId } satisfies Outcome)),

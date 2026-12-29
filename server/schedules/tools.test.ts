@@ -196,12 +196,12 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 		);
 	});
 
-	it("uses the zone the model gave, and UTC for a person with none saved", async () => {
+	it("uses the zone the model gave, and the app's for a person with none saved", async () => {
 		assert.strictEqual((await create(who.ana, digest({ timezone: "Europe/London" }))).timezone, "Europe/London");
-		assert.strictEqual((await create(who.bob, digest())).timezone, "UTC");
+		assert.strictEqual((await create(who.bob, digest())).timezone, "Asia/Kolkata");
 		assert.deepStrictEqual(
 			await runPromise(Steps.schedulePreview(who.bob, { rule: { freq: "hourly", minute: 0 } })).then((preview) => [preview.timezone, preview.timezoneSource]),
-			["UTC", "fallback"],
+			["Asia/Kolkata", "fallback"],
 		);
 		assert.deepStrictEqual(
 			await runPromise(Steps.schedulePreview(who.ana, { rule: { freq: "hourly", minute: 0 } })).then((preview) => [preview.timezone, preview.timezoneSource]),
@@ -219,7 +219,7 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 		assert.deepInclude(listed.schedules[0]!, {
 			title: "Cy's digest",
 			cadence: "Every Monday at 7:00 PM",
-			timezone: "UTC",
+			timezone: "Asia/Kolkata",
 			enabled: true,
 			pausedReason: null,
 			latestRunStatus: null,

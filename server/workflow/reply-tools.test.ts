@@ -117,6 +117,12 @@ describe("toolSetup and planToolCalls", () => {
 		expect(prompt("scheduled-chat")).not.toContain("ask_user");
 	});
 
+	it("names the time zone, and leaves it out of a run started without one", () => {
+		const prompt = (timezone?: string) => systemPrompt(chatTurn({ timezone }), { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG });
+		expect(prompt("Asia/Kolkata")).toContain("The person's time zone is Asia/Kolkata, a hint at where they are.");
+		expect(prompt()).not.toContain("time zone is");
+	});
+
 	it("runs no search past the most a reply may make", async () => {
 		const calls = Array.from({ length: 6 }, (_, index) => ({ type: "tool-call" as const, toolCallId: `c${index}`, toolName: "web_search", input: { query: "weather" } }));
 		const messages: ModelMessage[] = [

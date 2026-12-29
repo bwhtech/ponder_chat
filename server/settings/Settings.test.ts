@@ -44,6 +44,7 @@ describe.skipIf(!url)("Settings", () => {
 				yield* settings.setAutoCostTier("high", "test-admin");
 				yield* settings.setSchedulesEnabled(false, "test-admin");
 				yield* settings.setMaxSchedulesPerUser(25, "test-admin");
+				yield* settings.setTimezone("Europe/London", "test-admin");
 				yield* settings.setOrgDailyCredits(40_000, "test-admin");
 				yield* sql`update settings set compaction_model = null where id = 1`;
 				yield* settings.setCompactionModel("z-ai/glm-5.3", "test-admin");
@@ -63,6 +64,7 @@ describe.skipIf(!url)("Settings", () => {
 					autoCostTier: "high",
 					schedulesEnabled: false,
 					maxSchedulesPerUser: 25,
+					timezone: "Europe/London",
 				});
 				// A change made elsewhere shows after the cache's 5 seconds; one made here, at once.
 				yield* sql`update settings set compaction_model = null where id = 1`;
@@ -82,6 +84,7 @@ describe.skipIf(!url)("Settings", () => {
 				yield* settings.setAutoCostTier(before.autoCostTier, "test-admin");
 				yield* settings.setSchedulesEnabled(before.schedulesEnabled, "test-admin");
 				yield* settings.setMaxSchedulesPerUser(before.maxSchedulesPerUser, "test-admin");
+				yield* settings.setTimezone(before.timezone, "test-admin");
 				yield* settings.setOrgDailyCredits(before.orgDailyCredits, "test-admin");
 				yield* sql`update settings set compaction_model = ${before.compactionModel === Settings.DEFAULT_COMPACTION_MODEL ? null : before.compactionModel} where id = 1`;
 				yield* sql`update settings set title_model = ${before.titleModel === Settings.DEFAULT_TITLE_MODEL ? null : before.titleModel} where id = 1`;

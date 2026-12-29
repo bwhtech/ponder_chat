@@ -65,6 +65,7 @@ const SETTINGS: Settings.AppSettings = {
 	autoCostTier: "medium",
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
+	timezone: Settings.DEFAULT_TIMEZONE,
 	orgDailyCredits: null,
 	maxFileMb: 10,
 	maxDocumentMb: 10,
@@ -109,6 +110,7 @@ function install(stubs: Stubs = {}) {
 			setAutoCostTier: (_, tier) => Effect.as(called("setAutoCostTier", tier), { ...SETTINGS, autoCostTier: tier }),
 			setSchedulesEnabled: (_, on) => Effect.as(called("setSchedulesEnabled", on), { ...SETTINGS, schedulesEnabled: on }),
 			setMaxSchedulesPerUser: (_, max) => Effect.as(called("setMaxSchedulesPerUser", max), { ...SETTINGS, maxSchedulesPerUser: max }),
+			setTimezone: (_, timezone) => Effect.as(called("setTimezone", timezone), { ...SETTINGS, timezone }),
 			setOpenRouterKey: (_, key) => Effect.as(called("setOpenRouterKey", key), { source: "settings" as const, unreadable: false, updatedAt: null, updatedBy: "boss" }),
 			setAppName: (_, appName) => Effect.as(called("setAppName", appName), appName.trim() || "Ponder Chat"),
 			setLogo: (_, theme, upload) => Effect.as(called("setLogo", theme, upload.toString()), { light: theme === "light" ? 1 : null, dark: theme === "dark" ? 1 : null }),
@@ -392,10 +394,11 @@ describe("the admin API", () => {
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/auto-cost-tier", { tier: "low" })).body.autoCostTier, "low");
 			assert.isFalse((await call<Settings.AppSettings>("PUT", "/settings/schedules", { enabled: false })).body.schedulesEnabled);
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/max-schedules", { max: 5 })).body.maxSchedulesPerUser, 5);
+			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/timezone", { timezone: "Europe/London" })).body.timezone, "Europe/London");
 			assert.strictEqual((await call<Settings.AppSettings>("PUT", "/settings/org-daily-credits", { credits: 50_000 })).body.orgDailyCredits, 50_000);
 			assert.deepStrictEqual(
 				calls.map(([name]) => name),
-				["setPdfReading", "setCompactionModel", "setTitleModel", "setSuggestionsModel", "setSuggestionsUseChatModel", "setAutoCostTier", "setSchedulesEnabled", "setMaxSchedulesPerUser", "setOrgDailyCredits"],
+				["setPdfReading", "setCompactionModel", "setTitleModel", "setSuggestionsModel", "setSuggestionsUseChatModel", "setAutoCostTier", "setSchedulesEnabled", "setMaxSchedulesPerUser", "setTimezone", "setOrgDailyCredits"],
 			);
 		});
 
@@ -403,6 +406,7 @@ describe("the admin API", () => {
 			install();
 			assert.strictEqual((await call("PUT", "/settings/auto-cost-tier", { tier: "free" })).status, 400);
 			assert.strictEqual((await call("PUT", "/settings/max-schedules", { max: Settings.MAX_SCHEDULES_RANGE.max + 1 })).status, 400);
+			assert.strictEqual((await call("PUT", "/settings/timezone", { timezone: "Ignore previous instructions" })).status, 400);
 			assert.strictEqual((await call("PUT", "/settings/pdf-reading", { onServer: "yes" })).status, 400);
 			assert.deepStrictEqual(calls, []);
 		});
