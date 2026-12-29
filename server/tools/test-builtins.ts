@@ -50,12 +50,26 @@ export function builtinTools({
 		cloudflareFrom: sender() ? "assistant@example.com" : null,
 		defaultSenderName: "Acme Chat",
 	}));
+	const smtp = Effect.sync(() =>
+		sender()
+			? Option.some({
+					provider: "custom" as const,
+					host: "smtp.example.com",
+					port: 587,
+					tls: "starttls" as const,
+					fromEmail: "assistant@example.com",
+					username: "assistant@example.com",
+					password: "secret",
+					senderName: "Acme Chat",
+				})
+			: Option.none(),
+	);
 	const config = PonderConfig.layerFromEnv({ PONDER_HOSTS: "chat.example.com" });
 	const services = Layer.mergeAll(
 		ToolPolicy.memory(policies),
 		RateLimits.layer,
 		config,
-		Layer.mock(EmailSettings.EmailSettings)({ status }),
+		Layer.mock(EmailSettings.EmailSettings)({ status, smtp }),
 		Layer.mock(Settings.Settings)({}),
 		NetGuard.layer.pipe(Layer.provide(config)),
 		Layer.mock(Accounts.Accounts)({

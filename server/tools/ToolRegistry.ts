@@ -273,9 +273,9 @@ const make = Effect.gen(function* () {
 
 	const unregister = (nameOrPackId: string) => remove(({ tool, pack }) => tool.name === nameOrPackId || pack?.id === nameOrPackId);
 
-	const resolve = Effect.fnUntraced(function* (entries: readonly Registered[], ctx: PolicyEvalContext, fresh: boolean) {
+	const resolve = Effect.fnUntraced(function* (entries: readonly Registered[], ctx: PolicyEvalContext, fresh: boolean, loadRoles?: Effect.Effect<readonly string[], SqlError>) {
 		const defaults = new Map(entries.map(({ tool }) => [tool.name, { enabled: tool.admin.defaultEnabled, config: tool.admin.defaultConfig ?? {} }]));
-		const policies = yield* policy.evaluate(defaults, ctx, { fresh });
+		const policies = yield* policy.evaluate(defaults, ctx, { fresh, loadRoles });
 		return yield* Effect.forEach(
 			entries,
 			Effect.fnUntraced(function* (entry) {
@@ -301,9 +301,8 @@ const make = Effect.gen(function* () {
 		return { on: true };
 	});
 
-	/** Whose policies count: the person's role as the database has it now, and the chat's Workspace. */
-	const policyContext = ({ owner, workspaceId }: Pick<ToolStepContext, "owner" | "workspaceId">) =>
-		Effect.map(accounts.roleOf(owner), (role): PolicyEvalContext => ({ workspaceId, roles: [role] }));
+	/** Resolves the person's role from the database only when at least one role-scoped policy row exists. */
+	const rolesOf = (owner: string) => Effect.map(accounts.roleOf(owner), (role): readonly string[] => [role]);
 
 	/** `entries`, then the Tools that they require. */
 	const withRequired = (entries: readonly Registered[]) => [...new Set([...entries, ...entries.flatMap(({ tool }) => (tool.requires ?? []).flatMap((name) => find(name) ?? []))])];
@@ -311,7 +310,7 @@ const make = Effect.gen(function* () {
 	/** The Tools among `entries` that may run for this reply's person, whether or not they are for this turn (isFor). */
 	const usableFor = Effect.fnUntraced(function* (entries: readonly Registered[], turn: ToolsTurn) {
 		if (turn.web === "research" || !entries.length) return [];
-		const resolved = yield* resolve(withRequired(entries), yield* policyContext(turn), false);
+		const resolved = yield* resolve(withRequired(entries), { workspaceId: turn.workspaceId }, false, rolesOf(turn.owner));
 		const checked = yield* Effect.forEach(resolved, (each) => Effect.map(availability(each), ({ on }) => ({ each, on })), { concurrency: "unbounded" });
 		const on = new Map(checked.flatMap((one) => (one.on ? [[one.each.tool.name, one.each]] : [])));
 		const asked = new Set(entries.map(({ tool }) => tool.name));
@@ -423,7 +422,7 @@ const make = Effect.gen(function* () {
 		const needed = withRequired([entry]);
 		const missing = (tool.requires ?? []).find((name) => !find(name));
 		if (missing) return refuse("unavailable", noTool(missing));
-		const resolved = yield* resolve(needed, yield* policyContext(ctx), true);
+		const resolved = yield* resolve(needed, { workspaceId: ctx.workspaceId }, true, rolesOf(ctx.owner));
 		// The Tool itself is the first one.
 		for (const each of resolved) {
 			const now = yield* availability(each);

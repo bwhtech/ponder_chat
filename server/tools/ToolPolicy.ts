@@ -97,7 +97,12 @@ export class ToolPolicy extends Context.Service<
 		readonly evaluate: (
 			defaults: PolicyDefaults,
 			ctx: PolicyEvalContext,
-			options?: { readonly tools?: readonly string[]; readonly fresh?: boolean },
+			options?: {
+				readonly tools?: readonly string[];
+				readonly fresh?: boolean;
+				/** Called only when at least one role-scoped policy row exists. */
+				readonly loadRoles?: Effect.Effect<readonly string[], SqlError>;
+			},
 		) => Effect.Effect<Record<string, ResolvedPolicy>, SqlError>;
 		/** The rows of one scope, by Tool name. */
 		readonly list: (scope: PolicyScopeKey) => Effect.Effect<readonly ToolPolicyRow[], SqlError>;
@@ -140,13 +145,14 @@ const makeWith = Effect.fnUntraced(function* (store: Store) {
 	});
 
 	// No span of its own: every reply reads the policies, nearly always from the cache.
-	const evaluate: ToolPolicy["Service"]["evaluate"] = Effect.fnUntraced(function* (defaults, ctx, { tools = [...defaults.keys()], fresh = false } = {}) {
+	const evaluate: ToolPolicy["Service"]["evaluate"] = Effect.fnUntraced(function* (defaults, ctx, { tools = [...defaults.keys()], fresh = false, loadRoles } = {}) {
 		if (!tools.length) return {};
 		const rows = yield* fresh ? store.rows(tools) : keptRows;
+		const resolvedCtx = !ctx.roles && loadRoles && rows.some((row) => row.scopeType === "role") ? { ...ctx, roles: yield* loadRoles } : ctx;
 		return Object.fromEntries(
 			tools.flatMap((toolName) => {
 				const byDefault = defaults.get(toolName);
-				return byDefault ? [[toolName, resolve(toolName, byDefault, layersFor(toolName, rows, ctx))]] : [];
+				return byDefault ? [[toolName, resolve(toolName, byDefault, layersFor(toolName, rows, resolvedCtx))]] : [];
 			}),
 		);
 	});

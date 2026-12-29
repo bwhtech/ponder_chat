@@ -86,37 +86,7 @@ test("denying send_email sends nothing and marks the step denied", async ({ page
 	expect(emails.some((email) => email.subject === subject)).toBe(false);
 });
 
-test("turning off Send emails from chat hides send_email from replies", async ({ page, admin, fake }) => {
-	void admin;
-	await page.goto("/admin/settings");
-	await page.getByRole("dialog").getByRole("tab", { name: "Email" }).click();
-	const toggle = page.getByRole("switch", { name: "Send emails from chat" });
-	await expect(toggle).toBeChecked();
-
-	try {
-		await toggle.click();
-		await expect(toggle).not.toBeChecked();
-
-		// The Tools page has the same switch.
-		await page.goto("/admin/tools");
-		await expect(page.getByRole("switch", { name: "Send email on for everyone" })).not.toBeChecked();
-
-		const ask = unique("email-disabled-");
-		await fake.chat({ match: ask, steps: [{ text: "Email is disabled." }] });
-		await page.goto("/");
-		await chat.send(page, `Try emailing me ${ask}`);
-		await expect(chat.reply(page)).toContainText("Email is disabled.");
-		await chat.idle(page);
-
-		const calls = await fake.calls(ask);
-		expect(calls.length).toBeGreaterThan(0);
-		expect(calls.at(-1)!.tools).not.toContain("send_email");
-	} finally {
-		await page.request.put("/api/admin/tools/send_email", { data: { enabled: true } });
-	}
-});
-
-test("Admin → Tools lists the built-in tools, and its Send email switch is the one in Settings and decides what replies have", async ({ page, admin, fake }) => {
+test("Admin → Tools and Settings → Email share the Send email switch and decide what replies have", async ({ page, admin, fake }) => {
 	void admin;
 	const onTools = page.getByRole("switch", { name: "Send email on for everyone" });
 	const inSettings = page.getByRole("switch", { name: "Send emails from chat" });
@@ -141,6 +111,11 @@ test("Admin → Tools lists the built-in tools, and its Send email switch is the
 		await onTools.click();
 		await expect(page.getByText("Send email is off")).toBeVisible();
 		await expect(onTools).not.toBeChecked();
+
+		await page.goto("/admin/settings");
+		await page.getByRole("dialog").getByRole("tab", { name: "Email" }).click();
+		await expect(inSettings).not.toBeChecked();
+
 		const without = await toolsOfReply();
 		expect(without).not.toContain("send_email");
 		// Only that one: the others stay.
@@ -148,7 +123,6 @@ test("Admin → Tools lists the built-in tools, and its Send email switch is the
 
 		await page.goto("/admin/settings");
 		await page.getByRole("dialog").getByRole("tab", { name: "Email" }).click();
-		await expect(inSettings).not.toBeChecked();
 		const saved = page.waitForResponse((response) => response.url().endsWith("/api/admin/tools/send_email") && response.request().method() === "PUT");
 		await inSettings.click();
 		expect((await saved).ok()).toBe(true);

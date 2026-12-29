@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { z } from "zod";
 import { MAX_EMAIL_ATTACHMENTS, MAX_EMAIL_BODY, MAX_EMAIL_SUBJECT, SEND_EMAIL } from "../../shared/email-tool.ts";
 import * as PonderConfig from "../config.ts";
@@ -46,6 +47,8 @@ export type SendEmailConfig = z.infer<typeof sendEmailConfig>;
 
 export const makeSendEmailTool = Effect.gen(function* () {
 	const emailSettings = yield* EmailSettings.EmailSettings;
+	const config = yield* PonderConfig.PonderConfig;
+	const hasCloudflare = Option.isSome(config.email);
 	// Only these services: the whole context would also hold the span that was open here.
 	const services = Context.pick(
 		Accounts.Accounts,
@@ -72,8 +75,10 @@ export const makeSendEmailTool = Effect.gen(function* () {
 		guidance: () => EMAIL_GUIDANCE,
 		// A Schedule's run has nobody there to approve it.
 		enabledForTurn: ({ unattended }) => !unattended,
-		prerequisite: emailSettings.status.pipe(
-			Effect.map((status): PrerequisiteStatus => (status.source === "none" ? { met: false, reason: "No outgoing email sender is configured on this server." } : { met: true })),
+		prerequisite: emailSettings.smtp.pipe(
+			Effect.map((smtp): PrerequisiteStatus =>
+				Option.isSome(smtp) || hasCloudflare ? { met: true } : { met: false, reason: "No outgoing email sender is configured on this server." },
+			),
 			Effect.orDie,
 		),
 		mode: "step-once",
