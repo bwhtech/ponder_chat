@@ -568,6 +568,7 @@ const make = Effect.gen(function* () {
 	const follow = Effect.fn("Replies.follow")(function* (id: string, owner: string, uiStartIndex: number = 0) {
 		const run = Option.getOrUndefined(yield* runs.latest(id));
 		if (!run || !(yield* mayUse(run.threadId, owner))) return Option.none<Reply>();
+		if (run.finished && (yield* workflow.status(run.runId)) === "gone") return Option.none<Reply>();
 		const stream = yield* provided(replyStream(run.runId, run.model, { uiStartIndex, untilTail: run.cancelled || run.failed, continued: run.continued })).pipe(
 			inReplyTrace(run.runId),
 		);
