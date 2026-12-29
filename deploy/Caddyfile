@@ -13,8 +13,9 @@
 
 {$DOMAIN} {
 	# cloudflare-only: when /srv/ponder-chat/cloudflare exists, the site sits behind
-	# Cloudflare and nobody else may connect. Otherwise release.sh drops these lines.
-	@direct not remote_ip {$CLOUDFLARE_IPS}
+	# Cloudflare and nobody else may connect, except ponder-ops's check from this server.
+	# Otherwise release.sh drops these lines.
+	@direct not remote_ip 127.0.0.1 ::1 {$CLOUDFLARE_IPS}
 	abort @direct
 	# end cloudflare-only
 

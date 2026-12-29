@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -60,6 +62,7 @@ type Sentinel struct {
 	// Scheduler timings; tests shorten them.
 	interval     time.Duration
 	initialDelay time.Duration
+	confirmDelay time.Duration
 }
 
 // New makes a Sentinel. Config, Store and Probes are required.
@@ -94,6 +97,7 @@ func New(opts Options) (*Sentinel, error) {
 		s.interval = 5 * time.Minute
 	}
 	s.initialDelay = 30 * time.Second
+	s.confirmDelay = time.Minute
 	return s, nil
 }
 
@@ -106,6 +110,7 @@ func (s *Sentinel) repeatAfter() time.Duration {
 }
 
 // RunChecks runs every check and applies the alert state machine to each.
+// A new failure that may pass by itself is confirmed first (confirm.go).
 // Skipped checks keep their stored state. It returns every result, skipped
 // ones included.
 func (s *Sentinel) RunChecks(ctx context.Context) ([]Result, error) {
@@ -113,23 +118,39 @@ func (s *Sentinel) RunChecks(ctx context.Context) ([]Result, error) {
 		results []Result
 		errs    []error
 	)
+	unconfirmed := map[int]check{}
 	for _, c := range s.checks() {
 		if ctx.Err() != nil {
 			return results, ctx.Err()
 		}
 		res := c.run(ctx)
 		results = append(results, res)
-		if res.Status == StatusSkipped {
-			if res.Message != "" {
-				s.log.Warn("sentinel: check skipped", "check", res.Key, "reason", res.Message)
-			}
+		if s.needsConfirming(ctx, res) {
+			s.log.Warn("sentinel: check failed, checking again", "check", res.Key, "message", res.Message)
+			unconfirmed[len(results)-1] = c
 			continue
 		}
-		if err := s.apply(ctx, res, false); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, s.settle(ctx, res))
+	}
+	retried := slices.Sorted(maps.Keys(unconfirmed))
+	if err := s.confirm(ctx, unconfirmed, results); err != nil {
+		return results, errors.Join(append(errs, err)...)
+	}
+	for _, i := range retried {
+		errs = append(errs, s.settle(ctx, results[i]))
 	}
 	return results, errors.Join(errs...)
+}
+
+// settle applies one result, or logs why the check was skipped.
+func (s *Sentinel) settle(ctx context.Context, res Result) error {
+	if res.Status != StatusSkipped {
+		return s.apply(ctx, res, false)
+	}
+	if res.Message != "" {
+		s.log.Warn("sentinel: check skipped", "check", res.Key, "reason", res.Message)
+	}
+	return nil
 }
 
 // ReportImmediateFailure marks checkKey failing and alerts now, even when it
