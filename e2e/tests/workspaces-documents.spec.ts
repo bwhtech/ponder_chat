@@ -639,9 +639,10 @@ test("the Sources side panel lists every source with search, and multi-file uplo
 	}
 	await page.goto(`/?w=${slug}`);
 
-	// The page has one row for them, which opens the panel.
+	// The page names the first three, and says how many more there are, which opens them all in the panel.
 	await expect(rows(page)).toHaveCount(0);
-	const browse = documents(page).getByRole("button", { name: /^View all 6 sources/ });
+	await expect(documents(page).locator('[data-slot="document-list"] [data-slot="document-name"]')).toHaveCount(3);
+	const browse = documents(page).getByRole("button", { name: "+3 more" });
 	await expect(browse).toBeVisible();
 	await browse.click();
 
@@ -704,5 +705,5 @@ test("several sources are selected and deleted at once, and Escape leaves select
 	await expect(confirm).toHaveCount(0);
 	await expect(panel.locator('[data-slot="workspace-document"]')).toHaveCount(1);
 	await page.reload();
-	await expect(documents(page).getByRole("button", { name: "View 1 source" })).toBeVisible();
+	await expect(documents(page).getByRole("button", { name: "View sources" })).toBeVisible();
 });

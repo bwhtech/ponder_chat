@@ -447,12 +447,14 @@ test("a new workspace's empty sections each add their piece in place, and its fi
 		expect(call.system).toContain(marker);
 	});
 
-	await test.step("Back on the workspace: its chat is listed, the instructions have their own Edit, and Upload is in the Sources panel", async () => {
+	await test.step("Back on the workspace: its chat is listed, the instructions have their own Edit, and Sources has one Upload, on the page or in its open panel", async () => {
 		await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name }).click();
 		await expect(ws.chats(page)).toContainText("How many days of leave");
 		await expect(ws.instructions(page).getByRole("button", { name: "Edit instructions" })).toBeVisible();
-		await expect(ws.sources(page).getByRole("button", { name: "Upload", exact: true })).toHaveCount(0);
+		const pageUpload = ws.sources(page).getByRole("button", { name: "Upload", exact: true });
+		await expect(pageUpload).toBeVisible();
 		await ws.openSources(page);
+		await expect(pageUpload).toBeHidden();
 		const panel = page.locator('[data-slot="side-panel"]');
 		await expect(panel.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
 		await panel.getByRole("button", { name: "Close" }).click();
@@ -857,7 +859,7 @@ test.describe("switching workspaces", () => {
 		await test.step("its instructions, sources and chats show while the server has not answered", async () => {
 			await expect(page.getByRole("heading", { name: first, level: 1 })).toBeVisible();
 			await expect(ws.instructions(page)).toContainText(`Alpha rule one ${tag}.`);
-			await expect(ws.sources(page)).toContainText("View 1 source");
+			await expect(ws.sources(page)).toContainText("View sources");
 			for (const title of ["Question 1", "Question 2"]) await expect(ws.chats(page)).toContainText(title);
 			await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 		});
@@ -866,7 +868,7 @@ test.describe("switching workspaces", () => {
 			release();
 			await expect(ws.instructions(page)).toContainText(`Alpha rule two ${tag}.`);
 			await expect(ws.instructions(page)).not.toContainText(`Alpha rule one ${tag}.`);
-			await expect(ws.sources(page)).toContainText("View 1 source");
+			await expect(ws.sources(page)).toContainText("View sources");
 		});
 	});
 

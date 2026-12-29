@@ -95,7 +95,7 @@ const chats = section("Your chats");
 const instructions = section("Instructions");
 const sources = section("Sources");
 const sourcesPanel = (page: Page) => page.locator('[data-slot="sources-panel"]');
-const browseSources = (page: Page) => sources(page).getByRole("button", { name: /^View (all )?\d+ sources?/ });
+const browseSources = (page: Page) => sources(page).getByRole("button", { name: "View sources", exact: true });
 /** Who has access, in the header: their avatars, and a + for a person who can share. Its name says how many. */
 const people = (page: Page) => page.locator('[data-slot="workspace-people-trigger"]');
 const sharing = (page: Page) => page.locator('[data-slot="workspace-sharing"]');

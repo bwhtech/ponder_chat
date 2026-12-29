@@ -392,11 +392,11 @@ describe("WorkspaceDocuments", () => {
 		await picker.trigger("change");
 		await flushPromises();
 		expect(wrapper.emitted("browse")).toHaveLength(1);
-		expect(wrapper.get("[data-slot=sources-browse-all]").text()).toContain("View 1 source");
+		expect(wrapper.get("[data-slot=sources-browse-all]").text()).toContain("View sources");
 		expect(wrapper.get("[data-slot=sources-failed-count]").text()).toBe("1 failed");
 
-		// From here on, Upload is in the panel.
-		expect(wrapper.find("[data-slot=document-picker]").exists()).toBe(false);
+		await wrapper.get("[data-slot=sources-upload]").trigger("click");
+		expect(click).toHaveBeenCalledTimes(2);
 		await wrapper.setProps({ dropping: true });
 		expect(wrapper.find("[data-slot=document-drop]").exists()).toBe(true);
 		const handle = wrapper.vm as unknown as { upload: (files: File[]) => Promise<void> };
@@ -407,16 +407,30 @@ describe("WorkspaceDocuments", () => {
 	it("shows no upload to someone who can only ask", () => {
 		const wrapper = list([doc()], false);
 		expect(wrapper.find("[data-slot=document-picker]").exists()).toBe(false);
+		expect(wrapper.find("[data-slot=sources-upload]").exists()).toBe(false);
 	});
 
-	it("is one row that opens the panel, with what failed or is indexing by the heading", async () => {
-		const wrapper = list([doc(), doc({ id: "d2", name: "slow.pdf", status: "reading" }), doc({ id: "d3", name: "broken.pdf", status: "failed" })]);
-		expect(wrapper.find("[data-slot=workspace-document]").exists()).toBe(false);
+	it("names the first three files, which open them, and has a button that opens the panel", async () => {
+		const wrapper = list([
+			doc(),
+			doc({ id: "d2", name: "slow.pdf", status: "reading" }),
+			doc({ id: "d3", name: "broken.pdf", status: "failed" }),
+			doc({ id: "d4", name: "travel.pdf" }),
+		]);
+		expect(wrapper.find("[data-slot=workspace-setup-step]").exists()).toBe(false);
+		const names = wrapper.findAll("[data-slot=document-list] [data-slot=document-name]");
+		expect(names).toHaveLength(3);
+		expect(wrapper.get("[data-slot=sources-more]").text()).toBe("+1 more");
+		await names[0]?.trigger("click");
+		expect(mocks.viewer).toHaveBeenCalled();
+		expect(wrapper.emitted("browse")).toBeUndefined();
+		// Retry, Details and Delete are in the panel only.
+		expect(wrapper.find("[data-stub=Dropdown]").exists()).toBe(false);
 		expect(wrapper.get("[data-slot=sources-failed-count]").text()).toBe("1 failed");
 		expect(wrapper.get("[data-slot=sources-reading-count]").text()).toBe("1 indexing");
 		const browse = wrapper.get("[data-slot=sources-browse-all]");
-		expect(browse.text()).toContain("View all 3 sources");
-		await browse.get("button").trigger("click");
+		expect(browse.text()).toContain("View sources");
+		await browse.trigger("click");
 		expect(wrapper.emitted("browse")).toHaveLength(1);
 	});
 
