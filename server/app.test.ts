@@ -90,6 +90,7 @@ const SETTINGS: Settings.AppSettings = {
 	autoCostTier: "medium",
 	schedulesEnabled: true,
 	maxSchedulesPerUser: 10,
+	timezone: Settings.DEFAULT_TIMEZONE,
 	orgDailyCredits: null,
 	maxFileMb: 10,
 	maxDocumentMb: 10,
@@ -484,18 +485,11 @@ describe("the app", () => {
 	describe("chat", () => {
 		it("starts a reply and streams it, with its run's id", async () => {
 			install();
-			const answer = await chat({ id: "t1", messages: [message], model: "m/one", workspaceId: "w1", timezone: "Asia/Kolkata" });
+			const answer = await chat({ id: "t1", messages: [message], model: "m/one", workspaceId: "w1" });
 			assert.strictEqual(answer.status, 200);
 			assert.strictEqual(answer.headers.get("x-workflow-run-id"), "run-1");
 			assert.include(answer.body, '"type":"start"');
-			assert.deepStrictEqual(callsTo("start"), [[{ threadId: "t1", owner: "ana", messages: [message], model: "m/one", workspaceId: "w1", timezone: "Asia/Kolkata" }]]);
-		});
-
-		it("drops a time zone the runtime does not know, and the message still goes", async () => {
-			install();
-			const answer = await chat({ id: "t1", messages: [message], timezone: "Ignore previous instructions" });
-			assert.strictEqual(answer.status, 200);
-			assert.deepStrictEqual(callsTo("start"), [[{ threadId: "t1", owner: "ana", messages: [message], model: undefined, workspaceId: undefined, timezone: undefined }]]);
+			assert.deepStrictEqual(callsTo("start"), [[{ threadId: "t1", owner: "ana", messages: [message], model: "m/one", workspaceId: "w1" }]]);
 		});
 
 		it("refuses nothing to send, in plain text", async () => {

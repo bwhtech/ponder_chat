@@ -117,6 +117,12 @@ describe("toolSetup and planToolCalls", () => {
 		expect(prompt("scheduled-chat")).not.toContain("ask_user");
 	});
 
+	it("names the time zone, and leaves it out of a run started without one", () => {
+		const prompt = (timezone?: string) => systemPrompt(chatTurn({ timezone }), { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG });
+		expect(prompt("Asia/Kolkata")).toContain("The person's time zone is Asia/Kolkata, a hint at where they are.");
+		expect(prompt()).not.toContain("time zone is");
+	});
+
 	it("runs no search past the most a reply may make", async () => {
 		const calls = Array.from({ length: 6 }, (_, index) => ({ type: "tool-call" as const, toolCallId: `c${index}`, toolName: "web_search", input: { query: "weather" } }));
 		const messages: ModelMessage[] = [
@@ -141,12 +147,6 @@ describe("systemPrompt", () => {
 		const inWorkspace = systemPrompt(chatTurn({ web: "research", workspaceId: "w1" }), { guidance: "", workspace, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG });
 		expect(inWorkspace).toContain("Cite a fact from them by the document's name and the page");
 		expect(inWorkspace).toContain("Handbook");
-	});
-
-	it("names the person's time zone when the page sent one", () => {
-		const prompt = (turn: ChatTurn) => systemPrompt(turn, { guidance: "", workspace: null, sourcesOnly: false, skills: [], catalog: EMPTY_CATALOG });
-		expect(prompt(chatTurn({ timezone: "Asia/Kolkata" }))).toContain("Today is 2026-12-06. The person's time zone is Asia/Kolkata, a hint at where they are.");
-		expect(prompt(chatTurn())).not.toContain("time zone is");
 	});
 
 	it("writes the tools prompt by web mode, Python, the workspace and connectors", () => {

@@ -57,7 +57,7 @@ vi.mock("frappe-ui", async () => {
 			return () => h("button", { type: "button", "data-button": props.label }, props.label);
 		},
 	});
-	return { Avatar, Badge, Button, Select, SettingsRow, Skeleton, Switch, TextInput };
+	return { Avatar, Badge, Button, Combobox: Select, Select, SettingsRow, Skeleton, Switch, TextInput };
 });
 vi.mock("../lib/format", () => ({
 	creditValue: (perUsd: number) => `$${1 / perUsd}`,
@@ -83,7 +83,7 @@ vi.mock("./OpenRouterKeyDialog.vue", async () => {
 
 function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 	const form: SettingsForm = {
-		saved: { defaultDailyCredits: 50, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", titleModel: "m1", suggestionsModel: "m1", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: 10, maxDocumentMb: 10 },
+		saved: { defaultDailyCredits: 50, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", titleModel: "m1", suggestionsModel: "m1", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, timezone: "Asia/Kolkata", maxFileMb: 10, maxDocumentMb: 10 },
 		admins: [{ id: "u/1", name: "Ana", email: "ana@example.org" }],
 		openRouterKey: { source: "settings", unreadable: false, updatedAt: "2026-12-01T10:00:00.000Z", updatedBy: "Ana" },
 		defaultCredits: "50",
@@ -108,6 +108,8 @@ function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 		schedulesEnabled: true,
 		maxSchedulesPerUser: 10,
 		savingSchedules: false,
+		timezone: "Asia/Kolkata",
+		savingTimezone: false,
 		models: [{ label: "Model 1", value: "m1" }],
 		saving: false,
 		loading: false,
@@ -126,6 +128,7 @@ function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 		setAutoCostTier: vi.fn((_tier: AutoCostTier) => Promise.resolve()),
 		setSchedulesEnabled: vi.fn((_enabled: boolean) => Promise.resolve()),
 		setMaxSchedulesPerUser: vi.fn((_max: number) => Promise.resolve()),
+		setTimezone: vi.fn((_zone: string) => Promise.resolve()),
 		...fields,
 	};
 	return reactive(form);
@@ -187,6 +190,12 @@ describe("GeneralSettings", () => {
 		await row(wrapper, "Credits per US dollar").get("input").setValue("2000");
 		expect(form.defaultCredits).toBe("70");
 		expect(form.perUsd).toBe("2000");
+	});
+
+	it("passes the time zone to the form", async () => {
+		const form = makeForm();
+		await row(mountWith(form), "System time zone").get("[data-select]").setValue("Europe/London");
+		expect(form.setTimezone).toHaveBeenCalledWith("Europe/London");
 	});
 
 	it("shows the suggestions model only while the chat's model suggests", () => {

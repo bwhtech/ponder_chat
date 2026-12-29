@@ -43,6 +43,7 @@ const WorkflowRuns = await import("./WorkflowRuns.ts");
 const Threads = await import("../threads/Threads.ts");
 const Sandbox = await import("../python/pyodide.ts");
 const Reply = await import("./reply.ts");
+const Settings = await import("../settings/Settings.ts");
 const { THREAD_CHANGED } = await import("../../shared/replies.ts");
 
 /**
@@ -172,15 +173,16 @@ describe.skipIf(!base)("replies that race", () => {
 			}).pipe(onFakeWorkflow),
 		);
 
-		it.effect("a reply's day is the person's, in the time zone their page sent", () =>
+		it.effect("a reply's day is the day in the app's time zone", () =>
 			Effect.gen(function* () {
+				yield* Settings.Settings.use((settings) => settings.setTimezone("Pacific/Kiritimati", "test-admin"));
 				const replies = yield* Replies.Replies;
 				const threadId = `thread-zone-${tag}`;
-				const { runId } = yield* replies.start({ threadId, owner, messages: [message("m1", "Hello")], timezone: "Pacific/Kiritimati" });
+				const { runId } = yield* replies.start({ threadId, owner, messages: [message("m1", "Hello")] });
 				yield* ThreadRuns.ThreadRuns.use((runs) => runs.finish(threadId, runId, "test-model"));
 				const today = new Date().toLocaleDateString("en-US", { timeZone: "Pacific/Kiritimati", weekday: "short", year: "numeric", month: "short", day: "numeric" });
 				assert.deepInclude(workflow.turns.at(-1), { today, timezone: "Pacific/Kiritimati" });
-			}).pipe(onFakeWorkflow),
+			}).pipe(Effect.ensuring(Effect.orDie(Settings.Settings.use((settings) => settings.setTimezone(Settings.DEFAULT_TIMEZONE, "test-admin")))), onFakeWorkflow),
 		);
 
 		it.effect("an answer that comes before the run saved its question waits for the save, and starts a run", () =>

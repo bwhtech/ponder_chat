@@ -83,6 +83,7 @@ describe("describe", () => {
 		expect(text("set-schedules", null, { schedulesEnabled: true }).text).toBe("Turned Schedules on");
 		expect(text("set-schedules", null, { schedulesEnabled: false }).text).toBe("Turned Schedules off");
 		expect(text("set-max-schedules", { maxSchedulesPerUser: 10 }, { maxSchedulesPerUser: 20 }).details).toEqual(["10 → 20"]);
+		expect(text("set-timezone", { timezone: "Asia/Kolkata" }, { timezone: "Europe/London" }).details).toEqual(["Asia/Kolkata → Europe/London"]);
 		expect(text("set-org-daily-credits", { orgDailyCredits: null }, { orgDailyCredits: 5000 }).details).toEqual(["No limit → 5,000"]);
 		expect(text("set-openrouter-key").text).toBe("Changed the OpenRouter key");
 	});
