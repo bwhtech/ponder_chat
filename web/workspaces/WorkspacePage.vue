@@ -9,6 +9,7 @@ import { toast } from "../toasts";
 import { useThreads, useWorkspaceThreads } from "../threads";
 import { forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
 import { rememberWorkspaceConnectors, type WorkspaceConnector } from "./connectors";
+import { sidebarChange } from "./dashboard-actions";
 import type { WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import type { WorkspaceDocument } from "./documents";
@@ -338,6 +339,13 @@ function dashboardsChanged(dashboards: WorkspaceDashboard[]) {
 	changes++;
 	detail.value = { ...detail.value, dashboards };
 }
+
+// A Dashboard or Connector added, changed or removed from the sidebar's menus.
+watch(sidebarChange, (change) => {
+	if (!change || change.workspaceId !== detail.value?.id) return;
+	changes++;
+	void readAgain();
+});
 
 async function updateHeading(change: { name: string } | { icon: string | null }) {
 	const before = detail.value;

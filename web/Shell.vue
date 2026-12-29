@@ -21,7 +21,7 @@ import { closePanel, panelInDrawer, panelItem, viewInPanel } from "./side-panel/
 import ResizableSplitPanel from "./side-panel/ResizableSplitPanel.vue";
 import { useThemeMenu } from "./theme-menu";
 import { useThreads } from "./threads";
-import { openWorkspaceDialog, workspaceDialogUsed } from "./workspaces/dialogs";
+import { openWorkspaceDialog, workspaceDialog, workspaceDialogUsed } from "./workspaces/dialogs";
 import { handOver, type FirstMessage } from "./workspaces/first-message";
 import {
 	dashboardInUrl,
@@ -157,6 +157,15 @@ watch(sheetOpen, (open) => {
 	sheetOpener = null;
 	if (opener?.isConnected) requestAnimationFrame(() => opener.focus({ preventScroll: true }));
 });
+// A dialog opened from a row's menu in the sheet takes its place, and the focus.
+watch(
+	() => workspaceDialog.open,
+	(open) => {
+		if (!open || !sheetOpen.value) return;
+		sheetOpener = null;
+		sheetOpen.value = false;
+	},
+);
 onMounted(() => afterLoad(() => !wide.value && void Promise.all([loadBottomSheet(), loadChatsPanel()]).catch(() => undefined)));
 // A request for more credits that waits for an answer: the page checks on it (CreditRequestWatch.vue,
 // loaded then). It stays once mounted, to say when the answer comes.

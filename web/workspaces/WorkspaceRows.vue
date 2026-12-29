@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
-import { Button, Dropdown, SidebarItem, SidebarLabel, Tooltip } from "frappe-ui";
+import { Button, SidebarItem, SidebarLabel, Tooltip } from "frappe-ui";
 import { nextTick, ref, TransitionGroup } from "vue";
 import type { WorkspaceDashboardSidebarItem } from "../../shared/dashboards";
 import { dashboardsFeature } from "../account";
 import { dialog } from "../dialogs";
-import { ROW_MENU_TRIGGER_CLASS } from "../sidebar";
 import SidebarNotice from "../SidebarNotice.vue";
 import { prefetchWorkspaceChats, useThreads } from "../threads";
 import { toast } from "../toasts";
+import { askDeleteDashboard, openDashboardForm } from "./dashboard-actions";
+import RowMenu from "./RowMenu.vue";
 import {
 	accessIcon,
 	canDelete,
+	canEdit,
 	deleteWorkspace,
 	loadWorkspaces,
 	openDashboardKey,
@@ -30,8 +32,10 @@ import WorkspaceRowsSkeleton from "./WorkspaceRowsSkeleton.vue";
 
 /**
  * The sidebar's workspaces, above the chats (ChatsPanel.vue): pinned first, then newest first.
- * Each row has Pin/Unpin and (for owners/org-admins) Delete under a divider. Deleting the open
- * workspace emits `openDeleted`. With no workspace yet, a "New workspace" row stands in the list.
+ * Each row has Pin/Unpin, Add dashboard for people who can edit it, and (for owners/org-admins)
+ * Delete under a divider. Deleting the open workspace emits `openDeleted`. Each dashboard's row
+ * has Edit and Delete for people who can edit; deleting the open one goes back to its workspace.
+ * With no workspace yet, a "New workspace" row stands in the list.
  * The right-rail `+` button aligns directly over the dashboard fold chevron on desktop. On
  * hover-capable pointers, row `⋯` menus overlay cleanly beside the chevron without reserving
  * empty dead width at rest.
@@ -59,10 +63,29 @@ function menu(workspace: WorkspaceSummary) {
 		? { label: "Unpin", icon: "lucide-pin-off", onClick: () => void pinWorkspace(workspace.id, false) }
 		: { label: "Pin", icon: "lucide-pin", onClick: () => void pinWorkspace(workspace.id, true) };
 	return [
-		{ group: "Workspace", hideLabel: true, options: [pin] },
+		{ group: "Workspace", hideLabel: true, options: [pin, ...(dashboardsFeature.value.enabled && canEdit(workspace) ? [addDashboard(workspace)] : [])] },
 		...(canDelete(workspace)
 			? [{ group: "Danger", hideLabel: true, options: [{ label: "Delete", icon: "lucide-trash-2", theme: "red" as const, onClick: () => askDelete(workspace) }] }]
 			: []),
+	];
+}
+
+const addDashboard = (workspace: WorkspaceSummary) => ({
+	label: "Add dashboard",
+	icon: "lucide-plus",
+	// Its row shows at once, even where the person had folded the others away.
+	onClick: () => void openDashboardForm(workspace, { onAdded: () => unfoldDashboards(workspace.id, true) }),
+});
+
+function dashboardMenu(workspace: WorkspaceSummary, dashboard: WorkspaceDashboardSidebarItem) {
+	const onDeleted = () => isOpenDashboard(workspace, dashboard) && emit("select", workspace.slug);
+	return [
+		{ group: "Dashboard", hideLabel: true, options: [{ label: "Edit", icon: "lucide-pencil", onClick: () => void openDashboardForm(workspace, { dashboardId: dashboard.id }) }] },
+		{
+			group: "Danger",
+			hideLabel: true,
+			options: [{ label: "Delete", icon: "lucide-trash-2", theme: "red" as const, onClick: () => askDeleteDashboard(workspace.id, dashboard, onDeleted) }],
+		},
 	];
 }
 
@@ -109,11 +132,6 @@ function mountMenu(id: string, focusBack?: HTMLElement | null) {
 		const row = focusBack.closest('[data-slot="sidebar-item"]');
 		void nextTick(() => row?.querySelector<HTMLButtonElement>('[data-slot="row-menu-trigger"]')?.focus());
 	}
-}
-
-function openMenu(id: string) {
-	activeMenuId.value = id;
-	openMenuId.value = id;
 }
 
 function onMenuOpen(id: string, open: boolean) {
@@ -224,33 +242,14 @@ function prefetchOnly(workspace: WorkspaceSummary) {
 							/>
 						</button>
 						<span data-slot="workspace-row-menu" class="flex items-center">
-							<Dropdown
-								v-if="isMenuMounted(workspace.id)"
-								:open="openMenuId === workspace.id"
+							<RowMenu
+								:label="`Actions for “${workspace.name}”`"
 								:options="menu(workspace)"
-								align="end"
+								:mounted="isMenuMounted(workspace.id)"
+								:open="openMenuId === workspace.id"
+								@mount="mountMenu(workspace.id, $event)"
 								@update:open="onMenuOpen(workspace.id, $event)"
-							>
-								<template #trigger>
-									<button type="button" data-slot="row-menu-trigger" :class="ROW_MENU_TRIGGER_CLASS" :aria-label="`Actions for “${workspace.name}”`">
-										<span class="lucide-ellipsis size-4" aria-hidden="true" />
-									</button>
-								</template>
-							</Dropdown>
-							<button
-								v-else
-								type="button"
-								data-slot="row-menu-trigger"
-								aria-haspopup="menu"
-								aria-expanded="false"
-								:class="ROW_MENU_TRIGGER_CLASS"
-								:aria-label="`Actions for “${workspace.name}”`"
-								@pointerenter="mountMenu(workspace.id)"
-								@focus="mountMenu(workspace.id, $event.currentTarget as HTMLElement)"
-								@click.stop="openMenu(workspace.id)"
-							>
-								<span class="lucide-ellipsis size-4" aria-hidden="true" />
-							</button>
+							/>
 						</span>
 					</template>
 				</SidebarItem>
@@ -271,15 +270,31 @@ function prefetchOnly(workspace: WorkspaceSummary) {
 							<SidebarItem
 								v-for="dashboard in treeOf(workspace)"
 								:key="dashboard.id"
-								class="ms-6 !h-7 pe-2 hover:text-ink-gray-8 dark:hover:text-ink-gray-9 [@media(pointer:coarse)]:!h-11 [&_span.truncate]:[@media(pointer:coarse)]:text-[15px]"
+								class="ms-6 !h-7 hover:text-ink-gray-8 dark:hover:text-ink-gray-9 [@media(pointer:coarse)]:!h-11 [&_span.truncate]:[@media(pointer:coarse)]:text-[15px]"
+								:class="[canEdit(workspace) ? 'menu-over-title' : 'pe-2', { 'bg-surface-gray-2': openMenuId === dashboard.id }]"
 								:label="dashboard.title"
 								:aria-current="isOpenDashboard(workspace, dashboard) ? 'page' : undefined"
 								:active="isOpenDashboard(workspace, dashboard)"
 								:title="dashboard.title"
 								data-slot="workspace-tree-dashboard"
 								@click="emit('selectDashboard', workspace.slug, dashboard.slug)"
+								@pointerenter="mountMenu(dashboard.id)"
+								@focusin="mountMenu(dashboard.id)"
 							>
 								<template #prefix><WorkspaceIcon :name="dashboard.icon" fallback="lucide-layout-dashboard" class="size-3.5 text-ink-gray-5 dark:text-ink-gray-6" /></template>
+								<span class="flex min-w-0 flex-1 items-center" data-slot="row-title">
+									<span class="truncate text-sm leading-tighter" data-slot="row-title-text">{{ dashboard.title }}</span>
+								</span>
+								<template v-if="canEdit(workspace)" #suffix>
+									<RowMenu
+										:label="`Actions for “${dashboard.title}”`"
+										:options="dashboardMenu(workspace, dashboard)"
+										:mounted="isMenuMounted(dashboard.id)"
+										:open="openMenuId === dashboard.id"
+										@mount="mountMenu(dashboard.id, $event)"
+										@update:open="onMenuOpen(dashboard.id, $event)"
+									/>
+								</template>
 							</SidebarItem>
 						</div>
 					</div>

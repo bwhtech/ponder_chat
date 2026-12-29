@@ -410,6 +410,8 @@ html {
 	.menu-over-title [data-slot="row-title"] {
 		position: relative;
 		margin-inline-end: 0.5rem;
+		/* The mask cuts at the box: room for the tails of g and p, below the line's own height. */
+		padding-block: 0.25rem;
 		mask-image: linear-gradient(to left, transparent 1.75rem, black 3rem);
 		mask-size: calc(100% + 3rem) 100%;
 		mask-repeat: no-repeat;
