@@ -2,7 +2,8 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, shallowRef } from "vue";
-import { closePanel, panelItem, viewDocumentDetails, viewFile, type DocumentDetailsRequest, type ViewedFile } from "../side-panel/panel";
+import { DOCUMENT_TYPES } from "../../shared/document-types";
+import { closePanel, panelItem, viewDocumentDetails, viewDocumentPages, viewFile, type DocumentDetailsRequest, type ViewedFile } from "../side-panel/panel";
 import type { DocumentLog, LogEntry, WorkspaceDocument } from "./documents";
 
 // frappe-ui ships its TypeScript sources, which the test runner cannot load: stand-ins render their slots.
@@ -327,6 +328,16 @@ describe("DocumentDetails", () => {
 			?.trigger("click");
 		expect(opened).toHaveBeenCalledWith(expect.stringContaining("/api/"), "_blank", "noopener");
 
+		// A Ready Word document opens its rendered pages in the side panel.
+		const docx = open(doc({ id: "d-docx", mediaType: DOCUMENT_TYPES.docx, name: "Agreement.docx", status: "ready", pages: 4 }));
+		const docxDetails = mount(DocumentDetails, { props: { request: docx.request, logOpen: false } });
+		await docxDetails
+			.findAll("[data-stub=Button]")
+			.find((button) => button.text() === "Open file")
+			?.trigger("click");
+		expect(panelItem.value).toMatchObject({ type: "document", key: "document:w1:d-docx" });
+		docxDetails.unmount();
+
 		// Closed meanwhile: a retry still tells the row, but reads nothing.
 		closePanel();
 		await nextTick();
@@ -449,6 +460,52 @@ describe("SourcesPanel", () => {
 		item.details.onChanged(doc({ status: "failed" }));
 		await nextTick();
 		expect(wrapper.findAll("[data-slot=workspace-document]")[0]?.attributes("data-status")).toBe("failed");
+	});
+
+	it("opens Ready Word and Excel documents in the side panel and downloads them while indexing, failed, or without pages", async () => {
+		const readyDocx = doc({ id: "d-docx", name: "Agreement.docx", mediaType: DOCUMENT_TYPES.docx, status: "ready", pages: 4 });
+		const readyXlsx = doc({ id: "d-xlsx", name: "Rates.xlsx", mediaType: DOCUMENT_TYPES.xlsx, status: "ready", pages: 2 });
+		const readingDocx = doc({ id: "d-reading", name: "Draft.docx", mediaType: DOCUMENT_TYPES.docx, status: "reading", pages: 2 });
+		const failedXlsx = doc({ id: "d-failed", name: "Broken.xlsx", mediaType: DOCUMENT_TYPES.xlsx, status: "failed", pages: 2 });
+		const noPagesDocx = doc({ id: "d-nopages", name: "Empty.docx", mediaType: DOCUMENT_TYPES.docx, status: "ready", pages: null });
+		const wrapper = list([readyDocx, readyXlsx, readingDocx, failedXlsx, noPagesDocx]);
+
+		mocks.viewer.mockReturnValue(false);
+		const opened = vi.fn<(url?: string | URL, target?: string, features?: string) => Window | null>().mockReturnValue(null);
+		vi.stubGlobal("open", opened);
+
+		const clickByName = async (name: string) => {
+			await wrapper
+				.findAll("[data-slot=document-name]")
+				.find((btn) => btn.text() === name)
+				?.trigger("click");
+		};
+
+		await clickByName("Agreement.docx");
+		expect(panelItem.value).toMatchObject({ type: "document", key: "document:w1:d-docx", document: { pages: 4 } });
+		await clickByName("Rates.xlsx");
+		expect(panelItem.value).toMatchObject({ type: "document", key: "document:w1:d-xlsx", document: { pages: 2 } });
+		expect(opened).not.toHaveBeenCalled();
+
+		await clickByName("Draft.docx");
+		await clickByName("Broken.xlsx");
+		await clickByName("Empty.docx");
+		expect(opened).toHaveBeenCalledTimes(3);
+
+		// Deleting an open Office document closes its viewer.
+		mocks.deleteDocument.mockResolvedValue(undefined);
+		viewDocumentPages({
+			workspaceId: "w1",
+			documentId: "d-docx",
+			name: "Agreement.docx",
+			mediaType: DOCUMENT_TYPES.docx,
+			pages: 4,
+			downloadUrl: "/api/workspaces/w1/documents/d-docx/file",
+		});
+		const row = wrapper.findAll("[data-slot=workspace-document]").find((item) => item.text().includes("Agreement.docx"));
+		await row?.get("[data-option=Delete]").trigger("click");
+		await mocks.danger.mock.lastCall?.[0].onConfirm();
+		expect(panelItem.value).toBeNull();
 	});
 
 	it("tries a failed document again, and says when that fails", async () => {

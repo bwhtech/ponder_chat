@@ -474,6 +474,20 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.strictEqual((await call("dan", "GET", `/api/workspaces/${ids.other}/sources/${sourceId}/pages/2/image`)).status, 404);
 		assert.strictEqual((await call("bob", "GET", `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/99/image`)).status, 404);
 		assert.strictEqual((await call("bob", "GET", `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/x/image`)).status, 404);
+
+		// A document's rendered page addressed by document id (for the side viewer): same access, ETag and 304 behavior.
+		const docPagePath = `/api/workspaces/${ids.workspace}/documents/${ids.manual}/pages/2/image`;
+		const docPage = await call("bob", "GET", docPagePath);
+		assert.deepStrictEqual([docPage.status, [...docPage.bytes!.slice(0, 2)], docPage.bytes![4]], [200, [0xff, 0xd8], 2]);
+		assert.strictEqual(docPage.headers.get("etag"), imageEtag);
+		assert.strictEqual(docPage.headers.get("cache-control"), "private, no-cache");
+		assert.strictEqual(docPage.headers.get("x-content-type-options"), "nosniff");
+		assert.strictEqual((await call("bob", "GET", docPagePath, undefined, { "if-none-match": imageEtag! })).status, 304);
+		assert.strictEqual((await call("dan", "GET", docPagePath, undefined, { "if-none-match": imageEtag! })).status, 404);
+		assert.strictEqual((await call("dan", "GET", `/api/workspaces/${ids.other}/documents/${ids.manual}/pages/2/image`)).status, 404);
+		assert.strictEqual((await call("bob", "GET", `/api/workspaces/${ids.workspace}/documents/${ids.manual}/pages/99/image`)).status, 404);
+		assert.strictEqual((await call("bob", "GET", `/api/workspaces/${ids.workspace}/documents/${ids.manual}/pages/0/image`)).status, 404);
+		assert.strictEqual((await call("bob", "GET", `/api/workspaces/${ids.workspace}/documents/unknown/pages/1/image`)).status, 404);
 	});
 
 	it("widens workspace_documents_reading to (workspace_id, reading_since) idempotently", async () => {
