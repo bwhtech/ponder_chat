@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Avatar, Badge, Button, Select, SettingsRow, Skeleton, Switch, TextInput } from "frappe-ui";
+import { Avatar, Badge, Button, Combobox, Select, SettingsRow, Skeleton, Switch, TextInput } from "frappe-ui";
 import { computed, ref } from "vue";
 import { creditValue, date, resetTime } from "../lib/format";
 import { AUTO_COST_OPTIONS, maxSchedulesOptions, type AutoCostTier, type SettingsForm } from "../lib/settings-form";
@@ -7,9 +7,10 @@ import ListSkeleton from "./ListSkeleton.vue";
 import OpenRouterKeyDialog from "./OpenRouterKeyDialog.vue";
 import EmptyState from "../../EmptyState.vue";
 import { MAX_DOCUMENT_MB, MAX_FILE_MB } from "../../../shared/file-size";
+import { timezoneOptions } from "../../schedules/api";
 
 /**
- * The General settings: credits, the largest chat file and workspace PDF, how PDFs are read, Auto, long chats, titles and suggestions, Schedules, the OpenRouter key and the admins. Save is the parent's,
+ * The General settings: credits, the largest chat file and workspace PDF, the time zone, how PDFs are read, Auto, long chats, titles and suggestions, Schedules, the OpenRouter key and the admins. Save is the parent's,
  * from `form`. Skeletons stand in for the values until they load; if they can't, an alert offers Retry.
  */
 /**
@@ -20,6 +21,7 @@ const SWITCH_TOUCH =
 	"[&_[data-slot=control]]:relative [@media(pointer:coarse)]:[&_[data-slot=control]]:after:absolute [@media(pointer:coarse)]:[&_[data-slot=control]]:after:left-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:top-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:size-11 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:-translate-x-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:-translate-y-1/2 [@media(pointer:coarse)]:[&_[data-slot=control]]:after:content-['']";
 
 const props = defineProps<{ form: SettingsForm }>();
+const zones = computed(() => timezoneOptions(props.form.timezone));
 
 /** Only a change made here opens or closes the suggestions model row with motion; loading the saved value does not. */
 const revealsSuggestionsModel = ref(false);
@@ -200,6 +202,24 @@ const keyText = computed(() => {
 						</div>
 					</Transition>
 				</div>
+			</section>
+
+			<section class="space-y-3">
+				<h2 class="text-base-semibold text-ink-gray-9">Time zone</h2>
+				<SettingsRow class="rounded-6 border border-outline-gray-2 px-4" title="System time zone" description="Sets today's date in chats, for everyone.">
+					<Skeleton v-if="form.loading" class="h-7 w-44 rounded-4" />
+					<Combobox
+						v-else
+						:model-value="form.timezone"
+						:options="zones"
+						:disabled="form.savingTimezone"
+						class="w-44"
+						placeholder="Search time zones"
+						aria-label="System time zone"
+						open-on-focus
+						@update:model-value="(zone) => zone && form.setTimezone(String(zone))"
+					/>
+				</SettingsRow>
 			</section>
 
 			<section class="space-y-3">

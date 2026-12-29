@@ -16,6 +16,7 @@ import * as Accounts from "../people/Accounts.ts";
 import { route } from "../runtime/route.ts";
 import * as Settings from "../settings/Settings.ts";
 import { MAX_DOCUMENT_MB, MAX_FILE_MB, MIN_FILE_MB } from "../../shared/file-size.ts";
+import { isTimeZone } from "../../shared/schedules.ts";
 import { MAX_BODY } from "../../shared/skill-file.ts";
 import * as Skills from "../skills.ts";
 import type { SaveResult, SkillDetail } from "../skills.ts";
@@ -340,6 +341,11 @@ export const adminApi = new Hono<Env>()
 
 	.put("/settings/max-schedules", body(z.object({ max: z.number().int().min(Settings.MAX_SCHEDULES_RANGE.min).max(Settings.MAX_SCHEDULES_RANGE.max) })), (c) =>
 		route(c, Effect.map(actions((service) => service.setMaxSchedulesPerUser(actorOf(c), c.req.valid("json").max)), (settings) => c.json(settings))),
+	)
+
+	// The app's time zone, for everyone. Saved at once.
+	.put("/settings/timezone", body(z.object({ timezone: z.string().max(100).refine(isTimeZone) })), (c) =>
+		route(c, Effect.map(actions((service) => service.setTimezone(actorOf(c), c.req.valid("json").timezone)), (settings) => c.json(settings))),
 	)
 
 	// The largest chat attachment and the largest workspace PDF, in MB (shared/file-size.ts).

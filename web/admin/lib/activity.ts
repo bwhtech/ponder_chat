@@ -97,6 +97,10 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Changed the Schedules per person",
 		details: [`${before.maxSchedulesPerUser} → ${after.maxSchedulesPerUser}`],
 	}),
+	"set-timezone": (before, after) => ({
+		text: "Changed the system time zone",
+		details: [`${before.timezone} → ${after.timezone}`],
+	}),
 	// A person's own Schedules (server/schedules/Schedules.ts): the actor and the target are the owner. The server keeps the id, never the title or prompt.
 	"schedule.created": () => ({ text: "Made a Schedule", details: [] }),
 	"schedule.paused": (_, after) => ({

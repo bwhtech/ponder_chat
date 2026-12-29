@@ -204,7 +204,7 @@ export const CREATE_SCHEDULE = "create_schedule";
 
 /**
  * Where a new schedule's zone came from: the model gave it, the person's saved zone
- * (users.timezone), or UTC, for a person who has none saved yet.
+ * (users.timezone), or the app's, for a person who has none saved yet.
  */
 export type TimezoneSource = "given" | "saved" | "fallback";
 

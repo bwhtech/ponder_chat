@@ -10,7 +10,7 @@ import { browserTimezone } from "./api";
  * (CreateSchedulePart.vue), which asks in one line and says when the schedule runs.
  *
  * The zone the model left out comes from the server (POST /api/schedules/preview), as
- * create_schedule would work it out: the person's saved zone, else UTC. The card sends the
+ * create_schedule would work it out: the person's saved zone, else the app's. The card sends the
  * browser's zone, which the server keeps as the person's when they have none yet.
  */
 type Part = Parameters<ToolLabeler>[1];
