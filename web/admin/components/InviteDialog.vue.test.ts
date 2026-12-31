@@ -264,6 +264,27 @@ describe("InviteDialog", () => {
 		expect(actionButton(wrapper, "Invite").attributes("data-loading")).toBe("false");
 	});
 
+	it("marks a team archived and a workspace unshared meanwhile, which can only be removed", async () => {
+		mocks.teamsGet.mockResolvedValueOnce({ teams: [{ id: "t-hr", name: "HR", memberCount: 4, archived: false }] });
+		mocks.workspacesGet.mockResolvedValueOnce({ workspaces: [{ id: "w-org", name: "Handbook", orgAccess: "ask", access: "edit" }] });
+		const wrapper = mountDialog();
+		await flushPromises();
+		await wrapper.get('[data-pick="team:t-hr"]').trigger("click");
+		await wrapper.get('[data-pick="workspace:w-org"]').trigger("click");
+		await field(wrapper, "Emails").get("input").setValue("bo@example.org");
+
+		mocks.post.mockRejectedValueOnce(new Error("One or more selected teams are archived or no longer exist."));
+		mocks.teamsGet.mockResolvedValueOnce({ teams: [{ id: "t-hr", name: "HR", memberCount: 4, archived: true }] });
+		await actionButton(wrapper, "Invite").trigger("click");
+		await flushPromises();
+
+		const team = wrapper.get('[data-slot="invite-team"]');
+		expect(team.text()).toContain("Archived or deleted");
+		expect(wrapper.get('[data-slot="invite-workspace"]').text()).toContain("Can no longer be shared");
+		await team.get("button").trigger("click");
+		expect(wrapper.find('[data-slot="invite-team"]').exists()).toBe(false);
+	});
+
 	it("closes on Cancel", async () => {
 		const wrapper = mountDialog();
 		await actionButton(wrapper, "Cancel").trigger("click");
