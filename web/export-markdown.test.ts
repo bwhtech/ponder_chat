@@ -64,6 +64,8 @@ describe("threadMarkdown", () => {
 				{ type: "tool-web_fetch" },
 				{ type: "tool-run_python", input: { code: "print(1)\n" }, output: { files: [{ name: "a.csv" }, { name: "b.png" }] } },
 				{ type: "tool-run_python" },
+				{ type: "tool-send_email", state: "output-available", input: { subject: "Weekly brief" }, output: { sent: true, attachments: [{ name: "a.csv" }] } },
+				{ type: "tool-send_email", state: "output-available", input: { subject: "Never sent" }, output: "The call did not run." },
 				{ type: "tool-other" },
 				{ type: "reasoning", text: "hidden" },
 			]),
@@ -78,7 +80,8 @@ describe("threadMarkdown", () => {
 				"> Read https://in.put",
 				"> Read a page",
 				"> Ran Python\n\n```python\nprint(1)\n```\n\n📎 a.csv\n📎 b.png",
-				"> Ran Python\n",
+				"> Ran Python",
+				"> Sent email “Weekly brief” (a.csv)\n",
 			].join("\n\n"),
 		);
 	});

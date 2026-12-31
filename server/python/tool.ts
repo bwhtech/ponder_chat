@@ -34,7 +34,7 @@ export type RunPythonResult =
 			error?: string;
 			stdout: string;
 			stderr: string;
-			files: { name: string; url: string; media_type: string; size: number }[];
+			files: { file_id: string; name: string; url: string; media_type: string; size: number }[];
 			skipped_files?: readonly string[];
 			state_note?: string;
 	  };
@@ -93,7 +93,7 @@ const make = Effect.gen(function* () {
 			Effect.fnUntraced(function* (file) {
 				const name = file.path.split("/").pop() ?? file.path;
 				const stored = yield* files.store(context.owner, name, mediaTypeOf(name), Buffer.from(file.base64, "base64"));
-				return { name: file.path, url: stored.url, media_type: stored.mediaType, size: stored.size };
+				return { file_id: stored.id, name: file.path, url: stored.url, media_type: stored.mediaType, size: stored.size };
 			}),
 			{ concurrency: "unbounded" },
 		);

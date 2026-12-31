@@ -96,7 +96,6 @@ describe("closeOpenCalls", () => {
 				{ type: "tool-run_python", toolCallId: "c3", state: "input-available", input: {} },
 				{ type: "tool-web_search", toolCallId: "c4", state: "output-available", input: {}, output: [] },
 				{ type: "tool-ask_user", toolCallId: "c5", state: "input-available", input: {} },
-				{ type: "tool-propose_plan", toolCallId: "c6", state: "approval-requested", input: {} },
 			]),
 		];
 		const closed = closeOpenCalls(messages);
@@ -107,7 +106,16 @@ describe("closeOpenCalls", () => {
 		expect(JSON.stringify(parts[2])).toMatch(/"errorText":"Stopped before it finished/);
 		expect(parts[3]).toMatchObject({ state: "output-error" });
 		expect(parts[5]).toMatchObject({ state: "output-error", errorText: "The person sent a new message instead of answering." });
-		expect([parts[4], parts[6]]).toEqual([messages[1]?.parts[4], messages[1]?.parts[6]]);
+		expect(parts[4]).toEqual(messages[1]?.parts[4]);
+	});
+
+	it("goes by what the caller says a tool waits for", () => {
+		const calls = [
+			{ type: "tool-quiz", toolCallId: "c1", state: "input-available", input: {} },
+			{ type: "tool-watch", toolCallId: "c2", state: "approval-requested", input: {}, approval: { id: "ap1" } },
+		];
+		const closed = closeOpenCalls([reply(calls)], (type) => (type === "tool-quiz" ? "question" : "ignore"));
+		expect(closed?.[0]?.parts).toEqual([{ ...calls[0], state: "output-error", errorText: "The person sent a new message instead of answering." }, calls[1]]);
 	});
 
 	it("changes nothing when the last message is the person's, or has no open call", () => {

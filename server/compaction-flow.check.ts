@@ -9,9 +9,14 @@ import assert from "node:assert/strict";
 import { convertToModelMessages, type ModelMessage, type UIMessage } from "ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { writeArtifactTool } from "./artifacts/tool.ts";
 import { runCompaction, type CompactionDeps, type CompactionState, type CompactRequest } from "./compaction/compaction.ts";
 import { addConnectorNote } from "./workflow/connector-messages.ts";
 import { currentTurnStart, type Summary } from "./compaction/summary.ts";
+import { compactionHooks } from "./tools/compaction-hooks.ts";
+
+/** As the app's registry gives them: write_artifact says what of its calls to keep. */
+const hooks = compactionHooks(() => [{ tool: writeArtifactTool }]);
 
 let n = 0;
 const id = () => `m${++n}`;
@@ -19,7 +24,17 @@ const words = (count: number, word = "word") => Array.from({ length: count }, ()
 const user = (text: string, ...parts: UIMessage["parts"]): UIMessage => ({ id: id(), role: "user", parts: [{ type: "text", text }, ...parts] });
 const reply = (text: string): UIMessage => ({ id: id(), role: "assistant", parts: [{ type: "text", text }] });
 /** Four long turns, then the current one: about 7,500 tokens a long message. */
-const longThread = () => [user(`ONE ${words(5_000)}`), reply("a"), user(`TWO ${words(5_000)}`), reply("b"), user(`THREE ${words(5_000)}`), reply("c"), user(`FOUR ${words(5_000)}`), reply("d"), user("CURRENT question")];
+const longThread = () => [
+	user(`ONE ${words(5_000)}`),
+	reply("a"),
+	user(`TWO ${words(5_000)}`),
+	reply("b"),
+	user(`THREE ${words(5_000)}`),
+	reply("c"),
+	user(`FOUR ${words(5_000)}`),
+	reply("d"),
+	user("CURRENT question"),
+];
 
 /** The fake world one run sees, and what it did. */
 class World {
@@ -36,6 +51,7 @@ class World {
 
 	deps(): CompactionDeps<Error> {
 		return {
+			hooks,
 			loadThread: () => Effect.sync(() => this.thread),
 			loadSummary: () => Effect.sync(() => Option.fromUndefinedOr(this.saved?.summary)),
 			saveSummary: (_id, _thread, summary, model) => Effect.sync(() => void (this.saved = { summary, model })),
@@ -82,7 +98,10 @@ const textOf = (messages: ModelMessage[]) => JSON.stringify(messages);
 	assert.ok(read.includes("ONE") && !read.includes("CURRENT question"), "the current turn stays out of the summary");
 	assert.equal(world.saved?.summary.reads, 8, "it read up to the current turn");
 	assert.ok(world.saved && world.saved.summary.covers <= 8);
-	assert.deepEqual(world.states.map((state) => state.state), ["running", "done"]);
+	assert.deepEqual(
+		world.states.map((state) => state.state),
+		["running", "done"],
+	);
 	assert.equal(world.states.at(-1)?.through, world.thread[world.saved!.summary.covers - 1].id);
 	assert.ok(result.kind === "compacted" && textOf(result.messages).includes("SUMMARY") && textOf(result.messages).includes("CURRENT question"));
 }

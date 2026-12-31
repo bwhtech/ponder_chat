@@ -89,11 +89,12 @@ test("on a phone whose keyboard covers the page, as Safari on iOS does, the work
 	await expect.poll(async () => Math.round((await page.locator('[data-slot="shell"]').boundingBox())!.height)).toBe(viewport.height);
 });
 
-test("an admin on a phone reaches Workspaces, Activity and Settings under More", async ({ page, admin }) => {
+test("an admin on a phone reaches Tools, Workspaces, Activity and Settings under More", async ({ page, admin }) => {
 	void admin;
 	await page.goto("/admin");
 	const more = page.locator('[data-slot="mobile-nav"]').getByRole("button", { name: "More" });
 	for (const [name, path] of [
+		["Tools", "/admin/tools"],
 		["Workspaces", "/admin/workspaces"],
 		["Activity", "/admin/activity"],
 		["Settings", "/admin/settings"],

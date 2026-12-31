@@ -91,6 +91,16 @@ test("the frame shows the Frappe page as the person, and can reach nothing of Po
 	});
 });
 
+test("a page the site doesn't have shows the site's own not-found page", async ({ page }) => {
+	const workspace = await createWorkspace(page, "Sales desk");
+	const connector = await addConnector(page, workspace.id, "Insights", FRAPPE);
+	await signInToConnector(page, workspace.id, connector.id);
+	const dashboard = await addDashboard(page, workspace.id, { title: "To-dos", sharedConnectorId: connector.id, path: "/todo" });
+
+	await page.goto(dashboardHref(workspace.slug, dashboard.slug));
+	await expect(dashboardPage.frame(page).locator("body")).toHaveText("Cannot GET /todo");
+});
+
 test("Dashboards of one Frappe site share the browser; another site's pauses the older tabs until they reload", async ({ page }) => {
 	const workspace = await createWorkspace(page, "Two sites");
 	const first = await addConnector(page, workspace.id, "Insights", FRAPPE);

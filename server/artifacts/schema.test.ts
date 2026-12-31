@@ -2,8 +2,12 @@
  * write_artifact (schema.ts): the input the model must give, the guidance it reads, and
  * the receipt the tool hands back. Writing needs nothing on the server, so it runs here.
  */
+import type { UIMessage } from "ai";
+import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_GUIDANCE, artifactTools, WRITE_ARTIFACT, writeArtifactInput } from "./schema.ts";
+import { compactionHooks } from "../tools/compaction-hooks.ts";
+import { ARTIFACT_GUIDANCE, WRITE_ARTIFACT, writeArtifactInput } from "./schema.ts";
+import { writeArtifactTool } from "./tool.ts";
 
 const valid = { id: "q3-report", kind: "document", title: "Q3 sales report", content: "# Q3" } as const;
 
@@ -23,14 +27,27 @@ describe("writeArtifactInput", () => {
 	});
 });
 
-describe("artifactTools", () => {
-	it("gives one write_artifact tool, whose receipt names the artifact but not its content", async () => {
-		const tools = artifactTools();
-		expect(Object.keys(tools)).toEqual([WRITE_ARTIFACT]);
-		const writer = tools[WRITE_ARTIFACT];
-		expect(writer.description).toMatch(/panel beside the chat/);
-		const receipt: unknown = await writer.execute?.(valid, { toolCallId: "call-1", messages: [], context: {} });
+describe("writeArtifactTool", () => {
+	it("gives a receipt that names the artifact but not its content", async () => {
+		const receipt = await Effect.runPromise(writeArtifactTool.execute!({ input: valid, config: {}, approved: false, owner: "o1", threadId: "t1", toolCallId: "c1" }));
 		expect(receipt).toEqual({ ok: true, id: "q3-report", kind: "document", title: "Q3 sales report", shown: "The person sees it in the side panel." });
+	});
+
+	it("tells the summarizer what was written, and keeps only the latest version word for word", () => {
+		const { compactTranscript, compactSummaryBlocks } = compactionHooks(() => [{ tool: writeArtifactTool }]);
+		const text = compactTranscript(WRITE_ARTIFACT, { input: valid, state: "output-available", output: { ok: true }, errorText: undefined }, 2_000);
+		expect(text).toBe("Wrote artifact q3-report (document): Q3 sales report");
+		const wrote = (content: string): UIMessage => ({
+			id: content,
+			role: "assistant",
+			parts: [{ type: "tool-write_artifact", toolCallId: content, state: "output-available", input: { ...valid, content }, output: { ok: true } }],
+		});
+		const [block, ...others] = compactSummaryBlocks([wrote("FIRST"), wrote("SECOND")], []);
+		expect(others).toEqual([]);
+		expect(block).toContain("SECOND");
+		expect(block).not.toContain("FIRST");
+		// The tail holds a newer version already.
+		expect(compactSummaryBlocks([wrote("FIRST")], [wrote("SECOND")])).toEqual([]);
 	});
 
 	it("tells the model how each kind is written", () => {

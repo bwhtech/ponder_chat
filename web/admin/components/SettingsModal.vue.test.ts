@@ -3,6 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, inject } from "vue";
 import { SETTINGS_DIRTY_KEY } from "../lib/settings-guard";
+import { settingsTab } from "../store";
 import SettingsModal from "./SettingsModal.vue";
 
 type Guard = (to: { fullPath: string }, from: { fullPath: string }) => Promise<boolean> | boolean;
@@ -70,17 +71,14 @@ vi.mock("./EmailPanel.vue", () => ({
 	default: defineComponent({
 		setup() {
 			const setDirty = inject(SETTINGS_DIRTY_KEY, null);
-			return () =>
-				h("div", [
-					"Email panel",
-					h("button", { type: "button", "data-act": "mark-dirty", onClick: () => setDirty?.("email", true) }),
-				]);
+			return () => h("div", ["Email panel", h("button", { type: "button", "data-act": "mark-dirty", onClick: () => setDirty?.("email", true) })]);
 		},
 	}),
 }));
 
 afterEach(() => {
 	mocks.guards.length = 0;
+	settingsTab.value = "general";
 	vi.clearAllMocks();
 });
 
@@ -95,6 +93,11 @@ describe("SettingsModal", () => {
 		expect(wrapper.get("dialog").attributes("data-tab")).toBe("general");
 		expect(wrapper.findAll("a").map((item) => item.text())).toEqual(["General", "Branding", "Sign-in", "Email"]);
 		expect(wrapper.findAll("article").map((panel) => panel.text())).toEqual(["General panel", "Branding panel", "Sign-in panel", "Email panel"]);
+	});
+
+	it("opens on the tab another page asked for", () => {
+		settingsTab.value = "email";
+		expect(mountModal().get("dialog").attributes("data-tab")).toBe("email");
 	});
 
 	it("closes on its Close button", async () => {

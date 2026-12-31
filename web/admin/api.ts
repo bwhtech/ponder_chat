@@ -117,6 +117,9 @@ export type DecidedRequest = Requests["decided"][number];
 export type ActivityPage = Answer<typeof admin.activity.$get>;
 export type Activity = ActivityPage["events"][number];
 
+/** The built-in Tools (server/tools/ToolRegistry.ts), with the organisation's switch and settings for each. */
+export type AdminTool = Answer<typeof admin.tools.$get>["tools"][number];
+
 export type SkillSummary = Answer<typeof admin.skills.$get>["skills"][number];
 export type SkillDetail = Answer<(typeof admin.skills)[":id"]["$get"]>;
 

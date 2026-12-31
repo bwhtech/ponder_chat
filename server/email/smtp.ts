@@ -47,6 +47,7 @@ export type SmtpConfig = {
 };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const ATTACHMENT_TIMEOUT_MS = 30_000;
 
 /**
  * Why the SMTP server did not accept the connection, credentials or message. Never holds
@@ -82,9 +83,10 @@ export function verifySmtp(config: SmtpConfig): Effect.Effect<void, SmtpError> {
 
 /** Sends one email through the configured SMTP server. */
 export function sendSmtp(config: SmtpConfig, email: Email): Effect.Effect<void, SmtpError> {
+	const endpoint = email.attachments?.length && config.timeoutMs === undefined ? { ...config, timeoutMs: ATTACHMENT_TIMEOUT_MS } : config;
 	return Effect.tryPromise({
 		try: () =>
-			withSmtpSession(config, async (session) => {
+			withSmtpSession(endpoint, async (session) => {
 				const from = sanitizeAddress(config.fromEmail);
 				const to = sanitizeAddress(email.to);
 				await authenticate(session, config);
@@ -167,7 +169,85 @@ function sanitizeUsername(username: string): string {
 	return trimmed;
 }
 
-/** Builds an RFC 5322 MIME message with base64-encoded UTF-8 parts and dot-stuffed lines. */
+const MEDIA_TYPE_FORMAT = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
+
+/** RFC 5321 allows 1,000 bytes a line, and a non-ASCII name goes out percent-encoded on one. */
+const MAX_ENCODED_FILENAME = 900;
+
+/**
+ * Strips path separators, control characters and quotes so an attachment filename cannot inject MIME headers.
+ * A name too long for its header line loses the end of its stem, never its extension.
+ */
+export function sanitizeAttachmentFilename(raw: string): string {
+	const base = raw.split(/[\\/]/).pop() ?? "";
+	const clean = base
+		.replace(/[\x00-\x1f\x7f"\\]/g, "")
+		.replace(/\p{Surrogate}/gu, "")
+		.replace(/\s+/g, " ")
+		.trim();
+	const extension = /\.[a-z0-9]{1,10}$/i.exec(clean)?.[0] ?? "";
+	const stem = [...clean.slice(0, clean.length - extension.length)].slice(0, MAX_ENCODED_FILENAME);
+	while (encodeRfc5987(stem.join("") + extension).length > MAX_ENCODED_FILENAME) stem.pop();
+	return stem.join("").trim() + extension || "attachment";
+}
+
+/** Keeps a valid `type/subtype` media type, falling back to `application/octet-stream` if malformed. */
+export function sanitizeMediaType(raw: string): string {
+	const type = raw.split(";")[0]?.trim().toLowerCase() ?? "";
+	return MEDIA_TYPE_FORMAT.test(type) ? type : "application/octet-stream";
+}
+
+function encodeRfc5987(value: string): string {
+	return encodeURIComponent(value).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function asciiFilenameFallback(filename: string): string {
+	const ascii = filename
+		.replace(/[^\x20-\x7e]/g, "_")
+		.replace(/[\\"]/g, "_")
+		.trim();
+	return ascii || "attachment";
+}
+
+function attachmentHeaders(filename: string, mediaType: string): string[] {
+	const cleanName = sanitizeAttachmentFilename(filename);
+	const cleanType = sanitizeMediaType(mediaType);
+	const fallback = asciiFilenameFallback(cleanName);
+	const nonAscii = !/^[\x20-\x7e]*$/.test(cleanName);
+	const nameParam = nonAscii ? `=?UTF-8?B?${Buffer.from(cleanName, "utf8").toString("base64")}?=` : fallback;
+	const disposition = nonAscii
+		? `Content-Disposition: attachment; filename="${fallback}";\r\n filename*=UTF-8''${encodeRfc5987(cleanName)}`
+		: `Content-Disposition: attachment; filename="${fallback}"`;
+	return [`Content-Type: ${cleanType}; name="${nameParam}"`, disposition, "Content-Transfer-Encoding: base64"];
+}
+
+function bodyPart(email: Email): { headers: string[]; body: string } {
+	if (email.html) {
+		const boundary = `ponder_${randomUUID().replace(/-/g, "")}`;
+		return {
+			headers: [`Content-Type: multipart/alternative; boundary="${boundary}"`],
+			body: [
+				`--${boundary}`,
+				"Content-Type: text/plain; charset=utf-8",
+				"Content-Transfer-Encoding: base64",
+				"",
+				base64Lines(email.text),
+				`--${boundary}`,
+				"Content-Type: text/html; charset=utf-8",
+				"Content-Transfer-Encoding: base64",
+				"",
+				base64Lines(email.html),
+				`--${boundary}--`,
+			].join("\r\n"),
+		};
+	}
+	return {
+		headers: ["Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64"],
+		body: base64Lines(email.text),
+	};
+}
+
+/** Builds an RFC 5322 MIME message with base64-encoded UTF-8 parts, optional attachments, and dot-stuffed lines. */
 export function buildMimeMessage(from: string, senderName: string, email: Email): string {
 	const domain = from.split("@")[1] || "localhost";
 	const displayName = formatDisplayName(senderName || DEFAULT_SENDER_NAME);
@@ -180,26 +260,20 @@ export function buildMimeMessage(from: string, senderName: string, email: Email)
 		"MIME-Version: 1.0",
 	];
 
+	const content = bodyPart(email);
 	let body: string;
-	if (email.html) {
-		const boundary = `ponder_${randomUUID().replace(/-/g, "")}`;
-		headers.push(`Content-Type: multipart/alternative; boundary="${boundary}"`);
-		body = [
-			`--${boundary}`,
-			"Content-Type: text/plain; charset=utf-8",
-			"Content-Transfer-Encoding: base64",
-			"",
-			base64Lines(email.text),
-			`--${boundary}`,
-			"Content-Type: text/html; charset=utf-8",
-			"Content-Transfer-Encoding: base64",
-			"",
-			base64Lines(email.html),
-			`--${boundary}--`,
-		].join("\r\n");
+	if (email.attachments?.length) {
+		const mixedBoundary = `ponder_mixed_${randomUUID().replace(/-/g, "")}`;
+		headers.push(`Content-Type: multipart/mixed; boundary="${mixedBoundary}"`);
+		const parts: string[] = [`--${mixedBoundary}`, ...content.headers, "", content.body];
+		for (const attachment of email.attachments) {
+			parts.push(`--${mixedBoundary}`, ...attachmentHeaders(attachment.filename, attachment.mediaType), "", base64BufferLines(attachment.content));
+		}
+		parts.push(`--${mixedBoundary}--`);
+		body = parts.join("\r\n");
 	} else {
-		headers.push("Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64");
-		body = base64Lines(email.text);
+		headers.push(...content.headers);
+		body = content.body;
 	}
 
 	const raw = `${headers.join("\r\n")}\r\n\r\n${body}`;
@@ -222,7 +296,11 @@ function encodeHeader(value: string): string {
 }
 
 function base64Lines(text: string): string {
-	const encoded = Buffer.from(text, "utf8").toString("base64");
+	return base64BufferLines(Buffer.from(text, "utf8"));
+}
+
+function base64BufferLines(data: Buffer): string {
+	const encoded = data.toString("base64");
 	const lines: string[] = [];
 	for (let i = 0; i < encoded.length; i += 76) lines.push(encoded.slice(i, i + 76));
 	return lines.join("\r\n");

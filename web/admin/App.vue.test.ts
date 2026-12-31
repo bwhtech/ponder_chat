@@ -186,7 +186,7 @@ describe("App", () => {
 		viewer.value = viewerOf("org");
 		Object.assign(counts, { pendingRequests: 3, invited: 2 });
 		const wrapper = mountApp();
-		expect(navLabels(wrapper, "SidebarItem")).toEqual(["Overview", "Requests", "Users", "Teams", "Skills", "Workspaces", "Activity", "Back to chat"]);
+		expect(navLabels(wrapper, "SidebarItem")).toEqual(["Overview", "Requests", "Users", "Teams", "Skills", "Tools", "Workspaces", "Activity", "Back to chat"]);
 		expect(wrapper.find('[data-stub="Badge"]').exists()).toBe(true);
 		expect(wrapper.text()).toContain("2 invited");
 		expect(mocks.refreshCounts).toHaveBeenCalledTimes(1);

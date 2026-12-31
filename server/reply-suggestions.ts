@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import { z } from "zod";
+import { ASK_USER_PART } from "../shared/ask-user.ts";
 import { isAuto } from "../shared/auto-model.ts";
 import { keptMode, latestWebChoice } from "../shared/web-mode.ts";
 import { canDisableReasoning, isMandatoryReasoningError, rememberMandatoryReasoning, utilityModelSettings } from "./openrouter/OpenRouter.ts";
@@ -256,10 +257,10 @@ export function sanitizeSuggestions(raw: readonly string[]): string[] {
 	return kept;
 }
 
-/** An approval, ask_user questions or a plan the person has yet to answer (web/message-queue.ts, waitingOnPerson). */
+/** An approval or ask_user questions the person has yet to answer (web/message-queue.ts, waitingOnPerson). */
 function waitsOnPerson(part: UIMessage["parts"][number]) {
 	if (!("state" in part)) return false;
-	return part.state === "approval-requested" || ((part.type === "tool-ask_user" || part.type === "tool-propose_plan") && part.state === "input-available");
+	return part.state === "approval-requested" || (part.type === ASK_USER_PART && part.state === "input-available");
 }
 
 function textOf(message: UIMessage) {
