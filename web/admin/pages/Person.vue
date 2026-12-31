@@ -101,6 +101,9 @@ async function giveExtra(amount: number) {
 }
 
 const days = computed<Day[]>(() => detail.value?.days ?? []);
+const pendingTeams = computed(() => detail.value?.pendingTeams ?? []);
+const pendingWorkspaces = computed(() => detail.value?.pendingWorkspaces ?? []);
+const hasPendingAccess = computed(() => pendingTeams.value.length > 0 || pendingWorkspaces.value.length > 0);
 const week = computed(() => days.value.slice(-7));
 const weekCredits = computed(() => Math.round(week.value.reduce((sum, day) => sum + day.credits, 0) * 10) / 10);
 const weekReplies = computed(() => week.value.reduce((sum, day) => sum + day.replies, 0));
@@ -205,6 +208,42 @@ const chartMotion = matchMedia("(prefers-reduced-motion: reduce)").matches ? { a
 					:description="invitedText"
 					:primary-action="{ label: 'Email the invite again', onClick: emailInvite }"
 				/>
+				<section v-if="person.status === 'invited' && hasPendingAccess" class="space-y-3" aria-labelledby="pending-access-heading">
+					<h2 id="pending-access-heading" class="text-base-semibold text-ink-gray-9">Access on sign-in</h2>
+					<ul class="divide-y divide-outline-gray-1 rounded-4 border border-outline-gray-1 bg-surface-elevation-2">
+						<li v-for="team in pendingTeams" :key="`team:${team.id}`" data-slot="pending-team">
+							<RouterLink
+								:to="`/teams/${encodeURIComponent(team.id)}`"
+								class="flex items-center gap-3 px-3 py-2.5 transition-colors duration-150 ease-out-strong hover:bg-surface-gray-2"
+							>
+								<span
+									class="flex size-6 shrink-0 items-center justify-center rounded-full bg-surface-gray-2"
+									:class="team.archived ? 'text-ink-gray-4' : 'text-ink-gray-6'"
+									aria-hidden="true"
+								>
+									<span class="lucide-users size-3.5" />
+								</span>
+								<div class="min-w-0 flex-1">
+									<p class="truncate text-base" :class="team.archived ? 'text-ink-gray-6' : 'text-ink-gray-8'">
+										{{ team.archived ? `${team.name} (archived)` : team.name }}
+									</p>
+									<p class="text-sm text-ink-gray-6">Team</p>
+								</div>
+								<Badge :label="team.role === 'admin' ? 'Team admin' : 'Member'" variant="subtle" size="sm" />
+							</RouterLink>
+						</li>
+						<li v-for="workspace in pendingWorkspaces" :key="`workspace:${workspace.id}`" class="flex items-center gap-3 px-3 py-2.5" data-slot="pending-workspace">
+							<span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6" aria-hidden="true">
+								<span class="lucide-layers size-3.5" />
+							</span>
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-base text-ink-gray-8">{{ workspace.name }}</p>
+								<p class="text-sm text-ink-gray-6">{{ workspace.orgAccess === "ask" ? "Org-wide workspace" : "Workspace" }}</p>
+							</div>
+							<Badge :label="workspace.access === 'edit' ? 'Can edit' : 'Can ask'" variant="subtle" size="sm" />
+						</li>
+					</ul>
+				</section>
 				<Alert v-if="person.status === 'banned'" theme="red" title="Banned" :description="banText" />
 
 				<div v-if="person.status !== 'invited'" class="space-y-4">

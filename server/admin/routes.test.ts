@@ -21,6 +21,7 @@ import * as PonderConfig from "../config.ts";
 import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
 import * as Accounts from "../people/Accounts.ts";
+import * as Invites from "../people/Invites.ts";
 import type { runtime } from "../runtime/runtime.ts";
 import * as Settings from "../settings/Settings.ts";
 import * as Skills from "../skills.ts";
@@ -386,7 +387,40 @@ describe("the admin API", () => {
 			install();
 			const answer = await call("POST", "/invites", { emails: [" Ana@Example.ORG "], note: " Pilot " });
 			assert.deepStrictEqual(answer, { status: 200, body: { invited: 1, notSent: [] } });
-			assert.deepStrictEqual(callsTo("invite"), [["https://chat.example.org", { emails: ["ana@example.org"], note: "Pilot", dailyCredits: null, sendEmail: false }]]);
+			assert.deepStrictEqual(callsTo("invite"), [
+				["https://chat.example.org", { emails: ["ana@example.org"], note: "Pilot", dailyCredits: null, sendEmail: false, teams: [], workspaces: [] }],
+			]);
+		});
+
+		it("passes assigned teams and workspaces, and refuses unavailable ones with 400", async () => {
+			install();
+			const answer = await call("POST", "/invites", {
+				emails: ["ana@example.org"],
+				teams: [{ id: "t1", role: "admin" }],
+				workspaces: [{ id: "w1", access: "edit" }],
+			});
+			assert.deepStrictEqual(answer, { status: 200, body: { invited: 1, notSent: [] } });
+			assert.deepStrictEqual(callsTo("invite"), [
+				[
+					"https://chat.example.org",
+					{
+						emails: ["ana@example.org"],
+						note: "",
+						dailyCredits: null,
+						sendEmail: false,
+						teams: [{ id: "t1", role: "admin" }],
+						workspaces: [{ id: "w1", access: "edit" }],
+					},
+				],
+			]);
+			assert.strictEqual((await call("POST", "/invites", { emails: ["ana@example.org"], teams: [{ id: "t1", role: "owner" }] })).status, 400);
+			assert.strictEqual((await call("POST", "/invites", { emails: ["ana@example.org"], workspaces: [{ id: "w1", access: "owner" }] })).status, 400);
+
+			install({ actions: { invite: () => Effect.fail(new Invites.AssignmentRefused({ reason: "team-unavailable" })) } });
+			assert.deepStrictEqual(await call("POST", "/invites", { emails: ["ana@example.org"], teams: [{ id: "t1", role: "member" }] }), {
+				status: 400,
+				body: { error: "One or more selected teams are archived or no longer exist." },
+			});
 		});
 
 		it("refuses an address that is not an email, and an empty list", async () => {

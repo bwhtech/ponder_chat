@@ -235,6 +235,25 @@ describe("describe", () => {
 		expect(text("share-workspace", { teams: "none" }, { teams: [{ id: "t", name: "T", access: "edit" }] }).details).toEqual(["Added the team T (can edit)"]);
 	});
 
+	it("describes workspace invites and invite joins", () => {
+		expect(text("invite-to-workspace", null, { name: "Handbook", access: "edit" })).toEqual({
+			text: "Invited them to the workspace “Handbook” (can edit)",
+			details: [],
+		});
+		expect(text("cancel-workspace-invite", { name: "Handbook" })).toEqual({
+			text: "Cancelled their invite to the workspace “Handbook”",
+			details: [],
+		});
+		expect(text("add-workspace-member", null, { name: "Handbook", access: "ask", byInvite: true })).toEqual({
+			text: "Joined the workspace “Handbook” (can ask), by invite",
+			details: [],
+		});
+		expect(text("add-workspace-member", null, { access: "edit" })).toEqual({
+			text: "Added them to a workspace (can edit)",
+			details: [],
+		});
+	});
+
 	it("describes teams", () => {
 		expect(text("create-team", null, { name: "HR" }).text).toBe("Made the team “HR”, with them as team admin");
 		expect(text("update-team", { name: "HR", description: "a" }, { name: "People", description: "b" })).toEqual({

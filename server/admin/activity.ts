@@ -51,6 +51,9 @@ export const WORKSPACE_ACTIONS = new Set([
 	"update-workspace",
 	"share-workspace",
 	"delete-workspace",
+	"invite-to-workspace",
+	"cancel-workspace-invite",
+	"add-workspace-member",
 	"add-workspace-connector",
 	"update-workspace-connector",
 	"remove-workspace-connector",
@@ -60,6 +63,9 @@ export const WORKSPACE_ACTIONS = new Set([
 ]);
 const NAMED_WORKSPACE_ACTIONS = new Set([
 	"share-workspace",
+	"invite-to-workspace",
+	"cancel-workspace-invite",
+	"add-workspace-member",
 	"add-workspace-connector",
 	"update-workspace-connector",
 	"remove-workspace-connector",

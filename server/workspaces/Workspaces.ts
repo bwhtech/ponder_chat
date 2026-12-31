@@ -19,6 +19,7 @@ import { roleFrom } from "../people/Accounts.ts";
 import { decodeRows } from "../runtime/Database.ts";
 import { TeamNotFound } from "../teams/Teams.ts";
 import { type Access, accessFrom, atLeast, canChangeOrgAccess, canDelete, canShare, type MemberAccess, type OrgAccess } from "./access.ts";
+import { migrateWorkspaceInvites } from "./invites.ts";
 import { documentStore, type DocumentSummary } from "./documents/store.ts";
 import { migrateDocuments } from "./documents/tables.ts";
 import { dashboardStore } from "./dashboards/store.ts";
@@ -251,6 +252,7 @@ const make = Effect.gen(function* () {
 				primary key (workspace_id, user_id)
 			)`;
 		yield* sql`create index if not exists workspace_members_user on workspace_members (user_id)`;
+		yield* migrateWorkspaceInvites(sql);
 		// The list's order (rows.ts): the newest made first, of the workspaces not deleted.
 		yield* sql`create index if not exists workspaces_created on workspaces (created_at desc, id desc) where deleted_at is null`;
 		// A person's pins: only theirs, and only the list reads them, by person.
@@ -588,6 +590,7 @@ const make = Effect.gen(function* () {
 				const before = yield* detail(workspaceId, actor.id, found.access, found.admin);
 				yield* sql`update workspaces set deleted_at = now(), updated_at = now() where id = ${workspaceId}`;
 				yield* sql`delete from workspace_members where workspace_id = ${workspaceId}`;
+				yield* sql`delete from workspace_invites where workspace_id = ${workspaceId}`;
 				yield* sql`delete from workspace_teams where workspace_id = ${workspaceId}`;
 				yield* sql`delete from workspace_pins where workspace_id = ${workspaceId}`;
 				// Its Dashboards and their launches, before the connectors they hold (restrict). The chats stay.
