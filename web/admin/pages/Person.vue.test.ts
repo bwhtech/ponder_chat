@@ -37,17 +37,26 @@ const kit = vi.hoisted(() => {
 			defineComponent({
 				name,
 				inheritAttrs: false,
-				setup: (_, { attrs, slots }) => () => {
-					const given = both(attrs);
-					seen.set(name, given);
-					return render(given, slots);
-				},
+				setup:
+					(_, { attrs, slots }) =>
+					() => {
+						const given = both(attrs);
+						seen.set(name, given);
+						return render(given, slots);
+					},
 			});
 		const generic = (name: string) =>
 			component(name, (attrs, slots) =>
 				h(
 					"div",
-					{ ...data(attrs), class: attrs.class, "data-stub": name, "data-route": text(attrs.route), "aria-label": text(attrs["aria-label"]), onClick: (event: Event) => invoke(attrs.onClick, event) },
+					{
+						...data(attrs),
+						class: attrs.class,
+						"data-stub": name,
+						"data-route": text(attrs.route),
+						"aria-label": text(attrs["aria-label"]),
+						onClick: (event: Event) => invoke(attrs.onClick, event),
+					},
 					[...texts(attrs), ...list(attrs.items).map((item) => h("span", { "data-item": "" }, text(item.label))), ...all(slots)],
 				),
 			);
@@ -112,7 +121,13 @@ const kit = vi.hoisted(() => {
 				action ? h("button", { "data-action": "primary", onClick: () => invoke(action.onClick) }, text(action.label)) : null,
 			]);
 		});
-		const ListRows = component("ListRows", (attrs, slots) => h("div", { "data-stub": "ListRows" }, list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? [])));
+		const ListRows = component("ListRows", (attrs, slots) =>
+			h(
+				"div",
+				{ "data-stub": "ListRows" },
+				list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? []),
+			),
+		);
 		return {
 			generic,
 			input,
@@ -223,6 +238,8 @@ function detailOf(person: Partial<Person> = {}, rest: Partial<Omit<PersonDetail,
 		models: [{ model: "gpt", credits: 30 }],
 		sessions: [{ device: "Firefox on Linux", lastUsed: "2026-12-05T10:00:00.000Z" }],
 		chats: 4,
+		pendingTeams: [],
+		pendingWorkspaces: [],
 		settings: { ...settings, defaultDailyCredits: 60 },
 		...rest,
 	};
@@ -353,6 +370,38 @@ describe("Person page", () => {
 		await flushPromises();
 		expect(w.text()).toContain("The invite doesn't expire.");
 		expect(w.text()).not.toContain(" by ");
+		expect(w.text()).not.toContain("Access on sign-in");
+	});
+
+	it("shows pending teams and workspaces for an invited person", async () => {
+		api.get.mockResolvedValue(
+			detailOf(
+				{ status: "invited", invitedBy: "Grace", joinedAt: null, lastActive: null },
+				{
+					pendingTeams: [
+						{ id: "t1", name: "Operations", role: "admin", archived: false },
+						{ id: "t2", name: "Legacy", role: "member", archived: true },
+					],
+					pendingWorkspaces: [
+						{ id: "w1", name: "Handbook", icon: null, access: "edit", orgAccess: "ask" },
+						{ id: "w2", name: "Strategy", icon: null, access: "ask", orgAccess: "none" },
+					],
+				},
+			),
+		);
+		const w = open("ada@example.com");
+		await flushPromises();
+		const text = w.text();
+		expect(text).toContain("Access on sign-in");
+		expect(text).toContain("Operations");
+		expect(text).toContain("Team admin");
+		expect(text).toContain("Legacy (archived)");
+		expect(text).toContain("Member");
+		expect(text).toContain("Handbook");
+		expect(text).toContain("Org-wide workspace");
+		expect(text).toContain("Can edit");
+		expect(text).toContain("Strategy");
+		expect(text).toContain("Can ask");
 	});
 
 	it("opens the credit dialogs, gives extra credits, and runs the menu's actions", async () => {

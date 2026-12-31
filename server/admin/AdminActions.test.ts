@@ -78,6 +78,10 @@ function world(
 		admins?: string[];
 		taken?: string[];
 		teamInvites?: Invites.CancelledTeamInvite[];
+		workspaceInvites?: Invites.CancelledWorkspaceInvite[];
+		appliedTeams?: Invites.AppliedTeamInvite[];
+		appliedWorkspaces?: Invites.AppliedWorkspaceInvite[];
+		assignmentRefused?: Invites.AssignmentRefused;
 		emailOn?: boolean;
 		microsoft?: MicrosoftStatus;
 		signedInWithMicrosoft?: boolean;
@@ -109,6 +113,7 @@ function world(
 		authCalls: [] as AuthCall[],
 		grants: [] as { user: string; credits: number; by: string }[],
 		allowed: [] as { email: string; invite: Invites.Invite | undefined }[],
+		allowedBatches: [] as { emails: ReadonlyArray<string>; invite: Invites.BatchInvite }[],
 		decisions: [] as { id: number; decision: ExtraCredits.Decision; by: string }[],
 		savedKeys: [] as string[],
 		savedLogos: [] as { theme: Branding.Theme; bytes: number; by: string }[],
@@ -169,11 +174,27 @@ function world(
 				}),
 			taken: (emails) => Effect.succeed(emails.filter((email) => (options.taken ?? []).includes(email))),
 			allow: (email, invite) => Effect.sync(() => void (state.allowed.push({ email, invite }), invited.set(email, invite?.dailyCredits ?? null))),
+			allowMany: (emails, invite) => {
+				if (options.assignmentRefused) return Effect.fail(options.assignmentRefused);
+				const taken = emails.filter((email) => (options.taken ?? []).includes(email));
+				if (taken.length) return Effect.succeed({ taken });
+				return Effect.sync(() => {
+					state.allowedBatches.push({ emails, invite });
+					for (const email of emails) {
+						state.allowed.push({ email, invite: { note: invite.note, invitedBy: invite.invitedBy, dailyCredits: invite.dailyCredits } });
+						invited.set(email, invite.dailyCredits ?? null);
+					}
+					return {
+						teams: options.appliedTeams ?? [],
+						workspaces: options.appliedWorkspaces ?? [],
+					};
+				});
+			},
 			invited: (email) => Effect.succeed(invited.has(email)),
 			disallow: (email) =>
 				Effect.sync(() => {
 					const was = invited.delete(email);
-					return { invited: was, teamInvites: options.teamInvites ?? [] };
+					return { invited: was, teamInvites: options.teamInvites ?? [], workspaceInvites: options.workspaceInvites ?? [] };
 				}),
 		}),
 		stub(Credits.Credits, {
@@ -534,6 +555,47 @@ describe("AdminActions", () => {
 			await run((actions) => actions.invite(admin, ORIGIN, { emails: ["a@example.invalid"], note: "", dailyCredits: null, sendEmail: true }));
 			assert.include(state.sent[0]?.text, "Sign in with Microsoft");
 		});
+
+		it("logs assigned teams and org-wide workspaces, keeping private workspaces out of the activity log", async () => {
+			const { state, run } = world({
+				appliedTeams: [{ team: "t1", name: "Ops", role: "admin" }],
+				appliedWorkspaces: [
+					{ workspace: "w-org", access: "edit", orgAccess: "ask" },
+					{ workspace: "w-priv", access: "ask", orgAccess: "none" },
+				],
+			});
+			const result = await run((actions) =>
+				actions.invite(admin, ORIGIN, {
+					emails: ["a@example.invalid"],
+					note: "",
+					dailyCredits: null,
+					sendEmail: false,
+					teams: [{ id: "t1", role: "admin" }],
+					workspaces: [
+						{ id: "w-org", access: "edit" },
+						{ id: "w-priv", access: "ask" },
+					],
+				}),
+			);
+			assert.deepStrictEqual(result, { invited: 1, notSent: [] });
+			assert.deepStrictEqual(
+				state.events.map((event) => [event.action, event.target, event.after]),
+				[
+					["invite", "a@example.invalid", { note: "", dailyCredits: null, emailed: false }],
+					["invite-to-team", "a@example.invalid", { team: "t1", name: "Ops", role: "admin" }],
+					["invite-to-workspace", "a@example.invalid", { workspace: "w-org", access: "edit" }],
+				],
+			);
+		});
+
+		it("passes on an unavailable team or workspace refusal without emailing or logging", async () => {
+			const { state, refusal } = world({ assignmentRefused: new Invites.AssignmentRefused({ reason: "workspace-unavailable" }) });
+			const error = await refusal((actions) =>
+				actions.invite(admin, ORIGIN, { emails: ["a@example.invalid"], note: "", dailyCredits: null, sendEmail: true, workspaces: [{ id: "w-priv", access: "ask" }] }),
+			);
+			assert.instanceOf(error, Invites.AssignmentRefused);
+			assert.deepStrictEqual([state.sent, state.events], [[], []]);
+		});
 	});
 
 	describe("sendInvite", () => {
@@ -575,6 +637,19 @@ describe("AdminActions", () => {
 			const { state, run } = world({ teamInvites });
 			await run((actions) => actions.removeInvite(admin, "a@example.invalid"));
 			assert.deepStrictEqual(state.events, [{ actor: admin, action: "cancel-team-invite", target: "a@example.invalid", before: teamInvites[0] }]);
+		});
+
+		it("logs cancelled org-wide workspace invites, never private ones", async () => {
+			const workspaceInvites = [
+				{ workspace: "w-org", access: "edit" as const, orgAccess: "ask" as const },
+				{ workspace: "w-priv", access: "ask" as const, orgAccess: "none" as const },
+			];
+			const { state, run } = world({ invited: { "a@example.invalid": null }, workspaceInvites });
+			await run((actions) => actions.removeInvite(admin, "a@example.invalid"));
+			assert.deepStrictEqual(state.events, [
+				{ actor: admin, action: "remove-invite", target: "a@example.invalid" },
+				{ actor: admin, action: "cancel-workspace-invite", target: "a@example.invalid", before: { workspace: "w-org", access: "edit" } },
+			]);
 		});
 
 		it("refuses an email that signed in already", async () => {

@@ -32,6 +32,7 @@ import * as Auth from "./Auth.ts";
 import type { MicrosoftSettings } from "./microsoft.ts";
 import * as SignInProviders from "./SignInProviders.ts";
 import { migrateTeams } from "../teams/tables.ts";
+import { migrateWorkspaceInvites } from "../workspaces/invites.ts";
 
 const run = Math.random().toString(36).slice(2, 10);
 const database = `test_microsoft_${run}`;
@@ -170,8 +171,9 @@ describe.skipIf(!base)("Sign in with Microsoft", () => {
 				// What a new account's invite is applied to (credits/Credits.ts).
 				yield* sql`create table credit_limits (user_id text primary key, daily_credits integer not null)`;
 				yield* Auth.Auth.use((auth) => auth.migrate);
-				// The teams that a new account joins (teams/joins.ts). Their workspace grants need a workspaces table.
+				// The teams and workspaces that a new account joins.
 				yield* sql`create table workspaces (id text primary key)`;
+				yield* migrateWorkspaceInvites(sql);
 				yield* migrateTeams(sql);
 			}),
 		);

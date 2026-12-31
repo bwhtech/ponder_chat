@@ -20,6 +20,8 @@ import * as Database from "../runtime/Database.ts";
 import * as Http from "../runtime/Http.ts";
 import * as Settings from "../settings/Settings.ts";
 import { migrateTeams } from "../teams/tables.ts";
+import { joinInvitedWorkspaces, migrateWorkspaceInvites } from "../workspaces/invites.ts";
+import * as AdminEvents from "../admin/AdminEvents.ts";
 import * as Accounts from "./Accounts.ts";
 import * as Invites from "./Invites.ts";
 import { migrateOnboarding, onboarding } from "./onboarding.ts";
@@ -30,7 +32,7 @@ const base = process.env.TEST_DATABASE_URL;
 const url = base && `${base}${base.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-csearch_path=${schema}`)}`;
 const fromEnv = `env-${run}@example.invalid`;
 const invitesLayer = (env: Record<string, string>) =>
-	Layer.mergeAll(Invites.layer, Accounts.layer, Credits.layer).pipe(
+	Layer.mergeAll(Invites.layer, Accounts.layer, Credits.layer, AdminEvents.layer).pipe(
 		Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Settings.layer, Notify.layer, Branding.defaults())),
 		Layer.provideMerge(Layer.mergeAll(Database.layer, Http.layer)),
 		Layer.provide(PonderConfig.layerFromEnv({ ...(url ? { DATABASE_URL: url } : {}), ...env })),
@@ -49,9 +51,28 @@ describe.skipIf(!base)("Invites", () => {
 				yield* invites.migrate;
 				yield* invites.migrate;
 				yield* Credits.Credits.use((credits) => credits.migrate);
+				yield* AdminEvents.AdminEvents.use((events) => events.migrate);
 				yield* sql`create table users (id text primary key, name text, email text, role text, "createdAt" timestamptz not null default now(), "updatedAt" timestamptz not null default now())`;
-				// disallow cancels team invites too. Their workspace grants need a workspaces table.
-				yield* sql`create table workspaces (id text primary key)`;
+				// disallow cancels team and workspace invites too.
+				yield* sql`
+					create table workspaces (
+						id text primary key,
+						org_access text not null default 'none',
+						owner_id text not null default '',
+						name text not null default '',
+						updated_at timestamptz not null default now(),
+						deleted_at timestamptz
+					)`;
+				yield* sql`
+					create table workspace_members (
+						workspace_id text not null references workspaces (id) on delete cascade,
+						user_id text not null references users (id) on delete cascade,
+						access text not null check (access in ('ask', 'edit')),
+						added_by text not null,
+						added_at timestamptz not null default now(),
+						primary key (workspace_id, user_id)
+					)`;
+				yield* migrateWorkspaceInvites(sql);
 				yield* migrateTeams(sql);
 			}),
 		);
@@ -138,11 +159,88 @@ describe.skipIf(!base)("Invites", () => {
 		it.effect("takes back an invite", () =>
 			Effect.gen(function* () {
 				const invites = yield* Invites.Invites;
-				assert.deepStrictEqual(yield* invites.disallow(ana.toUpperCase()), { invited: true, teamInvites: [] });
-				assert.deepStrictEqual(yield* invites.disallow(ana), { invited: false, teamInvites: [] });
+				assert.deepStrictEqual(yield* invites.disallow(ana.toUpperCase()), { invited: true, teamInvites: [], workspaceInvites: [] });
+				assert.deepStrictEqual(yield* invites.disallow(ana), { invited: false, teamInvites: [], workspaceInvites: [] });
 				assert.isFalse(yield* invites.isAllowed(ana));
 				assert.isFalse(yield* invites.setInviteCredits(ana, 5));
 				assert.deepStrictEqual(yield* invites.inviteCredits(ana.toLowerCase()), Option.none());
+			}),
+		);
+
+		it.effect("assigns teams and shareable workspaces on invite, refuses unavailable ones, joins on sign-in, and cleans up on cancel", () =>
+			Effect.gen(function* () {
+				const invites = yield* Invites.Invites;
+				const events = yield* AdminEvents.AdminEvents;
+				const sql = yield* PgClient.PgClient;
+				const adminId = `admin-${run}`;
+				const otherId = `other-${run}`;
+				const invitedA = `assign-a-${run}@example.invalid`;
+				const invitedB = `assign-b-${run}@example.invalid`;
+				yield* sql`insert into users (id, name, email, role) values (${adminId}, 'Admin', ${`admin-${run}@example.invalid`}, 'admin'), (${otherId}, 'Other', ${`other-${run}@example.invalid`}, 'user')`;
+				yield* sql`insert into teams (id, name, created_by, archived_at) values ('t-open', 'Ops', ${adminId}, null), ('t-arch', 'Old', ${adminId}, now())`;
+				yield* sql`
+					insert into workspaces (id, org_access, owner_id, name) values
+						('w-org', 'ask', ${otherId}, 'Handbook'),
+						('w-own', 'none', ${adminId}, 'Admin Private'),
+						('w-other', 'none', ${otherId}, 'Other Private')`;
+
+				// Refuses another person's private workspace without inviting anyone.
+				const badWs = yield* Effect.flip(invites.allowMany([invitedA], { invitedBy: adminId, workspaces: [{ id: "w-other", access: "ask" }] }));
+				assert.strictEqual(badWs._tag, "AssignmentRefused");
+				assert.strictEqual(badWs.reason, "workspace-unavailable");
+				assert.isFalse(yield* invites.invited(invitedA));
+
+				// Refuses an archived team without inviting anyone.
+				const badTeam = yield* Effect.flip(invites.allowMany([invitedA], { invitedBy: adminId, teams: [{ id: "t-arch", role: "member" }] }));
+				assert.strictEqual(badTeam._tag, "AssignmentRefused");
+				assert.strictEqual(badTeam.reason, "team-unavailable");
+				assert.isFalse(yield* invites.invited(invitedA));
+
+				// Invites two emails with active team + own private workspace + org workspace.
+				const saved = yield* invites.allowMany([invitedA, invitedB], {
+					invitedBy: adminId,
+					note: "Onboarding",
+					dailyCredits: 400,
+					teams: [{ id: "t-open", role: "admin" }],
+					workspaces: [
+						{ id: "w-org", access: "edit" },
+						{ id: "w-own", access: "ask" },
+					],
+				});
+				assert.isFalse("taken" in saved);
+				if ("taken" in saved) return;
+				assert.deepStrictEqual(saved.teams, [{ team: "t-open", name: "Ops", role: "admin" }]);
+				assert.deepStrictEqual(saved.workspaces, [
+					{ workspace: "w-org", access: "edit", orgAccess: "ask" },
+					{ workspace: "w-own", access: "ask", orgAccess: "none" },
+				]);
+
+				// First sign-in joins invited workspaces and clears pending rows, logging only org-wide ones.
+				const userAId = `user-a-${run}`;
+				yield* sql`insert into users (id, name, email, role) values (${userAId}, 'A', ${invitedA}, 'user')`;
+				yield* joinInvitedWorkspaces(sql, events, { id: userAId, email: invitedA });
+				const memberships = yield* sql<{ workspace_id: string; access: string }>`
+					select workspace_id, access from workspace_members where user_id = ${userAId} order by workspace_id`;
+				assert.deepStrictEqual(memberships, [
+					{ workspace_id: "w-org", access: "edit" },
+					{ workspace_id: "w-own", access: "ask" },
+				]);
+				const logged = yield* events.list({ people: [userAId], limit: 10 });
+				assert.deepStrictEqual(
+					logged.map((e) => [e.action, e.after]),
+					[["add-workspace-member", { workspace: "w-org", access: "edit", byInvite: true }]],
+				);
+
+				// Cancelling invitedB removes allowed_emails, team_invites, and workspace_invites.
+				const removed = yield* invites.disallow(invitedB);
+				assert.isTrue(removed.invited);
+				assert.deepStrictEqual(removed.teamInvites, [{ team: "t-open", name: "Ops", role: "admin" }]);
+				assert.deepStrictEqual(removed.workspaceInvites, [
+					{ workspace: "w-own", access: "ask", orgAccess: "none" },
+					{ workspace: "w-org", access: "edit", orgAccess: "ask" },
+				]);
+				assert.lengthOf(yield* sql`select 1 from workspace_invites where email = ${invitedB}`, 0);
+				assert.lengthOf(yield* sql`select 1 from team_invites where email = ${invitedB}`, 0);
 			}),
 		);
 
