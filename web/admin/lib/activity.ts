@@ -165,6 +165,17 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	"update-workspace": (before, after) => ({ text: `Edited ${theWorkspace(after)}`, details: workspaceChanges(before, after) }),
 	"share-workspace": (before, after) => ({ text: sharingText(before, after), details: sharingChanges(before, after) }),
 	"delete-workspace": (before) => ({ text: `Deleted ${theWorkspace(before)}`, details: [] }),
+	"invite-to-workspace": (_, after) => ({
+		text: `Invited them to ${theWorkspace(after)} (${accessName(String(after.access ?? "ask"))})`,
+		details: [],
+	}),
+	"cancel-workspace-invite": (before) => ({ text: `Cancelled their invite to ${theWorkspace(before)}`, details: [] }),
+	"add-workspace-member": (_, after) => ({
+		text: after.byInvite
+			? `Joined ${theWorkspace(after)} (${accessName(String(after.access ?? "ask"))}), by invite`
+			: `Added them to ${theWorkspace(after)} (${accessName(String(after.access ?? "ask"))})`,
+		details: [],
+	}),
 	"add-workspace-connector": (_, after) => ({
 		text: `Added ${connectorLabel(after)} to ${theWorkspace(after)}`,
 		details: typeof after.host === "string" ? [after.host] : [],

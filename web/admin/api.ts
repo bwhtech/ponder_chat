@@ -9,6 +9,8 @@ export { ApiError, unwrap } from "../api";
  * or a dialog.
  */
 export const admin = client.api.admin;
+export const workspaces = client.api.workspaces;
+export type WorkspaceOption = Answer<typeof workspaces.$get>["workspaces"][number];
 
 export type SettingsData = Answer<typeof admin.settings.$get>;
 export type Settings = Answer<typeof admin.settings.$put>;

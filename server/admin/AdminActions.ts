@@ -90,7 +90,14 @@ export class NoTool extends Schema.TaggedError<NoTool>()("NoTool", {}) {
 /** What an admin changes of a Tool: its switch, its settings, or both. */
 export type ToolChange = { enabled?: boolean; config?: ToolConfig };
 
-export type NewInvites = { emails: string[]; note: string; dailyCredits: number | null; sendEmail: boolean };
+export type NewInvites = {
+	emails: string[];
+	note: string;
+	dailyCredits: number | null;
+	sendEmail: boolean;
+	teams?: Invites.TeamAssignment[];
+	workspaces?: Invites.WorkspaceAssignment[];
+};
 /** Emails invited or with an account already, and none invited; or how many were, and those whose email was not sent. */
 export type InviteResult = { taken: string[] } | { invited: number; notSent: string[] };
 export type Ban = { userId: string; reason: string; days: number | null };
@@ -108,7 +115,7 @@ export class AdminActions extends Context.Service<
 		readonly ban: (headers: Headers, ban: Ban) => Effect.Effect<void, Auth.AuthRefused>;
 		readonly unban: (headers: Headers, userId: string) => Effect.Effect<void, Auth.AuthRefused>;
 		/** Invites these lowercase emails, none if any is taken, and emails them if asked, with links to `origin`. */
-		readonly invite: (actor: Actor, origin: string, invites: NewInvites) => Effect.Effect<InviteResult, SqlError>;
+		readonly invite: (actor: Actor, origin: string, invites: NewInvites) => Effect.Effect<InviteResult, Invites.AssignmentRefused | SqlError>;
 		/** Emails an invite again. */
 		readonly sendInvite: (actor: Actor, origin: string, email: string) => Effect.Effect<void, NoOne | Mailer.EmailNotSent | SqlError>;
 		readonly removeInvite: (actor: Actor, email: string) => Effect.Effect<void, NoOne | SignedInAlready | SqlError>;
@@ -277,13 +284,24 @@ const make = Effect.gen(function* () {
 
 	const invite = Effect.fn("AdminActions.invite")(function* (actor: Actor, origin: string, input: NewInvites) {
 		const emails = [...new Set(input.emails)];
-		const taken = yield* invites.taken(emails);
-		if (taken.length) return { taken: [...taken] } satisfies InviteResult;
-		for (const email of emails) yield* invites.allow(email, { note: input.note, invitedBy: actor.id, dailyCredits: input.dailyCredits });
+		const saved = yield* invites.allowMany(emails, {
+			note: input.note,
+			invitedBy: actor.id,
+			dailyCredits: input.dailyCredits,
+			teams: input.teams,
+			workspaces: input.workspaces,
+		});
+		if ("taken" in saved) return { taken: saved.taken } satisfies InviteResult;
 		const notSent = input.sendEmail ? yield* emailInvites(origin, emails) : [];
 		for (const email of emails) {
 			const emailed = input.sendEmail && !notSent.includes(email);
 			yield* record(actor, "invite", { target: email, after: { note: input.note, dailyCredits: input.dailyCredits, emailed } });
+			for (const { team, name, role } of saved.teams) {
+				yield* record(actor, "invite-to-team", { target: email, after: { team, name, role } });
+			}
+			for (const { workspace, access, orgAccess } of saved.workspaces) {
+				if (orgAccess !== "none") yield* record(actor, "invite-to-workspace", { target: email, after: { workspace, access } });
+			}
 		}
 		return { invited: emails.length, notSent } satisfies InviteResult;
 	});
@@ -298,9 +316,12 @@ const make = Effect.gen(function* () {
 	const removeInvite = Effect.fn("AdminActions.removeInvite")(function* (actor: Actor, email: string) {
 		if (yield* accounts.hasAccount(email)) return yield* new SignedInAlready();
 		const removed = yield* invites.disallow(email);
-		if (!removed.invited && !removed.teamInvites.length) return yield* new NoOne();
+		if (!removed.invited && !removed.teamInvites.length && !removed.workspaceInvites.length) return yield* new NoOne();
 		if (removed.invited) yield* record(actor, "remove-invite", { target: email });
 		for (const before of removed.teamInvites) yield* record(actor, "cancel-team-invite", { target: email, before });
+		for (const { workspace, access, orgAccess } of removed.workspaceInvites) {
+			if (orgAccess !== "none") yield* record(actor, "cancel-workspace-invite", { target: email, before: { workspace, access } });
+		}
 	});
 
 	const settingsPage = Effect.gen(function* () {

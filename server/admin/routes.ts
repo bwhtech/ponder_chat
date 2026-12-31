@@ -71,6 +71,14 @@ const inviteBody = z.object({
 	note: z.string().trim().max(200).default(""),
 	dailyCredits: credits.nullable().default(null),
 	sendEmail: z.boolean().default(false),
+	teams: z
+		.array(z.object({ id: z.string().min(1).max(100), role: z.enum(["member", "admin"]).default("member") }))
+		.max(100)
+		.default([]),
+	workspaces: z
+		.array(z.object({ id: z.string().min(1).max(100), access: z.enum(["ask", "edit"]).default("ask") }))
+		.max(100)
+		.default([]),
 });
 
 // The server checks the values with the skill rules (shared/skill-file.ts); this only bounds them.
@@ -260,7 +268,7 @@ export const adminApi = new Hono<Env>()
 		route(
 			c,
 			Effect.gen(function* () {
-				const detail = yield* reports((service) => service.person(c.req.param("id")));
+				const detail = yield* reports((service) => service.person(c.req.param("id"), adminOf(c)));
 				if (Option.isNone(detail)) return c.json({ error: "No one here." }, 404);
 				return c.json({ ...detail.value, settings: yield* Settings.Settings.use((settings) => settings.get) });
 			}),
@@ -363,6 +371,7 @@ export const adminApi = new Hono<Env>()
 				if ("taken" in result) return c.json({ error: `Already invited: ${result.taken.join(", ")}` }, 409);
 				return c.json({ invited: result.invited, notSent: result.notSent });
 			}),
+			{ AssignmentRefused: (error, c) => c.json({ error: error.message }, 400) },
 		),
 	)
 
