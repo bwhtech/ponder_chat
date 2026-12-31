@@ -5,13 +5,14 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue
 import type { DashboardLaunchBlockReason } from "../../shared/dashboards";
 import { dashboardsFeature } from "../account";
 import { Breadcrumbs } from "../breadcrumbs";
-import { dialog } from "../dialogs";
 import EmptyState from "../EmptyState.vue";
+import { phone } from "../phone";
 import ResizableSplitPanel from "../side-panel/ResizableSplitPanel.vue";
 import { toast } from "../toasts";
 import { authenticateWorkspaceOAuth, changeWorkspaceConnectorSettings, type WorkspaceConnector } from "./connectors";
 import DashboardChatDrawer from "./DashboardChatDrawer.vue";
-import { blockedCopy, deleteDashboard, embedTabs, frameMessage, getDashboard, launchDashboard, rememberDashboard, type WorkspaceDashboard } from "./dashboards";
+import { askDeleteDashboard, sidebarChange } from "./dashboard-actions";
+import { blockedCopy, embedTabs, frameMessage, getDashboard, launchDashboard, rememberDashboard, type WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import { peekWorkspace } from "./cache";
 import { signsInInThisTab } from "../connectors/sign-in";
@@ -21,8 +22,9 @@ import { canEdit, isGone, openingWorkspace, replaceDashboardKey, showWorkspace, 
 /**
  * A Dashboard, full width (`?w=<workspace>&d=<dashboard>`, Shell.vue): its Frappe page in a
  * frame from the embed host (docs/adr/0002), under a header with the way back to its
- * workspace, Reload, Open in Frappe, Edit and Delete for editors, and Chat, which opens the
- * workspace's chat beside it (DashboardChatDrawer.vue), closed at first.
+ * workspace, Reload, Open in Frappe, and Chat, which opens the workspace's chat beside it
+ * (DashboardChatDrawer.vue), closed at first. Editors have Edit and Delete in the sidebar's row
+ * (WorkspaceRows.vue); on a phone, where the sidebar is a sheet, the header has them too.
  *
  * Each person sees the page with their own sign-in to the Dashboard's Connector (ADR 0001). A
  * Dashboard that can't open for them says why, with the one thing that fixes it: sign in (the
@@ -256,6 +258,17 @@ async function recheck() {
 document.addEventListener("visibilitychange", recheck);
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", recheck));
 
+/** After an edit: the new title and icon, and the page again when it opens on another one now. */
+function showSaved(saved: WorkspaceDashboard) {
+	const shown = dashboard.value;
+	const moved = saved.path !== shown?.path || saved.sharedConnectorId !== shown.sharedConnectorId;
+	dashboard.value = saved;
+	if (moved) void load();
+}
+watch(sidebarChange, (change) => {
+	if (change?.edited && change.edited.id === dashboard.value?.id) showSaved(change.edited);
+});
+
 function edit() {
 	const shown = dashboard.value;
 	const id = summary.value?.id ?? detail.value?.id;
@@ -264,11 +277,7 @@ function edit() {
 		kind: "dashboard",
 		workspace: detail.value ?? { id, connectors: [] },
 		dashboard: shown,
-		onSaved: (saved) => {
-			const moved = saved.path !== shown.path || saved.sharedConnectorId !== shown.sharedConnectorId;
-			dashboard.value = saved;
-			if (moved) void load();
-		},
+		onSaved: showSaved,
 		onConnectorAdded: (connector) => {
 			if (detail.value) detail.value = { ...detail.value, connectors: [...(detail.value.connectors ?? []).filter((each) => each.id !== connector.id), connector] };
 		},
@@ -280,15 +289,7 @@ function askDelete() {
 	const id = summary.value?.id ?? detail.value?.id;
 	const slug = workspace.value?.slug ?? props.workspaceKey;
 	if (!shown || !id) return;
-	dialog.danger({
-		title: "Delete this dashboard?",
-		message: `“${shown.title}” leaves this workspace for everyone. Chats in the workspace are kept, those asked from it too.`,
-		onConfirm: async () => {
-			await deleteDashboard(id, shown.id);
-			toast.success(`Deleted “${shown.title}”`);
-			showWorkspace(slug);
-		},
-	});
+	askDeleteDashboard(id, shown, () => showWorkspace(slug));
 }
 
 const menu = computed(() => [
@@ -377,7 +378,7 @@ onBeforeUnmount(() => {
 						>
 							<span class="lucide-external-link size-4" aria-hidden="true" />
 						</a>
-						<Dropdown v-if="editable && dashboard" :options="menu" align="end">
+						<Dropdown v-if="phone && editable && dashboard" :options="menu" align="end">
 							<template #trigger>
 								<Button variant="ghost" icon="lucide-ellipsis" aria-label="Dashboard actions" class="touch-target !text-ink-gray-6" data-slot="dashboard-menu" />
 							</template>

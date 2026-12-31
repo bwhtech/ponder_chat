@@ -234,7 +234,7 @@ test("the sidebar folds a workspace's Dashboards, and the header follows the fra
 		await expect(row("Folding desk").locator('[data-slot="workspace-tree-dashboard"]')).toHaveText(["Sales"]);
 		await expect(row("No dashboards yet").locator('[data-slot="workspace-tree-toggle"]')).toHaveCount(0);
 		// A long name ends before the chevron, which always shows, and never runs under it.
-		const name = await row("Folding desk").locator('[data-slot="row-title"] .truncate').boundingBox();
+		const name = await row("Folding desk").locator('[data-slot="row-title"] .truncate').first().boundingBox();
 		const chevron = await toggle.boundingBox();
 		expect(name!.x + name!.width).toBeLessThanOrEqual(chevron!.x);
 		const plus = await page.getByRole("button", { name: "New workspace", exact: true }).locator(".lucide-plus").boundingBox();

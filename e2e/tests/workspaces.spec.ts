@@ -974,7 +974,7 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 		await row(oldest).hover();
 		await expect(menuButton(oldest)).toHaveCSS("opacity", "1");
 		await menuButton(oldest).click();
-		await expect(page.getByRole("menuitem")).toHaveText(["Pin", "Delete"]);
+		await expect(page.getByRole("menuitem")).toHaveText(["Pin", "Add dashboard", "Delete"]);
 		await expect(page).not.toHaveURL(/[?&]w=/);
 	});
 
@@ -996,7 +996,7 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 	await test.step("Unpin puts it back in the order the workspaces were made", async () => {
 		await row(oldest).hover();
 		await menuButton(oldest).click();
-		await expect(page.getByRole("menuitem")).toHaveText(["Unpin", "Delete"]);
+		await expect(page.getByRole("menuitem")).toHaveText(["Unpin", "Add dashboard", "Delete"]);
 		const unpinSaved = page.waitForResponse((response) => response.url().endsWith("/pin") && response.request().method() === "DELETE" && response.ok());
 		await page.getByRole("menuitem", { name: "Unpin" }).click();
 		await expect.poll(mine).toEqual([newest, middle, oldest]);

@@ -95,6 +95,8 @@ vi.mock("./store", async (importOriginal) => ({
 }));
 
 import { me } from "../account";
+import { phone } from "../phone";
+import { sidebarChange } from "./dashboard-actions";
 import DashboardPage from "./DashboardPage.vue";
 import { workspaces } from "./store";
 
@@ -348,8 +350,35 @@ describe("the Dashboard's chat", () => {
 	});
 });
 
-describe("Delete", () => {
-	it("asks first, then goes back to the workspace", async () => {
+describe("a change made in the sidebar", () => {
+	it("shows the new title in place, and opens the new page when that changed", async () => {
+		const page = await open();
+		const frame = () => page.get("[data-slot=dashboard-frame]").attributes("src");
+
+		sidebarChange.value = { workspaceId: "w1", edited: dashboard({ title: "Sales overview" }) };
+		await flushPromises();
+		expect(page.get("[data-stub=Breadcrumbs]").text()).toBe("EngSales overview");
+		expect(frame()).toBe(`${EMBED}/__ponder/launch?t=1`);
+
+		sidebarChange.value = { workspaceId: "w1", edited: dashboard({ path: "/app/quotation" }) };
+		await flushPromises();
+		expect(frame()).toBe(`${EMBED}/__ponder/launch?t=2`);
+	});
+});
+
+describe("Edit and Delete", () => {
+	afterEach(() => (phone.value = false));
+
+	it("are in the header only on a phone", async () => {
+		const page = await open();
+		expect(page.find("[data-option]").exists()).toBe(false);
+		phone.value = true;
+		await flushPromises();
+		expect(page.findAll("[data-option]").map((option) => option.text())).toEqual(["Edit", "Delete"]);
+	});
+
+	it("Delete asks first, then goes back to the workspace", async () => {
+		phone.value = true;
 		mocks.deleteDashboard.mockResolvedValue(undefined);
 		const page = await open();
 		await page.get("[data-option=Delete]").trigger("click");
