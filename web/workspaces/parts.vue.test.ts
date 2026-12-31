@@ -270,6 +270,16 @@ describe("SourcePage", () => {
 		expect(wrapper.text()).toContain("This page can't be shown.");
 	});
 
+	it.each([
+		[503, "Documents can't be reached right now. Try again in a moment.", "Documents can't be reached right now. Try again in a moment."],
+		[404, "Not found", "This page can't be shown. The document may have been removed."],
+	])("says why the picture did not load (%i)", async (status, answer, shown) => {
+		vi.stubGlobal("fetch", async () => Response.json({ error: answer }, { status }));
+		const wrapper = mount(SourcePage, { props: { page: page([]) } });
+		await wrapper.get("img").trigger("error");
+		await vi.waitFor(() => expect(wrapper.text()).toBe(shown));
+	});
+
 	it("drops the marks of a page that another citation replaced", async () => {
 		let finish: (marks: { x: number; y: number; w: number; h: number }[]) => void = () => undefined;
 		quoteMarks.mockReturnValueOnce(new Promise((resolve) => (finish = resolve))).mockResolvedValueOnce([]);
