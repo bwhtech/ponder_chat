@@ -115,6 +115,11 @@ watch(picked, (value) => {
 	pickerQuery.value = "";
 });
 
+// After a refusal the options load again: a picked team or workspace that is no longer one of them can only be removed.
+const isAvailable = (option: { id: string }, options: { id: string }[]) => options.some(({ id }) => id === option.id);
+const removeTeam = (id: string) => (selectedTeams.value = selectedTeams.value.filter((team) => team.id !== id));
+const removeWorkspace = (id: string) => (selectedWorkspaces.value = selectedWorkspaces.value.filter((workspace) => workspace.id !== id));
+
 const check = (on: boolean) => ({ suffix: () => (on ? h("span", { class: "lucide-check size-4 shrink-0 text-ink-gray-7" }) : null) });
 
 function teamRoleMenu(team: SelectedTeam) {
@@ -131,7 +136,7 @@ function teamRoleMenu(team: SelectedTeam) {
 		{
 			group: "Remove",
 			hideLabel: true,
-			options: [{ label: "Remove", theme: "red" as const, onClick: () => (selectedTeams.value = selectedTeams.value.filter((item) => item.id !== team.id)) }],
+			options: [{ label: "Remove", theme: "red" as const, onClick: () => removeTeam(team.id) }],
 		},
 	];
 }
@@ -154,7 +159,7 @@ function workspaceAccessMenu(workspace: SelectedWorkspace) {
 				{
 					label: "Remove",
 					theme: "red" as const,
-					onClick: () => (selectedWorkspaces.value = selectedWorkspaces.value.filter((item) => item.id !== workspace.id)),
+					onClick: () => removeWorkspace(workspace.id),
 				},
 			],
 		},
@@ -255,10 +260,20 @@ async function invite() {
 							<span class="lucide-users size-3" />
 						</span>
 						<div class="min-w-0 flex-1 text-sm sm:flex sm:items-baseline sm:gap-1.5">
-							<p class="truncate text-ink-gray-8">{{ team.name }}</p>
-							<p class="truncate text-xs text-ink-gray-6 sm:text-sm">Team</p>
+							<p class="truncate" :class="isAvailable(team, availableTeams) ? 'text-ink-gray-8' : 'text-ink-gray-6'">{{ team.name }}</p>
+							<p v-if="isAvailable(team, availableTeams)" class="truncate text-xs text-ink-gray-6 sm:text-sm">Team</p>
+							<p v-else class="truncate text-xs text-ink-red-6 sm:text-sm">Archived or deleted</p>
 						</div>
-						<Dropdown :options="teamRoleMenu(team)" align="end">
+						<Button
+							v-if="!isAvailable(team, availableTeams)"
+							variant="ghost"
+							class="touch-target shrink-0 !text-ink-gray-6 sm:w-32 sm:!justify-start"
+							:aria-label="`Remove ${team.name}`"
+							@click="removeTeam(team.id)"
+						>
+							Remove
+						</Button>
+						<Dropdown v-else :options="teamRoleMenu(team)" align="end">
 							<Button
 								variant="ghost"
 								class="touch-target shrink-0 sm:w-32 sm:!justify-between"
@@ -275,10 +290,22 @@ async function invite() {
 							<span class="lucide-layers size-3" />
 						</span>
 						<div class="min-w-0 flex-1 text-sm sm:flex sm:items-baseline sm:gap-1.5">
-							<p class="truncate text-ink-gray-8">{{ workspace.name }}</p>
-							<p class="truncate text-xs text-ink-gray-6 sm:text-sm">{{ workspace.orgAccess === "ask" ? "Org-wide" : "Workspace" }}</p>
+							<p class="truncate" :class="isAvailable(workspace, availableWorkspaces) ? 'text-ink-gray-8' : 'text-ink-gray-6'">{{ workspace.name }}</p>
+							<p v-if="isAvailable(workspace, availableWorkspaces)" class="truncate text-xs text-ink-gray-6 sm:text-sm">
+								{{ workspace.orgAccess === "ask" ? "Org-wide" : "Workspace" }}
+							</p>
+							<p v-else class="truncate text-xs text-ink-red-6 sm:text-sm">Can no longer be shared</p>
 						</div>
-						<Dropdown :options="workspaceAccessMenu(workspace)" align="end">
+						<Button
+							v-if="!isAvailable(workspace, availableWorkspaces)"
+							variant="ghost"
+							class="touch-target shrink-0 !text-ink-gray-6 sm:w-32 sm:!justify-start"
+							:aria-label="`Remove ${workspace.name}`"
+							@click="removeWorkspace(workspace.id)"
+						>
+							Remove
+						</Button>
+						<Dropdown v-else :options="workspaceAccessMenu(workspace)" align="end">
 							<Button
 								variant="ghost"
 								class="touch-target shrink-0 sm:w-32 sm:!justify-between"
