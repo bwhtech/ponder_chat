@@ -2,6 +2,8 @@ import type { WebChoice } from "../shared/web-mode";
 import type { FileUIPart, UIMessage } from "ai";
 import { computed, reactive, ref, watch, type Ref } from "vue";
 import { citationLabel, type Citation } from "./cite/citations";
+import { toolOfPart } from "./tool-lines";
+import { closeOpenCalls as closeCalls, type OpenCall } from "../shared/open-calls";
 
 /** A message the person wrote while the agent was working, with its uploaded files. */
 export interface Queued {
@@ -52,7 +54,11 @@ export function useMessageQueue(threadId: string, options: QueueOptions) {
 	/** The id of the queued message the person is editing. */
 	const editing = ref<string | null>(null);
 	const items = computed(() =>
-		queue.map((item) => ({ id: item.id, text: item.text || [...item.skills.map((name) => `$${name}`), ...item.citations.map((citation) => `“${citationLabel(citation)}”`)].join(" "), files: item.files.length })),
+		queue.map((item) => ({
+			id: item.id,
+			text: item.text || [...item.skills.map((name) => `$${name}`), ...item.citations.map((citation) => `“${citationLabel(citation)}”`)].join(" "),
+			files: item.files.length,
+		})),
 	);
 
 	/** While a reply is on its way, the message waits; otherwise it goes out now. */
@@ -107,15 +113,18 @@ export function useMessageQueue(threadId: string, options: QueueOptions) {
 	return { items, editing, send, steer, stop, remove, update, reorder };
 }
 
-/** The agent is waiting on the person: an approval, ask_user questions or a plan in its last message. */
+/** The agent is waiting on the person: an approval or ask_user questions in its last message. */
 export function waitingOnPerson(messages: UIMessage[]) {
 	const last = messages[messages.length - 1];
 	if (last?.role !== "assistant") return false;
 	return last.parts.some((part) => {
 		if (!("state" in part)) return false;
-		if (part.state === "approval-requested") return true;
-		return (part.type === "tool-ask_user" || part.type === "tool-propose_plan") && part.state === "input-available";
+		const kind = openCallOf(part.type);
+		return (part.state === "approval-requested" && kind !== "ignore") || (part.state === "input-available" && kind === "question");
 	});
 }
 
-export { closeOpenCalls } from "../shared/open-calls";
+const openCallOf = (type: string): OpenCall => toolOfPart({ type })?.openCall ?? "standard";
+
+/** Closes what the last reply left open, before a new message goes out (shared/open-calls.ts). */
+export const closeOpenCalls = (messages: UIMessage[]) => closeCalls(messages, openCallOf);

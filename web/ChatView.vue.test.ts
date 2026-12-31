@@ -407,6 +407,7 @@ const {
 			MessageCopyAction: slotted("MessageCopyAction"),
 			MessageEdit: slotted("MessageEdit"),
 			MessageParts,
+			NamedPages: slotted("NamedPages"),
 			ReplyFeedback,
 			SkillChip,
 			SkillMenu,
@@ -579,7 +580,9 @@ vi.mock("./transcript-parts", () => ({
 	MessageCopyAction: transcriptStubs.MessageCopyAction,
 	MessageEdit: transcriptStubs.MessageEdit,
 	MessageParts: transcriptStubs.MessageParts,
+	NamedPages: transcriptStubs.NamedPages,
 	ReplyFeedback: transcriptStubs.ReplyFeedback,
+	ReplySourcesButton: { render: () => null },
 	SkillChip: transcriptStubs.SkillChip,
 	ToolContext: transcriptStubs.ToolContext,
 	transcriptReady,
@@ -940,6 +943,20 @@ describe("ChatView", () => {
 		await vi.advanceTimersByTimeAsync(600);
 		expect((await retryPromise).status).toBe(200);
 		vi.useRealTimers();
+
+		// From the second failure on, the page says that it cannot reach the server.
+		vi.useFakeTimers();
+		fetchMock.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(new Response("ok"));
+		const reconnecting = opts.transport.options.fetch("/api/chat/stream");
+		await vi.advanceTimersByTimeAsync(400);
+		expect(wrapper.html()).not.toContain("reach the server");
+		await vi.advanceTimersByTimeAsync(200);
+		expect(wrapper.html()).toContain("Can’t reach the server. Trying again");
+		await vi.advanceTimersByTimeAsync(1_000);
+		await reconnecting;
+		vi.useRealTimers();
+		await nextTick();
+		expect(wrapper.html()).not.toContain("reach the server");
 
 		const ac = new AbortController();
 		ac.abort();

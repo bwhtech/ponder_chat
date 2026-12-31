@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AUTO_MODEL_ID } from "../../shared/auto-model.ts";
 import { describeRule, type ScheduleRule, type ScheduleRunStatus, type SchedulePreview } from "../../shared/schedules.ts";
+import { Settings } from "../settings/Settings.ts";
 import { nextRunFromNow } from "./rule.ts";
 import { Schedules } from "./Schedules.ts";
 import type { CreateScheduleInput } from "./tools.ts";
@@ -28,11 +29,12 @@ export type ChatSchedule = {
 	latestRunStatus: ScheduleRunStatus | null;
 };
 
-/** The zone a new Schedule runs in: the one the model gave, the person's saved zone, or UTC. */
+/** The zone a new Schedule runs in: the one the model gave, the person's saved zone, or the app's. */
 const zoneFor = Effect.fn("Schedules.zoneFor")(function* (owner: string, given: string | undefined) {
 	if (given) return { timezone: given, timezoneSource: "given" as const };
 	const saved = yield* Schedules.use((schedules) => schedules.userTimezone(owner));
-	return Option.isSome(saved) ? { timezone: saved.value, timezoneSource: "saved" as const } : { timezone: "UTC", timezoneSource: "fallback" as const };
+	if (Option.isSome(saved)) return { timezone: saved.value, timezoneSource: "saved" as const };
+	return { timezone: (yield* Settings.use((settings) => settings.get)).timezone, timezoneSource: "fallback" as const };
 });
 
 /** What create_schedule would save, for its approval card: the zone and the next run. */

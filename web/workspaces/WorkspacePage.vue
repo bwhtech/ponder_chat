@@ -2,7 +2,6 @@
 import { Button, Skeleton } from "frappe-ui";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { dashboardsFeature } from "../account";
-import { dialog } from "../dialogs";
 import EmptyState from "../EmptyState.vue";
 import { phone } from "../phone";
 import { closePanel, viewWorkspaceChats, viewWorkspaceSources } from "../side-panel/panel";
@@ -10,6 +9,7 @@ import { toast } from "../toasts";
 import { useThreads, useWorkspaceThreads } from "../threads";
 import { forgetWorkspace, peekWorkspace, writeWorkspace } from "./cache";
 import { rememberWorkspaceConnectors, type WorkspaceConnector } from "./connectors";
+import { sidebarChange } from "./dashboard-actions";
 import type { WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import type { WorkspaceDocument } from "./documents";
@@ -24,7 +24,6 @@ import WorkspaceHeading from "./WorkspaceHeading.vue";
 import WorkspaceSkeleton from "./WorkspaceSkeleton.vue";
 import {
 	canEdit,
-	deleteWorkspace,
 	fetchWorkspace,
 	isGone,
 	isShared,
@@ -54,7 +53,7 @@ import {
 const props = defineProps<{ slugOrId: string }>();
 const emit = defineEmits<{ openChat: [id: string]; ask: [message: FirstMessage]; deleted: []; newChat: [] }>();
 
-const { refresh: refreshThreads, listLoaded: sidebarListLoaded } = useThreads();
+const { listLoaded: sidebarListLoaded } = useThreads();
 const detail = shallowRef<WorkspaceDetail>();
 const missing = ref(false);
 const loadError = ref("");
@@ -341,6 +340,13 @@ function dashboardsChanged(dashboards: WorkspaceDashboard[]) {
 	detail.value = { ...detail.value, dashboards };
 }
 
+// A Dashboard or Connector added, changed or removed from the sidebar's menus.
+watch(sidebarChange, (change) => {
+	if (!change || change.workspaceId !== detail.value?.id) return;
+	changes++;
+	void readAgain();
+});
+
 async function updateHeading(change: { name: string } | { icon: string | null }) {
 	const before = detail.value;
 	if (!before) return;
@@ -376,21 +382,6 @@ function savedHere(saved: WorkspaceDetail) {
 	changes++;
 	detail.value = saved;
 }
-
-function askDelete() {
-	const workspace = detail.value;
-	if (!workspace) return;
-	dialog.danger({
-		title: "Delete this workspace?",
-		message: `“${workspace.name}”, its instructions and its sources will be deleted. Chats in it are kept.`,
-		onConfirm: async () => {
-			await deleteWorkspace(workspace.id);
-			void refreshThreads();
-			toast.success(`Deleted “${workspace.name}”`);
-			emit("deleted");
-		},
-	});
-}
 </script>
 
 <template>
@@ -407,17 +398,13 @@ function askDelete() {
 				@rename="updateHeading({ name: $event })"
 				@icon="updateHeading({ icon: $event })"
 				@share="share"
-				@delete="askDelete"
 			/>
 			<div v-else class="flex min-w-0 flex-1 items-center justify-between gap-2">
 				<div class="flex min-w-0 items-center gap-2">
 					<Skeleton class="size-6 shrink-0 rounded-4" />
 					<Skeleton class="h-4 w-44 max-w-full rounded-4" />
 				</div>
-				<div class="hidden shrink-0 items-center gap-1 sm:flex">
-					<Skeleton class="h-7 w-14 rounded-full" />
-					<Skeleton class="size-7 rounded-4" />
-				</div>
+				<Skeleton class="hidden h-7 w-14 shrink-0 rounded-full sm:block" />
 			</div>
 			<slot name="end" />
 		</div>

@@ -109,7 +109,6 @@ vi.mock("./loop.ts", () => ({
 	},
 }));
 
-
 beforeEach(() => {
 	fakes.asked.length = 0;
 	fakes.loopThrows = undefined;
@@ -120,7 +119,16 @@ beforeEach(() => {
 });
 
 const asked = (name: string) => fakes.asked.filter((each) => each[0] === name).map((each) => each.slice(1));
-const turn: ChatTurn = { threadId: "t1", owner: "p1", model: { id: "test/model", name: "Test Model" }, python: false, today: "2026-12-06", maxSteps: 8, continued: null, web: "search" };
+const turn: ChatTurn = {
+	threadId: "t1",
+	owner: "p1",
+	model: { id: "test/model", name: "Test Model" },
+	python: false,
+	today: "2026-12-06",
+	maxSteps: 8,
+	continued: null,
+	web: "search",
+};
 
 describe("chatTurn", () => {
 	it("reads the turn's context, runs the reply, ends its stream and saves it", async () => {
@@ -137,7 +145,15 @@ describe("chatTurn", () => {
 	it("sends deep research to its own model, in one call, and a carried-on reply to the model that answered it", async () => {
 		await chatTurn({ ...turn, web: "research", workspaceId: "w1", functionId: "scheduled-chat" });
 		const [research] = asked("runReply");
-		assert.deepStrictEqual(research?.[0], { runId: "wrun_CHAT", threadId: "t1", owner: "p1", modelId: "perplexity/sonar-deep-research", instructions: "You are Ponder.", research: true, functionId: "scheduled-chat" });
+		assert.deepStrictEqual(research?.[0], {
+			runId: "wrun_CHAT",
+			threadId: "t1",
+			owner: "p1",
+			modelId: "perplexity/sonar-deep-research",
+			instructions: "You are Ponder.",
+			research: true,
+			functionId: "scheduled-chat",
+		});
 		assert.strictEqual(research?.[2], 1);
 
 		fakes.asked.length = 0;
@@ -207,7 +223,7 @@ describe("WorkflowRuns", () => {
 		}).pipe(Effect.provide(WorkflowRuns.layer)),
 	);
 
-	it.effect("gives a run's status, \"gone\" for a run the runtime does not have, and dies on another failure", () =>
+	it.effect('gives a run\'s status, "gone" for a run the runtime does not have, and dies on another failure', () =>
 		Effect.gen(function* () {
 			const runs = yield* runsOf;
 			fakes.runs.set("wrun_done", { status: async () => "completed" });
@@ -271,10 +287,20 @@ function written(text: string, { open = false } = {}) {
 	});
 	return Object.assign(stream, { getTailIndex: async () => parts.length - 1 }) as WorkflowReadableStream<ModelCallStreamPart>;
 }
-const empty = () => Object.assign(new ReadableStream<ModelCallStreamPart>({ start: (controller) => controller.close() }), { getTailIndex: async () => -1 }) as WorkflowReadableStream<ModelCallStreamPart>;
+const empty = () =>
+	Object.assign(new ReadableStream<ModelCallStreamPart>({ start: (controller) => controller.close() }), {
+		getTailIndex: async () => -1,
+	}) as WorkflowReadableStream<ModelCallStreamPart>;
 
 /** reply.ts's world: the thread, what each run wrote, and what was saved, finished and remembered. */
-function replyWorld({ messages = [] as UIMessage[], streams = {} as Record<string, () => WorkflowReadableStream<ModelCallStreamPart>>, schedule = false, updated = true, superseded = false, settleFails = false } = {}) {
+function replyWorld({
+	messages = [] as UIMessage[],
+	streams = {} as Record<string, () => WorkflowReadableStream<ModelCallStreamPart>>,
+	schedule = false,
+	updated = true,
+	superseded = false,
+	settleFails = false,
+} = {}) {
 	const saved: UIMessage[][] = [];
 	const finished: unknown[][] = [];
 	const remembered: UIMessage[][] = [];
@@ -343,7 +369,10 @@ describe("the reply's stream and save (reply.ts)", () => {
 		return Effect.gen(function* () {
 			yield* Reply.saveReply("t1", "p1", "wrun_a", "test/model");
 			const [thread] = world.saved;
-			assert.deepStrictEqual(thread?.map((message) => message.id), ["u1", "msg-wrun_a"]);
+			assert.deepStrictEqual(
+				thread?.map((message) => message.id),
+				["u1", "msg-wrun_a"],
+			);
 			assert.strictEqual(textOf(thread?.[1]), "Hello there");
 			assert.lengthOf(world.remembered, 1);
 			assert.deepStrictEqual(world.finished, [["t1", "wrun_a", "test/model", { cancelled: false, failed: false, continued: null }]]);
@@ -355,7 +384,10 @@ describe("the reply's stream and save (reply.ts)", () => {
 			const before: UIMessage = { id: "msg-wrun_a", role: "assistant", parts: [{ type: "text", text: "old" }] };
 			const schedule = replyWorld({ messages: [person("u1", "Hi"), before], streams: { wrun_a: () => written("new") }, schedule: true });
 			yield* Reply.saveReply("t1", "p1", "wrun_a", "test/model", { cancelled: true }).pipe(Effect.provide(schedule.layer));
-			assert.deepStrictEqual(schedule.saved[0]?.map((message) => message.id), ["u1", "msg-wrun_a"]);
+			assert.deepStrictEqual(
+				schedule.saved[0]?.map((message) => message.id),
+				["u1", "msg-wrun_a"],
+			);
 			assert.strictEqual(textOf(schedule.saved[0]?.[1]), "new");
 			assert.lengthOf(schedule.remembered, 0);
 			assert.deepStrictEqual(schedule.finished[0]?.[3], { cancelled: true, failed: false, continued: null });
@@ -369,7 +401,11 @@ describe("the reply's stream and save (reply.ts)", () => {
 	);
 
 	it.effect("carries on the reply an approval answered, from the parts it had before the run", () => {
-		const asking: UIMessage = { id: "m1", role: "assistant", parts: [{ type: "step-start" }, { type: "text", text: "Before. ", state: "done" }, { type: "text", text: "Dropped.", state: "done" }] };
+		const asking: UIMessage = {
+			id: "m1",
+			role: "assistant",
+			parts: [{ type: "step-start" }, { type: "text", text: "Before. ", state: "done" }, { type: "text", text: "Dropped.", state: "done" }],
+		};
 		const world = replyWorld({ messages: [person("u1", "Do it"), asking], streams: { wrun_b: () => written("After.") } });
 		return Effect.gen(function* () {
 			const continued = { messageId: "m1", baseParts: 2 };
@@ -471,7 +507,15 @@ describe.skipIf(!base)("ThreadRuns and ApprovalUses on Postgres", () => {
 				yield* runs.setActive(id, run(2), "test/model", { messageId: "m1", baseParts: 3 });
 				yield* runs.setActive(id, run(1), "old/model");
 				const active = Option.getOrThrow(yield* runs.active(id));
-				assert.deepStrictEqual(active, { threadId: id, runId: run(2), model: "test/model", finished: false, cancelled: false, failed: false, continued: { messageId: "m1", baseParts: 3 } });
+				assert.deepStrictEqual(active, {
+					threadId: id,
+					runId: run(2),
+					model: "test/model",
+					finished: false,
+					cancelled: false,
+					failed: false,
+					continued: { messageId: "m1", baseParts: 3 },
+				});
 				assert.deepStrictEqual(Option.getOrThrow(yield* runs.latest(run(2))), active);
 				assert.isTrue(Option.isNone(yield* runs.latest(run(1))));
 				assert.isTrue(yield* runs.superseded(id, run(1)));
@@ -511,6 +555,27 @@ describe.skipIf(!base)("ThreadRuns and ApprovalUses on Postgres", () => {
 
 				yield* runs.forget(id);
 				assert.isTrue(Option.isNone(yield* runs.latest(id)));
+				assert.lengthOf(yield* sql`select 1 from thread_workflow_runs where thread_id = ${id}`, 0);
+			}),
+		);
+
+		it.effect("records every run of a thread in thread_workflow_runs, not just the latest", () =>
+			Effect.gen(function* () {
+				const sql = yield* PgClient.PgClient;
+				const runs = yield* ThreadRuns.ThreadRuns;
+				const id = thread("all-runs");
+				yield* sql`insert into threads (id, owner) values (${id}, ${`p-${tag}`})`;
+				yield* runs.setActive(id, run(20), "test/model");
+				yield* runs.finish(id, run(20), "test/model");
+				yield* runs.setActive(id, run(21), "test/model");
+				yield* runs.finish(id, run(21), "test/model");
+				const rows = yield* sql<{ run_id: string }>`select run_id from thread_workflow_runs where thread_id = ${id} order by run_id`;
+				assert.deepStrictEqual(
+					rows.map((row) => row.run_id),
+					[run(20), run(21)],
+				);
+				yield* runs.forget(id);
+				assert.lengthOf(yield* sql`select 1 from thread_workflow_runs where thread_id = ${id}`, 0);
 			}),
 		);
 
@@ -537,11 +602,30 @@ describe.skipIf(!base)("ThreadRuns and ApprovalUses on Postgres", () => {
 				const runs = yield* ThreadRuns.ThreadRuns;
 				const order: string[] = [];
 				const gate = yield* Deferred.make<void>();
-				const first = yield* runs.withLock("a", Effect.andThen(Effect.sync(() => order.push("a1")), Deferred.await(gate))).pipe(Effect.forkChild);
+				const first = yield* runs
+					.withLock(
+						"a",
+						Effect.andThen(
+							Effect.sync(() => order.push("a1")),
+							Deferred.await(gate),
+						),
+					)
+					.pipe(Effect.forkChild);
 				yield* Effect.yieldNow;
-				const second = yield* runs.withLock("a", Effect.sync(() => order.push("a2"))).pipe(Effect.forkChild);
-				yield* runs.withLock("b", Effect.sync(() => order.push("b1")));
-				yield* runs.withPersonLock("p", Effect.sync(() => order.push("p1")));
+				const second = yield* runs
+					.withLock(
+						"a",
+						Effect.sync(() => order.push("a2")),
+					)
+					.pipe(Effect.forkChild);
+				yield* runs.withLock(
+					"b",
+					Effect.sync(() => order.push("b1")),
+				);
+				yield* runs.withPersonLock(
+					"p",
+					Effect.sync(() => order.push("p1")),
+				);
 				assert.deepStrictEqual(order, ["a1", "b1", "p1"]);
 				yield* Deferred.succeed(gate, undefined);
 				yield* Fiber.join(first);
@@ -561,15 +645,24 @@ describe.skipIf(!base)("ThreadRuns and ApprovalUses on Postgres", () => {
 				assert.isTrue(yield* uses.use(id, [a]));
 				// b is new but a was used: neither is recorded.
 				assert.isFalse(yield* uses.use(id, [b, a]));
-				const rows = (yield* sql`select approval_id, run_id from approval_uses where thread_id = ${id} order by approval_id`) as ReadonlyArray<{ approval_id: string; run_id: string | null }>;
-				assert.deepStrictEqual(rows.map((row) => row.approval_id), ["ap-a"]);
+				const rows = (yield* sql`select approval_id, run_id from approval_uses where thread_id = ${id} order by approval_id`) as ReadonlyArray<{
+					approval_id: string;
+					run_id: string | null;
+				}>;
+				assert.deepStrictEqual(
+					rows.map((row) => row.approval_id),
+					["ap-a"],
+				);
 
 				yield* uses.usedBy(id, [a], "wrun_x");
 				assert.isTrue(yield* uses.use(id, [b, c]));
 				// The run for b and c could not start: they can be sent again. a has its run, so it stays.
 				yield* uses.release(id, [a, b, c]);
 				const left = (yield* sql`select approval_id, run_id from approval_uses where thread_id = ${id}`) as ReadonlyArray<{ approval_id: string; run_id: string | null }>;
-				assert.deepStrictEqual(left.map((row) => [row.approval_id, row.run_id]), [["ap-a", "wrun_x"]]);
+				assert.deepStrictEqual(
+					left.map((row) => [row.approval_id, row.run_id]),
+					[["ap-a", "wrun_x"]],
+				);
 				assert.isTrue(yield* uses.use(id, [b]));
 
 				yield* uses.forget(id);

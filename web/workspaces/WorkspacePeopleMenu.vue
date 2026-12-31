@@ -85,9 +85,18 @@ const triggerLabel = computed(() => {
 	return `Shared with ${count(totalCount.value)}`;
 });
 
+let sharesOnceGone = false;
 function openShare() {
 	open.value = false;
-	emit("share");
+	if (props.phone) sharesOnceGone = true;
+	else emit("share");
+}
+
+/** The phone's sheet puts focus back on the page just after it has left. In an open Share, that would close its search, so Share opens after it. */
+function onSheetGone() {
+	if (!sharesOnceGone) return;
+	sharesOnceGone = false;
+	setTimeout(() => emit("share"));
 }
 </script>
 
@@ -221,7 +230,7 @@ function openShare() {
 		</button>
 
 		<BottomSheet v-model:open="open" :title="shared ? 'Shared with' : 'Private to you'">
-			<div class="space-y-3 px-3 pb-6" data-slot="workspace-sharing">
+			<div class="space-y-3 px-3 pb-6" data-slot="workspace-sharing" @vue:unmounted="onSheetGone">
 				<ul class="divide-y divide-outline-gray-1">
 					<li v-for="entry in entries" :key="entry.key" class="flex h-11 items-center gap-2.5">
 						<span v-if="entry.kind === 'org'" class="flex size-6 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6" aria-hidden="true">

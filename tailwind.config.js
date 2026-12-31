@@ -48,9 +48,12 @@ const pose = plugin(({ addVariant }) =>
  */
 const canHover = plugin(({ addVariant }) => addVariant("can-hover", "@media (hover: hover) and (pointer: fine)"));
 
+/** `keyboard-focus:`, for a button that gets focus back from a menu: no ring after a click (web/last-input.ts). */
+const keyboardFocus = plugin(({ addVariant }) => addVariant("keyboard-focus", ":root:not([data-last-input=pointer]) &:focus-visible"));
+
 /** @type {import('tailwindcss').Config} */
 export default {
 	presets: [preset],
 	content: chatOnly ? chatContent : [...content, ...aiElements, `${here}web/**/*.{html,vue,ts}`, `!${here}web/**/*.test.ts`],
-	plugins: [pose, canHover],
+	plugins: [pose, canHover, keyboardFocus],
 };

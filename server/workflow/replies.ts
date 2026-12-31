@@ -131,6 +131,9 @@ export class AccountDisabled extends Schema.TaggedError<AccountDisabled>()("Acco
  */
 const MAX_REPLIES_IN_FLIGHT = 3;
 
+/** The day in the zone: "Mon, Dec 28, 2026". */
+const dayIn = (millis: number, timeZone: string) => new Date(millis).toLocaleDateString("en-US", { timeZone, weekday: "short", year: "numeric", month: "short", day: "numeric" });
+
 export type StartInput = {
 	threadId: string;
 	owner: string;
@@ -157,6 +160,8 @@ export type UnattendedInput = {
 	workspaceId: string | null;
 	/** The id of the prompt's message. */
 	messageId: string;
+	/** The Schedule's zone. */
+	timezone: string;
 };
 
 export class Replies extends Context.Service<
@@ -259,6 +264,7 @@ const make = Effect.gen(function* () {
 	const pythonStates = yield* PythonState.PythonState;
 	const workspaces = yield* Workspaces.Workspaces;
 	const dashboards = yield* Dashboards.Dashboards;
+	const settings = yield* Settings.Settings;
 	const sql = yield* PgClient.PgClient;
 	// Work that the request does not wait for (a thread's title) runs here, and stops with the runtime.
 	const scope = yield* Effect.scope;
@@ -324,7 +330,7 @@ const make = Effect.gen(function* () {
 	 * answers again, and a signal to load the thread as it is saved (THREAD_CHANGED).
 	 */
 	const answeredAgain = Effect.fnUntraced(function* (threadId: string, owner: string, asked: UIMessage, answers: Answer[]) {
-		yield* Effect.logWarning(`replies: thread ${threadId} answered approvals that were used already or are not asked; nothing runs`);
+		yield* Effect.logWarning(`replies: thread ${threadId} answered approvals or questions that were used already or are not asked; nothing runs`);
 		let [messages, latestOpt] = yield* Effect.all([threads.load(threadId), runs.latest(threadId)], { concurrency: "unbounded" });
 		const latest = Option.getOrUndefined(latestOpt);
 		if (!latest || latest.finished) {
@@ -414,13 +420,15 @@ const make = Effect.gen(function* () {
 			// Under Auto, a reply carried on after an approval goes back to the model that wrote it.
 			const answeredBy = continued && isAuto(model.id) ? Option.getOrUndefined(yield* router.lastAnsweringModel(threadId)) : undefined;
 			// Set here, so the prompt does not read the clock inside the workflow (chat.ts).
-			const today = new Date(yield* Clock.currentTimeMillis).toDateString();
+			const { timezone } = yield* settings.get;
+			const today = dayIn(yield* Clock.currentTimeMillis, timezone);
 			return yield* workflow.start({
 				threadId,
 				owner,
 				model: { id: model.id, name: model.name },
 				python,
 				today,
+				timezone,
 				maxSteps: config.maxSteps,
 				continued,
 				answeredBy,
@@ -535,13 +543,14 @@ const make = Effect.gen(function* () {
 							.withTransaction(Effect.andThen(workspaces.admit(owner, workspaceId, "ask"), threads.createScheduled(thread)))
 							.pipe(Effect.catchTags({ WorkspaceRefused: () => new Workspaces.WorkspaceNotFound({ workspaceId }) }));
 					} else yield* threads.createScheduled(thread);
-					const today = new Date(checkedAt).toDateString();
+					const today = dayIn(checkedAt, input.timezone);
 					const runId = yield* workflow.start({
 						threadId,
 						owner,
 						model: { id: model.id, name: model.name },
 						python,
 						today,
+						timezone: input.timezone,
 						maxSteps: config.maxSteps,
 						continued: null,
 						...(workspaceId && { workspaceId }),
@@ -559,6 +568,7 @@ const make = Effect.gen(function* () {
 	const follow = Effect.fn("Replies.follow")(function* (id: string, owner: string, uiStartIndex: number = 0) {
 		const run = Option.getOrUndefined(yield* runs.latest(id));
 		if (!run || !(yield* mayUse(run.threadId, owner))) return Option.none<Reply>();
+		if (run.finished && (yield* workflow.status(run.runId)) === "gone") return Option.none<Reply>();
 		const stream = yield* provided(replyStream(run.runId, run.model, { uiStartIndex, untilTail: run.cancelled || run.failed, continued: run.continued })).pipe(
 			inReplyTrace(run.runId),
 		);
@@ -712,7 +722,7 @@ function replyOf(run: ThreadRun | undefined) {
 	return run && (run.continued?.messageId ?? messageIdFor(run.runId));
 }
 
-/** A thread that ends on an assistant message carries on that message (an approval was answered). */
+/** A thread that ends on an assistant message carries on that message (an approval or questions were answered). */
 function continuedFrom(messages: UIMessage[]): Continued | null {
 	const last = messages.at(-1);
 	return last?.role === "assistant" ? { messageId: last.id, baseParts: last.parts.length } : null;

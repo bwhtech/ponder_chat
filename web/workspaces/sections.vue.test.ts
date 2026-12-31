@@ -56,15 +56,18 @@ const stubs = await vi.hoisted(async () => {
 		setup: (props) => () => vue.h("p", { "data-stub": "ErrorMessage" }, props.message),
 	});
 	type Option = { label: string; onClick: () => void };
+	type Group = { group: string; options: Option[] };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
-		props: { options: { type: Array as () => Option[], default: () => [] } },
+		props: { options: { type: Array as () => (Option | Group)[], default: () => [] } },
 		setup:
 			(props, { slots }) =>
 			() =>
 				vue.h("div", { "data-stub": "Dropdown" }, [
 					slots.trigger?.(),
-					...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+					...props.options
+						.flatMap((item) => ("group" in item ? item.options : [item]))
+						.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
 				]),
 	});
 	const SidebarItem = vue.defineComponent({
@@ -134,6 +137,11 @@ const mocks = vi.hoisted(() => ({
 	updateWorkspace: vi.fn<(id: string, changes: { instructions?: string }) => Promise<WorkspaceDetail>>(),
 	uploadDocument: vi.fn<(workspaceId: string, file: File) => Promise<WorkspaceDocument>>(),
 	pinWorkspace: vi.fn<(id: string, pinned: boolean) => Promise<void>>(),
+	deleteWorkspace: vi.fn<(id: string) => Promise<void>>(),
+	deleteDashboard: vi.fn<(workspaceId: string, dashboardId: string) => Promise<void>>(),
+	openingWorkspace: vi.fn<(idOrSlug: string) => Promise<WorkspaceDetail>>(),
+	refreshThreads: vi.fn<() => Promise<void>>(),
+	danger: vi.fn<(args: { message: string; onConfirm: () => Promise<void> }) => void>(),
 	prefetchWorkspace: vi.fn<(workspace: { id: string; slug: string }) => void>(),
 	prefetchWorkspaceChats: vi.fn<(id: string) => void>(),
 	toastSuccess: vi.fn<(message: string) => void>(),
@@ -176,6 +184,7 @@ vi.mock("frappe-ui", () => ({
 	SidebarItem: stubs.SidebarItem,
 	SidebarLabel: stubs.slotted("SidebarLabel"),
 	Skeleton: stubs.slotted("Skeleton"),
+	Tooltip: stubs.slotted("Tooltip"),
 	Avatar: stubs.slotted("Avatar"),
 }));
 vi.mock("frappe-ui-ai-elements", () => ({
@@ -213,8 +222,9 @@ vi.mock("../markdown", async () => {
 vi.mock("../toasts", () => ({ toast: { success: mocks.toastSuccess, error: vi.fn<(message: string) => void>() } }));
 vi.mock("../threads", () => ({
 	prefetchWorkspaceChats: (id: string) => mocks.prefetchWorkspaceChats(id),
-	useThreads: () => ({ prefetch: vi.fn() }),
+	useThreads: () => ({ prefetch: vi.fn(), refresh: () => mocks.refreshThreads() }),
 }));
+vi.mock("../dialogs", () => ({ dialog: { danger: mocks.danger } }));
 vi.mock("../preload", () => ({ preloadChat: () => mocks.preloadChat() }));
 vi.mock("../drafts", () => ({ useDraft: () => undefined }));
 vi.mock("../lazy-alert", () => ({ OutOfCredits: stubs.slotted("OutOfCredits") }));
@@ -232,21 +242,26 @@ vi.mock("./documents", async (importOriginal) => ({
 	uploadDocument: (workspaceId: string, file: File) => mocks.uploadDocument(workspaceId, file),
 }));
 vi.mock("./WorkspaceConnectors.vue", () => ({ default: stubs.slotted("WorkspaceConnectors") }));
+vi.mock("./dashboards", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./dashboards")>()),
+	deleteDashboard: (workspaceId: string, dashboardId: string) => mocks.deleteDashboard(workspaceId, dashboardId),
+}));
 vi.mock("./store", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./store")>()),
 	createWorkspace: (input: { name: string; instructions: string }) => mocks.createWorkspace(input),
 	updateWorkspace: (id: string, changes: { instructions?: string }) => mocks.updateWorkspace(id, changes),
 	pinWorkspace: (id: string, pinned: boolean) => mocks.pinWorkspace(id, pinned),
+	deleteWorkspace: (id: string) => mocks.deleteWorkspace(id),
+	openingWorkspace: (idOrSlug: string) => mocks.openingWorkspace(idOrSlug),
 	prefetchWorkspace: (workspace: { id: string; slug: string }) => mocks.prefetchWorkspace(workspace),
 }));
 
 import { me } from "../account";
 import { Markdown } from "../markdown";
 import { openWorkspaceDialog, workspaceDialog } from "./dialogs";
-import { introHidden } from "./intro";
 import { setupStep } from "./onboarding";
 import { foldedWorkspaces, readFolded } from "./tree";
-import { workspaces, workspacesLoaded } from "./store";
+import { openDashboardKey, openWorkspaceKey, workspaces, workspacesLoaded } from "./store";
 import type { ThreadSummary } from "../threads";
 import WorkspaceAbout from "./WorkspaceAbout.vue";
 import WorkspaceChats from "./WorkspaceChats.vue";
@@ -613,7 +628,8 @@ describe("WorkspaceRows", () => {
 	afterEach(() => {
 		workspaces.value = [];
 		workspacesLoaded.value = false;
-		introHidden.value = false;
+		openWorkspaceKey.value = "";
+		me.value = null;
 	});
 
 	it("lists the workspaces with Pin and Unpin, prefetches one, and opens it", async () => {
@@ -639,6 +655,42 @@ describe("WorkspaceRows", () => {
 		expect(wrapper.emitted("create")).toHaveLength(1);
 	});
 
+	it("deletes a workspace once confirmed, and says so only when it was the open one", async () => {
+		workspacesLoaded.value = true;
+		workspaces.value = [summary("a"), summary("b")];
+		openWorkspaceKey.value = "s-a";
+		mocks.deleteWorkspace.mockImplementation(async (id) => void (workspaces.value = workspaces.value.filter((workspace) => workspace.id !== id)));
+		const wrapper = mount(WorkspaceRows, { props: { highlight: true } });
+		const remove = async (row: number) => {
+			await wrapper.findAll("[data-stub=SidebarItem]")[row]?.trigger("pointerenter");
+			await wrapper.get("[data-option=Delete]").trigger("click");
+			await mocks.danger.mock.lastCall?.[0].onConfirm();
+		};
+		await remove(1);
+		expect(mocks.danger.mock.lastCall?.[0].message).toContain("“Space b”");
+		expect(mocks.deleteWorkspace).toHaveBeenLastCalledWith("b");
+		expect(mocks.refreshThreads).toHaveBeenCalledTimes(1);
+		expect(wrapper.emitted("openDeleted")).toBeUndefined();
+		await remove(0);
+		expect(mocks.deleteWorkspace).toHaveBeenLastCalledWith("a");
+		expect(wrapper.emitted("openDeleted")).toHaveLength(1);
+	});
+
+	it("offers Delete to an admin only while the workspace is open to everyone", async () => {
+		me.value = { user: { id: "u1", role: "admin" }, credits: { remaining: 5 } } as unknown as Me;
+		workspacesLoaded.value = true;
+		workspaces.value = [
+			{ ...summary("a"), access: "ask", orgAccess: "ask" },
+			{ ...summary("b"), access: "edit" },
+		];
+		const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
+		const rows = wrapper.findAll("[data-stub=SidebarItem]");
+		await rows[0]?.trigger("pointerenter");
+		expect(wrapper.findAll("[data-option]").map((option) => option.text())).toEqual(["Pin", "Delete"]);
+		await rows[1]?.trigger("pointerenter");
+		expect(wrapper.findAll("[data-option]").map((option) => option.text())).toEqual(["Pin"]);
+	});
+
 	describe("its Dashboards", () => {
 		const board = (id: string, title: string) => ({ id, slug: `b-${id}`, title, sharedConnectorId: "c1", path: "/app" });
 		const withBoards = (id: string, boards: ReturnType<typeof board>[]) => ({ ...summary(id), dashboards: boards }) as unknown as WorkspaceSummary;
@@ -654,13 +706,14 @@ describe("WorkspaceRows", () => {
 
 		afterEach(() => {
 			me.value = null;
+			openDashboardKey.value = "";
 			localStorage.clear();
 			foldedWorkspaces.value = new Set();
 		});
 
 		it("show under their workspace, unfolded, and open full width", async () => {
 			const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
-			expect(titles(wrapper.findAll("[data-slot=workspace-tree-dashboard]"))).toEqual(["Sales", "Stock"]);
+			expect(titles(wrapper.findAll("[data-slot=workspace-tree-dashboard] [data-slot=row-title]"))).toEqual(["Sales", "Stock"]);
 			expect(wrapper.findAll("[data-slot=workspace-tree-toggle]")).toHaveLength(1);
 			expect(wrapper.get("[data-slot=workspace-tree-toggle]").attributes("aria-expanded")).toBe("true");
 			await wrapper.findAll("[data-slot=workspace-tree-dashboard]")[1]?.trigger("click");
@@ -682,6 +735,44 @@ describe("WorkspaceRows", () => {
 			expect([...readFolded()]).toEqual([]);
 		});
 
+		it("have Edit and Delete for who can edit the workspace; deleting the open one goes back to it", async () => {
+			mocks.deleteDashboard.mockResolvedValue(undefined);
+			openWorkspaceKey.value = "s-a";
+			openDashboardKey.value = "b-2";
+			const wrapper = mount(WorkspaceRows, { props: { highlight: false, highlightDashboard: true } });
+			const remove = async (row: number) => {
+				await wrapper.findAll("[data-slot=workspace-tree-dashboard]")[row]?.trigger("pointerenter");
+				expect(titles(wrapper.findAll("[data-option]"))).toEqual(["Edit", "Delete"]);
+				await wrapper.get("[data-option=Delete]").trigger("click");
+				await mocks.danger.mock.lastCall?.[0].onConfirm();
+			};
+			await remove(0);
+			expect(mocks.deleteDashboard).toHaveBeenLastCalledWith("a", "1");
+			expect(wrapper.emitted("select")).toBeUndefined();
+			await remove(1);
+			expect(mocks.deleteDashboard).toHaveBeenLastCalledWith("a", "2");
+			expect(wrapper.emitted("select")).toEqual([["s-a"]]);
+		});
+
+		it("offers Add dashboard in the workspace's menu, and opens its form with the workspace's Connectors", async () => {
+			const found = detail({ connectors: [] });
+			mocks.openingWorkspace.mockResolvedValue(found);
+			const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
+			await wrapper.findAll("[data-stub=SidebarItem]")[0]?.trigger("pointerenter");
+			await wrapper.get("[data-option='Add dashboard']").trigger("click");
+			await flushPromises();
+			expect(mocks.openingWorkspace).toHaveBeenCalledWith("s-a");
+			expect(workspaceDialog.request).toMatchObject({ kind: "dashboard", workspace: found, dashboard: null });
+		});
+
+		it("gives who can only ask no dashboard menus", async () => {
+			workspaces.value = [{ ...withBoards("a", [board("1", "Sales")]), access: "ask" }];
+			const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
+			for (const row of wrapper.findAll("[data-stub=SidebarItem]")) await row.trigger("pointerenter");
+			expect(wrapper.find("[data-slot=workspace-tree-dashboard] [data-slot=row-menu-trigger]").exists()).toBe(false);
+			expect(wrapper.find("[data-option='Add dashboard']").exists()).toBe(false);
+		});
+
 		it("don't show when Dashboards are off", () => {
 			me.value = { user: { id: "u1" }, credits: { remaining: 5 }, dashboards: { enabled: false, embedOrigin: null } } as unknown as Me;
 			const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
@@ -691,15 +782,11 @@ describe("WorkspaceRows", () => {
 		});
 	});
 
-	it("shows the intro with no workspace, and New workspace once it is hidden", async () => {
+	it("shows a New workspace row with no workspace", async () => {
 		workspacesLoaded.value = true;
 		const wrapper = mount(WorkspaceRows, { props: { highlight: false } });
-		await wrapper.get("[data-slot=workspace-intro-create]").trigger("click");
-		expect(wrapper.emitted("create")).toHaveLength(1);
-		await wrapper.get("[aria-label=Hide]").trigger("click");
-		expect(introHidden.value).toBe(true);
 		await wrapper.get("[data-slot=workspace-new]").trigger("click");
-		expect(wrapper.emitted("create")).toHaveLength(2);
+		expect(wrapper.emitted("create")).toHaveLength(1);
 	});
 });
 

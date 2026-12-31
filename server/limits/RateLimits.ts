@@ -2,6 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { MAX_EMAILS_PER_HOUR } from "../../shared/email-tool.ts";
 
 /**
  * Limits on how often one person can do something, per signed-in person. Ponder runs as
@@ -70,6 +71,8 @@ export const LIMITS = {
 		{ max: 120, ms: 10 * MINUTE },
 		{ max: 1000, ms: 24 * HOUR },
 	],
+	/** Emails a person sends themselves from chat (email/tool.ts). */
+	sendEmail: [{ max: MAX_EMAILS_PER_HOUR, ms: HOUR }],
 } satisfies Record<string, Window[]>;
 
 export type LimitName = keyof typeof LIMITS;

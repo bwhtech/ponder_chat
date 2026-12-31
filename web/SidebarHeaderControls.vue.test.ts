@@ -15,18 +15,21 @@ vi.mock("frappe-ui", () => ({
 			() =>
 				h("button", { ...attrs, type: "button", onClick: (event: MouseEvent) => emit("click", event) }),
 	},
+	Tooltip: {
+		name: "Tooltip",
+		props: { text: String },
+		setup:
+			(_props: unknown, { slots }: { slots: { default?: () => unknown } }) =>
+			() =>
+				slots.default?.(),
+	},
 }));
 
 describe("SidebarHeaderControls", () => {
 	beforeEach(() => {
-		vi.useFakeTimers();
 		localStorage.clear();
 		sidebarCollapsed.value = false;
 		sidebarToggleCount.value = 0;
-	});
-
-	afterEach(() => {
-		vi.useRealTimers();
 	});
 
 	it("stays hidden when expanded and reveals Open sidebar and New chat on collapse", async () => {
@@ -41,11 +44,7 @@ describe("SidebarHeaderControls", () => {
 		expect(root.attributes("data-state")).toBe("visible");
 		expect(root.attributes("aria-hidden")).toBeUndefined();
 		expect(root.attributes("inert")).toBeUndefined();
-		expect(wrapper.get('[data-slot="sidebar-expand"]').attributes("data-gulp")).toBe("true");
-
-		vi.advanceTimersByTime(350);
-		await nextTick();
-		expect(wrapper.get('[data-slot="sidebar-expand"]').attributes("data-gulp")).toBeUndefined();
+		expect(root.attributes("data-instant")).toBeUndefined();
 
 		await wrapper.get('[data-slot="sidebar-collapsed-new-chat"]').trigger("click");
 		expect(wrapper.emitted("newChat")).toHaveLength(1);
@@ -54,6 +53,10 @@ describe("SidebarHeaderControls", () => {
 		await nextTick();
 		expect(sidebarCollapsed.value).toBe(false);
 		expect(root.attributes("data-state")).toBe("hidden");
+
+		setSidebarCollapsed(true, { instant: true });
+		await nextTick();
+		expect(root.attributes("data-instant")).toBe("true");
 
 		wrapper.unmount();
 	});

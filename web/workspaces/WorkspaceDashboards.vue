@@ -4,10 +4,9 @@ import WorkspaceIcon from "./icons/WorkspaceIcon.vue";
 import { Button, Dropdown } from "frappe-ui";
 import { computed, onBeforeUnmount, ref } from "vue";
 import type { DashboardStatus } from "../../shared/dashboards";
-import { dialog } from "../dialogs";
-import { toast } from "../toasts";
 import { authenticateWorkspaceOAuth, type WorkspaceConnector } from "./connectors";
-import { deleteDashboard, withDashboard, withoutDashboard, type WorkspaceDashboard } from "./dashboards";
+import { askDeleteDashboard } from "./dashboard-actions";
+import { withDashboard, withoutDashboard, type WorkspaceDashboard } from "./dashboards";
 import { openWorkspaceDialog } from "./dialogs";
 import { setupStep } from "./onboarding";
 import { signsInInThisTab } from "../connectors/sign-in";
@@ -75,15 +74,7 @@ function edit(dashboard: WorkspaceDashboard) {
 }
 
 function askDelete(dashboard: WorkspaceDashboard) {
-	dialog.danger({
-		title: "Delete this dashboard?",
-		message: `“${dashboard.title}” leaves this workspace for everyone. Chats in the workspace are kept, those asked from it too.`,
-		onConfirm: async () => {
-			await deleteDashboard(props.workspace.id, dashboard.id);
-			emit("changed", withoutDashboard(props.workspace.dashboards, dashboard.id));
-			toast.success(`Deleted “${dashboard.title}”`);
-		},
-	});
+	askDeleteDashboard(props.workspace.id, dashboard, () => emit("changed", withoutDashboard(props.workspace.dashboards, dashboard.id)));
 }
 
 /** Delete sits apart, under a line, so a tap meant for Edit does not land on it. */

@@ -96,6 +96,74 @@ describe("useThreadSearch", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(failed.value).toBe(false);
 	});
+
+	it("delays loading skeletons and refinement spinners until after the request is sent, and clears spinner on new input", async () => {
+		const first = deferred<{ threads: { id: string }[] }>();
+		const second = deferred<{ threads: { id: string }[] }>();
+		search.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		const query = ref("");
+		const { hits, showSkeleton, showSpinner, stale } = useThreadSearch(query);
+
+		await typed(query, "plan");
+		expect(stale.value).toBe(true);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(showSkeleton.value).toBe(false);
+		await vi.advanceTimersByTimeAsync(139);
+		expect(showSkeleton.value).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(showSkeleton.value).toBe(true);
+		expect(showSpinner.value).toBe(false);
+
+		first.resolve({ threads: [{ id: "t1" }] });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(showSkeleton.value).toBe(false);
+		expect(stale.value).toBe(false);
+		expect(hits.value).toEqual([{ id: "t1" }]);
+
+		// Refinement with existing hits shows the spinner only after debounce + delay, and clears immediately on further edits.
+		await typed(query, "plans");
+		expect(stale.value).toBe(true);
+		await vi.advanceTimersByTimeAsync(340);
+		expect(showSkeleton.value).toBe(false);
+		expect(showSpinner.value).toBe(true);
+
+		await typed(query, "planner");
+		expect(showSpinner.value).toBe(false);
+		second.resolve({ threads: [{ id: "late" }] });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(hits.value).toEqual([{ id: "t1" }]);
+	});
+
+	it("flushes debounced searches on demand and retries failed queries with pending state", async () => {
+		search.mockResolvedValueOnce({ threads: [{ id: "fast" }] });
+		const query = ref("");
+		const { hits, failed, retrying, flush, retry } = useThreadSearch(query);
+
+		await typed(query, "quick");
+		const flushed = await flush();
+		expect(flushed).toEqual([{ id: "fast" }]);
+		expect(hits.value).toEqual([{ id: "fast" }]);
+
+		// Failed search -> retry fails once, then succeeds.
+		search.mockRejectedValueOnce(new Error("down"));
+		await typed(query, "budget");
+		await vi.advanceTimersByTimeAsync(200);
+		expect(failed.value).toBe(true);
+
+		const failAgain = deferred<{ threads: { id: string }[] }>();
+		search.mockReturnValueOnce(failAgain.promise);
+		const firstRetry = retry();
+		expect(retrying.value).toBe(true);
+		failAgain.reject(new Error("still down"));
+		expect(await firstRetry).toBe(false);
+		expect(retrying.value).toBe(false);
+		expect(failed.value).toBe(true);
+
+		search.mockResolvedValueOnce({ threads: [{ id: "recovered" }] });
+		expect(await retry()).toBe(true);
+		expect(failed.value).toBe(false);
+		expect(hits.value).toEqual([{ id: "recovered" }]);
+	});
 });
 
 describe("excerptPieces", () => {

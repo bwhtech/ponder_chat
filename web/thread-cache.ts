@@ -28,7 +28,16 @@ function openDb() {
 		if (typeof indexedDB === "undefined") return resolve(null);
 		const request = indexedDB.open(DB, 1);
 		request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-		request.onsuccess = () => resolve(request.result);
+		request.onsuccess = () => {
+			const database = request.result;
+			// Someone else signed in, or this person signed out, in another tab: clearing the cache
+			// (account.ts) waits for every open connection. These chats are then not kept on the device.
+			database.onversionchange = () => {
+				database.close();
+				db = Promise.resolve(null);
+			};
+			resolve(database);
+		};
 		// Private browsing or a full disk: memory only.
 		request.onerror = () => resolve(null);
 	});

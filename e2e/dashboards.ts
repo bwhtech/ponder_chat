@@ -77,6 +77,9 @@ export const dashboardPage = {
 	 * process of its own, and a mouse click lands on the frame only once Chromium has drawn it.
 	 * The page can be ready before that, and a click then goes to Ponder's page and is lost.
 	 * A key goes to the element that has focus, wherever it is drawn.
+	 *
+	 * The same goes for a menu or dialog of Ponder's that has only now opened over the frame: a
+	 * click made before Chromium has drawn it goes to the frame behind, and is lost.
 	 */
 	frame: (page: Page): FrameLocator => page.frameLocator('[data-slot="dashboard-frame"]'),
 	openInFrappe: (page: Page) => page.locator('[data-slot="dashboard-open-in-frappe"]'),

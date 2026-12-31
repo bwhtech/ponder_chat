@@ -10,6 +10,7 @@ import { MODELS } from "../models/Models.ts";
 import * as Settings from "../settings/Settings.ts";
 import type { ActiveSkill } from "../skills.ts";
 import * as Threads from "../threads/Threads.ts";
+import { ToolRegistry } from "../tools/ToolRegistry.ts";
 import { openAnswersSettled } from "./answered-again.ts";
 import { citationPartText } from "./citations.ts";
 import { addConnectorNote, connectorCallsInHistory } from "./connector-messages.ts";
@@ -56,7 +57,7 @@ export const loadThreadContext = Effect.fnUntraced(function* (threadId: string, 
 		{ concurrency: "unbounded" },
 	);
 	const summary = Option.getOrUndefined(summaryOpt);
-	const messages = yield* modelMessages(withSummary(thread, summary), options);
+	const messages = yield* modelMessages(withSummary(thread, summary, yield* ToolRegistry), options);
 	return {
 		messages,
 		estimate: estimateWithFiles(messages),

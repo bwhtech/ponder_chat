@@ -24,6 +24,7 @@ import * as Mailer from "../email/Mailer.ts";
 import { isLocalHost } from "../hosts.ts";
 import * as Invites from "../people/Invites.ts";
 import { joinInvitedTeams } from "../teams/joins.ts";
+import { joinInvitedWorkspaces } from "../workspaces/invites.ts";
 import * as AdminAuthEvents from "./AdminAuthEvents.ts";
 import { emailOf, MICROSOFT, refusal, type MicrosoftProvider } from "./microsoft.ts";
 import { SessionCache, sessionKey } from "./session-cache.ts";
@@ -389,8 +390,9 @@ const make = Effect.gen(function* () {
 
 	const callbacks: Callbacks = {
 		isAllowed: (email) => run(invites.isAllowed(email)),
-		// The limit from the invite, and the teams that invited the email (teams/joins.ts).
-		applyInvite: (user) => run(Effect.andThen(invites.applyInvite(user), joinInvitedTeams(sql, adminEvents, user))),
+		// The limit from the invite, and the teams and workspaces that invited the email.
+		applyInvite: (user) =>
+			run(invites.applyInvite(user).pipe(Effect.andThen(joinInvitedTeams(sql, adminEvents, user)), Effect.andThen(joinInvitedWorkspaces(sql, adminEvents, user)))),
 		hasProviderAccount: (userId, providerId) =>
 			run(Effect.map(sql`select 1 from accounts where "userId" = ${userId} and "providerId" = ${providerId} limit 1`, (rows) => rows.length > 0)),
 		isSavedMicrosoft: (revision) => run(signInProviders.isSaved(revision)),

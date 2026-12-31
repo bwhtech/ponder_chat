@@ -148,10 +148,9 @@ describe("useMessageQueue", () => {
 describe("waitingOnPerson", () => {
 	const assistant = (parts: unknown[]): UIMessage => ({ id: "a", role: "assistant", parts: parts as UIMessage["parts"] });
 
-	it("is true for an approval, a question or a plan", () => {
+	it("is true for an approval or a question", () => {
 		expect(waitingOnPerson([assistant([{ type: "tool-web_fetch", state: "approval-requested" }])])).toBe(true);
 		expect(waitingOnPerson([assistant([{ type: "tool-ask_user", state: "input-available" }])])).toBe(true);
-		expect(waitingOnPerson([assistant([{ type: "tool-propose_plan", state: "input-available" }])])).toBe(true);
 	});
 
 	it("is false otherwise", () => {

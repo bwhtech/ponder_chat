@@ -109,6 +109,7 @@ rm -f "$ROOT/ops-domain" "$ROOT/cloudflare"
 check_render plain no no
 touch "$ROOT/cloudflare"
 check_render cloudflare no yes
+grep -q '@direct not remote_ip 127.0.0.1 ::1 ' "$T/Caddyfile.cloudflare" && pass "ponder-ops can check Caddy from the server" || fail "ponder-ops can check Caddy from the server"
 echo ops.example.org > "$ROOT/ops-domain"
 check_render ops-cloudflare yes yes
 rm -f "$ROOT/cloudflare"

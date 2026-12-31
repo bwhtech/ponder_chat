@@ -1,12 +1,13 @@
 import type { UIMessage } from "ai";
+import type { CompactionHooks } from "../tools/compaction-hooks.ts";
 import { estimateTokens } from "./tokens.ts";
 
 /**
  * The chat as plain text for the summarizer, adapted from eve's compaction prompt.ts.
  * Text goes word for word, and reasoning is left out. Tool calls and results are cut
  * in the middle to 2,000 characters, so large outputs reach the summarizer as findings
- * to keep, not as text to copy. A file is named, never sent as base64. Artifact
- * content is left out: the summary message carries the latest versions (summary.ts).
+ * to keep, not as text to copy. A built-in Tool can say itself what of its calls to read
+ * (tools/compaction-hooks.ts), as write_artifact does. A file is named, never sent as base64.
  *
  * Each message sits in a <msg-NONCE role="…"> tag, with a random nonce for each call, so
  * text in a message can't open a message of its own: a page or a connector's result
@@ -23,13 +24,13 @@ type Part = UIMessage["parts"][number];
 type Entry = { role: string; text: string };
 
 /** The transcript of `messages`, cut oldest first to fit `budgetTokens`. `nonce` names the message tags. */
-export function renderTranscript(messages: UIMessage[], budgetTokens: number, nonce: string): string {
-	const entries = messages.map((message) => ({ role: message.role, text: renderMessage(message, PAYLOAD_CHARS) }));
+export function renderTranscript(messages: UIMessage[], budgetTokens: number, nonce: string, hooks: CompactionHooks): string {
+	const entries = messages.map((message) => ({ role: message.role, text: renderMessage(message, PAYLOAD_CHARS, hooks) }));
 	let excess = estimateTokens(join(entries, nonce)) - budgetTokens;
 	for (let i = 0; i < entries.length && excess > 0; i++) {
 		const before = entries[i].text.length;
 		const limit = Math.max(DEGRADED_TEXT_CHARS, before - Math.ceil(excess * 4) - SLACK_CHARS);
-		entries[i] = { ...entries[i], text: capText(renderMessage(messages[i], DEGRADED_PAYLOAD_CHARS), limit) };
+		entries[i] = { ...entries[i], text: capText(renderMessage(messages[i], DEGRADED_PAYLOAD_CHARS, hooks), limit) };
 		excess -= Math.max(0, Math.floor((before - entries[i].text.length) / 4));
 	}
 	return join(entries, nonce);
@@ -43,20 +44,20 @@ function join(entries: Entry[], nonce: string) {
 	return text || "(empty)";
 }
 
-function renderMessage(message: UIMessage, payloadChars: number) {
+function renderMessage(message: UIMessage, payloadChars: number, hooks: CompactionHooks) {
 	return message.parts
-		.map((part) => renderPart(part, payloadChars))
+		.map((part) => renderPart(part, payloadChars, hooks))
 		.filter(Boolean)
 		.join("\n");
 }
 
-function renderPart(part: Part, payloadChars: number): string {
+function renderPart(part: Part, payloadChars: number, hooks: CompactionHooks): string {
 	if (part.type === "text") return part.text;
 	if (part.type === "file") return `Attached file "${part.filename ?? "file"}" (${part.mediaType})`;
 	if (part.type === "data-skill") return `[Chose the skill ${String((part.data as { name?: unknown })?.name ?? "")}]`;
 	if (part.type === "data-citation") return renderCitation(part.data, payloadChars);
 	const tool = toolOf(part);
-	return tool ? renderTool(tool, payloadChars) : "";
+	return tool ? (hooks.compactTranscript(tool.name, tool, payloadChars) ?? renderTool(tool, payloadChars)) : "";
 }
 
 type ToolPart = { name: string; input: unknown; output: unknown; errorText: unknown; state?: unknown };
@@ -69,10 +70,6 @@ export function toolOf(part: Part): ToolPart | undefined {
 }
 
 function renderTool({ name, input, output, errorText, state }: ToolPart, payloadChars: number) {
-	if (name === "write_artifact") {
-		const { id, kind, title } = (input ?? {}) as { id?: string; kind?: string; title?: string };
-		return `Wrote artifact ${id} (${kind}): ${title}`;
-	}
 	const lines = [`Called ${name} with ${clipMiddle(payload(input), payloadChars)}`];
 	// The error is a tool's or a server's text too: encoded, so it can't start a line of its own.
 	if (typeof errorText === "string") lines.push(`Tool ${name} errored: ${clipMiddle(payload(errorText), payloadChars)}`);

@@ -387,7 +387,7 @@ test("a new workspace's empty sections each add their piece in place, and its fi
 
 	await test.step("Upload files, from the empty Sources: the document takes its place", async () => {
 		await ws.uploadFromEmpty(page, pdfFile("Leave policy.pdf", `# Leave policy\n\nStaff get 27 days of paid leave a year, ${tag}.`));
-		await expect(ws.about(page).locator('[data-slot="workspace-document"]')).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+		await expect(ws.documentRows(page)).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
 		await expect(ws.emptySources(page)).toHaveCount(0);
 	});
 
@@ -447,11 +447,15 @@ test("a new workspace's empty sections each add their piece in place, and its fi
 		expect(call.system).toContain(marker);
 	});
 
-	await test.step("Back on the workspace: its chat is listed, and the sections have their own Upload and Edit", async () => {
+	await test.step("Back on the workspace: its chat is listed, the instructions have their own Edit, and Upload is in the Sources panel", async () => {
 		await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name }).click();
 		await expect(ws.chats(page)).toContainText("How many days of leave");
 		await expect(ws.instructions(page).getByRole("button", { name: "Edit instructions" })).toBeVisible();
-		await expect(ws.sources(page).getByRole("button", { name: "Upload", exact: true })).toBeVisible();
+		await expect(ws.sources(page).getByRole("button", { name: "Upload", exact: true })).toHaveCount(0);
+		await ws.openSources(page);
+		const panel = page.locator('[data-slot="side-panel"]');
+		await expect(panel.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
+		await panel.getByRole("button", { name: "Close" }).click();
 	});
 
 	await test.step("Saving the instructions says so in a toast", async () => {
@@ -488,7 +492,7 @@ test("while a file picked from the empty Sources goes up, its row says so and wa
 	await expect(ws.instructions(page)).toContainText("Answer from the rota only.");
 
 	release();
-	await expect(ws.about(page).locator('[data-slot="workspace-document"]')).toHaveCount(1);
+	await expect(ws.documentRows(page)).toHaveCount(1);
 	await expect(upload).toHaveCount(0);
 });
 
@@ -522,7 +526,7 @@ test("files dropped on a workspace page that is still loading are refused, not l
 
 	release();
 	await expect(ws.emptySources(page)).toBeVisible();
-	await expect(ws.about(page).locator('[data-slot="workspace-document"]')).toHaveCount(0);
+	await expect(ws.browseSources(page)).toHaveCount(0);
 });
 
 test("a new workspace keeps what is set up while it still loads, and a refused file's reason stays once the empty Sources leaves", async ({ page, person }) => {
@@ -555,14 +559,14 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 		await expect.poll(() => armed).toBe(false);
 
 		await ws.uploadFromEmpty(page, pdfFile("Rota.pdf", `# Rota\n\nNights rotate every four weeks, ${tag}.`));
-		await expect(ws.about(page).locator('[data-slot="workspace-document"]')).toHaveCount(1);
+		await expect(ws.documentRows(page)).toHaveCount(1);
 
 		release();
 		for (let elapsed = 0; elapsed < 2500; elapsed += 100) {
 			expect(await uploadArea.count(), "the empty Sources after the older answer").toBe(0);
 			await page.waitForTimeout(100);
 		}
-		await expect(ws.about(page).locator('[data-slot="workspace-document"]')).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+		await expect(ws.documentRows(page)).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
 		await page.unroute((url) => /^\/api\/workspaces\/[^/]+$/.test(url.pathname));
 	});
 
@@ -578,17 +582,17 @@ test("a new workspace keeps what is set up while it still loads, and a refused f
 		await dropFiles(uploadArea, "dragenter", [handover]);
 		await expect(uploadArea).toContainText("Drop to upload");
 		await dropFiles(uploadArea, "drop", [handover, { name: "tool.exe", type: "application/x-msdownload", text: "MZ not a document" }]);
-		await expect(ws.about(page).locator('[data-slot="workspace-document"]')).toHaveCount(1);
+		await expect(ws.documentRows(page)).toHaveCount(1);
 		await expect(uploadArea).toHaveCount(0);
-		const refused = page.locator('[data-slot="document-upload-errors"]');
+		const refused = ws.sourcesPanel(page).locator('[data-upload-status="failed"]');
 		await expect(refused).toBeVisible();
 		await page.waitForTimeout(1500);
 		await expect(refused).toBeVisible();
-		await expect(refused).not.toBeEmpty();
+		await expect(refused).toContainText("can't be read");
 	});
 });
 
-test("the owner renames a workspace by its title or its menu, and adds and edits its instructions on their own", async ({ page, person, fake }) => {
+test("the owner renames a workspace by its title, and adds and edits its instructions on their own", async ({ page, person, fake }) => {
 	const tag = person.id.slice(0, 6);
 	const name = `Ward rota ${tag}`;
 	const renamed = `Night rota ${tag}`;
@@ -617,9 +621,8 @@ test("the owner renames a workspace by its title or its menu, and adds and edits
 		await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 	});
 
-	await test.step("Rename in the ⋯ menu opens the same field; Enter renames it, the sidebar follows, and the address keeps its slug", async () => {
-		await page.getByRole("button", { name: "Workspace actions" }).click();
-		await page.getByRole("menuitem", { name: "Rename" }).click();
+	await test.step("Enter renames it, the sidebar follows, and the address keeps its slug", async () => {
+		await page.getByRole("button", { name: "Rename", exact: true }).click();
 		await expect(field).toBeFocused();
 		await expect(field).toHaveValue(name);
 		await field.fill(renamed);
@@ -700,6 +703,27 @@ test("the owner renames a workspace by its title or its menu, and adds and edits
 		expect(call.system).toContain(second);
 		expect(call.system).not.toContain(first);
 	});
+});
+
+test("a dialog closed by a click beside it fades out in full", async ({ page, person }) => {
+	const { slug } = await createWorkspace(page, `Ward rota ${person.id.slice(0, 6)}`);
+	await page.goto(`/?w=${slug}`);
+	await ws.instructions(page).getByRole("button", { name: "Add instructions" }).click();
+	const dialog = page.getByRole("dialog", { name: "Instructions" });
+	await expect(dialog.getByRole("textbox", { name: "Instructions" })).toBeFocused();
+
+	// The opacity that the closing animation ends on. frappe-ui's own ends on 0.5, and the box is then gone at once.
+	const closing = await dialog.evaluateHandle((box) => ({
+		end: new Promise((resolve) => {
+			// Read as it starts to close: on a slow page, the animation is over before its "animationstart" arrives.
+			new MutationObserver(() => {
+				if (box.matches('[data-state="closed"]')) resolve((box.getAnimations()[0].effect as KeyframeEffect).getKeyframes().at(-1)?.opacity);
+			}).observe(box, { attributeFilter: ["data-state"] });
+		}),
+	}));
+	await page.mouse.click(8, 8);
+	expect(await closing.evaluate(({ end }) => end)).toBe("0");
+	await expect(dialog).toHaveCount(0);
 });
 
 test("a question in a workspace's box, with a skill, opens its chat as sent; View all opens every chat in the side panel", async ({ page, admin, db, fake }) => {
@@ -784,7 +808,7 @@ test("files dropped on the blank page of a new workspace go up as its documents,
 		textPdf(["Rota", "Nights rotate every four weeks."]).toString("latin1"),
 	);
 	expect(handled).toEqual({ over: true, drop: true });
-	await expect(ws.about(page).locator('[data-slot="workspace-document"]')).toHaveCount(1);
+	await expect(ws.documentRows(page)).toHaveCount(1);
 	await expect(ws.emptySources(page)).toHaveCount(0);
 	await expect(page).toHaveURL(new RegExp(`[?&]w=${escape(slug)}$`));
 });
@@ -833,7 +857,7 @@ test.describe("switching workspaces", () => {
 		await test.step("its instructions, sources and chats show while the server has not answered", async () => {
 			await expect(page.getByRole("heading", { name: first, level: 1 })).toBeVisible();
 			await expect(ws.instructions(page)).toContainText(`Alpha rule one ${tag}.`);
-			await expect(ws.about(page).locator('[data-slot="workspace-document"]')).toContainText("Alpha rota.pdf");
+			await expect(ws.sources(page)).toContainText("View 1 source");
 			for (const title of ["Question 1", "Question 2"]) await expect(ws.chats(page)).toContainText(title);
 			await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 		});
@@ -842,7 +866,7 @@ test.describe("switching workspaces", () => {
 			release();
 			await expect(ws.instructions(page)).toContainText(`Alpha rule two ${tag}.`);
 			await expect(ws.instructions(page)).not.toContainText(`Alpha rule one ${tag}.`);
-			await expect(ws.about(page).locator('[data-slot="workspace-document"]')).toContainText("Alpha rota.pdf");
+			await expect(ws.sources(page)).toContainText("View 1 source");
 		});
 	});
 
@@ -871,14 +895,14 @@ test.describe("switching workspaces", () => {
 		const menuOf = async (title: string, item: "Rename" | "Move to trash") => {
 			await thread(title).hover();
 			await thread(title)
-				.getByRole("button", { name: `Actions for ${title}` })
+				.getByRole("button", { name: `Actions for “${title}”` })
 				.click();
 			await page.getByRole("menuitem", { name: item }).click();
 		};
 
 		// A rename reads the person's chats again, and so the workspace's: that read is held, with both chats in it.
 		await menuOf("Question 2", "Rename");
-		const rename = page.getByRole("dialog", { name: "Rename thread" });
+		const rename = page.getByRole("dialog", { name: "Rename chat" });
 		await rename.getByRole("textbox", { name: /^Name/ }).fill(`Renamed ${tag}`);
 		await rename.getByRole("button", { name: "Rename" }).click();
 		await expect(chats).toContainText(`Renamed ${tag}`);
@@ -950,7 +974,7 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 		await row(oldest).hover();
 		await expect(menuButton(oldest)).toHaveCSS("opacity", "1");
 		await menuButton(oldest).click();
-		await expect(page.getByRole("menuitem")).toHaveText(["Pin"]);
+		await expect(page.getByRole("menuitem")).toHaveText(["Pin", "Add dashboard", "Delete"]);
 		await expect(page).not.toHaveURL(/[?&]w=/);
 	});
 
@@ -972,7 +996,7 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 	await test.step("Unpin puts it back in the order the workspaces were made", async () => {
 		await row(oldest).hover();
 		await menuButton(oldest).click();
-		await expect(page.getByRole("menuitem")).toHaveText(["Unpin"]);
+		await expect(page.getByRole("menuitem")).toHaveText(["Unpin", "Add dashboard", "Delete"]);
 		const unpinSaved = page.waitForResponse((response) => response.url().endsWith("/pin") && response.request().method() === "DELETE" && response.ok());
 		await page.getByRole("menuitem", { name: "Unpin" }).click();
 		await expect.poll(mine).toEqual([newest, middle, oldest]);
@@ -988,6 +1012,28 @@ test("the newest workspace is first in the sidebar; a person pins one from its r
 		await expect(page.getByRole("heading", { name: middle, level: 1 })).toBeVisible();
 		await expect(workspaceRows(page).locator('[data-state="active"]')).toHaveText(middle);
 	});
+});
+
+test("the owner deletes a workspace from its sidebar row: the open one gives way to a new chat, another leaves the page as it is", async ({ page, person }) => {
+	const tag = person.id.slice(0, 6);
+	const [open, other] = [`Ward rota ${tag}`, `Ward minutes ${tag}`];
+	const { slug } = await createWorkspace(page, open);
+	await createWorkspace(page, other);
+	await page.goto(`/?w=${slug}`);
+	await expect(page.getByRole("heading", { name: open, level: 1 })).toBeVisible();
+	const confirm = page.getByRole("dialog", { name: "Delete this workspace?" });
+
+	await chooseFromMenu(page, other, "Delete");
+	await expect(confirm).toContainText(`“${other}”`);
+	await confirm.getByRole("button", { name: "Delete" }).click();
+	await expect.poll(() => mine(page, tag)).toEqual([open]);
+	await expect(page.getByRole("heading", { name: open, level: 1 })).toBeVisible();
+
+	await chooseFromMenu(page, open, "Delete");
+	await confirm.getByRole("button", { name: "Delete" }).click();
+	await expect.poll(() => mine(page, tag)).toEqual([]);
+	await expect(page).not.toHaveURL(/[?&]w=/);
+	await expect(page.getByText("No workspace here")).toHaveCount(0);
 });
 
 test("a failed pin puts the row back where it was, and says so", async ({ page, person }) => {
@@ -1199,7 +1245,7 @@ async function expectPinned(page: Page, name: string, pinned: boolean) {
 }
 
 /** Opens a sidebar row's menu with the pointer, and chooses an item. */
-async function chooseFromMenu(page: Page, name: string, item: "Pin" | "Unpin") {
+async function chooseFromMenu(page: Page, name: string, item: "Pin" | "Unpin" | "Delete") {
 	const row = rowOf(page, name);
 	await row.hover();
 	await row.getByRole("button", { name: `Actions for “${name}”` }).click();

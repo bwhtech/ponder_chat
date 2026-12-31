@@ -97,6 +97,10 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Changed the Schedules per person",
 		details: [`${before.maxSchedulesPerUser} → ${after.maxSchedulesPerUser}`],
 	}),
+	"set-timezone": (before, after) => ({
+		text: "Changed the system time zone",
+		details: [`${before.timezone} → ${after.timezone}`],
+	}),
 	// A person's own Schedules (server/schedules/Schedules.ts): the actor and the target are the owner. The server keeps the id, never the title or prompt.
 	"schedule.created": () => ({ text: "Made a Schedule", details: [] }),
 	"schedule.paused": (_, after) => ({
@@ -149,6 +153,8 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		text: "Removed the SMTP email sender",
 		details: [emailProviderName(before.provider), typeof before.fromEmail === "string" ? before.fromEmail : ""].filter(Boolean),
 	}),
+	// Built-in Tools (server/tools/ToolPolicy.ts), under the label they had then.
+	"set-tool": (before, after) => ({ text: toolText(before, after), details: toolSettings(before, after) }),
 	"create-skill": (_, after) => ({ text: `Created the skill ${skillName(after)}`, details: [] }),
 	"update-skill": (before, after) => ({ text: `Edited the skill ${skillName(after)}`, details: skillChanges(before, after) }),
 	"enable-skill": (_, after) => ({ text: `Turned on the skill ${skillName(after)}`, details: [] }),
@@ -159,6 +165,17 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 	"update-workspace": (before, after) => ({ text: `Edited ${theWorkspace(after)}`, details: workspaceChanges(before, after) }),
 	"share-workspace": (before, after) => ({ text: sharingText(before, after), details: sharingChanges(before, after) }),
 	"delete-workspace": (before) => ({ text: `Deleted ${theWorkspace(before)}`, details: [] }),
+	"invite-to-workspace": (_, after) => ({
+		text: `Invited them to ${theWorkspace(after)} (${accessName(String(after.access ?? "ask"))})`,
+		details: [],
+	}),
+	"cancel-workspace-invite": (before) => ({ text: `Cancelled their invite to ${theWorkspace(before)}`, details: [] }),
+	"add-workspace-member": (_, after) => ({
+		text: after.byInvite
+			? `Joined ${theWorkspace(after)} (${accessName(String(after.access ?? "ask"))}), by invite`
+			: `Added them to ${theWorkspace(after)} (${accessName(String(after.access ?? "ask"))})`,
+		details: [],
+	}),
 	"add-workspace-connector": (_, after) => ({
 		text: `Added ${connectorLabel(after)} to ${theWorkspace(after)}`,
 		details: typeof after.host === "string" ? [after.host] : [],
@@ -216,6 +233,23 @@ const DESCRIBERS: Record<string, (before: Fields, after: Fields) => Described> =
 		details: [[plural(Number(before.members ?? 0), "member"), plural(Number(before.grants ?? 0), "workspace grant"), plural(Number(before.invites ?? 0), "invite")].join(" · ")],
 	}),
 };
+
+function toolText(before: Fields, after: Fields) {
+	const tool = `the tool “${String(after.label ?? after.name ?? "")}”`;
+	if (after.config && before.enabled === after.enabled) return `Changed the settings of ${tool}`;
+	return `Turned ${after.enabled ? "on" : "off"} ${tool}`;
+}
+
+function toolSettings(before: Fields, after: Fields) {
+	const old = fieldsOf(before.config);
+	const now = fieldsOf(after.config);
+	const shown = (raw: unknown) => (typeof raw === "object" && raw !== null ? JSON.stringify(raw) : raw);
+	return [...new Set([...Object.keys(old), ...Object.keys(now)])].map((key) => changed(key, shown(old[key]), shown(now[key]))).filter(Boolean);
+}
+
+function fieldsOf(raw: unknown): Fields {
+	return typeof raw === "object" && raw !== null ? { ...raw } : {};
+}
 
 /** “HR”, as the team was named then. */
 function teamName(fields: Fields) {

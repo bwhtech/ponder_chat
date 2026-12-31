@@ -1,26 +1,21 @@
 <script setup lang="ts">
 import type { UIMessage } from "ai";
-import { provideToolLabels, provideToolRenderers } from "frappe-ui-ai-elements";
-import { watch } from "vue";
-import ArtifactPart from "./artifacts/ArtifactPart.vue";
+import { provideToolLabels } from "frappe-ui-ai-elements";
+import { computed, provide, watch } from "vue";
 import { connectors, loadConnectors } from "./connectors/api";
 import { connectorLabel } from "./connectors/labels";
-import { fetchApprovalQuestion } from "./fetch-approval";
+import { CHAT_FILES_KEY, extractChatFiles } from "./email/approval";
 import { provideCardSend } from "./genui/actions";
-import ShowUiPart from "./genui/ShowUiPart.vue";
-import RunPythonPart from "./RunPythonPart.vue";
-import { scheduleLabel } from "./schedules/approval";
-import CreateSchedulePart from "./schedules/CreateSchedulePart.vue";
-import UseSkillPart from "./skills/UseSkillPart.vue";
-import OfferWebSearchPart from "./OfferWebSearchPart.vue";
-import AskSourcesPart from "./workspaces/AskSourcesPart.vue";
 import { loadWorkspaceConnectors, workspaceConnectors } from "./workspaces/connectors";
-import SourceToolPart from "./workspaces/SourceToolPart.vue";
-import WebToolPart from "./WebToolPart.vue";
+import { webToolRegistry } from "./tools/builtins";
+import { drawWith } from "./tools/drawings";
+import * as renderers from "./tools/renderers";
+import ToolRenderers from "./tools/ToolRenderers.vue";
 
 /**
  * How a chat's replies show their tool calls, for the transcript inside it (ChatView.vue).
- * Part of the transcript's chunk: a new chat, with no replies, loads none of it.
+ * Part of the transcript's chunk: a new chat, with no replies, loads none of it. What each
+ * Tool draws, and how it stands in the reply, comes from the registry (tools/builtins.ts).
  *
  * A Python run shows its code, what it printed, and the files it made. Searches and page
  * reads are one line each, so they fold with the steps around them. A skill Ponder chose
@@ -31,7 +26,7 @@ import WebToolPart from "./WebToolPart.vue";
  * found no answer in the workspace's Sources says so in a line (offer_web_search). An answer
  * from the workspace's Sources (ask_sources) is the reply itself, with its citations; a
  * search or a read of them is one line. A new schedule waits on a card of its own, which
- * says when it runs (schedules/CreateSchedulePart.vue).
+ * says when it runs, and so does an email to send (tools/ApprovalCardShell.vue).
  */
 const props = defineProps<{ messages: UIMessage[]; workspaceId?: string | null; send?: (text: string) => void }>();
 
@@ -45,30 +40,20 @@ watch(
 	{ immediate: true },
 );
 
-provideToolRenderers(
-	{
-		run_python: RunPythonPart,
-		web_search: WebToolPart,
-		web_fetch: WebToolPart,
-		use_skill: UseSkillPart,
-		write_artifact: ArtifactPart,
-		show_ui: ShowUiPart,
-		offer_web_search: OfferWebSearchPart,
-		ask_sources: AskSourcesPart,
-		search_sources: SourceToolPart,
-		read_pages: SourceToolPart,
-		list_sources: SourceToolPart,
-		create_schedule: CreateSchedulePart,
-	},
-	{ foldable: ["web_search", "web_fetch", "search_sources", "read_pages", "list_sources"], approvals: ["create_schedule"] },
+drawWith(renderers);
+provide(
+	CHAT_FILES_KEY,
+	computed(() => extractChatFiles(props.messages)),
 );
 provideCardSend((text) => props.send?.(text));
 provideToolLabels((name, part) => {
-	if (name === "web_fetch") return { title: "Read a page", question: fetchApprovalQuestion(props.messages) };
-	return scheduleLabel(name, part) ?? connectorLabel(name, part, props.workspaceId);
+	const tool = webToolRegistry.get(name);
+	const ofConnector = (toolName: string, call: typeof part) => connectorLabel(toolName, call, props.workspaceId);
+	// Replies from before connector_call called each connector's tool by its own name.
+	return tool ? tool.label?.(part, { messages: props.messages, connectorLabel: ofConnector }) : ofConnector(name, part);
 });
 </script>
 
 <template>
-	<slot />
+	<ToolRenderers :key="webToolRegistry.snapshot().revision"><slot /></ToolRenderers>
 </template>

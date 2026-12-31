@@ -14,6 +14,7 @@ import { canUndo, MEMORY_LABELS, useRememberedNotes } from "./remembered-notes";
 import { useReplyFeedback } from "./reply-feedback";
 import { useReplySuggestions } from "./reply-suggestions";
 import { closeOpenCalls, useMessageQueue, waitingOnPerson, type Queued } from "./message-queue";
+import { ASK_USER } from "../shared/ask-user";
 import { isAuto } from "../shared/auto-model";
 import type { DashboardContextInput } from "../shared/dashboards";
 import { acceptedFiles, defaultModel, features, ModelSelector, modelName, models, overUploadLimit } from "./models";
@@ -31,6 +32,7 @@ import { preloadChat } from "./preload";
 import { showWorkspace, workspacesLoaded } from "./workspaces/store";
 import { useChatWorkspace, WorkspacePicker } from "./workspaces/chat-workspace";
 import { withoutRecoveredFailures } from "./recovered-steps";
+import { displayOf } from "./tool-lines";
 import { askedWith, offersWebSearch, savedWebChoice, useWebTools, webLabel, withWebOnce } from "./web-tools";
 import WebTools from "./WebTools.vue";
 // The replies, their parts and the quotes are their own chunk (transcript.ts): a new chat draws without them.
@@ -50,9 +52,11 @@ import {
 	MessageCopyAction,
 	MessageEdit,
 	MessageParts,
+	NamedPages,
 	loadTranscript,
 	PromptRail,
 	ReplyFeedback,
+	ReplySourcesButton,
 	SkillChip,
 	ToolContext,
 	transcriptReady,
@@ -129,8 +133,8 @@ let threadChanged = false;
 /** The text of a message the server did not take, because this page's thread was behind: it goes back in the field. */
 let unsent = "";
 // The AI SDK loads beside the page (lazy-chat.ts); the messages show without it.
-const { messages, sendMessage, addToolApprovalResponse, status, error, stop, regenerate, resumeStream } = useLazyChat(
-	({ WorkflowChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses }) => ({
+const { messages, sendMessage, addToolApprovalResponse, addToolOutput, status, error, stop, regenerate, resumeStream } = useLazyChat(
+	({ WorkflowChatTransport, answeredByPerson }) => ({
 		id: props.threadId,
 		throttle: 32,
 		// Each reply is a durable workflow run on the server. When the connection drops before
@@ -145,8 +149,8 @@ const { messages, sendMessage, addToolApprovalResponse, status, error, stop, reg
 			}),
 			fetch: patientFetch,
 		}),
-		// A connector tool on "Ask first" waits for the person; their answer goes out at once.
-		sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
+		// A connector tool on "Ask first", or the model's questions, wait for the person; their answer goes out at once.
+		sendAutomaticallyWhen: answeredByPerson,
 		// The server answers an approval that was used already with this, and no run (server/workflow/replies.ts):
 		// the saved thread is ahead of this page, so the page loads it once the reply ends. So
 		// it answers a message sent from a page that is behind, such as a second tab: that
@@ -174,19 +178,26 @@ const { messages, sendMessage, addToolApprovalResponse, status, error, stop, reg
  * fetch for the transport: reconnecting to a reply (a GET) waits and tries again for up
  * to 30 seconds while the server is unreachable or restarting: 502, 503 and 504 from the
  * proxy, and a 500 from a server that is stopping and has closed its database. Sending a
- * message (a POST) is never repeated, so it cannot start a reply twice.
+ * message (a POST) is never repeated, so it cannot start a reply twice. From the second
+ * failure on, the reply says why it stands still (`unreachable`): one failure is a blink.
  */
+const unreachable = ref(false);
 async function patientFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 	if ((init?.method ?? "GET") !== "GET") return fetch(input, init);
 	const deadline = Date.now() + 30_000;
-	for (let attempt = 0; ; attempt++) {
-		try {
-			const response = await fetch(input, init);
-			if (response.status < 500 || Date.now() > deadline) return response;
-		} catch (error) {
-			if (init?.signal?.aborted || Date.now() > deadline) throw error;
+	try {
+		for (let attempt = 0; ; attempt++) {
+			try {
+				const response = await fetch(input, init);
+				if (response.status < 500 || Date.now() > deadline) return response;
+			} catch (error) {
+				if (init?.signal?.aborted || Date.now() > deadline) throw error;
+			}
+			unreachable.value = attempt > 0;
+			await new Promise((resolve) => setTimeout(resolve, Math.min(500 * 2 ** attempt, 3_000)));
 		}
-		await new Promise((resolve) => setTimeout(resolve, Math.min(500 * 2 ** attempt, 3_000)));
+	} finally {
+		unreachable.value = false;
 	}
 }
 
@@ -294,6 +305,17 @@ function askedSkills(message: UIMessage, messageIndex: number) {
 /** The person answered a tool that waited for approval. The answer goes out by itself (sendAutomaticallyWhen). */
 function answerApproval(id: string, approved: boolean) {
 	addToolApprovalResponse({ id, approved, reason: approved ? undefined : "The person denied this." });
+}
+
+/** The person answered the model's questions (ask_user). The answers go out by themselves, as an approval does. */
+function answerQuestions({ toolCallId, output }: { toolCallId: string; output: unknown }) {
+	void addToolOutput({ tool: ASK_USER, toolCallId, output });
+}
+
+/** "Not now" on the questions: nothing is sent, and the next message says that they went unanswered. */
+function dismissQuestions(toolCallId: string) {
+	void addToolOutput({ tool: ASK_USER, toolCallId, state: "output-error", errorText: "The person did not want to answer these questions." });
+	composer.value?.querySelector("textarea")?.focus({ preventScroll: true });
 }
 const suggestions = computed(() => [
 	"Explain a concept like I'm new to it",
@@ -533,8 +555,9 @@ onBeforeUnmount(() => {
 // loads neither. The page prefetches them once it has loaded (boot-page.ts).
 const scope = getCurrentScope();
 const replyState = shallowRef<{ thinking: Ref<boolean>; text: Ref<string> }>();
-const thinking = computed(() => replyState.value?.thinking.value ?? false);
-const thinkingText = computed(() => replyState.value?.text.value ?? "Thinking");
+const thinking = computed(() => unreachable.value || (replyState.value?.thinking.value ?? false));
+const thinkingText = computed(() => (unreachable.value ? "Can’t reach the server. Trying again" : (replyState.value?.text.value ?? "Thinking")));
+const thinkingIcon = computed(() => (unreachable.value ? "lucide-wifi-off" : undefined));
 const startReplyHelpers = once(() =>
 	Promise.all([import("./thinking"), import("./attention")]).then(([{ useThinking }, { useAttention }]) => {
 		if (!scope?.active) return;
@@ -725,16 +748,13 @@ function isStreaming(message: UIMessage) {
 	return busy.value && message === lastMessage.value;
 }
 
-/** Tools that draw a card in the reply, not a step line (ToolContext.vue). */
-const CARD_TOOLS = new Set(["tool-write_artifact", "tool-show_ui"]);
-
 /** The reply ends in a step line: reasoning, or a tool that is not a card. An answer from Sources is a block of its own. */
 function endsInSteps(message: UIMessage) {
 	const part = message.parts.at(-1);
 	if (!part) return false;
 	if (part.type === "reasoning") return true;
 	if (!part.type.startsWith("tool-") && part.type !== "dynamic-tool") return false;
-	if (CARD_TOOLS.has(part.type)) return false;
+	if (displayOf(part) === "card") return false;
 	return !(part.type === "tool-ask_sources" && (part as { output?: { found?: boolean } }).output?.found === true);
 }
 
@@ -842,13 +862,17 @@ function replyModelId(message: UIMessage) {
 										:reasoning-duration="reasoningSeconds"
 										@approve="answerApproval($event, true)"
 										@deny="answerApproval($event, false)"
+										@answer="answerQuestions"
+										@dismiss="dismissQuestions"
 									/>
 								</div>
+								<NamedPages v-if="message.role === 'assistant' && !isStreaming(message) && workspace.chosen.value" :message="message" :workspace-id="workspace.chosen.value" />
 								<MessageEdit v-if="editing?.id === message.id" v-model="editing.text" data-slot="prompt-edit" @submit="sendEdited" @cancel="editing = undefined" />
 								<!-- After steps, "Thinking" is one more step line, so it takes their pitch, not the 10px between blocks. -->
 								<Loader
 									v-if="thinking && message === lastMessage && message.role === 'assistant'"
 									:text="thinkingText"
+									:icon="thinkingIcon"
 									:class="{ '-mt-1.5 [@media(pointer:coarse)]:mt-0.5': endsInSteps(message) }"
 								/>
 								<div v-if="offersWeb(message)" data-slot="offer-web-search">
@@ -868,33 +892,32 @@ function replyModelId(message: UIMessage) {
 									/>
 									<MessageCopyAction :value="textOf(message)" />
 								</MessageActions>
-								<MessageActions v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)" :show-on-hover="message.id !== lastReplyId" data-reply-actions>
+								<MessageActions
+									v-if="message.role === 'assistant' && !isStreaming(message) && replyText(message)"
+									:show-on-hover="message.id !== lastReplyId"
+									data-reply-actions
+									class="flex-wrap"
+								>
 									<!-- The newest reply keeps its row in view; older ones show it on hover or focus, and always on touch. -->
 									<span data-slot="reply-buttons" class="inline-flex items-center gap-0.5 [@media(pointer:coarse)]:gap-2">
 										<MessageCopyAction :value="replyText(message)" />
 										<ReplyFeedback :rating="feedback.byMessage.value.get(message.id)" @vote="feedback.toggle(message.id, $event)" />
 										<MessageAction v-if="canRetry(message)" label="Retry" icon="lucide-refresh-cw" data-slot="reply-retry" @click="regenerate()" />
 									</span>
-									<span v-if="replyModel(message, firstShown + index)" class="ml-1 pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{
-										replyModel(message, firstShown + index)
-									}}</span>
-									<span
-										v-if="replyWeb(message, firstShown + index)"
-										class="pr-1 text-p-sm text-ink-gray-6"
-										:class="{ 'ml-1': !replyModel(message, firstShown + index) }"
-										data-slot="reply-web"
-										><span v-if="replyModel(message, firstShown + index)" aria-hidden="true">· </span>{{ replyWeb(message, firstShown + index) }}</span
-									>
-									<time
-										v-if="sentAt(message)"
-										:datetime="sentAt(message)"
-										:title="dayAndTime(sentAt(message)!)"
-										class="pr-1 text-p-sm text-ink-gray-6"
-										:class="{ 'ml-1': !replyModel(message, firstShown + index) && !replyWeb(message, firstShown + index) }"
-										data-slot="reply-time"
-										><span v-if="replyModel(message, firstShown + index) || replyWeb(message, firstShown + index)" aria-hidden="true">· </span
-										>{{ clockTime(sentAt(message)!) }}</time
-									>
+									<ReplySourcesButton :message="message" :workspace-id="workspace.chosen.value" />
+									<!-- One unit: on a phone, beside the sources, it goes to a line of its own. -->
+									<span class="ml-1.5 inline-flex items-center whitespace-nowrap" data-slot="reply-meta">
+										<span v-if="replyModel(message, firstShown + index)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-model">{{
+											replyModel(message, firstShown + index)
+										}}</span>
+										<span v-if="replyWeb(message, firstShown + index)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-web"
+											><span v-if="replyModel(message, firstShown + index)" aria-hidden="true">· </span>{{ replyWeb(message, firstShown + index) }}</span
+										>
+										<time v-if="sentAt(message)" :datetime="sentAt(message)" :title="dayAndTime(sentAt(message)!)" class="pr-1 text-p-sm text-ink-gray-6" data-slot="reply-time"
+											><span v-if="replyModel(message, firstShown + index) || replyWeb(message, firstShown + index)" aria-hidden="true">· </span
+											>{{ clockTime(sentAt(message)!) }}</time
+										>
+									</span>
 								</MessageActions>
 								<div
 									v-for="{ save, operations } in remembered.get(message.id) ?? []"
@@ -940,7 +963,7 @@ function replyModelId(message: UIMessage) {
 					</ConversationItem>
 					<ConversationItem v-if="thinkingAlone">
 						<Message from="assistant">
-							<MessageContent><Loader :text="thinkingText" /></MessageContent>
+							<MessageContent><Loader :text="thinkingText" :icon="thinkingIcon" /></MessageContent>
 						</Message>
 					</ConversationItem>
 					<ConversationItem v-if="(error || failedBefore) && !outOfCredits && !workspace.lostAccess.value">

@@ -27,7 +27,8 @@ test("on a phone, a workspace's document opens from its page, and a question in 
 	await expect(ws.chatRows(page)).toHaveCount(3);
 	await expect(ws.viewAllChats(page)).toHaveText("View all 12 chats");
 
-	await ws.sources(page).getByRole("button", { name: "Night handover.pdf", exact: true }).tap();
+	await ws.openSources(page);
+	await ws.documentRows(page).getByRole("button", { name: "Night handover.pdf", exact: true }).tap();
 	// The PDF opens as its drawn pages.
 	await expect(page.locator('[data-slot="side-panel"]').getByRole("img", { name: "Page 1 of 2" })).toBeVisible();
 	await page.keyboard.press("Escape");
@@ -88,11 +89,12 @@ test("on a phone whose keyboard covers the page, as Safari on iOS does, the work
 	await expect.poll(async () => Math.round((await page.locator('[data-slot="shell"]').boundingBox())!.height)).toBe(viewport.height);
 });
 
-test("an admin on a phone reaches Workspaces, Activity and Settings under More", async ({ page, admin }) => {
+test("an admin on a phone reaches Tools, Workspaces, Activity and Settings under More", async ({ page, admin }) => {
 	void admin;
 	await page.goto("/admin");
 	const more = page.locator('[data-slot="mobile-nav"]').getByRole("button", { name: "More" });
 	for (const [name, path] of [
+		["Tools", "/admin/tools"],
 		["Workspaces", "/admin/workspaces"],
 		["Activity", "/admin/activity"],
 		["Settings", "/admin/settings"],
@@ -109,9 +111,7 @@ test("on a phone, Share puts each role on its own line under the name, every con
 	const { id, slug } = await createWorkspace(page, name);
 	await share(page, id, [{ userId: member.person.id, access: "edit" }]);
 	await page.goto(`/?w=${slug}`);
-	// On a phone Share is in the header's menu.
-	await page.getByRole("button", { name: "Workspace actions" }).tap();
-	await page.getByRole("menuitem", { name: "Share" }).tap();
+	await ws.openShare(page);
 	const dialog = page.getByRole("dialog", { name: `Share “${name}”` });
 	const row = dialog.locator('[data-slot="workspace-member"]');
 	const role = row.getByRole("button", { name: /^What / });
@@ -137,8 +137,7 @@ test("on a phone, in dark mode, Share finds a team and adds it, its role can be 
 
 	await page.emulateMedia({ colorScheme: "dark" });
 	await page.goto(`/?w=${slug}`);
-	await page.getByRole("button", { name: "Workspace actions" }).tap();
-	await page.getByRole("menuitem", { name: "Share" }).tap();
+	await ws.openShare(page);
 	const dialog = page.getByRole("dialog", { name: /^Share “Phone teams/ });
 	await dialog.getByRole("combobox", { name: "Add people or teams" }).fill(name);
 	await page.getByRole("option", { name: new RegExp(`${name}.*1 member`) }).tap();

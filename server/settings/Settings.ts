@@ -6,9 +6,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as PonderConfig from "../config.ts";
+import { decodeRows } from "../runtime/Database.ts";
 import { DEFAULT_DOCUMENT_MB, DEFAULT_FILE_MB } from "../../shared/file-size.ts";
 
 /**
@@ -45,6 +47,8 @@ export type AppSettings = {
 	schedulesEnabled: boolean;
 	/** The most Schedules one person may have, paused ones too (Schedules.create). */
 	maxSchedulesPerUser: number;
+	/** The app's IANA time zone, for everyone: the day a reply calls today, and a new Schedule's zone when the person has none saved. */
+	timezone: string;
 	/** The largest file people can upload, in MB (shared/file-size.ts). */
 	maxFileMb: number;
 	/** The largest PDF a workspace takes, in MB (shared/file-size.ts). */
@@ -65,6 +69,9 @@ export const DEFAULT_SUGGESTIONS_MODEL = "deepseek/deepseek-v4.1-flash";
 export const DEFAULT_MAX_SCHEDULES_PER_USER = 10;
 export const MAX_SCHEDULES_RANGE = { min: 1, max: 100 } as const;
 
+/** The people who use the app are in India, until an admin changes it. */
+export const DEFAULT_TIMEZONE = "Asia/Kolkata";
+
 export type CreditSettings = Pick<AppSettings, "defaultDailyCredits" | "creditsPerUsd">;
 
 const CACHE_MS = 5_000;
@@ -81,9 +88,12 @@ const SettingsRow = Schema.Struct({
 	auto_cost_tier: Schema.Literals(AUTO_COST_TIERS),
 	schedules_enabled: Schema.Boolean,
 	max_schedules_per_user: Schema.Number,
+	timezone: Schema.String,
 	max_file_mb: Schema.Number,
 	max_document_mb: Schema.Number,
 });
+
+const LockedRow = SettingsRow.mapFields(Struct.pick(["schedules_enabled"]));
 
 export class Settings extends Context.Service<
 	Settings,
@@ -101,8 +111,16 @@ export class Settings extends Context.Service<
 		readonly setSuggestionsUseChatModel: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
 		readonly setAutoCostTier: (tier: AutoCostTier, by: string) => Effect.Effect<void, SqlError>;
 		readonly setSchedulesEnabled: (on: boolean, by: string) => Effect.Effect<void, SqlError>;
+		/**
+		 * Runs `change` in one transaction that holds the settings row, so such changes run one
+		 * at a time, also from other servers: all of what it writes is saved, or none of it.
+		 * `change` gets whether Schedules are on now. It must not call `get`, which keeps what it reads.
+		 */
+		readonly withSchedulesLocked: <A, E, R>(change: (schedulesEnabled: boolean) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError, R>;
 		/** Within MAX_SCHEDULES_RANGE: the route checks it. Schedules a person has above it stay. */
 		readonly setMaxSchedulesPerUser: (max: number, by: string) => Effect.Effect<void, SqlError>;
+		/** A zone this runtime knows: the route checks it. */
+		readonly setTimezone: (timezone: string, by: string) => Effect.Effect<void, SqlError>;
 		readonly setMaxFileMb: (mb: number, by: string) => Effect.Effect<void, SqlError>;
 		readonly setMaxDocumentMb: (mb: number, by: string) => Effect.Effect<void, SqlError>;
 	}
@@ -137,6 +155,7 @@ const make = Effect.gen(function* () {
 		yield* sql`alter table settings add column if not exists schedules_enabled boolean not null default true`;
 		yield* sql`alter table settings add column if not exists org_daily_credits integer`;
 		yield* sql`alter table settings add column if not exists max_schedules_per_user integer not null default ${sql.literal(String(DEFAULT_MAX_SCHEDULES_PER_USER))}`;
+		yield* sql`alter table settings add column if not exists timezone text not null default ${sql.literal(`'${DEFAULT_TIMEZONE}'`)}`;
 		yield* sql`alter table settings add column if not exists max_file_mb integer not null default ${sql.literal(String(DEFAULT_FILE_MB))}`;
 		yield* sql`alter table settings add column if not exists max_document_mb integer not null default ${sql.literal(String(DEFAULT_DOCUMENT_MB))}`;
 	});
@@ -144,8 +163,9 @@ const make = Effect.gen(function* () {
 	const findSettings = SqlSchema.findOneOption({
 		Request: Schema.Void,
 		Result: SettingsRow,
-		execute: () => sql`select default_daily_credits, credits_per_usd, org_daily_credits, pdf_text_on_server, compaction_model, title_model, suggestions_model, suggestions_use_chat_model, auto_cost_tier,
-			schedules_enabled, max_schedules_per_user, max_file_mb, max_document_mb from settings where id = 1`,
+		execute:
+			() => sql`select default_daily_credits, credits_per_usd, org_daily_credits, pdf_text_on_server, compaction_model, title_model, suggestions_model, suggestions_use_chat_model, auto_cost_tier,
+			schedules_enabled, max_schedules_per_user, timezone, max_file_mb, max_document_mb from settings where id = 1`,
 	});
 
 	// No span of its own: every reply reads the settings, nearly always from the cache.
@@ -169,6 +189,7 @@ const make = Effect.gen(function* () {
 			autoCostTier: row.auto_cost_tier,
 			schedulesEnabled: row.schedules_enabled,
 			maxSchedulesPerUser: row.max_schedules_per_user,
+			timezone: row.timezone,
 			maxFileMb: row.max_file_mb,
 			maxDocumentMb: row.max_document_mb,
 		};
@@ -177,7 +198,13 @@ const make = Effect.gen(function* () {
 		return settings;
 	});
 
-	const forget = Effect.andThen(Ref.update(saves, (count) => count + 1), Ref.set(cached, Option.none()));
+	// Once a transaction around the save commits: until then a read finds the old row, and may keep it.
+	const forget = sql.afterCommit(
+		Effect.andThen(
+			Ref.update(saves, (count) => count + 1),
+			Ref.set(cached, Option.none()),
+		),
+	);
 
 	const update = Effect.fn("Settings.update")(function* (settings: CreditSettings, by: string) {
 		yield* sql`
@@ -227,8 +254,21 @@ const make = Effect.gen(function* () {
 		yield* forget;
 	});
 
+	const withSchedulesLocked: Settings["Service"]["withSchedulesLocked"] = (change) =>
+		sql.withTransaction(
+			Effect.gen(function* () {
+				const [row] = yield* sql`select schedules_enabled from settings where id = 1 for update`.pipe(decodeRows(LockedRow));
+				return yield* change(row!.schedules_enabled);
+			}),
+		);
+
 	const setMaxSchedulesPerUser = Effect.fn("Settings.setMaxSchedulesPerUser")(function* (max: number, by: string) {
 		yield* sql`update settings set max_schedules_per_user = ${max}, updated_by = ${by}, updated_at = now() where id = 1`;
+		yield* forget;
+	});
+
+	const setTimezone = Effect.fn("Settings.setTimezone")(function* (timezone: string, by: string) {
+		yield* sql`update settings set timezone = ${timezone}, updated_by = ${by}, updated_at = now() where id = 1`;
 		yield* forget;
 	});
 
@@ -242,7 +282,24 @@ const make = Effect.gen(function* () {
 		yield* forget;
 	});
 
-	return Settings.of({ migrate, get, update, setOrgDailyCredits, setPdfTextOnServer, setCompactionModel, setTitleModel, setSuggestionsModel, setSuggestionsUseChatModel, setAutoCostTier, setSchedulesEnabled, setMaxSchedulesPerUser, setMaxFileMb, setMaxDocumentMb });
+	return Settings.of({
+		migrate,
+		get,
+		update,
+		setOrgDailyCredits,
+		setPdfTextOnServer,
+		setCompactionModel,
+		setTitleModel,
+		setSuggestionsModel,
+		setSuggestionsUseChatModel,
+		setAutoCostTier,
+		setSchedulesEnabled,
+		withSchedulesLocked,
+		setMaxSchedulesPerUser,
+		setTimezone,
+		setMaxFileMb,
+		setMaxDocumentMb,
+	});
 });
 
 export const layer = Layer.effect(Settings, make);

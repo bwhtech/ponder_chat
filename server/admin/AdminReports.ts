@@ -34,6 +34,19 @@ const FeedbackRow = Schema.Struct({ model: Schema.NullOr(Schema.String), rating:
 const OwnRow = Schema.Struct({ user_id: Schema.String, daily_credits: Schema.Number });
 const ExtraRow = Schema.Struct({ user_id: Schema.String, credits: Schema.Number });
 const SessionRow = Schema.Struct({ user_agent: Schema.NullOr(Schema.String), updated_at: Schema.Date });
+const PendingTeamRow = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	role: Schema.Literals(["member", "admin"]),
+	archived: Schema.Boolean,
+});
+const PendingWorkspaceRow = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	icon: Schema.NullOr(Schema.String),
+	access: Schema.Literals(["ask", "edit"]),
+	org_access: Schema.Literals(["none", "ask"]),
+});
 const CountRow = Schema.Struct({ count: Schema.Number });
 const Since = Schema.Struct({ since: Schema.Date, user: Schema.optional(Schema.String) });
 
@@ -46,8 +59,8 @@ export class AdminReports extends Context.Service<
 		readonly overview: (days: number) => Effect.Effect<Overview, SqlError>;
 		/** Everyone with an account, then everyone invited without one. */
 		readonly people: Effect.Effect<Person[], SqlError>;
-		/** One person, by user id or (for an invite) by email, with 30 days of usage, models, sessions and chats. */
-		readonly person: (id: string) => Effect.Effect<Option.Option<PersonDetail>, SqlError>;
+		/** One person, by user id or (for an invite) by email, with 30 days of usage, models, sessions, chats and pending invites. */
+		readonly person: (id: string, viewerId?: string) => Effect.Effect<Option.Option<PersonDetail>, SqlError>;
 		/** The Requests page: requests waiting for an answer, and those answered in the last 30 days. */
 		readonly requests: Effect.Effect<RequestsReport, SqlError>;
 		/**
@@ -167,9 +180,7 @@ const makeReads = Effect.gen(function* () {
 	const limitsToday = Effect.gen(function* () {
 		const { defaultDailyCredits } = yield* settings.get;
 		const day = utcDay(new Date(yield* Clock.currentTimeMillis)).day;
-		const { own, extra } = yield* Effect.all({ own: findOwn(undefined), extra: findExtra(day) }, { concurrency: "unbounded" }).pipe(
-			Effect.catchTags({ SchemaError: Effect.die }),
-		);
+		const { own, extra } = yield* Effect.all({ own: findOwn(undefined), extra: findExtra(day) }, { concurrency: "unbounded" }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		return limitsOf(defaultDailyCredits, own, extra);
 	}).pipe(Effect.withSpan("AdminReports.limitsToday"));
 
@@ -184,7 +195,10 @@ const makeReads = Effect.gen(function* () {
 
 type Reads = Effect.Success<typeof makeReads>;
 
-function makeOverview({ sql, settings, usage, creditsByModel, creditsBySource, systemCost, feedbackSummary, limitsToday }: Reads, extraCredits: ExtraCredits.ExtraCredits["Service"]) {
+function makeOverview(
+	{ sql, settings, usage, creditsByModel, creditsBySource, systemCost, feedbackSummary, limitsToday }: Reads,
+	extraCredits: ExtraCredits.ExtraCredits["Service"],
+) {
 	const findAccounts = SqlSchema.findAll({ Request: Schema.Void, Result: NamedRow, execute: () => sql`select id, name, email from users` });
 	return Effect.fn("AdminReports.overview")(function* (days: number) {
 		const [usageOf, limits, models, sources, system, feedback, accounts, pending, { creditsPerUsd }] = yield* Effect.all(
@@ -276,22 +290,59 @@ function makePerson(reads: Reads, peopleRows: ReturnType<typeof makePeopleRows>)
 		Result: CountRow,
 		execute: (userId) => sql`select count(*)::int as count from threads where owner = ${userId}`,
 	});
+	const findPendingTeams = SqlSchema.findAll({
+		Request: Schema.String,
+		Result: PendingTeamRow,
+		execute: (email) => sql`
+			select t.id, t.name, i.role, t.archived_at is not null as archived
+			from team_invites i join teams t on t.id = i.team_id
+			where i.email = ${email}
+			order by lower(t.name), t.id`,
+	});
+	const findPendingWorkspaces = SqlSchema.findAll({
+		Request: Schema.Struct({ email: Schema.String, viewerId: Schema.NullOr(Schema.String) }),
+		Result: PendingWorkspaceRow,
+		// Private workspaces only show when the viewing admin can access them.
+		execute: ({ email, viewerId }) => sql`
+			select w.id, w.name, w.icon, i.access, w.org_access
+			from workspace_invites i join workspaces w on w.id = i.workspace_id
+			where i.email = ${email} and w.deleted_at is null
+				and (
+					w.org_access <> 'none'
+					${
+						viewerId
+							? sql`or w.owner_id = ${viewerId}
+								or exists (select 1 from workspace_members m where m.workspace_id = w.id and m.user_id = ${viewerId})
+								or exists (
+									select 1 from team_members tm
+										join teams t on t.id = tm.team_id and t.archived_at is null
+										join workspace_teams g on g.team_id = tm.team_id
+									where tm.user_id = ${viewerId} and g.workspace_id = w.id
+								)`
+							: sql``
+					}
+				)
+			order by lower(w.name), w.id`,
+	});
 
 	/** Sessions that have not expired, latest first. */
 	const sessionsOf = (userId: string) =>
 		Effect.map(findSessions(userId), (rows) => rows.map((row) => ({ device: deviceName(row.user_agent), lastUsed: row.updated_at.toISOString() })));
 
-	return Effect.fn("AdminReports.person")(function* (id: string) {
+	return Effect.fn("AdminReports.person")(function* (id: string, viewerId?: string) {
 		const [row] = yield* peopleRows(id).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		if (!row) return Option.none();
 		const userId = row.id ?? "";
-		const { usageOf, limits, models, sessions, chats } = yield* Effect.all(
+		const inviteEmail = row.email.toLowerCase();
+		const { usageOf, limits, models, sessions, chats, pendingTeams, pendingWorkspaces } = yield* Effect.all(
 			{
 				usageOf: usage(30, userId),
 				limits: limitsToday,
 				models: row.id ? creditsByModel(30, userId) : Effect.succeed([]),
 				sessions: row.id ? sessionsOf(userId) : Effect.succeed([]),
 				chats: countChats(userId),
+				pendingTeams: row.id ? Effect.succeed([]) : findPendingTeams(inviteEmail),
+				pendingWorkspaces: row.id ? Effect.succeed([]) : findPendingWorkspaces({ email: inviteEmail, viewerId: viewerId ?? null }),
 			},
 			{ concurrency: "unbounded" },
 		).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die }));
@@ -301,6 +352,14 @@ function makePerson(reads: Reads, peopleRows: ReturnType<typeof makePeopleRows>)
 			models,
 			sessions,
 			chats: chats.count,
+			pendingTeams: pendingTeams.map((team) => ({ id: team.id, name: team.name, role: team.role, archived: team.archived })),
+			pendingWorkspaces: pendingWorkspaces.map((workspace) => ({
+				id: workspace.id,
+				name: workspace.name,
+				icon: workspace.icon,
+				access: workspace.access,
+				orgAccess: workspace.org_access,
+			})),
 		});
 	});
 }

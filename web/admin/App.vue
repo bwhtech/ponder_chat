@@ -13,7 +13,7 @@ import EmptyState from "../EmptyState.vue";
  * The admin shell. main.ts draws it once it knows who is signed in (store.ts). Signed in
  * without the admin role, and admin of no team, sees NoAccess. The server checks the role
  * again on every /api/admin call. Settings is a dialog on wider screens (account menu) and
- * a page under the phone tab bar's More, with Workspaces and Activity.
+ * a page under the phone tab bar's More, with Teams, Tools, Workspaces and Activity.
  *
  * A team admin's shell has only Teams, which is their first page, and a way back to the
  * chat. Any other page shows NoAccess inside the shell.
@@ -53,6 +53,7 @@ onBeforeUnmount(() => removeEventListener("online", retryViewer));
 // Phones: the pages past the first four share the tab bar's last tab, More.
 const MORE = [
 	{ label: "Teams", icon: "lucide-users-round", route: "/teams" },
+	{ label: "Tools", icon: "lucide-wrench", route: "/tools" },
 	{ label: "Workspaces", icon: "lucide-layers", route: "/workspaces" },
 	{ label: "Activity", icon: "lucide-history", route: "/activity" },
 	{ label: "Settings", icon: "lucide-settings", route: "/settings" },
@@ -176,6 +177,7 @@ onBeforeUnmount(() => {
 									</SidebarItem>
 									<SidebarItem class="!h-7 [@media(pointer:coarse)]:!h-11" label="Teams" icon="lucide-users-round" route="/teams" :active="route.path.startsWith('/teams')" />
 									<SidebarItem class="!h-7 [@media(pointer:coarse)]:!h-11" label="Skills" icon="lucide-sparkles" route="/skills" :active="route.path.startsWith('/skills')" />
+									<SidebarItem class="!h-7 [@media(pointer:coarse)]:!h-11" label="Tools" icon="lucide-wrench" route="/tools" :active="route.path === '/tools'" />
 									<SidebarItem class="!h-7 [@media(pointer:coarse)]:!h-11" label="Workspaces" icon="lucide-layers" route="/workspaces" :active="route.path === '/workspaces'" />
 									<SidebarItem class="!h-7 [@media(pointer:coarse)]:!h-11" label="Activity" icon="lucide-history" route="/activity" :active="route.path === '/activity'" />
 								</div>

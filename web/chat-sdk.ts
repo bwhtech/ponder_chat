@@ -5,3 +5,4 @@
 export { useChat } from "@ai-sdk/vue";
 export { WorkflowChatTransport } from "@ai-sdk/workflow/client";
 export { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
+export { answeredByPerson } from "./answers";

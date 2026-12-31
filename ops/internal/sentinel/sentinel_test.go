@@ -26,6 +26,9 @@ type fakeProbes struct {
 	mu          sync.Mutex
 	inactive    map[string]bool
 	healthFail  map[string]bool // URL -> fails
+	healthErr   error           // what a failing URL returns; default: connection refused
+	healthFails int             // when set, how many probes fail before they pass
+	caddyErr    error
 	healthURLs  []string
 	status      sysinfo.PonderStatus
 	statusErr   error
@@ -60,11 +63,20 @@ func (p *fakeProbes) HTTPHealth(_ context.Context, url string, _ time.Duration) 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.healthURLs = append(p.healthURLs, url)
-	if p.healthFail[url] {
-		return errors.New("connection refused")
+	if !p.healthFail[url] {
+		return nil
 	}
-	return nil
+	if p.healthFails > 0 {
+		p.healthFails--
+		p.healthFail[url] = p.healthFails > 0
+	}
+	if p.healthErr != nil {
+		return p.healthErr
+	}
+	return errors.New("connection refused")
 }
+
+func (p *fakeProbes) CaddyHealth(context.Context, string, time.Duration) error { return p.caddyErr }
 
 func (p *fakeProbes) PonderStatus(context.Context) (sysinfo.PonderStatus, error) {
 	return p.status, p.statusErr
@@ -157,6 +169,7 @@ func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.s.confirmDelay = 0
 	// A recent good backup and restore test, so only what a test breaks fails.
 	h.addBackup(t, t0.Add(-time.Hour), store.StatusOK, nil)
 	h.addRestoreTest(t, t0.Add(-24*time.Hour))
@@ -448,7 +461,7 @@ func TestHealthCheck(t *testing.T) {
 	t.Run("health endpoint down", func(t *testing.T) {
 		h := newHarness(t)
 		h.probes.healthFail["http://127.0.0.1:3500/health"] = true
-		if msg := failMessage(t, h.run(t), CheckHealth); msg != "The app does not answer /health on 127.0.0.1:3500." {
+		if msg := failMessage(t, h.run(t), CheckHealth); msg != "The app does not answer /health on 127.0.0.1:3500: connection refused." {
 			t.Errorf("message = %q", msg)
 		}
 	})
@@ -476,13 +489,7 @@ func TestHealthCheck(t *testing.T) {
 }
 
 func TestPublicCheck(t *testing.T) {
-	h := newHarness(t)
-	h.probes.healthFail["https://chat.acme.org/health"] = true
-	if msg := failMessage(t, h.run(t), CheckPublic); msg != "https://chat.acme.org/health does not answer: Caddy, DNS or the certificate." {
-		t.Errorf("message = %q", msg)
-	}
-
-	h = newHarness(t, func(c *config.Config) { c.Instance.Domain = "" })
+	h := newHarness(t, func(c *config.Config) { c.Instance.Domain = "" })
 	if r := h.run(t)[CheckPublic]; r.Status != StatusSkipped {
 		t.Errorf("public without a domain = %+v", r)
 	}

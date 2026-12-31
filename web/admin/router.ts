@@ -12,12 +12,13 @@ const Skills = () => import("./pages/Skills.vue");
 const SkillEdit = () => import("./pages/SkillEdit.vue");
 const Teams = () => import("./pages/Teams.vue");
 const Team = () => import("./pages/Team.vue");
+const Tools = () => import("./pages/Tools.vue");
 const Workspaces = () => import("./pages/Workspaces.vue");
 const Activity = () => import("./pages/Activity.vue");
 const Settings = () => import("./pages/Settings.vue");
 
 /** Every page's code. */
-export const pages = [Overview, Requests, People, Person, Skills, SkillEdit, Teams, Team, Workspaces, Activity, Settings];
+export const pages = [Overview, Requests, People, Person, Skills, SkillEdit, Teams, Team, Tools, Workspaces, Activity, Settings];
 
 /**
  * The pages worth warming while the browser is idle for this viewer and viewport.
@@ -28,8 +29,8 @@ export function warmablePages(adminScope: "org" | "team" | null | undefined, mob
 	if (adminScope === "team") return [Teams, Team];
 	if (adminScope !== "org") return [];
 	return mobile
-		? [Overview, Requests, People, Person, Skills, Teams, Team, Workspaces, Activity, Settings]
-		: [Overview, Requests, People, Person, Skills, Teams, Team, Workspaces, Activity];
+		? [Overview, Requests, People, Person, Skills, Teams, Team, Tools, Workspaces, Activity, Settings]
+		: [Overview, Requests, People, Person, Skills, Teams, Team, Tools, Workspaces, Activity];
 }
 
 export const routes: RouteRecordRaw[] = [
@@ -41,6 +42,7 @@ export const routes: RouteRecordRaw[] = [
 	{ path: "/skills/:id(\\d+)", component: SkillEdit, props: true },
 	{ path: "/teams", component: Teams },
 	{ path: "/teams/:id", component: Team, props: true },
+	{ path: "/tools", component: Tools },
 	{ path: "/workspaces", component: Workspaces },
 	{ path: "/activity", component: Activity },
 	// A page on phones. Wider screens open the settings dialog instead: over the page they

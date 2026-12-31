@@ -21,12 +21,10 @@ import * as Accounts from "../people/Accounts.ts";
 import * as Invites from "../people/Invites.ts";
 import * as WebBuild from "../web-build.ts";
 import * as AdminWorkspaces from "../workspaces/admin.ts";
-import * as AdminActions from "./AdminActions.ts";
 import * as AdminEvents from "./AdminEvents.ts";
 import * as AdminReports from "./AdminReports.ts";
 
 export type PeopleServices =
-	| AdminActions.AdminActions
 	| Auth.Auth
 	| Credits.Credits
 	| AdminAuthEvents.AdminAuthEvents
@@ -60,10 +58,9 @@ export type PeopleRequirements =
  * and the web build for the chat page.
  * Each tier is provided by the ones below it. What they need from the platform (the
  * database, the config, Secrets, Settings, Mailer, Notify, OpenRouterKey, Models, ObjectStore) comes from the
- * app's layer (runtime/layer.ts).
+ * app's layer (runtime/layer.ts). AdminActions goes there itself, above the Tool registry, which it changes.
  */
-export const layer: Layer.Layer<PeopleServices, never, PeopleRequirements> = AdminActions.layer.pipe(
-	Layer.provideMerge(Auth.layer),
+export const layer: Layer.Layer<PeopleServices, never, PeopleRequirements> = Auth.layer.pipe(
 	Layer.provideMerge(Layer.mergeAll(Credits.layer, AdminAuthEvents.layer, AdminReports.layer, AdminWorkspaces.layer)),
 	Layer.provideMerge(Layer.mergeAll(ExtraCredits.layer, Invites.layer, Accounts.layer, AdminEvents.layer, RateLimits.layer, WebBuild.layer, SignInProviders.layer)),
 );

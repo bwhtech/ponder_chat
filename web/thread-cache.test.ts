@@ -18,6 +18,8 @@ class FakeDatabase {
 	stores = new Map<string, Map<IDBValidKey, unknown>>();
 	failNext = false;
 	failCursor = false;
+	onversionchange: (() => void) | null = null;
+	close = vi.fn();
 	createObjectStore(name: string) {
 		this.stores.set(name, new Map());
 	}
@@ -237,6 +239,17 @@ describe("the cache in IndexedDB", () => {
 });
 
 describe("without IndexedDB", () => {
+	it("closes its connection when another tab clears the cache, then keeps threads in memory only", async () => {
+		cache.writeThread("t1", thread("a"));
+		await settle();
+		db.onversionchange?.();
+		expect(db.close).toHaveBeenCalledOnce();
+		cache.writeThread("t2", thread("b"));
+		await settle();
+		expect(cache.peekThread("t2")).toEqual(thread("b"));
+		expect(db.stores.get("threads")?.has("t2")).toBe(false);
+	});
+
 	it("keeps threads in memory only, when there is none", async () => {
 		vi.stubGlobal("indexedDB", undefined);
 		await freshPage();

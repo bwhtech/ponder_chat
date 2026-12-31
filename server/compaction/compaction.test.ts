@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
+import { writeArtifactTool } from "../artifacts/tool.ts";
 import * as PonderConfig from "../config.ts";
 import * as AutoRouter from "../models/AutoRouter.ts";
 import * as Models from "../models/Models.ts";
@@ -20,12 +21,19 @@ import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
 import * as Database from "../runtime/Database.ts";
 import * as Settings from "../settings/Settings.ts";
 import * as Threads from "../threads/Threads.ts";
+import { compactionHooks } from "../tools/compaction-hooks.ts";
 import * as CompactionStore from "./store.ts";
 import * as Summarizer from "./summarize.ts";
+import { summaryMessage } from "./summary.ts";
 import { DEFAULT_RATIO } from "./tokens.ts";
+import { renderTranscript } from "./transcript.ts";
 
 const usage = { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 5, text: 5, reasoning: 0 } };
-type Generate = ConstructorParameters<typeof MockLanguageModelV4>[0] extends infer O ? (O extends { doGenerate?: infer G } ? Extract<G, (...args: never[]) => unknown> : never) : never;
+type Generate = ConstructorParameters<typeof MockLanguageModelV4>[0] extends infer O
+	? O extends { doGenerate?: infer G }
+		? Extract<G, (...args: never[]) => unknown>
+		: never
+	: never;
 
 /** The summarizer's world: the model answers with `generate`; admins chose `chosen`, which has a window of `window`. */
 function summarizerWith(generate: Generate, { chosen = "small/summarizer", window = 1_000_000 } = {}) {
@@ -35,10 +43,18 @@ function summarizerWith(generate: Generate, { chosen = "small/summarizer", windo
 	const layer = Summarizer.layer.pipe(
 		Layer.provide(
 			Layer.mergeAll(
-				Layer.succeed(OpenRouterKey.OpenRouterKey, OpenRouterKey.OpenRouterKey.of({ key: Effect.succeed("k"), provider: Effect.succeed(provider), status: unused, check: () => unused, save: () => unused })),
+				Layer.succeed(
+					OpenRouterKey.OpenRouterKey,
+					OpenRouterKey.OpenRouterKey.of({ key: Effect.succeed("k"), provider: Effect.succeed(provider), status: unused, check: () => unused, save: () => unused }),
+				),
 				Layer.succeed(
 					AutoRouter.AutoRouter,
-					AutoRouter.AutoRouter.of({ plugin: unused, answeringModel: () => unused, lastAnsweringModel: () => unused, modelWindow: (id) => Effect.succeed(Option.some(id === chosen ? window : 128_000)) }),
+					AutoRouter.AutoRouter.of({
+						plugin: unused,
+						answeringModel: () => unused,
+						lastAnsweringModel: () => unused,
+						modelWindow: (id) => Effect.succeed(Option.some(id === chosen ? window : 128_000)),
+					}),
 				),
 				Layer.succeed(
 					Models.Models,
@@ -53,7 +69,22 @@ function summarizerWith(generate: Generate, { chosen = "small/summarizer", windo
 					Settings.Settings,
 					Settings.Settings.of({
 						migrate: Effect.void,
-						get: Effect.succeed({ defaultDailyCredits: 1000, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: chosen, titleModel: Settings.DEFAULT_TITLE_MODEL, suggestionsModel: Settings.DEFAULT_SUGGESTIONS_MODEL, suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, maxFileMb: 10, maxDocumentMb: 10 }),
+						get: Effect.succeed({
+							defaultDailyCredits: 1000,
+							creditsPerUsd: 1000,
+							orgDailyCredits: null,
+							pdfTextOnServer: true,
+							compactionModel: chosen,
+							titleModel: Settings.DEFAULT_TITLE_MODEL,
+							suggestionsModel: Settings.DEFAULT_SUGGESTIONS_MODEL,
+							suggestionsUseChatModel: false,
+							autoCostTier: "medium",
+							schedulesEnabled: true,
+							maxSchedulesPerUser: 10,
+							timezone: Settings.DEFAULT_TIMEZONE,
+							maxFileMb: 10,
+							maxDocumentMb: 10,
+						}),
 						update: () => unused,
 						setOrgDailyCredits: () => unused,
 						setPdfTextOnServer: () => unused,
@@ -63,7 +94,9 @@ function summarizerWith(generate: Generate, { chosen = "small/summarizer", windo
 						setSuggestionsUseChatModel: () => unused,
 						setAutoCostTier: () => unused,
 						setSchedulesEnabled: () => unused,
+						withSchedulesLocked: () => unused,
 						setMaxSchedulesPerUser: () => unused,
+						setTimezone: () => unused,
 						setMaxFileMb: () => unused,
 						setMaxDocumentMb: () => unused,
 					}),
@@ -74,18 +107,20 @@ function summarizerWith(generate: Generate, { chosen = "small/summarizer", windo
 	return { called, layer };
 }
 
-const answer = (text: string, finish: "stop" | "length" = "stop"): Generate => async () => ({
-	content: [{ type: "text", text }],
-	finishReason: { unified: finish, raw: finish },
-	usage,
-	warnings: [],
-});
+const answer =
+	(text: string, finish: "stop" | "length" = "stop"): Generate =>
+	async () => ({
+		content: [{ type: "text", text }],
+		finishReason: { unified: finish, raw: finish },
+		usage,
+		warnings: [],
+	});
 
 const thread: UIMessage[] = [
 	{ id: "u1", role: "user", parts: [{ type: "text", text: "Plan a trip to Lisbon" }] },
 	{ id: "a1", role: "assistant", parts: [{ type: "text", text: "Day one: Alfama." }] },
 ];
-const input = { run: { threadId: "t1", user: "p1" }, chatModel: "big/chat", previous: undefined, messages: thread, ratio: 1 };
+const input = { run: { threadId: "t1", user: "p1" }, chatModel: "big/chat", previous: undefined, messages: thread, ratio: 1, hooks: compactionHooks(() => []) };
 
 const write = Summarizer.Summarizer.use((summarizer) => summarizer.write(input));
 
@@ -114,8 +149,7 @@ describe("the summarizer", () => {
 
 	it.effect("gives up after three minutes, and aborts the call", () => {
 		let aborted = false;
-		const hanging: Generate = ({ abortSignal }) =>
-			new Promise((_, reject) => abortSignal?.addEventListener("abort", () => ((aborted = true), reject(abortSignal.reason))));
+		const hanging: Generate = ({ abortSignal }) => new Promise((_, reject) => abortSignal?.addEventListener("abort", () => ((aborted = true), reject(abortSignal.reason))));
 		return Effect.gen(function* () {
 			const fiber = yield* Effect.forkChild(write);
 			yield* TestClock.adjust("3 minutes");
@@ -124,6 +158,40 @@ describe("the summarizer", () => {
 			assert.isTrue(aborted);
 		}).pipe(Effect.provide(summarizerWith(hanging).layer));
 	});
+});
+
+describe("artifacts in a summary", () => {
+	const hooks = compactionHooks(() => [{ tool: writeArtifactTool }]);
+	const version = (id: string, content: string, result: Record<string, unknown>) =>
+		({
+			id,
+			role: "assistant",
+			parts: [{ type: "tool-write_artifact", toolCallId: id, input: { id: "report", kind: "document", title: `Report ${id}`, content }, ...result }],
+		}) as unknown as UIMessage;
+	const written = version("v1", "GOOD_BODY", { state: "output-available", output: { ok: true, id: "report" } });
+	/** Each way a call can end without writing. */
+	const notWritten = {
+		"turned off by an admin": { state: "output-error", errorText: "write_artifact is not available in this reply." },
+		"refused with a text": { state: "output-available", output: 'Tool "write_artifact" does not require approval' },
+		"denied by the person": { state: "output-denied" },
+		"cut short": { state: "input-available" },
+	};
+
+	for (const [why, result] of Object.entries(notWritten)) {
+		it(`keep the last version that was written when a later one was ${why}`, () => {
+			const refused = version("v2", "REFUSED_BODY", result);
+			const transcript = renderTranscript([written, refused], 100_000, "n", hooks);
+			assert.include(transcript, "Wrote artifact report (document): Report v1");
+			assert.notInclude(transcript, "(document): Report v2");
+			assert.include(transcript, "Called write_artifact with");
+
+			const carried = (covered: UIMessage[], kept: UIMessage[]) => JSON.stringify(summaryMessage(covered, kept, { text: "S", covers: covered.length, keepFiles: false }, hooks));
+			assert.include(carried([written, refused], []), "GOOD_BODY");
+			assert.notInclude(carried([written, refused], []), "REFUSED_BODY");
+			// A refused version in the part that stays does not stand in for the good one either.
+			assert.include(carried([written], [refused]), "GOOD_BODY");
+		});
+	}
 });
 
 const url = process.env.TEST_DATABASE_URL;

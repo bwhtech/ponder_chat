@@ -221,4 +221,36 @@ describe("SMTP client", () => {
 		assert.strictEqual(formatDisplayName("Café AI"), `=?UTF-8?B?${Buffer.from("Café AI", "utf8").toString("base64")}?=`);
 		assert.strictEqual(stripPasswordWhitespace(" abcd efgh\tijkl\nmnop "), "abcdefghijklmnop");
 	});
+
+	it.effect("sends multipart/mixed email with binary PDF attachment, non-ASCII filename, injection strip and dot-stuffing", () =>
+		Effect.gen(function* () {
+			const { server, captured } = yield* Effect.promise(() => startFakeSmtp());
+			const pdfBytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x00, 0xff, 0xfe, 0x2e, 0x0a]);
+			yield* sendSmtp(configOf(server), {
+				to: "priya.nair@example.com",
+				subject: "Quarterly report",
+				text: ".Leading dot line\nBody",
+				html: "<p>Body</p>",
+				attachments: [
+					{ filename: "../../evil\r\nBcc: attacker@example.com/Report.pdf", mediaType: "application/pdf; charset=binary", content: pdfBytes },
+					{ filename: "résumé 2026.pdf", mediaType: "not a type", content: Buffer.from("pdf") },
+				],
+			});
+			assert.include(captured.data, "Content-Type: multipart/mixed;");
+			assert.include(captured.data, "Content-Type: multipart/alternative;");
+			assert.include(captured.data, 'Content-Type: application/pdf; name="Report.pdf"');
+			assert.include(captured.data, 'Content-Disposition: attachment; filename="Report.pdf"');
+			assert.notInclude(captured.data, "\r\nBcc:");
+			assert.include(captured.data, pdfBytes.toString("base64"));
+			assert.include(captured.data, 'Content-Type: application/octet-stream; name="=?UTF-8?B?');
+			assert.include(captured.data, "filename*=UTF-8''r%C3%A9sum%C3%A9%202026.pdf");
+		}),
+	);
+
+	it("shortens a long attachment filename to fit its header line, and keeps the extension", () => {
+		const attachments = [{ filename: `${"営業報告".repeat(60)}.pdf`, mediaType: "application/pdf", content: Buffer.from("pdf") }];
+		const message = buildMimeMessage("bot@example.org", "", { to: "priya.nair@example.com", subject: "Report", text: "Attached.", html: "", attachments });
+		assert.isBelow(Math.max(...message.split("\r\n").map((line) => line.length)), 998);
+		assert.match(message, /filename\*=UTF-8''%E5%96%B6\S*\.pdf\r\n/);
+	});
 });

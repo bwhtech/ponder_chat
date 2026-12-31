@@ -27,6 +27,7 @@ const { runPromise, dispose } = await import("../runtime/runtime.ts");
 const Threads = await import("../threads/Threads.ts");
 const AdminEvents = await import("../admin/AdminEvents.ts");
 const Runs = await import("../telemetry/Runs.ts");
+const Settings = await import("../settings/Settings.ts");
 const Workspaces = await import("./Workspaces.ts");
 const ConnectorStore = await import("../mcp/ConnectorStore.ts");
 const Invites = await import("../people/Invites.ts");
@@ -149,6 +150,7 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 				yield* AdminEvents.AdminEvents.use((events) => events.migrate);
 				// Before Workspaces, as at start-up: a document's log references `runs`.
 				yield* Runs.Runs.use((runs) => runs.migrate);
+				yield* Settings.Settings.use((settings) => settings.migrate);
 				yield* Workspaces.Workspaces.use((workspaces) => workspaces.migrate);
 				yield* ConnectorStore.ConnectorStore.use((store) => store.migrate);
 				// The team tables (teams/tables.ts): a person's access reads their teams' grants.
@@ -440,6 +442,14 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 		assert.strictEqual((await call("dan", "PATCH", `/api/workspaces/${org}`, { name: "Mine" })).status, 403);
 		assert.strictEqual((await call("admin2", "PATCH", `/api/workspaces/${org}`, { description: "For all" })).status, 200);
 		assert.deepStrictEqual(await auditedActions(org), ["share-workspace", "update-workspace"]);
+	});
+
+	it("says an upload can't be read when the server has no RAG Max, not that it is out of reach for now", async () => {
+		const body = new FormData();
+		body.append("file", new File(["%PDF-1.7"], "handbook.pdf", { type: "application/pdf" }));
+		const answer = await app.request(`/api/workspaces/${priv}/documents`, { method: "POST", headers: { "x-test-user": who.ana }, body });
+		assert.strictEqual(answer.status, 400);
+		assert.deepStrictEqual(await jsonBody<Refusal & { reason: string }>(answer), { error: "Reading documents isn't set up. Ask an admin.", reason: "not-set-up" });
 	});
 
 	it("keeps both of two changes to different fields made at once, and logs each as it was made", async () => {

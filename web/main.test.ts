@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("vue", async (importOriginal) => ({ ...(await importOriginal<typeof import("vue")>()), createApp: mocks.createApp }));
 vi.mock("./App.vue", () => ({ default: mocks.App }));
 vi.mock("./brand", () => ({ loadLogos: mocks.loadLogos }));
+vi.mock("./last-input", () => ({}));
 vi.mock("./option-highlight", () => ({}));
 vi.mock("./style.css", () => ({}));
 

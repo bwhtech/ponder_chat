@@ -500,6 +500,9 @@ describe("WorkspacePeopleMenu", () => {
 		await nextTick();
 		expect(phone.get("[data-stub=BottomSheet]").text()).toContain("You");
 		await phone.get("[data-slot=workspace-share-action]").trigger("click");
-		expect(phone.emitted("share")).toHaveLength(1);
+		// Share waits for the sheet to leave, so the sheet can't take focus from it.
+		expect(phone.find("[data-stub=BottomSheet]").exists()).toBe(false);
+		expect(phone.emitted("share")).toBeUndefined();
+		await vi.waitFor(() => expect(phone.emitted("share")).toHaveLength(1));
 	});
 });

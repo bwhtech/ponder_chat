@@ -16,6 +16,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type { WorkflowReadableStream } from "workflow/api";
+import type { ChatTurn } from "./chat.ts";
 import type { RunStatus } from "./WorkflowRuns.ts";
 
 const tag = Math.random().toString(36).slice(2, 10);
@@ -42,6 +43,7 @@ const WorkflowRuns = await import("./WorkflowRuns.ts");
 const Threads = await import("../threads/Threads.ts");
 const Sandbox = await import("../python/pyodide.ts");
 const Reply = await import("./reply.ts");
+const Settings = await import("../settings/Settings.ts");
 const { THREAD_CHANGED } = await import("../../shared/replies.ts");
 
 /**
@@ -51,13 +53,18 @@ const { THREAD_CHANGED } = await import("../../shared/replies.ts");
  */
 const workflow = {
 	started: [] as string[],
+	/** What each run was started with, in the same order. */
+	turns: [] as ChatTurn[],
 	cancelled: [] as string[],
 	status: new Map<string, RunStatus>(),
 	endless: new Map<string, Deferred.Deferred<void>>(),
 	/** What a run wrote: its text, held back from the first read until `gate` opens, and a signal when that read starts. */
 	written: new Map<string, { text: string; gate?: Deferred.Deferred<void>; reading?: Deferred.Deferred<void> }>(),
 };
-const emptyStream = () => Object.assign(new ReadableStream<ModelCallStreamPart>({ start: (controller) => controller.close() }), { getTailIndex: async () => -1 }) as WorkflowReadableStream<ModelCallStreamPart>;
+const emptyStream = () =>
+	Object.assign(new ReadableStream<ModelCallStreamPart>({ start: (controller) => controller.close() }), {
+		getTailIndex: async () => -1,
+	}) as WorkflowReadableStream<ModelCallStreamPart>;
 const textStream = ({ text, gate, reading }: { text: string; gate?: Deferred.Deferred<void>; reading?: Deferred.Deferred<void> }) => {
 	const parts = [
 		{ type: "text-start", id: "t" },
@@ -78,8 +85,9 @@ const endlessStream = () => Object.assign(new ReadableStream<ModelCallStreamPart
 const fakeWorkflow = Layer.succeed(
 	WorkflowRuns.WorkflowRuns,
 	WorkflowRuns.WorkflowRuns.of({
-		start: () =>
+		start: (turn) =>
 			Effect.sync(() => {
+				workflow.turns.push(turn);
 				const runId = `wrun_01KTEST${tag.toUpperCase().padEnd(8, "0")}${String(workflow.started.length).padStart(10, "0")}`;
 				workflow.started.push(runId);
 				return runId;
@@ -168,6 +176,18 @@ describe.skipIf(!base)("replies that race", () => {
 			}).pipe(onFakeWorkflow),
 		);
 
+		it.effect("a reply's day is the day in the app's time zone", () =>
+			Effect.gen(function* () {
+				yield* Settings.Settings.use((settings) => settings.setTimezone("Pacific/Kiritimati", "test-admin"));
+				const replies = yield* Replies.Replies;
+				const threadId = `thread-zone-${tag}`;
+				const { runId } = yield* replies.start({ threadId, owner, messages: [message("m1", "Hello")] });
+				yield* ThreadRuns.ThreadRuns.use((runs) => runs.finish(threadId, runId, "test-model"));
+				const today = new Date().toLocaleDateString("en-US", { timeZone: "Pacific/Kiritimati", weekday: "short", year: "numeric", month: "short", day: "numeric" });
+				assert.deepInclude(workflow.turns.at(-1), { today, timezone: "Pacific/Kiritimati" });
+			}).pipe(Effect.ensuring(Effect.orDie(Settings.Settings.use((settings) => settings.setTimezone(Settings.DEFAULT_TIMEZONE, "test-admin")))), onFakeWorkflow),
+		);
+
 		it.effect("an answer that comes before the run saved its question waits for the save, and starts a run", () =>
 			Effect.gen(function* () {
 				const threadId = `thread-early-answer-${tag}`;
@@ -200,6 +220,33 @@ describe.skipIf(!base)("replies that race", () => {
 				const answered = yield* Fiber.join(answer);
 				assert.strictEqual(workflow.started.length, first + 1, "the answer starts a run");
 				assert.strictEqual(answered.runId, workflow.started.at(-1));
+			}).pipe(onFakeWorkflow),
+		);
+
+		it.effect("answers to questions start one run, and the same answers sent again start none", () =>
+			Effect.gen(function* () {
+				const threadId = `thread-questions-${tag}`;
+				const replies = yield* Replies.Replies;
+				const threads = yield* Threads.Threads;
+				const runs = yield* ThreadRuns.ThreadRuns;
+				const asking = yield* replies.start({ threadId, owner, messages: [message("m1", "Plan a trip")] });
+				const asked = (extra: object): UIMessage => ({
+					id: `msg-${asking.runId}`,
+					role: "assistant",
+					parts: [{ type: "step-start" }, { type: "tool-ask_user", toolCallId: "c1", input: {}, ...extra } as unknown as UIMessage["parts"][number]],
+				});
+				yield* threads.update(threadId, owner, [message("m1", "Plan a trip"), asked({ state: "input-available" })]);
+				yield* runs.finish(threadId, asking.runId, "test-model");
+				const first = workflow.started.length;
+				const messages = [message("m1", "Plan a trip"), asked({ state: "output-available", output: { answers: { days: 3 } } })];
+
+				const answered = yield* replies.start({ threadId, owner, messages });
+				yield* runs.finish(threadId, answered.runId, "test-model");
+				const again = yield* replies.start({ threadId, owner, messages });
+				assert.isFalse(answered.followed);
+				assert.isTrue(again.followed);
+				assert.strictEqual(workflow.started.length, first + 1);
+				assert.include(JSON.stringify(yield* threads.load(threadId)), '"answers":{"days":3}');
 			}).pipe(onFakeWorkflow),
 		);
 
@@ -318,7 +365,10 @@ describe.skipIf(!base)("replies that race", () => {
 				yield* threads.trash(`thread-trashed-${tag}`, owner);
 				assert.strictEqual(yield* replies.emptyTrash(owner), 1);
 				assert.isTrue(Option.isNone(yield* threads.owner(`thread-trashed-${tag}`)));
-				assert.deepStrictEqual((yield* threads.list(owner)).map((thread) => thread.id), [`thread-kept-${tag}`]);
+				assert.deepStrictEqual(
+					(yield* threads.list(owner)).map((thread) => thread.id),
+					[`thread-kept-${tag}`],
+				);
 			}).pipe(onFakeWorkflow),
 		);
 
@@ -334,7 +384,10 @@ describe.skipIf(!base)("replies that race", () => {
 				}
 				yield* sql`update threads set deleted_at = now() - interval '30 days' where id = ${`thread-expired-${tag}`}`;
 				yield* replies.removeExpired;
-				assert.deepStrictEqual((yield* threads.trashed(owner)).map((thread) => thread.id), [`thread-recent-${tag}`]);
+				assert.deepStrictEqual(
+					(yield* threads.trashed(owner)).map((thread) => thread.id),
+					[`thread-recent-${tag}`],
+				);
 			}).pipe(onFakeWorkflow),
 		);
 
@@ -399,6 +452,21 @@ describe.skipIf(!base)("replies that race", () => {
 				assert.isFalse(latest.finished, "the run was finished without its reply saved");
 				workflow.status.delete(runId);
 				workflow.endless.delete(runId);
+			}).pipe(onFakeWorkflow),
+		);
+
+		it.effect("follow returns none when a finished run was pruned from the workflow store", () =>
+			Effect.gen(function* () {
+				const threadId = `thread-pruned-follow-${tag}`;
+				const owner = `test-pruned-follow-${tag}`;
+				const replies = yield* Replies.Replies;
+				const runs = yield* ThreadRuns.ThreadRuns;
+				const { runId } = yield* replies.start({ threadId, owner, messages: [message("m1", "Hi")] });
+				yield* runs.finish(threadId, runId, "test-model");
+				workflow.status.set(runId, "gone");
+				const followed = yield* replies.follow(threadId, owner);
+				assert.isTrue(Option.isNone(followed));
+				workflow.status.delete(runId);
 			}).pipe(onFakeWorkflow),
 		);
 	});

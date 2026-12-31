@@ -7,19 +7,41 @@
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
-import type { ModelMessage } from "ai";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { ConnectionError, SqlError } from "effect/sql/SqlError";
 import { cadenceText, zonedRunText, type ScheduleRule } from "../../shared/schedules.ts";
 import { base, USERS_TABLE, useTestSchema } from "../workspaces/test-env.ts";
-import { ToolCalls } from "../workflow/tool-calls.ts";
-import type { ModelToolCall } from "../workflow/model-call.ts";
-import { CREATE_SCHEDULE, LIST_SCHEDULES, SCHEDULE_GUIDANCE, scheduleTools, type CreateScheduleInput } from "./tools.ts";
+import { builtinTools } from "../tools/test-builtins.ts";
+import * as ToolRegistry from "../tools/ToolRegistry.ts";
+import type { ToolsTurn } from "../workflow/reply-tools.ts";
+import * as Schedules from "./Schedules.ts";
+import { CREATE_SCHEDULE, LIST_SCHEDULES, type CreateScheduleInput } from "./tools.ts";
 
 const tag = Math.random().toString(36).slice(2, 10);
 const schema = `test_schedule_tools_${tag}`;
 useTestSchema(schema);
 
-const messages: ModelMessage[] = [];
-const callOf = (toolName: string, input: unknown): ModelToolCall => ({ type: "tool-call", toolCallId: `call-${Math.random()}`, toolName, input }) as ModelToolCall;
+const turn: ToolsTurn = {
+	threadId: "t1",
+	owner: "ana",
+	python: false,
+	web: "off",
+	catalog: { connectors: [], tools: [], leftOut: 0 },
+	skills: [],
+	trustedPages: [],
+	sources: false,
+	sourcesOnly: false,
+};
+/** What a reply does with one call. */
+const plan = (toolName: string, input: unknown, approved = false) =>
+	ToolRegistry.ToolRegistry.use((registry) => registry.planCalls(turn, [{ type: "tool-call", toolCallId: "call-1", toolName, input }], [], approved)).pipe(
+		Effect.map(([planned]) => planned!),
+	);
+const guidance = Effect.map(
+	ToolRegistry.ToolRegistry.use((registry) => registry.setupForTurn(turn, "Acme Chat")),
+	(setup) => setup.guidance.find((block) => block.includes("Schedule"))!,
+);
 const digest = (changes: Record<string, unknown> = {}) => ({
 	title: "Weekly AI digest",
 	prompt: "Summarise the top three AI news stories of the past week, with links.",
@@ -28,52 +50,94 @@ const digest = (changes: Record<string, unknown> = {}) => ({
 });
 
 describe("create_schedule and list_schedules", () => {
-	const calls = new ToolCalls(scheduleTools());
+	it.effect("lists without asking, and asks before it creates", () =>
+		Effect.gen(function* () {
+			const listed = yield* plan(LIST_SCHEDULES, {});
+			assert.deepNestedInclude(listed, { ask: false, "step.name": LIST_SCHEDULES, "step.once": false });
+			assert.isTrue((yield* plan(CREATE_SCHEDULE, digest())).ask);
+			const { approvable } = yield* ToolRegistry.ToolRegistry.use((registry) => registry.setupForTurn(turn, "Acme Chat"));
+			assert.include(approvable, CREATE_SCHEDULE);
+			assert.notInclude(approvable, LIST_SCHEDULES);
+		}).pipe(Effect.provide(builtinTools())),
+	);
 
-	it("lists without asking, and asks before it creates", async () => {
-		assert.isFalse(await calls.needsApproval(callOf(LIST_SCHEDULES, {}), messages));
-		assert.isTrue(await calls.needsApproval(callOf(CREATE_SCHEDULE, digest()), messages));
-		assert.isFalse(calls.canApprove(LIST_SCHEDULES));
-		assert.isTrue(calls.canApprove(CREATE_SCHEDULE));
-	});
+	it.effect("once approved runs in a step that never runs again, with the input as given", () =>
+		Effect.gen(function* () {
+			const input = digest({ timezone: "Asia/Kolkata", includeReplyEmail: true });
+			assert.deepNestedInclude(yield* plan(CREATE_SCHEDULE, input, true), { ask: false, step: { tool: "builtin", name: CREATE_SCHEDULE, input, once: true, approved: true } });
+		}).pipe(Effect.provide(builtinTools())),
+	);
 
-	it("waits for the person, and once approved runs in its own step with the input as given", async () => {
-		const call = callOf(CREATE_SCHEDULE, digest({ timezone: "Asia/Kolkata", includeReplyEmail: true }));
-		const [asked] = await calls.plan([call], messages);
-		assert.deepInclude(asked, { ask: true });
-		const [approved] = await calls.plan([call], messages, { approved: true });
-		assert.deepStrictEqual(approved && "step" in approved ? approved.step : undefined, {
-			tool: "create_schedule",
-			input: digest({ timezone: "Asia/Kolkata", includeReplyEmail: true }) as CreateScheduleInput,
-		});
-		const [listed] = await calls.plan([callOf(LIST_SCHEDULES, {})], messages);
-		assert.deepStrictEqual(listed && "step" in listed ? listed.step : undefined, { tool: "list_schedules" });
-	});
+	it.effect("refuses research, a zone that is not IANA, and a rule that can't run, before it asks", () =>
+		Effect.gen(function* () {
+			for (const changes of [
+				{ web: "research" },
+				{ includeReplyEmail: "yes" },
+				{ timezone: "+05:30" },
+				{ timezone: "Mars/Olympus" },
+				{ rule: { freq: "weekly", byweekday: [], hour: 9, minute: 0 } },
+				{ rule: { freq: "daily", hour: 25, minute: 0 } },
+				{ rule: { freq: "once", runAt: "next Monday" } },
+				{ rule: { freq: "yearly", month: 1 } },
+				{ title: "" },
+			]) {
+				const planned = yield* plan(CREATE_SCHEDULE, digest(changes));
+				assert.isTrue(!planned.ask && "outcome" in planned && planned.outcome.failed, JSON.stringify(changes));
+			}
+		}).pipe(Effect.provide(builtinTools())),
+	);
 
-	it("refuses research, a zone that is not IANA, and a rule that can't run, before it asks", async () => {
-		for (const changes of [
-			{ web: "research" },
-			{ includeReplyEmail: "yes" },
-			{ timezone: "+05:30" },
-			{ timezone: "Mars/Olympus" },
-			{ rule: { freq: "weekly", byweekday: [], hour: 9, minute: 0 } },
-			{ rule: { freq: "daily", hour: 25, minute: 0 } },
-			{ rule: { freq: "once", runAt: "next Monday" } },
-			{ rule: { freq: "yearly", month: 1 } },
-			{ title: "" },
-		]) {
-			const call = callOf(CREATE_SCHEDULE, digest(changes));
-			assert.isFalse(await calls.needsApproval(call, messages), JSON.stringify(changes));
-			const [planned] = await calls.plan([call], messages);
-			assert.isTrue(planned && "outcome" in planned && planned.outcome.failed, JSON.stringify(changes));
-		}
-	});
+	it.effect("tells the model to write a prompt that stands alone, about zones, and where to change one, and not to talk about credits", () =>
+		Effect.gen(function* () {
+			const text = yield* guidance;
+			for (const words of ["self-contained", "time zone", "includeReplyEmail", "Settings → Schedules", "Schedule", "Acme Chat"]) assert.include(text, words);
+			assert.notInclude(text, "Ponder");
+			assert.notInclude(text.toLowerCase(), "trigger");
+			assert.notInclude(text.toLowerCase(), "credits");
+		}).pipe(Effect.provide(builtinTools())),
+	);
 
-	it("tells the model to write a prompt that stands alone, about zones, and where to change one, and not to talk about credits", () => {
-		for (const words of ["self-contained", "time zone", "includeReplyEmail", "Settings → Schedules", "Schedule"]) assert.include(SCHEDULE_GUIDANCE, words);
-		assert.notInclude(SCHEDULE_GUIDANCE.toLowerCase(), "trigger");
-		assert.notInclude(SCHEDULE_GUIDANCE.toLowerCase(), "credits");
-	});
+	it.effect("tells the model only of the Tool that an admin left on", () =>
+		Effect.gen(function* () {
+			const without = (off: string) => guidance.pipe(Effect.provide(builtinTools({ policies: [{ toolName: off, enabled: false }] })));
+			const listOnly = yield* without(CREATE_SCHEDULE);
+			assert.include(listOnly, LIST_SCHEDULES);
+			assert.notInclude(listOnly, CREATE_SCHEDULE);
+			const createOnly = yield* without(LIST_SCHEDULES);
+			assert.include(createOnly, CREATE_SCHEDULE);
+			assert.notInclude(createOnly, LIST_SCHEDULES);
+		}),
+	);
+
+	it.effect("gives a refusal to the model, and lets the database's failure fail the step", () =>
+		Effect.gen(function* () {
+			const create = (failure: Schedules.SchedulesDisabled | SqlError) =>
+				ToolRegistry.ToolRegistry.use((registry) =>
+					registry.executeStep(
+						{ tool: "builtin", name: CREATE_SCHEDULE, input: digest({ timezone: "Asia/Kolkata" }), once: true, approved: true },
+						{ owner: "ana", threadId: "t1", toolCallId: "call-1" },
+					),
+				).pipe(Effect.provide(builtinTools({ schedules: Layer.mock(Schedules.Schedules)({ create: () => Effect.fail(failure) }) })));
+			const disabled = new Schedules.SchedulesDisabled();
+			assert.deepStrictEqual(yield* create(disabled), { ok: false, output: disabled.message });
+			const down = new SqlError({ reason: new ConnectionError({ cause: new Error("db down"), message: "db down" }) });
+			assert.strictEqual((yield* Effect.exit(create(down)))._tag, "Failure");
+		}),
+	);
+
+	it.effect("lists for the reply's own person, and fails the step when the database does, so that it runs again", () =>
+		Effect.gen(function* () {
+			const list = (schedules: Partial<Schedules.Schedules["Service"]>) =>
+				ToolRegistry.ToolRegistry.use((registry) =>
+					registry.executeStep({ tool: "builtin", name: LIST_SCHEDULES, input: {}, once: false, approved: false }, { owner: "ana", threadId: "t1", toolCallId: "call-1" }),
+				).pipe(Effect.provide(builtinTools({ schedules: Layer.mock(Schedules.Schedules)(schedules) })));
+			const zones: Record<string, string> = { ana: "Asia/Kolkata" };
+			const listed = yield* list({ list: () => Effect.succeed([]), userTimezone: (owner) => Effect.succeed(Option.fromUndefinedOr(zones[owner])) });
+			assert.deepNestedInclude(listed, { ok: true, "output.schedules": [], "output.timezone": "Asia/Kolkata" });
+			const down = new SqlError({ reason: new ConnectionError({ cause: new Error("db down"), message: "db down" }) });
+			assert.strictEqual((yield* Effect.exit(list({ list: () => Effect.fail(down) })))._tag, "Failure");
+		}),
+	);
 });
 
 describe("the approval card's summary", () => {
@@ -196,12 +260,12 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 		);
 	});
 
-	it("uses the zone the model gave, and UTC for a person with none saved", async () => {
+	it("uses the zone the model gave, and the app's for a person with none saved", async () => {
 		assert.strictEqual((await create(who.ana, digest({ timezone: "Europe/London" }))).timezone, "Europe/London");
-		assert.strictEqual((await create(who.bob, digest())).timezone, "UTC");
+		assert.strictEqual((await create(who.bob, digest())).timezone, "Asia/Kolkata");
 		assert.deepStrictEqual(
 			await runPromise(Steps.schedulePreview(who.bob, { rule: { freq: "hourly", minute: 0 } })).then((preview) => [preview.timezone, preview.timezoneSource]),
-			["UTC", "fallback"],
+			["Asia/Kolkata", "fallback"],
 		);
 		assert.deepStrictEqual(
 			await runPromise(Steps.schedulePreview(who.ana, { rule: { freq: "hourly", minute: 0 } })).then((preview) => [preview.timezone, preview.timezoneSource]),
@@ -219,7 +283,7 @@ describe.skipIf(!base)("the schedule tools' steps", () => {
 		assert.deepInclude(listed.schedules[0]!, {
 			title: "Cy's digest",
 			cadence: "Every Monday at 7:00 PM",
-			timezone: "UTC",
+			timezone: "Asia/Kolkata",
 			enabled: true,
 			pausedReason: null,
 			latestRunStatus: null,

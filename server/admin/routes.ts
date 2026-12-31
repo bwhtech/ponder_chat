@@ -16,6 +16,7 @@ import * as Accounts from "../people/Accounts.ts";
 import { route } from "../runtime/route.ts";
 import * as Settings from "../settings/Settings.ts";
 import { MAX_DOCUMENT_MB, MAX_FILE_MB, MIN_FILE_MB } from "../../shared/file-size.ts";
+import { isTimeZone } from "../../shared/schedules.ts";
 import { MAX_BODY } from "../../shared/skill-file.ts";
 import * as Skills from "../skills.ts";
 import type { SaveResult, SkillDetail } from "../skills.ts";
@@ -70,6 +71,14 @@ const inviteBody = z.object({
 	note: z.string().trim().max(200).default(""),
 	dailyCredits: credits.nullable().default(null),
 	sendEmail: z.boolean().default(false),
+	teams: z
+		.array(z.object({ id: z.string().min(1).max(100), role: z.enum(["member", "admin"]).default("member") }))
+		.max(100)
+		.default([]),
+	workspaces: z
+		.array(z.object({ id: z.string().min(1).max(100), access: z.enum(["ask", "edit"]).default("ask") }))
+		.max(100)
+		.default([]),
 });
 
 // The server checks the values with the skill rules (shared/skill-file.ts); this only bounds them.
@@ -77,7 +86,10 @@ const skillBody = z.object({
 	name: z.string().trim().max(200),
 	description: z.string().max(2_000),
 	automatic: z.boolean().default(true),
-	body: z.string().max(MAX_BODY * 2).default(""),
+	body: z
+		.string()
+		.max(MAX_BODY * 2)
+		.default(""),
 	/** A new skill starts off until it has instructions. */
 	enabled: z.boolean().default(false),
 	/** When the admin's copy was loaded; absent for a new skill. */
@@ -94,6 +106,11 @@ const microsoftBody = z.object({
 	allowedDomains: z.array(z.string().max(260)).max(100),
 });
 const emailSignInBody = z.object({ enabled: z.boolean() });
+
+// The Tool's own schema checks `config` (tools/ToolPolicy.ts).
+const toolBody = z
+	.object({ enabled: z.boolean().optional(), config: z.record(z.string(), z.unknown()).optional() })
+	.refine(({ enabled, config }) => enabled !== undefined || config !== undefined);
 
 // Outgoing email via SMTP (email/EmailSettings.ts). No password: the saved one stays when the server and username match.
 const smtpBody = z.object({
@@ -122,7 +139,12 @@ const overviewQuery = z.object({ days: z.enum(["7", "14", "30"]).default("14").c
 // Values that are not ids are ignored, not refused.
 const activityQuery = z.object({
 	before: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
-	person: z.string().trim().optional().catch(undefined).transform((person) => person || undefined),
+	person: z
+		.string()
+		.trim()
+		.optional()
+		.catch(undefined)
+		.transform((person) => person || undefined),
 });
 
 // The answers to the services' refusals.
@@ -140,7 +162,13 @@ const adminScope = (c: Context<Env>) => Teams.Teams.use((teams) => teams.adminSc
  * cookie can be five minutes old.
  */
 const requireOrgAdmin: MiddlewareHandler<Env> = async (c, next) => {
-	if (!(await route(c, Accounts.Accounts.use((accounts) => accounts.isAdmin(c.get("user").id))))) return forbidden(c);
+	if (
+		!(await route(
+			c,
+			Accounts.Accounts.use((accounts) => accounts.isAdmin(c.get("user").id)),
+		))
+	)
+		return forbidden(c);
 	await next();
 };
 
@@ -160,7 +188,12 @@ export const adminApi = new Hono<Env>()
 	.use("/teams/*", requireAnyAdmin)
 
 	// What the admin shell shows: all of /admin, or only the Teams page.
-	.get("/me", (c) => route(c, Effect.map(adminScope(c), (scope) => c.json({ scope: Option.getOrThrow(scope) }))))
+	.get("/me", (c) =>
+		route(
+			c,
+			Effect.map(adminScope(c), (scope) => c.json({ scope: Option.getOrThrow(scope) })),
+		),
+	)
 
 	// Teams (teams/routes.ts): its service checks the person's role in each team again.
 	.route("/teams", teamsAdminApi)
@@ -168,27 +201,56 @@ export const adminApi = new Hono<Env>()
 	.use("*", requireOrgAdmin)
 
 	// For the sidebar's counts.
-	.get("/summary", (c) => route(c, Effect.map(reports((service) => service.summary), (summary) => c.json(summary))))
+	.get("/summary", (c) =>
+		route(
+			c,
+			Effect.map(
+				reports((service) => service.summary),
+				(summary) => c.json(summary),
+			),
+		),
+	)
 
 	.get("/overview", validate("query", overviewQuery), (c) =>
-		route(c, Effect.map(reports((service) => service.overview(c.req.valid("query").days)), (overview) => c.json(overview))),
+		route(
+			c,
+			Effect.map(
+				reports((service) => service.overview(c.req.valid("query").days)),
+				(overview) => c.json(overview),
+			),
+		),
 	)
 
 	// The admin activity log, newest first. `before` is the last id of the page before; `person` a user id or an invite's email.
 	.get("/activity", validate("query", activityQuery), (c) => {
 		const { before, person } = c.req.valid("query");
-		return route(c, Effect.map(reports((service) => service.activity({ olderThan: before, person })), (page) => c.json(page)));
+		return route(
+			c,
+			Effect.map(
+				reports((service) => service.activity({ olderThan: before, person })),
+				(page) => c.json(page),
+			),
+		);
 	})
 
 	// Workspaces (workspaces/admin.ts): organisation ones in full, private ones as totals with no names.
-	.get("/workspaces", (c) => route(c, Effect.map(workspaces((service) => service.report), (report) => c.json(report))))
+	.get("/workspaces", (c) =>
+		route(
+			c,
+			Effect.map(
+				workspaces((service) => service.report),
+				(report) => c.json(report),
+			),
+		),
+	)
 
 	// An organisation document's indexing log. A private, deleted or unknown one is not found.
 	.get("/workspaces/:id/documents/:doc/log", (c) =>
 		route(
 			c,
-			Effect.map(workspaces((service) => service.documentLog(c.req.param("id"), c.req.param("doc"))), (log) =>
-				Option.isSome(log) ? c.json(log.value) : c.json({ error: "Not found" }, 404),
+			Effect.map(
+				workspaces((service) => service.documentLog(c.req.param("id"), c.req.param("doc"))),
+				(log) => (Option.isSome(log) ? c.json(log.value) : c.json({ error: "Not found" }, 404)),
 			),
 		),
 	)
@@ -198,10 +260,7 @@ export const adminApi = new Hono<Env>()
 	.get("/people", (c) =>
 		route(
 			c,
-			Effect.map(
-				Effect.all([reports((service) => service.people), Settings.Settings.use((settings) => settings.get)]),
-				([people, settings]) => c.json({ people, settings }),
-			),
+			Effect.map(Effect.all([reports((service) => service.people), Settings.Settings.use((settings) => settings.get)]), ([people, settings]) => c.json({ people, settings })),
 		),
 	)
 
@@ -209,7 +268,7 @@ export const adminApi = new Hono<Env>()
 		route(
 			c,
 			Effect.gen(function* () {
-				const detail = yield* reports((service) => service.person(c.req.param("id")));
+				const detail = yield* reports((service) => service.person(c.req.param("id"), adminOf(c)));
 				if (Option.isNone(detail)) return c.json({ error: "No one here." }, 404);
 				return c.json({ ...detail.value, settings: yield* Settings.Settings.use((settings) => settings.get) });
 			}),
@@ -218,38 +277,87 @@ export const adminApi = new Hono<Env>()
 
 	// An invited person's id is their email: the limit then waits in the invite (people/Invites.ts).
 	.put("/people/:id/daily-credits", body(z.object({ credits: z.number().int().min(0).max(1_000_000_000).nullable() })), (c) =>
-		route(c, Effect.map(actions((service) => service.setDailyCredits(actorOf(c), c.req.param("id"), c.req.valid("json").credits)), ok(c)), { NoOne: notFound }),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setDailyCredits(actorOf(c), c.req.param("id"), c.req.valid("json").credits)),
+				ok(c),
+			),
+			{ NoOne: notFound },
+		),
 	)
 
 	.post("/people/:id/grant", body(z.object({ credits: credits.min(1) })), (c) =>
-		route(c, Effect.map(actions((service) => service.grant(actorOf(c), c.req.param("id"), c.req.valid("json").credits)), ok(c)), { NoOne: notFound }),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.grant(actorOf(c), c.req.param("id"), c.req.valid("json").credits)),
+				ok(c),
+			),
+			{ NoOne: notFound },
+		),
 	)
 
 	.put("/people/:id/role", body(z.object({ role: z.enum(["admin", "user"]) })), (c) =>
-		route(c, Effect.map(actions((service) => service.setRole(c.req.raw.headers, c.req.param("id"), c.req.valid("json").role)), ok(c)), {
-			LastAdmin: (error, c) => c.json({ error: error.message }, 400),
-			AuthRefused: refused,
-		}),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setRole(c.req.raw.headers, c.req.param("id"), c.req.valid("json").role)),
+				ok(c),
+			),
+			{
+				LastAdmin: (error, c) => c.json({ error: error.message }, 400),
+				AuthRefused: refused,
+			},
+		),
 	)
 
 	.post("/people/:id/sign-out", (c) =>
-		route(c, Effect.map(actions((service) => service.signOut(c.req.raw.headers, c.req.param("id"))), ok(c)), { AuthRefused: refused }),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.signOut(c.req.raw.headers, c.req.param("id"))),
+				ok(c),
+			),
+			{ AuthRefused: refused },
+		),
 	)
 
 	.post("/people/:id/ban", body(z.object({ reason: z.string().trim().max(500).default(""), days: z.number().int().min(1).max(3650).nullable() })), (c) => {
 		const input = c.req.valid("json");
-		return route(c, Effect.map(actions((service) => service.ban(c.req.raw.headers, { userId: c.req.param("id"), reason: input.reason, days: input.days })), ok(c)), {
-			AuthRefused: refused,
-		});
+		return route(
+			c,
+			Effect.map(
+				actions((service) => service.ban(c.req.raw.headers, { userId: c.req.param("id"), reason: input.reason, days: input.days })),
+				ok(c),
+			),
+			{
+				AuthRefused: refused,
+			},
+		);
 	})
 
 	// Their next sign-in with Microsoft links the account it shows (auth/microsoft.ts).
 	.delete("/people/:id/microsoft", (c) =>
-		route(c, Effect.map(actions((service) => service.unlinkMicrosoft(actorOf(c), c.req.param("id"))), ok(c)), { NoOne: notFound }),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.unlinkMicrosoft(actorOf(c), c.req.param("id"))),
+				ok(c),
+			),
+			{ NoOne: notFound },
+		),
 	)
 
 	.post("/people/:id/unban", (c) =>
-		route(c, Effect.map(actions((service) => service.unban(c.req.raw.headers, c.req.param("id"))), ok(c)), { AuthRefused: refused }),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.unban(c.req.raw.headers, c.req.param("id"))),
+				ok(c),
+			),
+			{ AuthRefused: refused },
+		),
 	)
 
 	// Invites
@@ -263,6 +371,7 @@ export const adminApi = new Hono<Env>()
 				if ("taken" in result) return c.json({ error: `Already invited: ${result.taken.join(", ")}` }, 409);
 				return c.json({ invited: result.invited, notSent: result.notSent });
 			}),
+			{ AssignmentRefused: (error, c) => c.json({ error: error.message }, 400) },
 		),
 	)
 
@@ -279,87 +388,201 @@ export const adminApi = new Hono<Env>()
 	)
 
 	.delete("/invites/:email", (c) =>
-		route(c, Effect.map(actions((service) => service.removeInvite(actorOf(c), c.req.param("email").toLowerCase())), ok(c)), {
-			SignedInAlready: (error, c) => c.json({ error: error.message }, 409),
-			NoOne: notFound,
-		}),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.removeInvite(actorOf(c), c.req.param("email").toLowerCase())),
+				ok(c),
+			),
+			{
+				SignedInAlready: (error, c) => c.json({ error: error.message }, 409),
+				NoOne: notFound,
+			},
+		),
 	)
 
 	// Settings
 
-	.get("/settings", (c) => route(c, Effect.map(actions((service) => service.settings), (settings) => c.json(settings))))
+	.get("/settings", (c) =>
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.settings),
+				(settings) => c.json(settings),
+			),
+		),
+	)
 
 	.put("/settings", body(z.object({ defaultDailyCredits: credits, creditsPerUsd: z.number().int().min(1).max(1_000_000_000) })), (c) =>
-		route(c, Effect.map(actions((service) => service.updateSettings(actorOf(c), c.req.valid("json"))), (settings) => c.json(settings))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.updateSettings(actorOf(c), c.req.valid("json"))),
+				(settings) => c.json(settings),
+			),
+		),
 	)
 
 	// Credits a day for everyone together (credits/Credits.ts); null for no limit. Saved with the credits' Save, on its own route.
 	.put("/settings/org-daily-credits", body(z.object({ credits: credits.nullable() })), (c) =>
-		route(c, Effect.map(actions((service) => service.setOrgDailyCredits(actorOf(c), c.req.valid("json").credits)), (settings) => c.json(settings))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setOrgDailyCredits(actorOf(c), c.req.valid("json").credits)),
+				(settings) => c.json(settings),
+			),
+		),
 	)
 
 	// How PDFs reach models that can't read them (settings/Settings.ts). Saved at once, apart from the credits.
 	.put("/settings/pdf-reading", body(z.object({ onServer: z.boolean() })), (c) =>
-		route(c, Effect.map(actions((service) => service.setPdfReading(actorOf(c), c.req.valid("json").onServer)), (settings) => c.json(settings))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setPdfReading(actorOf(c), c.req.valid("json").onServer)),
+				(settings) => c.json(settings),
+			),
+		),
 	)
 
 	// The model that writes a chat's summary when it gets too long (compaction/summarize.ts). A model with a private (ZDR) endpoint.
 	.put("/settings/compaction-model", body(z.object({ model: z.string() })), (c) =>
-		route(c, Effect.map(actions((service) => service.setCompactionModel(actorOf(c), c.req.valid("json").model)), (settings) => c.json(settings)), {
-			NoPrivateEndpoint: (error, c) => c.json({ error: error.message }, 400),
-		}),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setCompactionModel(actorOf(c), c.req.valid("json").model)),
+				(settings) => c.json(settings),
+			),
+			{
+				NoPrivateEndpoint: (error, c) => c.json({ error: error.message }, 400),
+			},
+		),
 	)
 
 	// The models that name a new chat and suggest what to ask next. Each with a private (ZDR) endpoint.
 	.put("/settings/title-model", body(z.object({ model: z.string() })), (c) =>
-		route(c, Effect.map(actions((service) => service.setTitleModel(actorOf(c), c.req.valid("json").model)), (settings) => c.json(settings)), {
-			NoPrivateEndpoint: (error, c) => c.json({ error: error.message }, 400),
-		}),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setTitleModel(actorOf(c), c.req.valid("json").model)),
+				(settings) => c.json(settings),
+			),
+			{
+				NoPrivateEndpoint: (error, c) => c.json({ error: error.message }, 400),
+			},
+		),
 	)
 
 	.put("/settings/suggestions-model", body(z.object({ model: z.string() })), (c) =>
-		route(c, Effect.map(actions((service) => service.setSuggestionsModel(actorOf(c), c.req.valid("json").model)), (settings) => c.json(settings)), {
-			NoPrivateEndpoint: (error, c) => c.json({ error: error.message }, 400),
-		}),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setSuggestionsModel(actorOf(c), c.req.valid("json").model)),
+				(settings) => c.json(settings),
+			),
+			{
+				NoPrivateEndpoint: (error, c) => c.json({ error: error.message }, 400),
+			},
+		),
 	)
 
 	// On: the reply's own model suggests what to ask next.
 	.put("/settings/suggestions-chat-model", body(z.object({ on: z.boolean() })), (c) =>
-		route(c, Effect.map(actions((service) => service.setSuggestionsUseChatModel(actorOf(c), c.req.valid("json").on)), (settings) => c.json(settings))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setSuggestionsUseChatModel(actorOf(c), c.req.valid("json").on)),
+				(settings) => c.json(settings),
+			),
+		),
 	)
 
 	// How much Auto may spend on a request (models/AutoRouter.ts).
 	.put("/settings/auto-cost-tier", body(z.object({ tier: z.enum(Settings.AUTO_COST_TIERS) })), (c) =>
-		route(c, Effect.map(actions((service) => service.setAutoCostTier(actorOf(c), c.req.valid("json").tier)), (settings) => c.json(settings))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setAutoCostTier(actorOf(c), c.req.valid("json").tier)),
+				(settings) => c.json(settings),
+			),
+		),
 	)
 
 	// Schedules (server/schedules/): on or off for everyone, and the most one person may have. Saved at once.
 	.put("/settings/schedules", body(z.object({ enabled: z.boolean() })), (c) =>
-		route(c, Effect.map(actions((service) => service.setSchedulesEnabled(actorOf(c), c.req.valid("json").enabled)), (settings) => c.json(settings))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setSchedulesEnabled(actorOf(c), c.req.valid("json").enabled)),
+				(settings) => c.json(settings),
+			),
+		),
 	)
 
 	.put("/settings/max-schedules", body(z.object({ max: z.number().int().min(Settings.MAX_SCHEDULES_RANGE.min).max(Settings.MAX_SCHEDULES_RANGE.max) })), (c) =>
-		route(c, Effect.map(actions((service) => service.setMaxSchedulesPerUser(actorOf(c), c.req.valid("json").max)), (settings) => c.json(settings))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setMaxSchedulesPerUser(actorOf(c), c.req.valid("json").max)),
+				(settings) => c.json(settings),
+			),
+		),
+	)
+
+	// The app's time zone, for everyone. Saved at once.
+	.put("/settings/timezone", body(z.object({ timezone: z.string().max(100).refine(isTimeZone) })), (c) =>
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setTimezone(actorOf(c), c.req.valid("json").timezone)),
+				(settings) => c.json(settings),
+			),
+		),
 	)
 
 	// The largest chat attachment and the largest workspace PDF, in MB (shared/file-size.ts).
 	.put("/settings/max-file-size", body(z.object({ mb: z.number().int().min(MIN_FILE_MB).max(MAX_FILE_MB) })), (c) =>
-		route(c, Effect.map(actions((service) => service.setMaxFileMb(actorOf(c), c.req.valid("json").mb)), (settings) => c.json(settings))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setMaxFileMb(actorOf(c), c.req.valid("json").mb)),
+				(settings) => c.json(settings),
+			),
+		),
 	)
 	.put("/settings/max-document-size", body(z.object({ mb: z.number().int().min(MIN_FILE_MB).max(MAX_DOCUMENT_MB) })), (c) =>
-		route(c, Effect.map(actions((service) => service.setMaxDocumentMb(actorOf(c), c.req.valid("json").mb)), (settings) => c.json(settings))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setMaxDocumentMb(actorOf(c), c.req.valid("json").mb)),
+				(settings) => c.json(settings),
+			),
+		),
 	)
 
 	// Saved encrypted (secrets/Secrets.ts), and only after OpenRouter accepts it: a wrong key would stop every reply.
 	.put("/settings/openrouter-key", validate("json", z.object({ key: z.string().trim().min(20).max(500) }), { error: "Paste the whole key." }), (c) =>
-		route(c, Effect.map(actions((service) => service.setOpenRouterKey(actorOf(c), c.req.valid("json").key)), (status) => c.json(status)), {
-			KeyRefused: (error, c) => c.json({ error: error.reason }, 400),
-		}),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setOpenRouterKey(actorOf(c), c.req.valid("json").key)),
+				(status) => c.json(status),
+			),
+			{
+				KeyRefused: (error, c) => c.json({ error: error.reason }, 400),
+			},
+		),
 	)
 
 	// The organisation's app name (branding/Branding.ts). Empty resets to "Ponder Chat".
 	.put("/branding/app-name", body(z.object({ appName: z.string().max(Branding.MAX_APP_NAME_LENGTH) })), (c) =>
-		route(c, Effect.map(actions((service) => service.setAppName(actorOf(c), c.req.valid("json").appName)), (appName) => c.json({ appName }))),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setAppName(actorOf(c), c.req.valid("json").appName)),
+				(appName) => c.json({ appName }),
+			),
+		),
 	)
 
 	// The organisation's logo for light or dark mode (branding/Branding.ts). The upload is a form, read
@@ -370,15 +593,28 @@ export const adminApi = new Hono<Env>()
 		const file = (await c.req.formData()).get("file");
 		if (!(file instanceof File)) return c.json({ error: "No image in the upload." }, 400);
 		const upload = Buffer.from(await file.arrayBuffer());
-		return route(c, Effect.map(actions((service) => service.setLogo(actorOf(c), theme, upload)), (logos) => c.json({ logos })), {
-			LogoRefused: (error, c) => c.json({ error: error.message }, 400),
-		});
+		return route(
+			c,
+			Effect.map(
+				actions((service) => service.setLogo(actorOf(c), theme, upload)),
+				(logos) => c.json({ logos }),
+			),
+			{
+				LogoRefused: (error, c) => c.json({ error: error.message }, 400),
+			},
+		);
 	})
 
 	.delete("/branding/logo/:theme", async (c) => {
 		const theme = c.req.param("theme");
 		if (!Branding.isTheme(theme)) return c.json({ error: "Not found" }, 404);
-		return route(c, Effect.map(actions((service) => service.removeLogo(actorOf(c), theme)), (logos) => c.json({ logos })));
+		return route(
+			c,
+			Effect.map(
+				actions((service) => service.removeLogo(actorOf(c), theme)),
+				(logos) => c.json({ logos }),
+			),
+		);
 	})
 
 	// Sign in with Microsoft (auth/microsoft.ts). `redirectUris` are what the admin registers in Entra:
@@ -420,43 +656,104 @@ export const adminApi = new Hono<Env>()
 
 	// Sign-in by email can go off while Microsoft works (auth/SignInProviders.ts).
 	.put("/sign-in/email", body(emailSignInBody), (c) =>
-		route(c, Effect.map(actions((service) => service.setEmailSignIn(actorOf(c), c.req.valid("json").enabled)), (email) => c.json({ email })), {
-			EmailNeeded: (error, c) => c.json({ error: error.message }, 400),
-		}),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setEmailSignIn(actorOf(c), c.req.valid("json").enabled)),
+				(email) => c.json({ email }),
+			),
+			{
+				EmailNeeded: (error, c) => c.json({ error: error.message }, 400),
+			},
+		),
 	)
 
 	// Outgoing email (email/EmailSettings.ts): Outlook, Gmail, or custom SMTP + configurable sender name.
 	.get(
 		"/email",
-		handler({ response: emailStatus })((c) => route(c, actions((service) => service.emailSettings))),
+		handler({ response: emailStatus })((c) =>
+			route(
+				c,
+				actions((service) => service.emailSettings),
+			),
+		),
 	)
 
 	.put(
 		"/email/smtp",
 		handler({ json: bodyOf(smtpBody), response: emailStatus })(jsonOnly(), (c, { json }) =>
-			route(c, actions((service) => service.setSmtp(actorOf(c), json)), {
-				InvalidEmailSettings: (error) => {
-					throw refusal(error.message, false, { errors: [error.problem] });
+			route(
+				c,
+				actions((service) => service.setSmtp(actorOf(c), json)),
+				{
+					InvalidEmailSettings: (error) => {
+						throw refusal(error.message, false, { errors: [error.problem] });
+					},
 				},
-			}),
+			),
 		),
 	)
 
 	.delete(
 		"/email/smtp",
-		handler({ response: emailStatus })((c) => route(c, actions((service) => service.removeSmtp(actorOf(c))))),
+		handler({ response: emailStatus })((c) =>
+			route(
+				c,
+				actions((service) => service.removeSmtp(actorOf(c))),
+			),
+		),
 	)
 
 	.post("/email/test", body(testEmailBody), (c) =>
-		route(c, Effect.map(actions((service) => service.testEmail(c.req.valid("json"))), (result) => c.json({ ok: true, ...result })), {
-			InvalidEmailSettings: (error, c) => c.json({ error: error.message, errors: [error.problem] }, 400),
-			EmailNotSent: (error, c) => c.json({ error: error.message }, 502),
-		}),
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.testEmail(c.req.valid("json"))),
+				(result) => c.json({ ok: true, ...result }),
+			),
+			{
+				InvalidEmailSettings: (error, c) => c.json({ error: error.message, errors: [error.problem] }, 400),
+				EmailNotSent: (error, c) => c.json({ error: error.message }, 502),
+			},
+		),
+	)
+
+	// Tools (tools/ToolRegistry.ts): every built-in Tool, on for everyone or off, and its settings.
+	.get("/tools", (c) =>
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.tools),
+				(tools) => c.json({ tools }),
+			),
+		),
+	)
+
+	.put("/tools/:name", body(toolBody), (c) =>
+		route(
+			c,
+			Effect.map(
+				actions((service) => service.setTool(actorOf(c), c.req.param("name"), c.req.valid("json"))),
+				(tool) => c.json(tool),
+			),
+			{
+				NoTool: (error, c) => c.json({ error: error.message }, 404),
+				InvalidToolPolicy: (error, c) => c.json({ error: error.message }, 400),
+			},
+		),
 	)
 
 	// Skills (skills.ts): Markdown files of instructions, on for everyone or off.
 
-	.get("/skills", (c) => route(c, Effect.map(skills((service) => service.list), (list) => c.json({ skills: list }))))
+	.get("/skills", (c) =>
+		route(
+			c,
+			Effect.map(
+				skills((service) => service.list),
+				(list) => c.json({ skills: list }),
+			),
+		),
+	)
 
 	.get("/skills/:id", (c) =>
 		route(
@@ -527,7 +824,15 @@ export const adminApi = new Hono<Env>()
 
 	// Requests for more credits (credits/ExtraCredits.ts)
 
-	.get("/requests", (c) => route(c, Effect.map(reports((service) => service.requests), (report) => c.json(report))))
+	.get("/requests", (c) =>
+		route(
+			c,
+			Effect.map(
+				reports((service) => service.requests),
+				(report) => c.json(report),
+			),
+		),
+	)
 
 	.post("/requests/:id/approve", body(z.object({ credits: credits.min(1) })), (c) => answer(c, { status: "approved", credits: c.req.valid("json").credits }))
 

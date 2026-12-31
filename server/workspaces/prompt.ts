@@ -60,7 +60,14 @@ ${CONNECTOR_FACTS}
  * facts. A reply says what they do not cover and never fills the gap, and offers the web
  * with offer_web_search (search/schema.ts). To the person, the documents are "Sources".
  */
-export const WORKSPACE_ONLY_GUIDANCE = `${WORKSPACE_DATA}
+export const WORKSPACE_ONLY_GUIDANCE = workspaceOnly("call offer_web_search first. Then say");
+
+/** The same when a web search can't be offered: an admin turned it off, so the person can't turn it on. */
+export const WORKSPACE_ONLY_NO_OFFER_GUIDANCE = workspaceOnly("say");
+
+/** `gap`: what to do when nothing has the answer. */
+function workspaceOnly(gap: string) {
+	return `${WORKSPACE_DATA}
 
 Answer only from the workspace: its instructions, its documents, and the tools of the apps the person connected, which give live facts from those apps. The person calls the documents "Sources"; use that word with them. Web search is off in this chat, and what you know from elsewhere is not a source here.
 
@@ -69,18 +76,26 @@ ${CONNECTOR_FACTS}
 - Take every fact in your answer from the documents or from a connected app's tool result. Name the document, and the page when there is one, or the app, right after the fact.
 - Use what you know only to read, explain and reason about what the documents and the tools say. Do not add facts from it, even ones you are sure of.
 - When the documents and the tools have part of the answer, give that part, then say plainly what they do not cover.
-- When ask_sources answers \`found: false\` and no connected app's tool has the answer, call offer_web_search first. Then say in one or two sentences that Sources do not cover it, and name what near it they do cover, if anything. Do not guess, and do not give a likely answer "in general".
+- When ask_sources answers \`found: false\` and no connected app's tool has the answer, ${gap} in one or two sentences that Sources do not cover it, and name what near it they do cover, if anything. Do not guess, and do not give a likely answer "in general".
 - This limit is for facts. Writing, rewriting, summarizing, translating and working on what is already in this chat need no source.`;
+}
 
 /** Deep research (web/research): no tools, so the best passages for the person's message come with that message. */
 export const WORKSPACE_RESEARCH_GUIDANCE = `This chat is in a workspace. The <workspace> block below holds the workspace's name and the instructions its editors wrote for chats in it. The <sources> block lists its documents by name. The passages of them that best match the person's message come with that message in a <workspace_excerpts> block, each under the line that names its document and page. ${DATA_RULE}`;
 
-const GUIDANCE = { tools: WORKSPACE_GUIDANCE, "sources-only": WORKSPACE_ONLY_GUIDANCE, research: WORKSPACE_RESEARCH_GUIDANCE } as const;
+const GUIDANCE = {
+	tools: WORKSPACE_GUIDANCE,
+	"sources-only": WORKSPACE_ONLY_GUIDANCE,
+	"sources-only-no-offer": WORKSPACE_ONLY_NO_OFFER_GUIDANCE,
+	research: WORKSPACE_RESEARCH_GUIDANCE,
+} as const;
 
 /** The guidance, the workspace block and the list of documents, for the system prompt. */
 export function workspacePrompt({ name, instructions, sources = [] }: WorkspaceContext, { mode = "tools" }: { mode?: keyof typeof GUIDANCE } = {}) {
 	const text = instructions.trim() || "(No instructions.)";
-	const list = sources.length ? sources.map((source) => `- ${oneLine(source.name)}${source.pages ? ` (${source.pages} ${source.pages === 1 ? "page" : "pages"})` : ""}`).join("\n") : "(No document is ready yet.)";
+	const list = sources.length
+		? sources.map((source) => `- ${oneLine(source.name)}${source.pages ? ` (${source.pages} ${source.pages === 1 ? "page" : "pages"})` : ""}`).join("\n")
+		: "(No document is ready yet.)";
 	return `${GUIDANCE[mode]}\n\n<workspace name="${attribute(name)}">\n${escapeBlock(text)}\n</workspace>\n\n<sources>\n${list}\n</sources>`;
 }
 

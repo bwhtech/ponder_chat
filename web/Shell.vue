@@ -21,7 +21,7 @@ import { closePanel, panelInDrawer, panelItem, viewInPanel } from "./side-panel/
 import ResizableSplitPanel from "./side-panel/ResizableSplitPanel.vue";
 import { useThemeMenu } from "./theme-menu";
 import { useThreads } from "./threads";
-import { openWorkspaceDialog, workspaceDialogUsed } from "./workspaces/dialogs";
+import { openWorkspaceDialog, workspaceDialog, workspaceDialogUsed } from "./workspaces/dialogs";
 import { handOver, type FirstMessage } from "./workspaces/first-message";
 import {
 	dashboardInUrl,
@@ -95,6 +95,31 @@ onMounted(() => afterLoad(prefetchChat));
  */
 const keyboard = useKeyboardFrame();
 const keyboardStyle = computed(() => (keyboard.value ? { height: `${keyboard.value.height}px`, transform: `translateY(${keyboard.value.top}px)` } : undefined));
+// Keep portalled sheets framed above the iOS software keyboard when open.
+watch(
+	keyboard,
+	(frame) => {
+		const el = document.documentElement;
+		const root = el.style;
+		if (!frame) {
+			el.removeAttribute("data-keyboard-open");
+			root.removeProperty("--keyboard-inset-bottom");
+			root.removeProperty("--keyboard-sheet-max-h");
+			return;
+		}
+		const inset = Math.max(0, el.clientHeight - (frame.top + frame.height));
+		const maxSheet = Math.max(0, Math.min(Math.round(frame.height - 8), Math.round(frame.height * 0.95)));
+		el.setAttribute("data-keyboard-open", "true");
+		root.setProperty("--keyboard-inset-bottom", `${inset}px`);
+		root.setProperty("--keyboard-sheet-max-h", `${maxSheet}px`);
+	},
+	{ immediate: true },
+);
+onBeforeUnmount(() => {
+	document.documentElement.removeAttribute("data-keyboard-open");
+	document.documentElement.style.removeProperty("--keyboard-inset-bottom");
+	document.documentElement.style.removeProperty("--keyboard-sheet-max-h");
+});
 const wideScreen = matchMedia("(min-width: 768px)");
 const wide = ref(wideScreen.matches);
 const onWidth = () => (wide.value = wideScreen.matches);
@@ -115,7 +140,32 @@ const loadBottomSheet = once(() => import("./bottom-sheet").then((module) => mod
 const BottomSheet = defineAsyncComponent(loadBottomSheet);
 const sheetOpen = ref(false);
 const sheetUsed = ref(false);
-watch(sheetOpen, (open) => open && (sheetUsed.value = true));
+let sheetOpener: HTMLElement | null = null;
+
+function openSheet(event?: MouseEvent) {
+	const trigger = event?.currentTarget;
+	sheetOpener = trigger instanceof HTMLElement ? trigger : document.activeElement instanceof HTMLElement ? document.activeElement : null;
+	sheetOpen.value = true;
+}
+
+watch(sheetOpen, (open) => {
+	if (open) {
+		sheetUsed.value = true;
+		return;
+	}
+	const opener = sheetOpener;
+	sheetOpener = null;
+	if (opener?.isConnected) requestAnimationFrame(() => opener.focus({ preventScroll: true }));
+});
+// A dialog opened from a row's menu in the sheet takes its place, and the focus.
+watch(
+	() => workspaceDialog.open,
+	(open) => {
+		if (!open || !sheetOpen.value) return;
+		sheetOpener = null;
+		sheetOpen.value = false;
+	},
+);
 onMounted(() => afterLoad(() => !wide.value && void Promise.all([loadBottomSheet(), loadChatsPanel()]).catch(() => undefined)));
 // A request for more credits that waits for an answer: the page checks on it (CreditRequestWatch.vue,
 // loaded then). It stays once mounted, to say when the answer comes.
@@ -357,7 +407,7 @@ function onSaved() {
 									variant="ghost"
 									icon="lucide-panel-left"
 									aria-label="Chats"
-									@click="sheetOpen = true"
+									@click="openSheet($event)"
 								/>
 							</template>
 						</DashboardPage>
@@ -378,7 +428,7 @@ function onSaved() {
 									variant="ghost"
 									icon="lucide-panel-left"
 									aria-label="Chats"
-									@click="sheetOpen = true"
+									@click="openSheet($event)"
 							/></template>
 							<template #end
 								><Button
@@ -400,7 +450,7 @@ function onSaved() {
 										variant="ghost"
 										icon="lucide-panel-left"
 										aria-label="Chats"
-										@click="sheetOpen = true"
+										@click="openSheet($event)"
 									/>
 									<div v-if="loading && !currentThread" class="flex h-[1lh] min-w-0 flex-1 items-center text-lg-semibold"><Skeleton class="h-4 w-48 max-w-full rounded-4" /></div>
 									<!-- frappe-ui's Breadcrumbs, as on /admin. Its parent crumb would keep its full width, so here it
@@ -462,7 +512,7 @@ function onSaved() {
 			</ResizableSplitPanel>
 		</div>
 
-		<BottomSheet v-if="sheetUsed" v-model:open="sheetOpen" title="Chats and workspaces">
+		<BottomSheet v-if="sheetUsed" v-model:open="sheetOpen" aria-label="Chats and workspaces">
 			<ChatsPanel
 				sheet
 				:name="name"
@@ -476,6 +526,7 @@ function onSaved() {
 				@select-dashboard="pickDashboard"
 				@new-workspace="newWorkspace"
 				@open-usage="showSettings('usage')"
+				@close="sheetOpen = false"
 			/>
 		</BottomSheet>
 

@@ -1,6 +1,7 @@
 import { createApp } from "vue";
 import App from "./App.vue";
 import { loadLogos } from "./brand";
+import "./last-input";
 import "./option-highlight";
 import "./style.css";
 

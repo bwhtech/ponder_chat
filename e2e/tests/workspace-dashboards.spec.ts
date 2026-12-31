@@ -17,6 +17,15 @@ const dashboardRows = (page: Page) => ws.dashboards(page).getByRole("listitem");
 const formError = (page: Page) => page.locator('[data-slot="dashboard-form-error"]');
 /** The sidebar's row of a workspace: other tests' workspaces open to everyone show there too. */
 const sidebarRow = (page: Page, name: string) => page.locator('[data-slot="workspace-tree-item"]', { hasText: name });
+/** Opens the ⋯ menu of the sidebar's row of that name, a workspace's or a Dashboard's. */
+async function openRowMenu(page: Page, name: string) {
+	const actions = page.getByRole("button", { name: `Actions for “${name}”` });
+	await page.locator('[data-slot="workspace-rows"] [data-slot="sidebar-item"]').filter({ has: actions }).hover();
+	await page
+		.locator('[data-slot="workspace-rows"]')
+		.getByRole("button", { name: `Actions for “${name}”` })
+		.click();
+}
 
 test("an editor adds a Dashboard, connecting its Frappe site on the way, renames it and deletes it", async ({ page, person, db }) => {
 	void person;
@@ -84,8 +93,9 @@ test("an editor adds a Dashboard, connecting its Frappe site on the way, renames
 		await dashboardRows(page).first().locator('[data-slot="dashboard-open"]').click();
 		await expect(page).toHaveURL(/[?&]d=sales(&|$)/);
 		await dashboardPage.signedIn(page);
-		await page.locator('[data-slot="dashboard-menu"]').click();
-		await page.getByRole("menuitem", { name: "Edit" }).click();
+		await expect(page.locator('[data-slot="dashboard-menu"]')).toHaveCount(0);
+		await openRowMenu(page, "Sales");
+		await page.getByRole("menuitem", { name: "Edit" }).press("Enter");
 		const edit = page.getByRole("dialog", { name: "Edit dashboard" });
 		await expect(edit.getByLabel("Page")).toHaveValue("/insights/sales?range=q4");
 		await edit.getByLabel("Title").fill("Sales overview");
@@ -108,14 +118,60 @@ test("an editor adds a Dashboard, connecting its Frappe site on the way, renames
 
 	await test.step("Deleting the Dashboard keeps the workspace's chats", async () => {
 		const [chatId] = await addChats(db, person.id, workspace.id, 1);
-		await page.locator('[data-slot="dashboard-menu"]').click();
-		await page.getByRole("menuitem", { name: "Delete" }).click();
-		await page.getByRole("dialog", { name: "Delete this dashboard?" }).getByRole("button", { name: "Delete" }).click();
+		await openRowMenu(page, "Sales overview");
+		await page.getByRole("menuitem", { name: "Delete" }).press("Enter");
+		await page.getByRole("dialog", { name: "Delete this dashboard?" }).getByRole("button", { name: "Delete" }).press("Enter");
 		await expect(page).toHaveURL(new RegExp(`[?&]w=${workspace.slug}$`));
 		await expect(dashboardRows(page)).toHaveCount(0);
 		await expect(sidebarRow(page, "Revenue desk").locator('[data-slot="workspace-tree"]')).toHaveCount(0);
 		const thread = await page.request.get(`/api/threads/${chatId}`);
 		expect(thread.ok()).toBe(true);
+	});
+});
+
+test("the sidebar's menus add, edit and delete a Dashboard, and the open workspace page follows", async ({ page, person }) => {
+	void person;
+	const workspace = await createWorkspace(page, "Warehouse");
+	await page.goto(`/?w=${workspace.slug}`);
+	await expect(addButton(page)).toBeVisible();
+	const row = sidebarRow(page, "Warehouse");
+	const treeRow = row.locator('[data-slot="workspace-tree-dashboard"]');
+
+	await test.step("Add, with a Frappe site connected on the way: the page lists both", async () => {
+		await openRowMenu(page, "Warehouse");
+		await page.getByRole("menuitem", { name: "Add dashboard" }).click();
+		const dialog = page.getByRole("dialog", { name: "Add dashboard" });
+		await dialog.getByRole("button", { name: "Connect a Frappe site" }).click();
+		const connect = page.getByRole("dialog", { name: "Connect a Frappe site" });
+		await connect.getByLabel("Server URL").fill(FRAPPE);
+		await expect(connect.getByText(/Uses sign-in\./)).toBeVisible();
+		await connect.getByLabel("Name").fill("Stock site");
+		await connect.getByRole("button", { name: "Add connector", exact: true }).click();
+		await page.getByRole("button", { name: "Done" }).click();
+		await dialog.getByLabel("Title").fill("Stock levels");
+		await dialog.getByLabel("Page").fill("/insights/stock");
+		await dialog.getByRole("button", { name: "Add dashboard" }).click();
+		await expect(treeRow).toHaveText(["Stock levels"]);
+		await expect(dashboardRows(page)).toContainText(["Stock levels"]);
+		await expect(ws.about(page).getByText("Stock site")).toBeVisible();
+	});
+
+	await test.step("Edit, then Delete", async () => {
+		await openRowMenu(page, "Stock levels");
+		await page.getByRole("menuitem", { name: "Edit" }).click();
+		const edit = page.getByRole("dialog", { name: "Edit dashboard" });
+		await expect(edit.getByLabel("Page")).toHaveValue("/insights/stock");
+		await edit.getByLabel("Title").fill("Stock by warehouse");
+		await edit.getByRole("button", { name: "Save" }).click();
+		await expect(treeRow).toHaveText(["Stock by warehouse"]);
+		await expect(dashboardRows(page)).toContainText(["Stock by warehouse"]);
+
+		await openRowMenu(page, "Stock by warehouse");
+		await page.getByRole("menuitem", { name: "Delete" }).click();
+		await page.getByRole("dialog", { name: "Delete this dashboard?" }).getByRole("button", { name: "Delete" }).click();
+		await expect(treeRow).toHaveCount(0);
+		await expect(dashboardRows(page)).toHaveCount(0);
+		await expect(page).toHaveURL(new RegExp(`[?&]w=${workspace.slug}$`));
 	});
 });
 
@@ -146,9 +202,9 @@ test("a dashboard icon follows the dashboard across the workspace, sidebar, head
 	await expect(dashboardPage.drawer(page).locator('[data-icon="truck"]')).toBeVisible();
 	await dashboardPage.chatToggle(page).click();
 	async function editIcon() {
-		await page.locator('[data-slot="dashboard-menu"]').click();
-		await page.getByRole("menuitem", { name: "Edit" }).click();
-		await choose.click();
+		await openRowMenu(page, "Shipments");
+		await page.getByRole("menuitem", { name: "Edit" }).press("Enter");
+		await choose.press("Enter");
 	}
 	await editIcon();
 	await expect(page.getByRole("option", { name: "truck", exact: true })).toHaveAttribute("aria-selected", "true");

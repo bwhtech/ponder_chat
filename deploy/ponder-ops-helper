@@ -179,6 +179,15 @@ render_caddyfile() {
 	sed -e "$cf_only" -e "$ops_block" \
 		-e "s/{\$DOMAIN}/$domain/g" -e "s/{\$OPS_DOMAIN}/$ops_domain/g" -e "s|{\$CLOUDFLARE_IPS}|${ips# }|g" \
 		"$template" > "$out"
+	# v1.7.0 includes a commented embed site example. Keep the unresolved
+	# variable check for live directives. Only import the operator-owned
+	# site on releases with the embed proxy, never on a v1.6 rollback.
+	if grep -Fqx '# {$EMBED_DOMAIN} {' "$out"; then
+		sed -i '/^# Dashboards.*embed host (docs\/adr\/0002-/,/^# }$/{ /^#/d; }' "$out"
+		if [ -f /etc/caddy/ponder-embed.caddy ]; then
+			printf '\nimport /etc/caddy/ponder-embed.caddy\n' >> "$out"
+		fi
+	fi
 	if grep -q '{\$' "$out"; then die "Caddyfile still has a {\$...} placeholder after rendering"; fi
 }
 

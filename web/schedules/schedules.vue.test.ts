@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { ToolMessagePart } from "frappe-ui-ai-elements";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Slots, type VNode } from "vue";
 import { AUTO_MODEL_ID } from "../../shared/auto-model";
 import type { SchedulePreview } from "../../shared/schedules";
@@ -9,8 +9,10 @@ import { models } from "../models";
 import { settings } from "../settings/state";
 import { workspaces, type WorkspaceSummary } from "../workspaces/store";
 import { loadSchedules, savedTimezone, schedules, schedulesError, type ScheduleView } from "./api";
+import { webToolRegistry } from "../tools/builtins";
+import { drawWith } from "../tools/drawings";
+import * as renderers from "../tools/renderers";
 import { previewOf } from "./approval";
-import CreateSchedulePart from "./CreateSchedulePart.vue";
 import ScheduleRow from "./ScheduleRow.vue";
 import ScheduleRowsSkeleton from "./ScheduleRowsSkeleton.vue";
 import SchedulesPanel from "./SchedulesPanel.vue";
@@ -103,6 +105,9 @@ vi.mock("frappe-ui-ai-elements", async () => {
 vi.mock("./approval", async (importOriginal) => ({ ...(await importOriginal<typeof import("./approval")>()), previewOf: vi.fn() }));
 vi.mock("./api", async (importOriginal) => ({ ...(await importOriginal<typeof import("./api")>()), loadSchedules: vi.fn() }));
 
+const CreateSchedule = webToolRegistry.get("create_schedule")!.renderer!;
+drawWith(renderers);
+
 const ZONE = "Europe/London";
 
 function makeSchedule(over: Partial<ScheduleView> = {}): ScheduleView {
@@ -162,6 +167,9 @@ async function click(wrapper: Wrapper, selector: string) {
 	await flushPromises();
 }
 
+// A card left mounted would ask for its preview again when the next test sets the zone.
+enableAutoUnmount(afterEach);
+
 beforeEach(() => {
 	vi.resetAllMocks();
 	vi.mocked(previewOf).mockReturnValue(preview());
@@ -176,12 +184,16 @@ beforeEach(() => {
 	Object.assign(settings, { open: false, tab: "account", connector: null, schedule: null });
 });
 
-describe("CreateSchedulePart, while it waits for the person", () => {
+describe("create_schedule, while it waits for the person", () => {
 	const daily = { freq: "daily", hour: 9, minute: 0 };
 
 	it("asks about the schedule, says when it runs and what it does, and answers", async () => {
-		const wrapper = mount(CreateSchedulePart, {
+		const onApprove = vi.fn<() => void>();
+		const onDeny = vi.fn<() => void>();
+		const wrapper = mount(CreateSchedule, {
 			props: {
+				onApprove,
+				onDeny,
 				part: asked({
 					title: " Tea facts ",
 					prompt: "Tell me a tea fact.",
@@ -209,33 +221,34 @@ describe("CreateSchedulePart, while it waits for the person", () => {
 		expect(wrapper.find('[data-slot="schedule-prompt"]').exists()).toBe(false);
 
 		await click(wrapper, '[data-stub="ConfirmationAction"][data-label="Deny"]');
-		expect(wrapper.emitted("deny")).toHaveLength(1);
+		expect(onDeny).toHaveBeenCalledOnce();
+		expect(onApprove).not.toHaveBeenCalled();
 		await click(wrapper, '[data-stub="ConfirmationAction"][data-label="Approve"]');
-		expect(wrapper.emitted("approve")).toHaveLength(1);
+		expect(onApprove).toHaveBeenCalledOnce();
 	});
 
 	it("names the zone when it is not the person's own", () => {
 		vi.mocked(previewOf).mockReturnValue(preview({ timezone: "Asia/Kolkata", timezoneSource: "given" }));
-		const wrapper = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, timezone: "Asia/Kolkata" }) } });
+		const wrapper = mount(CreateSchedule, { props: { part: asked({ rule: daily, timezone: "Asia/Kolkata" }) } });
 		expect(wrapper.find('[data-slot="schedule-when"]').text()).toBe("Every day at 9:00 AM · Asia/Kolkata");
 
 		// While the preview loads, the zone the model gave.
 		vi.mocked(previewOf).mockReturnValue(undefined);
-		const loading = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, timezone: "America/New_York" }) } });
+		const loading = mount(CreateSchedule, { props: { part: asked({ rule: daily, timezone: "America/New_York" }) } });
 		expect(loading.find('[data-slot="schedule-when"]').text()).toBe("Every day at 9:00 AM · America/New York");
 	});
 
 	it("uses the browser's zone before one is saved", () => {
 		savedTimezone.value = null;
 		vi.mocked(previewOf).mockReturnValue(null);
-		const wrapper = mount(CreateSchedulePart, { props: { part: asked({ rule: daily }) } });
+		const wrapper = mount(CreateSchedule, { props: { part: asked({ rule: daily }) } });
 		expect(previewOf).toHaveBeenCalledWith(daily, undefined);
 		expect(wrapper.find('[data-slot="schedule-when"]').text()).toBe("Every day at 9:00 AM");
 	});
 
 	it("will not approve a time that has passed", () => {
 		vi.mocked(previewOf).mockReturnValue(preview({ nextRunAt: null }));
-		const wrapper = mount(CreateSchedulePart, { props: { part: asked({ title: "Late", rule: { freq: "once", runAt: "2026-01-01T09:00" }, web: "search" }) } });
+		const wrapper = mount(CreateSchedule, { props: { part: asked({ title: "Late", rule: { freq: "once", runAt: "2026-01-01T09:00" }, web: "search" }) } });
 		const when = wrapper.find('[data-slot="schedule-when"]');
 		expect(when.text()).toBe("That time has passed. Ask for a later one.");
 		expect(when.classes()).toContain("text-ink-amber-6");
@@ -244,33 +257,33 @@ describe("CreateSchedulePart, while it waits for the person", () => {
 	});
 
 	it("asks plainly when the schedule has no title, prompt or rule, and says nothing about the defaults", () => {
-		const wrapper = mount(CreateSchedulePart, { props: { part: asked({ title: "  ", model: "auto", notify: "off", workspaceId: "gone" }) } });
+		const wrapper = mount(CreateSchedule, { props: { part: asked({ title: "  ", model: "auto", notify: "off", workspaceId: "gone" }) } });
 		expect(wrapper.find('[data-stub="ConfirmationTitle"]').attributes("data-title")).toBe("Create this schedule?");
 		expect(previewOf).not.toHaveBeenCalled();
 		expect(wrapper.find('[data-slot="schedule-when"]').text()).toBe("");
 		expect(wrapper.find('[data-slot="schedule-options"]').text()).toBe("· No emails");
 		expect(wrapper.find("button[aria-expanded]").exists()).toBe(false);
 
-		const auto = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, model: AUTO_MODEL_ID }) } });
+		const auto = mount(CreateSchedule, { props: { part: asked({ rule: daily, model: AUTO_MODEL_ID }) } });
 		expect(auto.find('[data-slot="schedule-options"]').exists()).toBe(false);
 	});
 
 	it("shows when the email will carry the answer, and hides it when finished runs are not emailed", () => {
-		const included = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, includeReplyEmail: true }) } });
+		const included = mount(CreateSchedule, { props: { part: asked({ rule: daily, includeReplyEmail: true }) } });
 		expect(included.find('[data-slot="schedule-options"]').text()).toBe("· Includes the answer in the email");
 
-		const explicit = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, notify: "every_run", includeReplyEmail: true }) } });
+		const explicit = mount(CreateSchedule, { props: { part: asked({ rule: daily, notify: "every_run", includeReplyEmail: true }) } });
 		expect(explicit.find('[data-slot="schedule-options"]').text()).toBe("· Includes the answer in the email");
 
-		const failuresOnly = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, notify: "failures_only", includeReplyEmail: true }) } });
+		const failuresOnly = mount(CreateSchedule, { props: { part: asked({ rule: daily, notify: "failures_only", includeReplyEmail: true }) } });
 		expect(failuresOnly.find('[data-slot="schedule-options"]').text()).toBe("· Emails when a run needs you");
 
-		const off = mount(CreateSchedulePart, { props: { part: asked({ rule: daily, notify: "off", includeReplyEmail: true }) } });
+		const off = mount(CreateSchedule, { props: { part: asked({ rule: daily, notify: "off", includeReplyEmail: true }) } });
 		expect(off.find('[data-slot="schedule-options"]').text()).toBe("· No emails");
 	});
 });
 
-describe("CreateSchedulePart, after the person answered", () => {
+describe("create_schedule, after the person answered", () => {
 	it("opens the schedule it created", async () => {
 		const part: ToolMessagePart = {
 			type: "tool-create_schedule",
@@ -279,7 +292,7 @@ describe("CreateSchedulePart, after the person answered", () => {
 			input: { title: "Tea facts", rule: { freq: "hourly", minute: 0 } },
 			output: { id: "s5" },
 		};
-		const wrapper = mount(CreateSchedulePart, { props: { part, streaming: false } });
+		const wrapper = mount(CreateSchedule, { props: { part, streaming: false } });
 		expect(wrapper.find('[data-stub="Confirmation"]').exists()).toBe(false);
 		const header = wrapper.find('[data-stub="ToolHeader"]');
 		expect(header.attributes("data-title")).toBe("Created the schedule “Tea facts”");
@@ -292,17 +305,17 @@ describe("CreateSchedulePart, after the person answered", () => {
 
 	it("has nothing to open without a schedule id, and shows an error", () => {
 		const noId: ToolMessagePart = { type: "tool-create_schedule", toolCallId: "c", state: "output-available", input: {}, output: "done" };
-		const wrapper = mount(CreateSchedulePart, { props: { part: noId } });
+		const wrapper = mount(CreateSchedule, { props: { part: noId } });
 		expect(wrapper.find('[data-stub="Button"]').exists()).toBe(false);
 		expect(wrapper.find("p").exists()).toBe(false);
 
 		const failed: ToolMessagePart = { type: "tool-create_schedule", toolCallId: "c", state: "output-error", input: {}, errorText: "Too many schedules" };
-		const error = mount(CreateSchedulePart, { props: { part: failed } });
+		const error = mount(CreateSchedule, { props: { part: failed } });
 		expect(error.find('[data-stub="ToolOutput"]').attributes("data-error-text")).toBe("Too many schedules");
 		expect(error.find('[data-stub="ToolHeader"]').attributes("data-title")).toBe("Could not create a schedule");
 
 		const streaming: ToolMessagePart = { type: "tool-create_schedule", toolCallId: "c", state: "input-streaming", input: undefined };
-		const early = mount(CreateSchedulePart, { props: { part: streaming, streaming: true } });
+		const early = mount(CreateSchedule, { props: { part: streaming, streaming: true } });
 		expect(early.find('[data-stub="ToolHeader"]').attributes("data-title")).toBe("Creating a schedule");
 	});
 });

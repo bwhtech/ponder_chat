@@ -145,8 +145,8 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		assert.deepStrictEqual([text.status, text.body.error], [400, "“notes.md” can't be read. Upload a PDF."]);
 		const notPdf = await call<{ error: string }>("ana", "POST", `/api/workspaces/${ids.workspace}/documents`, form(new File(["plain"], "fake.pdf", { type: "application/pdf" })));
 		assert.strictEqual(notPdf.status, 400);
-		const again = await call<{ error: string }>("ana", "POST", `/api/workspaces/${ids.workspace}/documents`, form(pdf("ward manual")));
-		assert.deepStrictEqual([again.status, again.body.error], [400, "“ward manual.pdf” is already in this workspace."]);
+		const again = await call<{ error: string; reason: string }>("ana", "POST", `/api/workspaces/${ids.workspace}/documents`, form(pdf("ward manual")));
+		assert.deepStrictEqual([again.status, again.body.error, again.body.reason], [400, "“ward manual.pdf” is already in this workspace.", "duplicate"]);
 		assert.strictEqual((await call("bob", "POST", `/api/workspaces/${ids.workspace}/documents`, form(pdf("bob's file")))).status, 403);
 		assert.strictEqual(rag.sources.size, 1);
 		assert.strictEqual((await seenBy("bob")).length, 1);

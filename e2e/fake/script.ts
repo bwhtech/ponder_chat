@@ -83,7 +83,15 @@ export const SMALL_WINDOW_MODEL = "z-ai/glm-5.3";
 export const SMALL_WINDOW = 40_000;
 
 /** An email that Ponder sent, as the fake Cloudflare API received it. */
-export type SentEmail = { from: string; to: string; subject: string; text: string; html: string; at: number };
+export type SentEmail = {
+	from: string;
+	to: string;
+	subject: string;
+	text: string;
+	html: string;
+	attachments?: { content: string; filename: string; type: string; disposition: string }[];
+	at: number;
+};
 
 /** A chat call as the fake received it, for tests that check what the model was sent. */
 export type ReceivedCall = { model: string; system: string; messages: unknown[]; tools: string[]; provider: unknown; plugins: unknown[]; sessionId?: string; at: number };

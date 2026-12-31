@@ -9,6 +9,8 @@ export { ApiError, unwrap } from "../api";
  * or a dialog.
  */
 export const admin = client.api.admin;
+export const workspaces = client.api.workspaces;
+export type WorkspaceOption = Answer<typeof workspaces.$get>["workspaces"][number];
 
 export type SettingsData = Answer<typeof admin.settings.$get>;
 export type Settings = Answer<typeof admin.settings.$put>;
@@ -116,6 +118,9 @@ export type DecidedRequest = Requests["decided"][number];
 /** A page of the log (server/admin/activity.ts). */
 export type ActivityPage = Answer<typeof admin.activity.$get>;
 export type Activity = ActivityPage["events"][number];
+
+/** The built-in Tools (server/tools/ToolRegistry.ts), with the organisation's switch and settings for each. */
+export type AdminTool = Answer<typeof admin.tools.$get>["tools"][number];
 
 export type SkillSummary = Answer<typeof admin.skills.$get>["skills"][number];
 export type SkillDetail = Answer<(typeof admin.skills)[":id"]["$get"]>;

@@ -1,4 +1,4 @@
-import { addConnector, FRAPPE } from "../dashboards.ts";
+import { addConnector, addDashboard, dashboardHref, FRAPPE } from "../dashboards.ts";
 import { createWorkspace, workspacePage as ws } from "../workspaces.ts";
 import { expect, test } from "../fixtures.ts";
 
@@ -41,4 +41,23 @@ test("choose an icon in the dashboard sheet without losing the title or page", a
 	await expect(form).toHaveCount(0);
 	await page.getByRole("button", { name: "Chats", exact: true }).click();
 	await expect(page.locator('[data-slot="workspace-tree-dashboard"]').filter({ hasText: "Reorder levels" }).locator('[data-icon="target"]')).toBeVisible();
+});
+
+test("a phone edits a dashboard from its header, and adds one from the sheet, which closes", async ({ page, person }) => {
+	void person;
+	const workspace = await createWorkspace(page, "Returns desk");
+	const connector = await addConnector(page, workspace.id, "Warehouse", FRAPPE);
+	const dashboard = await addDashboard(page, workspace.id, { title: "Returns", sharedConnectorId: connector.id, path: "/insights/returns" });
+	await page.goto(dashboardHref(workspace.slug, dashboard.slug));
+	await page.getByRole("button", { name: "Dashboard actions" }).click();
+	await page.getByRole("menuitem", { name: "Edit" }).click();
+	await expect(page.locator('[data-slot="dashboard-form"]').getByLabel("Title")).toHaveValue("Returns");
+	await page.keyboard.press("Escape");
+
+	await page.getByRole("button", { name: "Chats", exact: true }).click();
+	const sheet = page.locator('[data-slot="workspace-rows"]');
+	await sheet.getByRole("button", { name: "Actions for “Returns desk”" }).click();
+	await page.getByRole("menuitem", { name: "Add dashboard" }).click();
+	await expect(page.locator('[data-slot="dashboard-form"]').getByLabel("Title")).toHaveValue("");
+	await expect(sheet).toHaveCount(0);
 });

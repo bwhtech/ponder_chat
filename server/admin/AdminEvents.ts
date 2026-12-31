@@ -58,6 +58,7 @@ export class AdminEvents extends Context.Service<
 		/**
 		 * Records one event. The change it describes is already made, so a failed write is
 		 * logged rather than returned: failing the request would tell the admin that nothing changed.
+		 * In a transaction of the caller's, the event is saved with the change or not at all.
 		 */
 		readonly record: (event: AdminEvent) => Effect.Effect<void>;
 		/** Events newest first, `limit` at a time. `people` limits them to events done by, or to, any of these ids or emails. */
@@ -100,10 +101,12 @@ const make = Effect.gen(function* () {
 
 	const record = Effect.fn("AdminEvents.record")(function* (event: AdminEvent) {
 		const failed = `admin-events: could not record ${event.action} by ${event.actor.email}:`;
-		yield* sql`
+		const insert = sql`
 			insert into admin_events (actor_id, actor_email, action, target, before, after)
 			values (${event.actor.id}, ${event.actor.email}, ${event.action}, ${event.target ?? null},
-				${event.before ? sql.json(event.before) : null}, ${event.after ? sql.json(event.after) : null})`.pipe(
+				${event.before ? sql.json(event.before) : null}, ${event.after ? sql.json(event.after) : null})`;
+		// Inside the caller's transaction this is a savepoint: a failed insert does not undo the change.
+		yield* sql.withTransaction(insert).pipe(
 			Effect.catchTags({ SqlError: (error) => Effect.logError(failed, sqlMessage(error)) }),
 			// Such as a value that JSON can't hold: logged as any failure was.
 			Effect.catchDefect((defect) => Effect.logError(failed, defect instanceof Error ? defect.message : defect)),
