@@ -7,7 +7,19 @@ import MemoryRowsSkeleton from "./MemoryRowsSkeleton.vue";
 import TeamRowsSkeleton from "./TeamRowsSkeleton.vue";
 import TrashRowsSkeleton from "./TrashRowsSkeleton.vue";
 import PanelHeader from "./PanelHeader.vue";
-import { CONNECTORS_INTRO, MEMORY_INTRO, MEMORY_TABS, SCHEDULES_INTRO, SETTINGS_TABS, settings, TRASH_INTRO, USAGE_INTRO, type SettingsTab } from "./state";
+import {
+	ADMIN_ORG_TABS,
+	ADMIN_SYSTEM_TABS,
+	CONNECTORS_INTRO,
+	MEMORY_INTRO,
+	MEMORY_TABS,
+	SCHEDULES_INTRO,
+	SETTINGS_TABS,
+	settings,
+	TRASH_INTRO,
+	USAGE_INTRO,
+	type SettingsTab,
+} from "./state";
 import UsageSkeleton from "./UsageSkeleton.vue";
 import UsageToday from "./UsageToday.vue";
 
@@ -27,17 +39,21 @@ function pick(tab: SettingsTab) {
 </script>
 
 <template>
-	<DialogFrame v-if="settings.open" label="Settings" size="max-w-4xl" @close="settings.open = false">
+	<DialogFrame v-if="settings.open" label="Settings" size="max-w-[min(1140px,calc(100vw-4rem))]" @close="settings.open = false">
 		<div
 			data-orientation="vertical"
-			class="relative flex h-[100dvh] min-h-0 w-screen flex-col overflow-hidden sm:h-[min(860px,calc(100vh-8rem))] sm:min-h-[560px] sm:w-auto sm:flex-row"
+			class="relative flex h-[100dvh] min-h-0 w-screen flex-col overflow-hidden sm:h-[min(740px,calc(100dvh-5rem))] sm:min-h-[560px] sm:w-auto sm:flex-row"
 		>
 			<div
-				class="flex max-h-[38vh] w-full shrink-0 flex-col overflow-y-auto border-b border-outline-gray-1 bg-surface-sidebar p-2 sm:max-h-none sm:w-[220px] sm:border-b-0 sm:border-r"
+				class="flex max-h-[42vh] w-full shrink-0 flex-col overflow-y-auto border-b border-outline-gray-1 bg-surface-sidebar p-2 sm:max-h-none sm:w-[232px] sm:border-b-0 sm:border-r"
 			>
+				<div class="mb-2 flex h-8 shrink-0 items-center gap-1.5 rounded-4 border border-outline-gray-2 bg-surface-base px-2 text-sm text-ink-gray-5">
+					<span class="lucide-search size-3.5 shrink-0" aria-hidden="true" />
+					<span>Search settings…</span>
+				</div>
 				<div class="space-y-4">
 					<div class="[&>div:first-child]:text-xs-medium">
-						<div class="flex h-7 items-center px-2 text-base text-ink-gray-5">Settings</div>
+						<div class="flex h-7 items-center px-2 text-base text-ink-gray-5">Personal</div>
 						<div class="flex flex-col gap-0.5">
 							<button
 								v-for="tab in SETTINGS_TABS"
@@ -52,6 +68,40 @@ function pick(tab: SettingsTab) {
 							</button>
 						</div>
 					</div>
+					<template v-if="me?.user.adminScope === 'org'">
+						<div class="[&>div:first-child]:text-xs-medium">
+							<div class="flex h-7 items-center px-2 text-base text-ink-gray-5">Organization</div>
+							<div class="flex flex-col gap-0.5">
+								<button
+									v-for="tab in ADMIN_ORG_TABS"
+									:key="tab.value"
+									type="button"
+									:data-state="settings.tab === tab.value ? 'active' : 'inactive'"
+									class="flex h-7 w-full items-center gap-2 rounded-4 px-2 text-left !text-sm text-ink-gray-7 data-[state=active]:bg-surface-elevation-3 data-[state=active]:shadow-sm data-[state=inactive]:hover:bg-surface-gray-2 [@media(pointer:coarse)]:!h-11"
+									@click="pick(tab.value)"
+								>
+									<span :class="[tab.icon, 'size-4 text-ink-gray-6']" aria-hidden="true" />
+									<span class="min-w-0 flex-1 truncate">{{ tab.label }}</span>
+								</button>
+							</div>
+						</div>
+						<div class="[&>div:first-child]:text-xs-medium">
+							<div class="flex h-7 items-center px-2 text-base text-ink-gray-5">System</div>
+							<div class="flex flex-col gap-0.5">
+								<button
+									v-for="tab in ADMIN_SYSTEM_TABS"
+									:key="tab.value"
+									type="button"
+									:data-state="settings.tab === tab.value ? 'active' : 'inactive'"
+									class="flex h-7 w-full items-center gap-2 rounded-4 px-2 text-left !text-sm text-ink-gray-7 data-[state=active]:bg-surface-elevation-3 data-[state=active]:shadow-sm data-[state=inactive]:hover:bg-surface-gray-2 [@media(pointer:coarse)]:!h-11"
+									@click="pick(tab.value)"
+								>
+									<span :class="[tab.icon, 'size-4 text-ink-gray-6']" aria-hidden="true" />
+									<span class="min-w-0 flex-1 truncate">{{ tab.label }}</span>
+								</button>
+							</div>
+						</div>
+					</template>
 				</div>
 			</div>
 			<div class="flex min-h-0 flex-1 flex-col">

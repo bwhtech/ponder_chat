@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createSSRApp, h } from "vue";
+import { createSSRApp, defineComponent, h, provide } from "vue";
 import { renderToString } from "vue/server-renderer";
-import { RouterLink, routerKey, useLink, useRouter } from "./no-router";
+import { createMemoryHistory, createRouter, routeLocationKey, RouterLink, routerKey, useLink, useRoute, useRouter } from "./no-router";
 
 describe("no-router", () => {
 	it("has no router", () => {
@@ -27,5 +27,30 @@ describe("no-router", () => {
 		expect(html).toBe('<a href="/people">People</a>');
 		const objectHtml = await renderToString(createSSRApp({ render: () => h(RouterLink, { to: { name: "x" } }) }));
 		expect(objectHtml).toBe("<a></a>");
+	});
+
+	it("supports an embedded in-memory router when provided", async () => {
+		const router = createRouter({ history: createMemoryHistory(), routes: [] });
+		await router.push({ path: "/activity", query: { person: "u1" } });
+		expect(router.currentRoute.value.path).toBe("/activity");
+		expect(router.currentRoute.value.query).toEqual({ person: "u1" });
+		expect(router.resolve("/people/u1").href).toBe("/people/u1");
+
+		const Child = defineComponent({
+			setup() {
+				const route = useRoute();
+				const r = useRouter();
+				return () => h("span", `${route.path}|${Boolean(r)}`);
+			},
+		});
+		const Host = defineComponent({
+			setup() {
+				provide(routerKey, router);
+				provide(routeLocationKey, router.currentRoute.value);
+				return () => h(Child);
+			},
+		});
+		const html = await renderToString(createSSRApp(Host));
+		expect(html).toBe("<span>/activity|true</span>");
 	});
 });

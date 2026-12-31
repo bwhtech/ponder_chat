@@ -485,13 +485,16 @@ describe("TeamsPanel", () => {
 		...overrides,
 	});
 
-	it("lists teams, with Manage for a team the person admins", async () => {
+	it("lists teams, with Manage opening inline team management for a team the person admins", async () => {
 		mocks.teams.mockResolvedValue({ teams: [team({ role: "admin", description: "What we do" }), team({ id: "t2", name: "Ops" })] });
 		const wrapper = mount(TeamsPanel);
 		await flushPromises();
 		expect(wrapper.text()).toContain("What we do");
-		expect(wrapper.findAll("[data-stub=Button]").filter((button) => button.text().includes("Manage"))).toHaveLength(1);
+		const manageButtons = wrapper.findAll("[data-stub=Button]").filter((button) => button.text().includes("Manage"));
+		expect(manageButtons).toHaveLength(1);
 		expect(wrapper.get("[data-member='bo@example.com']").text()).toContain("bo@example.com");
+		await manageButtons[0]!.trigger("click");
+		expect(settings.team).toBe("team 1");
 	});
 
 	it("says when the person is in no team, and when the teams could not load", async () => {
@@ -644,6 +647,39 @@ describe("SettingsModal", () => {
 		expect(mocks.loadSchedules).not.toHaveBeenCalled();
 		vi.advanceTimersByTime(3000);
 		expect(mocks.loadSchedules).toHaveBeenCalled();
+		wrapper.unmount();
+	});
+
+	it("filters settings via the sidebar search bar and unlocks Organization and System groups for org admins", async () => {
+		meRef.value = {
+			user: { id: "u1", name: "Ada", email: "ada@example.com", adminScope: "org" },
+			credits: { remaining: 50, limit: 100, resetsAt: "2026-04-02T00:00:00.000Z", request: null },
+		} as unknown as Me;
+		Object.assign(settings, { open: true, tab: "account" });
+		const wrapper = mount(SettingsModal, { global: { stubs: { ...ConnectorStubs, AdminPanelHost: true } } });
+		await flushPromises();
+
+		// Org admins see Personal, Organization, and System nav items.
+		expect(wrapper.text()).toContain("Overview");
+		expect(wrapper.text()).toContain("Branding");
+
+		// Searching by inner-setting keyword ("smtp") narrows the sidebar to Email with a hint.
+		const search = wrapper.get<HTMLInputElement>("[data-slot='settings-search']");
+		await search.setValue("smtp");
+		expect(wrapper.text()).toContain("Email");
+		expect(wrapper.text()).toContain("smtp");
+		expect(wrapper.text()).not.toContain("Overview");
+
+		// Pressing ArrowDown selects the matched tab.
+		await search.trigger("keydown", { key: "ArrowDown" });
+		expect(settings.tab).toBe("email");
+
+		// Unmatched search shows empty state with Clear search.
+		await search.setValue("zzznomatch");
+		expect(wrapper.find("[data-slot='settings-search-empty']").exists()).toBe(true);
+		await wrapper.get("[data-slot='settings-search-clear']").trigger("click");
+		expect(wrapper.text()).toContain("Overview");
+
 		wrapper.unmount();
 	});
 });

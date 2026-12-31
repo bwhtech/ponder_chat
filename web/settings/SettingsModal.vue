@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Button, SettingsContent, SettingsDialog, SettingsNavGroup, SettingsNavItem, SettingsPanel, SettingsSidebar } from "frappe-ui";
-import { computed, onBeforeUnmount, watch } from "vue";
+import { Button, SettingsContent, SettingsDialog, SettingsPanel } from "frappe-ui";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
+import { me } from "../account";
 import { connectors, connectorsError, loadConnectors } from "../connectors/api";
 import ConnectorPage from "../connectors/ConnectorPage.vue";
 import ConnectorsPanel from "../connectors/ConnectorsPanel.vue";
@@ -9,29 +10,62 @@ import SchedulePage from "../schedules/SchedulePage.vue";
 import SchedulesPanel from "../schedules/SchedulesPanel.vue";
 import AccountPanel from "./AccountPanel.vue";
 import MemoryPanel from "./MemoryPanel.vue";
+import SettingsSearchSidebar from "./SettingsSearchSidebar.vue";
+import { ADMIN_ORG_TABS, ADMIN_SYSTEM_TABS, isOrgAdminTab, leaving, settings, type SettingsTab } from "./state";
 import TeamsPanel from "./TeamsPanel.vue";
 import TrashPanel from "./TrashPanel.vue";
-import { leaving, SETTINGS_TABS, settings, type SettingsTab } from "./state";
 import UsagePanel from "./UsagePanel.vue";
 
 /**
- * Settings: frappe-ui's SettingsDialog, as on /admin, with Account, Usage, Memory, Teams, Connectors, Schedules and Trash.
- * Cmd+Shift+, (Ctrl+Shift+,) opens it too. On a phone it fills the screen. A chat that a
- * memory came from opens in the page, and Settings closes.
+ * Unified SettingsDialog: Personal settings for everyone, inline team management for team
+ * admins, and Organization + System tabs for org admins — with a pinned search bar above
+ * the sidebar. Cmd+Shift+, (Ctrl+Shift+,) opens it. Admin views load lazily so non-admins
+ * never pay for admin charts or CodeMirror.
  */
 const emit = defineEmits<{ openThread: [id: string] }>();
+
+const AdminPanelHost = defineAsyncComponent(() => import("./AdminPanelHost.vue"));
+const adminScope = computed(() => me.value?.user.adminScope ?? null);
+const isOrgAdmin = computed(() => adminScope.value === "org");
+
+// Sidebar counts for org admins (lazy-fetched from /api/admin/summary only for org admins).
+const pendingRequests = ref(0);
+const invitedCount = ref(0);
+
+async function loadAdminSummary() {
+	if (!isOrgAdmin.value) return;
+	try {
+		const { counts, refreshCounts } = await import("../admin/store");
+		await refreshCounts();
+		pendingRequests.value = counts.pendingRequests;
+		invitedCount.value = counts.invited;
+	} catch {
+		// Offline or server error: keep the last known counts.
+	}
+}
+
 const tab = computed({
 	get: () => settings.tab,
-	set: (value: string | number | undefined) =>
+	set: (value: string | number | undefined) => {
+		const next = value as SettingsTab;
+		if (!next || next === settings.tab) return;
+		if (isOrgAdminTab(next) && !isOrgAdmin.value) return;
 		leaving(() => {
-			settings.tab = value as SettingsTab;
+			settings.tab = next;
 			settings.connector = null;
 			settings.schedule = null;
-		}),
+			settings.person = null;
+			settings.team = null;
+			settings.skill = null;
+			settings.activityPerson = null;
+		});
+	},
 });
+
 const connector = computed(() => connectors.value?.find((each) => each.id === settings.connector));
 const attention = computed(() => connectors.value?.filter((each) => each.status !== "connected").length ?? 0);
 const scheduleAttention = computed(() => schedules.value?.filter(needsAttention).length ?? 0);
+const adminTabs = computed(() => (isOrgAdmin.value ? [...ADMIN_ORG_TABS, ...ADMIN_SYSTEM_TABS] : []));
 
 function openThread(id: string) {
 	leaving(() => {
@@ -46,6 +80,15 @@ function setOpen(open: boolean) {
 	else leaving(() => (settings.open = false));
 }
 
+// Guard against a non-org-admin landing on an org tab (e.g., via stale URL param).
+watch(
+	[() => settings.open, () => settings.tab, isOrgAdmin],
+	([open, currentTab, org]) => {
+		if (open && !org && isOrgAdminTab(currentTab)) settings.tab = "account";
+	},
+	{ immediate: true },
+);
+
 // The list loads when Settings opens, so a sign-in that ended elsewhere shows. When it
 // fails, Connectors shows why, with Retry (connectorsError in connectors/api.ts).
 watch(
@@ -55,6 +98,7 @@ watch(
 		void loadConnectors().catch(() => undefined);
 		// The same for schedules: a paused one or a run that waits for approval shows its dot.
 		void loadSchedules().catch(() => undefined);
+		if (isOrgAdmin.value) void loadAdminSummary();
 	},
 	{ immediate: true },
 );
@@ -62,37 +106,32 @@ watch(
 // While a schedule's run goes, Schedules loads the list again every few seconds, so its
 // status, its credits and its page's run history follow the run to its end.
 let poll: ReturnType<typeof setTimeout> | undefined;
-watch(
-	[() => settings.open && settings.tab === "schedules", schedules],
-	([showing, list]) => {
-		clearTimeout(poll);
-		if (showing && list?.some(isRunning)) poll = setTimeout(() => void loadSchedules().catch(() => undefined), RUNNING_POLL_MS);
-	},
-);
+watch([() => settings.open && settings.tab === "schedules", schedules], ([showing, list]) => {
+	clearTimeout(poll);
+	if (showing && list?.some(isRunning)) poll = setTimeout(() => void loadSchedules().catch(() => undefined), RUNNING_POLL_MS);
+});
 onBeforeUnmount(() => clearTimeout(poll));
 </script>
 
 <template>
 	<SettingsDialog :open="settings.open" v-model:tab="tab" @update:open="setOpen">
-		<SettingsSidebar>
-			<SettingsNavGroup label="Settings" class="[&>div:first-child]:text-xs-medium">
-				<SettingsNavItem v-for="each in SETTINGS_TABS" :key="each.value" :value="each.value" class="!text-sm [@media(pointer:coarse)]:!h-11">
-					<template #prefix><span :class="[each.icon, 'size-4 text-ink-gray-6']" aria-hidden="true" /></template>
-					{{ each.label }}
-					<template v-if="each.value === 'connectors'" #suffix>
-						<span v-if="attention" class="size-2 rounded-full bg-surface-amber-7" role="img" :aria-label="`${attention} need attention`" />
-					</template>
-					<template v-else-if="each.value === 'schedules'" #suffix>
-						<span v-if="scheduleAttention" class="size-2 rounded-full bg-surface-amber-7" role="img" :aria-label="`${scheduleAttention} need attention`" />
-					</template>
-				</SettingsNavItem>
-			</SettingsNavGroup>
-		</SettingsSidebar>
+		<SettingsSearchSidebar
+			:open="settings.open"
+			:admin-scope="adminScope"
+			:connector-attention="attention"
+			:schedule-attention="scheduleAttention"
+			:pending-requests="pendingRequests"
+			:invited-count="invitedCount"
+			@select="tab = $event"
+		/>
 		<SettingsContent>
 			<SettingsPanel value="account"><AccountPanel /></SettingsPanel>
 			<SettingsPanel value="usage"><UsagePanel /></SettingsPanel>
 			<SettingsPanel value="memory"><MemoryPanel @open-thread="openThread" /></SettingsPanel>
-			<SettingsPanel value="teams"><TeamsPanel /></SettingsPanel>
+			<SettingsPanel value="teams">
+				<AdminPanelHost v-if="settings.team && adminScope" tab="teams" />
+				<TeamsPanel v-else />
+			</SettingsPanel>
 			<SettingsPanel value="connectors">
 				<ConnectorPage v-if="connector && !connectorsError" :key="connector.id" :connector="connector" />
 				<ConnectorsPanel v-else />
@@ -102,8 +141,19 @@ onBeforeUnmount(() => clearTimeout(poll));
 				<SchedulesPanel v-else />
 			</SettingsPanel>
 			<SettingsPanel value="trash"><TrashPanel /></SettingsPanel>
+
+			<SettingsPanel v-for="adminTab in adminTabs" :key="adminTab.value" :value="adminTab.value">
+				<AdminPanelHost :tab="adminTab.value" />
+			</SettingsPanel>
 		</SettingsContent>
 		<!-- Close. A phone has no backdrop to tap, since the dialog fills the screen (style.css). After the content, so the dialog does not open with focus on it. -->
-		<Button data-slot="settings-close" class="absolute right-2 top-2 z-10 after:absolute after:inset-0 after:content-[''] sm:right-8 sm:top-9 [@media(pointer:coarse)]:after:-inset-2" variant="ghost" icon="lucide-x" aria-label="Close settings" @click="setOpen(false)" />
+		<Button
+			data-slot="settings-close"
+			class="absolute right-2 top-2 z-10 after:absolute after:inset-0 after:content-[''] sm:right-5 sm:top-3 [@media(pointer:coarse)]:after:-inset-2"
+			variant="ghost"
+			icon="lucide-x"
+			aria-label="Close settings"
+			@click="setOpen(false)"
+		/>
 	</SettingsDialog>
 </template>

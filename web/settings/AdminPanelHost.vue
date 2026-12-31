@@ -1,0 +1,216 @@
+<script setup lang="ts">
+import { ScrollArea } from "frappe-ui";
+import { computed, defineAsyncComponent, defineComponent, h, onBeforeUnmount, provide, reactive, ref, watch } from "vue";
+import { createMemoryHistory, createRouter, routeLocationKey, routerKey } from "vue-router";
+import { me } from "../account";
+import { confirmDiscardSettings, SETTINGS_DIRTY_KEY, SETTINGS_TAB_KEY } from "../admin/lib/settings-guard";
+import { refreshCounts, viewer } from "../admin/store";
+import { leaveGuard, openAdminPath, openSettings, settings, type SettingsTab } from "./state";
+
+/**
+ * Lazy host for all Admin operations and System configuration views embedded inside the
+ * unified SettingsDialog. Loaded only when an org admin or team admin opens an admin panel,
+ * so regular members never download admin charts or CodeMirror.
+ *
+ * Bridges vue-router navigation (RouterLink / useRouter / useRoute) from the existing
+ * web/admin/pages/* components onto `settings` state, and wires admin unsaved-changes guards
+ * into `leaveGuard`.
+ */
+const props = defineProps<{
+	tab: SettingsTab;
+}>();
+
+const Overview = defineAsyncComponent(() => import("../admin/pages/Overview.vue"));
+const Requests = defineAsyncComponent(() => import("../admin/pages/Requests.vue"));
+const People = defineAsyncComponent(() => import("../admin/pages/People.vue"));
+const Person = defineAsyncComponent(() => import("../admin/pages/Person.vue"));
+const Teams = defineAsyncComponent(() => import("../admin/pages/Teams.vue"));
+const Team = defineAsyncComponent(() => import("../admin/pages/Team.vue"));
+const Skills = defineAsyncComponent(() => import("../admin/pages/Skills.vue"));
+const SkillEdit = defineAsyncComponent(() => import("../admin/pages/SkillEdit.vue"));
+const Workspaces = defineAsyncComponent(() => import("../admin/pages/Workspaces.vue"));
+const Activity = defineAsyncComponent(() => import("../admin/pages/Activity.vue"));
+const GeneralPanel = defineAsyncComponent(() => import("../admin/components/GeneralPanel.vue"));
+const BrandingPanel = defineAsyncComponent(() => import("../admin/components/BrandingPanel.vue"));
+const SignInPanel = defineAsyncComponent(() => import("../admin/components/SignInPanel.vue"));
+const EmailPanel = defineAsyncComponent(() => import("../admin/components/EmailPanel.vue"));
+
+const adminScope = computed(() => me.value?.user.adminScope ?? null);
+
+// Keep admin store's viewer in sync with the chat session so every admin page works without re-fetching /api/me.
+watch(
+	me,
+	(current) => {
+		viewer.value = current;
+	},
+	{ immediate: true },
+);
+
+// Embedded in-memory router so existing web/admin pages' RouterLink / useRouter / useRoute
+// calls navigate directly between unified Settings tabs and detail views.
+const Stub = defineComponent({ name: "EmbeddedRouteStub", setup: () => () => h("div") });
+const embeddedRouter = createRouter({
+	history: createMemoryHistory(),
+	routes: [
+		{ path: "/", component: Stub },
+		{ path: "/requests", component: Stub },
+		{ path: "/people", component: Stub },
+		{ path: "/people/:id", component: Stub },
+		{ path: "/teams", component: Stub },
+		{ path: "/teams/:id", component: Stub },
+		{ path: "/skills", component: Stub },
+		{ path: "/skills/:id", component: Stub },
+		{ path: "/workspaces", component: Stub },
+		{ path: "/activity", component: Stub },
+		{ path: "/settings", component: Stub },
+		{ path: "/:path(.*)*", component: Stub },
+	],
+});
+
+let syncingFromSettings = false;
+const stopBeforeEach = embeddedRouter.beforeEach((to) => {
+	if (syncingFromSettings) return true;
+	const query: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(to.query)) {
+		if (typeof value === "string") query[key] = value;
+	}
+	openAdminPath({ path: to.path, query }, adminScope.value);
+	return true;
+});
+
+function routePathForState(): string {
+	switch (props.tab) {
+		case "overview":
+			return "/";
+		case "requests":
+			return "/requests";
+		case "people":
+			return settings.person ? `/people/${encodeURIComponent(settings.person)}` : "/people";
+		case "teams":
+		case "org-teams":
+			return settings.team ? `/teams/${encodeURIComponent(settings.team)}` : "/teams";
+		case "skills":
+			return settings.skill ? `/skills/${encodeURIComponent(settings.skill)}` : "/skills";
+		case "workspaces":
+			return "/workspaces";
+		case "activity":
+			return settings.activityPerson ? `/activity?person=${encodeURIComponent(settings.activityPerson)}` : "/activity";
+		default:
+			return "/settings";
+	}
+}
+
+watch(
+	() => [props.tab, settings.person, settings.team, settings.skill, settings.activityPerson] as const,
+	async () => {
+		const target = routePathForState();
+		if (embeddedRouter.currentRoute.value.fullPath === target) return;
+		syncingFromSettings = true;
+		try {
+			await embeddedRouter.replace(target);
+		} finally {
+			syncingFromSettings = false;
+		}
+	},
+	{ immediate: true },
+);
+
+const reactiveRoute = reactive({
+	path: computed(() => embeddedRouter.currentRoute.value.path),
+	fullPath: computed(() => embeddedRouter.currentRoute.value.fullPath),
+	query: computed(() => embeddedRouter.currentRoute.value.query),
+	params: computed(() => embeddedRouter.currentRoute.value.params),
+	matched: computed(() => embeddedRouter.currentRoute.value.matched),
+	name: computed(() => embeddedRouter.currentRoute.value.name),
+	hash: computed(() => embeddedRouter.currentRoute.value.hash),
+	redirectedFrom: computed(() => embeddedRouter.currentRoute.value.redirectedFrom),
+	meta: computed(() => embeddedRouter.currentRoute.value.meta),
+});
+
+provide(routerKey, embeddedRouter);
+provide(routeLocationKey, reactiveRoute);
+
+// Wire admin system panels' unsaved-changes guard into SettingsDialog's shared leaveGuard.
+const dirtyPanels = ref<Record<string, boolean>>({});
+let pendingConfirm: Promise<boolean> | null = null;
+
+provide(SETTINGS_DIRTY_KEY, (name, dirty) => {
+	dirtyPanels.value = { ...dirtyPanels.value, [name]: dirty };
+});
+
+provide(SETTINGS_TAB_KEY, (next) => {
+	if (next === "general" || next === "branding" || next === "sign-in" || next === "email") {
+		openSettings(next);
+	}
+});
+
+const hasUnsavedChanges = computed(() => Object.values(dirtyPanels.value).some(Boolean));
+
+function askDiscard(): Promise<boolean> {
+	if (!pendingConfirm) {
+		pendingConfirm = confirmDiscardSettings().finally(() => {
+			pendingConfirm = null;
+		});
+	}
+	return pendingConfirm;
+}
+
+const adminLeaveGuard = (leave: () => void) => {
+	if (!hasUnsavedChanges.value) {
+		leave();
+		return;
+	}
+	void askDiscard().then((discard) => {
+		if (!discard) return;
+		dirtyPanels.value = {};
+		leave();
+	});
+};
+
+watch(
+	hasUnsavedChanges,
+	(dirty) => {
+		if (dirty) leaveGuard.value = adminLeaveGuard;
+		else if (leaveGuard.value === adminLeaveGuard) leaveGuard.value = null;
+	},
+	{ immediate: true },
+);
+
+// Refresh sidebar counts when navigating across admin ops views.
+watch(
+	() => props.tab,
+	() => {
+		if (adminScope.value === "org") void refreshCounts().catch(() => undefined);
+	},
+	{ immediate: true },
+);
+
+onBeforeUnmount(() => {
+	stopBeforeEach();
+	if (leaveGuard.value === adminLeaveGuard) leaveGuard.value = null;
+});
+
+const isSystemPanel = computed(() => props.tab === "general" || props.tab === "branding" || props.tab === "sign-in" || props.tab === "email");
+</script>
+
+<template>
+	<!-- System configuration panels already compose PanelHeader + PanelBody -->
+	<GeneralPanel v-if="tab === 'general'" />
+	<BrandingPanel v-else-if="tab === 'branding'" />
+	<SignInPanel v-else-if="tab === 'sign-in'" />
+	<EmailPanel v-else-if="tab === 'email'" />
+
+	<!-- Admin operations pages render in a scrollable full-width dialog pane -->
+	<ScrollArea v-else-if="!isSystemPanel" class="min-h-0 flex-1" viewport-class="h-full" data-slot="admin-dialog-panel">
+		<Overview v-if="tab === 'overview'" />
+		<Requests v-else-if="tab === 'requests'" />
+		<Person v-else-if="tab === 'people' && settings.person" :key="settings.person" :id="settings.person" />
+		<People v-else-if="tab === 'people'" />
+		<Team v-else-if="(tab === 'org-teams' || tab === 'teams') && settings.team" :key="settings.team" :id="settings.team" />
+		<Teams v-else-if="tab === 'org-teams'" />
+		<SkillEdit v-else-if="tab === 'skills' && settings.skill" :key="settings.skill" :id="settings.skill" />
+		<Skills v-else-if="tab === 'skills'" />
+		<Workspaces v-else-if="tab === 'workspaces'" />
+		<Activity v-else-if="tab === 'activity'" />
+	</ScrollArea>
+</template>

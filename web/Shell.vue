@@ -6,7 +6,7 @@ import { provideFileViewer } from "frappe-ui-ai-elements";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { dashboardsFeature, me, refreshCredits, signOut } from "./account";
 import BreadcrumbsStandIn from "./BreadcrumbsStandIn.vue";
-import { openSettings, SETTINGS_TABS, settings, type SettingsTab } from "./settings/state";
+import { ALL_SETTINGS_TABS, isOrgAdminTab, openSettings, settings, type SettingsTab } from "./settings/state";
 import ChatView from "./ChatView.vue";
 import { pendingDialog } from "./dialogs";
 import ThreadSkeleton from "./ThreadSkeleton.vue";
@@ -52,7 +52,6 @@ const standIn = <K extends keyof Awaited<ReturnType<typeof loadStandIns>>>(name:
 const SettingsPlaceholder = standIn("SettingsPlaceholder");
 const PanelPlaceholder = standIn("PanelPlaceholder");
 const DialogPlaceholder = standIn("DialogPlaceholder");
-const PageOpening = standIn("PageOpening");
 const WorkspaceDialogPlaceholder = standIn("WorkspaceDialogPlaceholder");
 onMounted(() => void loadStandIns().catch(() => undefined));
 // What the first page does not show loads when it opens: Settings and the side panel.
@@ -247,7 +246,11 @@ function openOldMemoryLink() {
 openOldMemoryLink();
 
 function settingsTabInUrl() {
-	return SETTINGS_TABS.find(({ value }) => value === new URL(location.href).searchParams.get("settings"))?.value;
+	const value = new URL(location.href).searchParams.get("settings");
+	const found = ALL_SETTINGS_TABS.find((tab) => tab.value === value)?.value;
+	if (!found) return undefined;
+	if (isOrgAdminTab(found) && me.value?.user.adminScope !== "org") return "account";
+	return found;
 }
 
 /** The schedule whose page Settings shows (?settings=schedules&schedule=<id>), or none. */
@@ -316,30 +319,9 @@ if (back.searchParams.get("settings") === "connectors") {
 	if (tab) openSettings(tab, scheduleInUrl());
 }
 
-// Admin is its own page, which on a phone on a slow network takes seconds to start drawing. The
-// tap closes the menu and says so at once (PageOpening.vue), on the click, not on the touch: on an
-// iPhone, what a touch adds to the page can lose its click. Back from /admin out of the browser's
-// cache (bfcache), the page is as it was left, so the note goes.
-// If the person stops the navigation (Escape, the Stop button), the note goes too: the Navigation
-// API says so where it exists, and after OPENING_MAX_MS the note goes anyway.
-const openingAdmin = ref(false);
-const OPENING_MAX_MS = 20_000;
-function openAdmin() {
-	sheetOpen.value = false;
-	openingAdmin.value = true;
-	const stop = () => (openingAdmin.value = false);
-	(window as { navigation?: EventTarget }).navigation?.addEventListener("navigateerror", stop, { once: true });
-	setTimeout(stop, OPENING_MAX_MS);
-	location.assign("/admin");
-}
-const backFromCache = (event: PageTransitionEvent) => event.persisted && (openingAdmin.value = false);
-addEventListener("pageshow", backFromCache);
-onBeforeUnmount(() => removeEventListener("pageshow", backFromCache));
-
-// Admin (for org admins and team admins), Settings, Theme and Sign out. Memory and Connectors are in Settings.
+// Settings (unified dialog with Organization & System tabs for org admins, inline team management for team admins), Theme and Sign out.
 const theme = useThemeMenu();
 const menu = computed(() => [
-	...(me.value?.user.adminScope ? [{ label: "Admin", icon: "lucide-shield", onClick: openAdmin }] : []),
 	{ label: "Settings", icon: "lucide-settings", onClick: () => showSettings() },
 	theme(),
 	{ label: "Sign out", icon: "lucide-log-out", onClick: () => void signOut() },
@@ -534,6 +516,5 @@ function onSaved() {
 		<WorkspaceDialogs v-if="workspaceDialogUsed" />
 		<CreditRequestWatch v-if="requestWaited" />
 		<DialogPlaceholder v-if="pendingDialog" :request="pendingDialog" />
-		<PageOpening v-if="openingAdmin" label="Opening admin…" />
 	</div>
 </template>

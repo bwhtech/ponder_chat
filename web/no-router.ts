@@ -1,32 +1,194 @@
-import { computed, defineComponent, h, type PropType } from "vue";
+import { computed, defineComponent, getCurrentInstance, h, inject, onBeforeUnmount, reactive, shallowRef, type PropType } from "vue";
 
 /**
- * What frappe-ui's components import from vue-router, for the chat page, which has no
- * router: the chat's build points "vue-router" here (vite.config.ts), and /admin keeps
- * the real one. frappe-ui uses these only for a `route` prop, which the chat never passes,
- * and reads the router as absent when none is installed (Tabs, SidebarItem): the same as
- * here. vue-router was 24 KB of the chat's first page.
+ * What frappe-ui's components and embedded admin views import from vue-router on the chat
+ * page: the chat's build points "vue-router" here (vite.config.ts), and /admin keeps the real
+ * one. When no router is provided, frappe-ui reads the router as absent (Tabs, SidebarItem).
+ * When the unified Settings dialog mounts admin pages (AdminPanelHost.vue), it provides an
+ * embedded in-memory router via `createRouter` + `routerKey` / `routeLocationKey`.
  */
 
-/** No router is ever provided under this key. */
+export type RouteLocationRaw = string | { path?: string; name?: string; query?: Record<string, string | undefined> };
+export type NavigationGuard = (to: RouteLocation, from: RouteLocation) => boolean | void | Promise<boolean | void>;
+
+export interface RouteLocation {
+	path: string;
+	fullPath: string;
+	query: Record<string, string>;
+	params: Record<string, string>;
+	matched: unknown[];
+	name: string | symbol | undefined;
+	hash: string;
+	redirectedFrom: RouteLocation | undefined;
+	meta: Record<string, unknown>;
+}
+
+export interface EmbeddedRouter {
+	currentRoute: { value: RouteLocation };
+	push: (to: RouteLocationRaw) => Promise<void>;
+	replace: (to: RouteLocationRaw) => Promise<void>;
+	back: () => void;
+	resolve: (to: RouteLocationRaw) => { href: string; fullPath: string };
+	beforeEach: (guard: NavigationGuard) => () => void;
+	addLeaveGuard?: (guard: NavigationGuard) => () => void;
+}
+
+/** Provided by AdminPanelHost when admin views are embedded inside SettingsDialog. */
 export const routerKey = Symbol("router");
+export const routeLocationKey = Symbol("route-location");
 
-/** As vue-router's, when no router is installed. */
-export function useRouter() {
-	return undefined;
+const EMPTY_ROUTE: RouteLocation = {
+	path: "/",
+	fullPath: "/",
+	query: {},
+	params: {},
+	matched: [],
+	name: undefined,
+	hash: "",
+	redirectedFrom: undefined,
+	meta: {},
+};
+
+function parseTarget(to: RouteLocationRaw): RouteLocation {
+	if (typeof to === "string") {
+		const [pathPart, queryPart] = to.split("?");
+		const path = pathPart || "/";
+		const query: Record<string, string> = {};
+		if (queryPart) {
+			new URLSearchParams(queryPart).forEach((value, key) => {
+				query[key] = value;
+			});
+		}
+		return { path, fullPath: to, query, params: {}, matched: [], name: undefined, hash: "", redirectedFrom: undefined, meta: {} };
+	}
+	const path = to.path ?? "/";
+	const query: Record<string, string> = {};
+	if (to.query) {
+		for (const [k, v] of Object.entries(to.query)) {
+			if (typeof v === "string") query[k] = v;
+		}
+	}
+	const qs = new URLSearchParams(query).toString();
+	return { path, fullPath: qs ? `${path}?${qs}` : path, query, params: {}, matched: [], name: to.name, hash: "", redirectedFrom: undefined, meta: {} };
 }
 
-/** A link to a path, for a `route` prop on a page with no router: an ordinary link. */
+/** Returns the embedded router when inside AdminPanelHost, or undefined outside (as vue-router does). */
+export function useRouter(): EmbeddedRouter | undefined {
+	return getCurrentInstance() ? inject<EmbeddedRouter | undefined>(routerKey, undefined) : undefined;
+}
+
+/** Returns the active embedded route when inside AdminPanelHost, or an empty route fallback. */
+export function useRoute(): RouteLocation {
+	return getCurrentInstance() ? inject<RouteLocation>(routeLocationKey, EMPTY_ROUTE) : EMPTY_ROUTE;
+}
+
+/** Registers a route-leave guard with the embedded router when present. */
+export function onBeforeRouteLeave(guard: NavigationGuard) {
+	const router = useRouter();
+	if (!router?.addLeaveGuard) return;
+	const remove = router.addLeaveGuard(guard);
+	onBeforeUnmount(remove);
+}
+
+/** Minimal memory history stub matching vue-router's signature for createRouter. */
+export function createMemoryHistory() {
+	return { kind: "memory" as const };
+}
+
+/** Minimal in-memory router implementing push/replace/back/resolve/beforeEach for embedded admin panels. */
+export function createRouter(options?: { history?: unknown; routes?: unknown[] }): EmbeddedRouter {
+	void options;
+	const state = reactive<RouteLocation>({
+		path: "/",
+		fullPath: "/",
+		query: {},
+		params: {},
+		matched: [],
+		name: undefined,
+		hash: "",
+		redirectedFrom: undefined,
+		meta: {},
+	});
+	const currentRoute = shallowRef<RouteLocation>(state);
+	const historyStack: string[] = ["/"];
+	const beforeGuards = new Set<NavigationGuard>();
+	const leaveGuards = new Set<NavigationGuard>();
+
+	async function navigate(to: RouteLocationRaw, replace: boolean) {
+		const next = parseTarget(to);
+		const prev: RouteLocation = { ...state, query: { ...state.query }, params: { ...state.params } };
+		for (const guard of [...leaveGuards, ...beforeGuards]) {
+			const res = await guard(next, prev);
+			if (res === false) return;
+		}
+		Object.assign(state, next);
+		currentRoute.value = state;
+		if (replace) historyStack[historyStack.length - 1] = next.fullPath;
+		else historyStack.push(next.fullPath);
+	}
+
+	return {
+		currentRoute,
+		push: (to) => navigate(to, false),
+		replace: (to) => navigate(to, true),
+		back: () => {
+			if (historyStack.length > 1) {
+				historyStack.pop();
+				void navigate(historyStack[historyStack.length - 1] ?? "/", true);
+			}
+		},
+		resolve: (to) => {
+			const parsed = parseTarget(to);
+			return { href: typeof to === "string" || to.path ? parsed.fullPath : "", fullPath: parsed.fullPath };
+		},
+		beforeEach: (guard) => {
+			beforeGuards.add(guard);
+			return () => beforeGuards.delete(guard);
+		},
+		addLeaveGuard: (guard) => {
+			leaveGuards.add(guard);
+			return () => leaveGuards.delete(guard);
+		},
+	};
+}
+
+/** A link to a path: routes through the embedded router when present, otherwise a plain link. */
 export function useLink(props: { to: unknown }) {
-	const href = computed(() => (typeof props.to === "string" ? props.to : ""));
-	return { href, route: computed(() => ({ href: href.value })), isActive: computed(() => false), isExactActive: computed(() => false), navigate: () => Promise.resolve() };
+	const router = useRouter();
+	const href = computed(() => {
+		if (typeof props.to === "string") return props.to;
+		if (props.to && typeof props.to === "object" && "path" in props.to) return parseTarget(props.to as RouteLocationRaw).fullPath;
+		return "";
+	});
+	return {
+		href,
+		route: computed(() => ({ href: href.value })),
+		isActive: computed(() => false),
+		isExactActive: computed(() => false),
+		navigate: (event?: MouseEvent) => {
+			if (!router) return Promise.resolve();
+			event?.preventDefault();
+			return router.push(props.to as RouteLocationRaw);
+		},
+	};
 }
 
-/** A plain <a> to `to`. */
+/** Renders an <a> that navigates through the embedded router when mounted inside AdminPanelHost. */
 export const RouterLink = defineComponent({
 	name: "RouterLink",
 	props: { to: { type: [String, Object] as PropType<unknown>, required: true } },
 	setup(props, { slots }) {
-		return () => h("a", { href: typeof props.to === "string" ? props.to : undefined }, slots.default?.());
+		const router = useRouter();
+		const href = computed(() => {
+			if (typeof props.to === "string") return props.to;
+			if (props.to && typeof props.to === "object" && "path" in props.to) return parseTarget(props.to as RouteLocationRaw).fullPath;
+			return undefined;
+		});
+		function onClick(event: MouseEvent) {
+			if (!router || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+			event.preventDefault();
+			void router.push(props.to as RouteLocationRaw);
+		}
+		return () => h("a", { href: href.value, onClick: router ? onClick : undefined }, slots.default?.());
 	},
 });
