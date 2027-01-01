@@ -66,8 +66,7 @@ const stubs = await vi.hoisted(async () => {
 			setup: (_, { emit, expose, attrs }) => {
 				const upload = vi.fn<(files: File[]) => Promise<void>>().mockResolvedValue(undefined);
 				const focus = vi.fn<() => void>();
-				const authenticateConnector = vi.fn<(connector: unknown) => void>();
-				expose({ upload, focus, authenticateConnector });
+				expose({ upload, focus });
 				return () =>
 					vue.h(
 						"div",

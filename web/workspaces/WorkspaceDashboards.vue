@@ -20,7 +20,7 @@ import WorkspaceSetupCard from "./WorkspaceSetupCard.vue";
  * must connect or sign in to it first. Editors add one here, and edit or delete each from its
  * ⋯ menu; deleting keeps the chats. Empty, for an editor, it is the setup's Add dashboard card.
  */
-const props = defineProps<{ workspace: WorkspaceDetail; editable: boolean; compact?: boolean }>();
+const props = defineProps<{ workspace: WorkspaceDetail; editable: boolean }>();
 const emit = defineEmits<{
 	changed: [dashboards: WorkspaceDashboard[]];
 	connectorAdded: [connector: WorkspaceConnector];
@@ -155,7 +155,7 @@ defineExpose({ add });
 				@click="add"
 			/>
 		</div>
-		<WorkspaceSetupCard v-if="!dashboards.length" :step="ADD" untitled :compact="compact" data-slot="workspace-add-dashboard" @act="add" />
+		<WorkspaceSetupCard v-if="!dashboards.length" :step="ADD" data-slot="workspace-add-dashboard" @act="add" />
 		<ul v-else class="grid grid-cols-1 gap-2 max-sm:gap-0" :class="{ '[@container(min-width:520px)]:grid-cols-2': dashboards.length > 1 }">
 			<li
 				v-for="dashboard in dashboards"

@@ -1,8 +1,10 @@
+import { VueQueryPlugin } from "@tanstack/vue-query";
 import { createApp } from "vue";
 import App from "./App.vue";
 import { loadLogos } from "./brand";
 import "./last-input";
 import "./option-highlight";
+import { queryClient } from "./query-client";
 import "./style.css";
 
 // The width of a thin scrollbar, which the transcript reserves on both sides (style.css, .scroll-gutter-match).
@@ -17,4 +19,4 @@ probe.remove();
 void loadLogos();
 
 // The open thread lives in the URL (?t=<id>); App loads it.
-createApp(App).mount("#app");
+createApp(App).use(VueQueryPlugin, { queryClient }).mount("#app");

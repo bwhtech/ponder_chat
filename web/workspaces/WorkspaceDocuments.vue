@@ -87,10 +87,8 @@ defineExpose({ upload } satisfies DocumentsHandle);
 		<WorkspaceSetupCard
 			class="flex-1"
 			:step="step"
-			untitled
 			:filled="!empty"
-			:compact="compact"
-			:art-size="compact ? 'sm' : undefined"
+			:art-size="compact ? 'sm' : 'md'"
 			:busy="empty && (uploading > 0 || activeCount > 0)"
 			:dropping="dropping"
 			:data-slot="empty ? 'document-upload-area' : 'sources-browse-all'"

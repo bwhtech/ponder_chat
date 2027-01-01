@@ -1,5 +1,6 @@
 import { ref } from "vue";
 import { client, unwrap } from "./api";
+import { queryClient } from "./query-client";
 import { toast } from "./toasts";
 
 export type Rating = "up" | "down";
@@ -32,55 +33,23 @@ const apiClient: FeedbackClient = {
 	},
 };
 
-const MAX_CACHED_THREADS = 50;
-const feedbackCache = new Map<string, Record<string, Rating>>();
-const inflightFeedback = new Map<string, Promise<Record<string, Rating>>>();
-
-function rememberFeedback(threadId: string, votes: Record<string, Rating>) {
-	feedbackCache.delete(threadId);
-	feedbackCache.set(threadId, votes);
-	if (feedbackCache.size > MAX_CACHED_THREADS) {
-		const oldest = feedbackCache.keys().next().value;
-		if (oldest !== undefined) feedbackCache.delete(oldest);
-	}
-}
+const feedbackKey = (threadId: string) => ["thread-feedback", threadId] as const;
 
 function loadCachedFeedback(threadId: string): Promise<Record<string, Rating>> {
-	const cached = feedbackCache.get(threadId);
-	if (cached) return Promise.resolve(cached);
-	const pending = inflightFeedback.get(threadId);
-	if (pending) return pending;
-	let request: Promise<Record<string, Rating>> | undefined = undefined;
-	request = (async () => {
-		try {
-			const votes = await apiClient.load(threadId);
-			rememberFeedback(threadId, votes);
-			return votes;
-		} finally {
-			if (request && inflightFeedback.get(threadId) === request) inflightFeedback.delete(threadId);
-		}
-	})();
-	inflightFeedback.set(threadId, request);
-	return request;
+	return queryClient.fetchQuery({ queryKey: feedbackKey(threadId), queryFn: () => apiClient.load(threadId) });
 }
 
 /** Prefetches a thread's saved feedback votes in parallel with opening an uncached thread. */
 export function prefetchReplyFeedback(threadId: string) {
-	if (feedbackCache.has(threadId) || inflightFeedback.has(threadId)) return;
-	try {
-		void loadCachedFeedback(threadId).catch(() => undefined);
-	} catch {
-		// Safe when API client is partially mocked or unavailable.
-	}
+	void queryClient.prefetchQuery({ queryKey: feedbackKey(threadId), queryFn: () => apiClient.load(threadId) });
 }
 
 export function invalidateReplyFeedback(threadId: string) {
-	feedbackCache.delete(threadId);
+	queryClient.removeQueries({ queryKey: feedbackKey(threadId), exact: true });
 }
 
 export function clearReplyFeedbackCache() {
-	feedbackCache.clear();
-	inflightFeedback.clear();
+	queryClient.removeQueries({ queryKey: ["thread-feedback"] });
 }
 
 /**
@@ -98,7 +67,7 @@ export function useReplyFeedback(threadId: string, transport: FeedbackClient = a
 
 	function setShown(messageId: string, rating: Rating | undefined) {
 		const next = new Map(byMessage.value);
-		if (rating) next.set(messageId, rating);
+		if (rating !== undefined) next.set(messageId, rating);
 		else next.delete(messageId);
 		byMessage.value = next;
 	}
@@ -125,12 +94,12 @@ export function useReplyFeedback(threadId: string, transport: FeedbackClient = a
 		setShown(messageId, next);
 
 		try {
-			if (next) await transport.vote(threadId, messageId, next);
+			if (next !== undefined) await transport.vote(threadId, messageId, next);
 			else await transport.clear(threadId, messageId);
 			if (sequence.get(messageId) !== mine) return;
-			if (next) confirmed.set(messageId, next);
+			if (next !== undefined) confirmed.set(messageId, next);
 			else confirmed.delete(messageId);
-			if (useCache) rememberFeedback(threadId, Object.fromEntries(confirmed));
+			if (useCache) queryClient.setQueryData(feedbackKey(threadId), Object.fromEntries(confirmed));
 		} catch {
 			if (sequence.get(messageId) !== mine) return;
 			setShown(messageId, confirmed.get(messageId));

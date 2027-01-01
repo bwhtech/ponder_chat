@@ -1682,7 +1682,7 @@
 		"eslint(max-lines)": 1,
 		"eslint(max-lines-per-function)": 1,
 		"eslint(no-nested-ternary)": 1,
-		"typescript(strict-boolean-expressions)": 23
+		"typescript(strict-boolean-expressions)": 20
 	},
 	"web/admin/lib/format.ts": {
 		"typescript(strict-boolean-expressions)": 2
@@ -1694,8 +1694,8 @@
 	"web/admin/lib/settings-form.ts": {
 		"eslint(max-lines-per-function)": 1,
 		"eslint(no-nested-ternary)": 1,
-		"typescript(no-unnecessary-condition)": 8,
-		"typescript(strict-boolean-expressions)": 16
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 2
 	},
 	"web/admin/lib/team-actions.test.ts": {
 		"typescript(no-unnecessary-condition)": 2
@@ -1979,16 +1979,8 @@
 		"typescript(no-unnecessary-type-assertion)": 1,
 		"typescript(strict-boolean-expressions)": 5
 	},
-	"web/remembered-notes.ts": {
-		"typescript(no-unnecessary-condition)": 1,
-		"typescript(strict-boolean-expressions)": 5
-	},
 	"web/reply-feedback.test.ts": {
 		"eslint(no-nested-ternary)": 1
-	},
-	"web/reply-feedback.ts": {
-		"typescript(no-unnecessary-condition)": 1,
-		"typescript(strict-boolean-expressions)": 4
 	},
 	"web/reply-sources.test.ts": {
 		"typescript(no-non-null-assertion)": 1,
@@ -1999,8 +1991,7 @@
 		"typescript(strict-boolean-expressions)": 3
 	},
 	"web/reply-suggestions.ts": {
-		"typescript(no-unnecessary-condition)": 2,
-		"typescript(strict-boolean-expressions)": 3
+		"typescript(no-unnecessary-condition)": 1
 	},
 	"web/schedules/SchedulePage.vue": {
 		"eslint(complexity)": 1,
@@ -2098,8 +2089,7 @@
 		"typescript(strict-boolean-expressions)": 1
 	},
 	"web/thread-search.ts": {
-		"eslint(max-lines-per-function)": 1,
-		"typescript(strict-boolean-expressions)": 4
+		"eslint(max-lines-per-function)": 1
 	},
 	"web/threads.test.ts": {
 		"typescript(no-base-to-string)": 1,
@@ -2224,9 +2214,6 @@
 		"typescript(no-non-null-assertion)": 3,
 		"typescript(no-unnecessary-type-assertion)": 3,
 		"typescript(strict-boolean-expressions)": 4
-	},
-	"web/workspaces/onboarding.ts": {
-		"typescript(no-unnecessary-condition)": 2
 	},
 	"web/workspaces/page.vue.test.ts": {
 		"typescript(no-unnecessary-condition)": 4

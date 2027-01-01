@@ -1,13 +1,16 @@
 import { dialog, toast } from "frappe-ui";
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, type Ref } from "vue";
 import { MAX_DOCUMENT_MB, MAX_FILE_MB, MIN_FILE_MB } from "../../../shared/file-size";
 import { admin, unwrap, type Admin, type KeyStatus, type Settings } from "../api";
 import { settings } from "../store";
 import { creditValue, money } from "./format";
 
+type SaveLock = "pdf" | "model" | "titleModel" | "suggestionsModel" | "suggestionsChatModel" | "tier" | "schedules" | "timezone";
+
 /**
  * The General settings: the credit and file size fields with their checks and Save, how PDFs are read,
- * Auto's cost level, the summary, title and suggestions models and Schedules (each saved as soon as it changes), the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
+ * Auto's cost level, the summary, title and suggestions models and Schedules (each saved as soon as it changes),
+ * the OpenRouter key's status, and the admins. The settings dialog (desktop) and the Settings page (phones)
  * each make one, which loads the saved values. Reactive, so a template reads
  * `form.defaultCredits` and binds `v-model` to it.
  */
@@ -22,28 +25,38 @@ export function useSettingsForm() {
 	const maxFileMb = ref("");
 	const maxDocumentMb = ref("");
 	const pdfTextOnServer = ref(true);
-	const savingPdf = ref(false);
 	const compactionModel = ref("");
-	const savingModel = ref(false);
 	const titleModel = ref("");
-	const savingTitleModel = ref(false);
 	const suggestionsModel = ref("");
-	const savingSuggestionsModel = ref(false);
 	const suggestionsUseChatModel = ref(false);
-	const savingSuggestionsChatModel = ref(false);
 	const autoCostTier = ref<AutoCostTier>("medium");
-	const savingTier = ref(false);
 	const schedulesEnabled = ref(true);
 	const maxSchedulesPerUser = ref(10);
-	const savingSchedules = ref(false);
 	const timezone = ref("");
-	const savingTimezone = ref(false);
 	const models = ref<{ label: string; value: string }[]>([]);
 	const saving = ref(false);
+	const savingLocks = ref(new Set<SaveLock>());
 	/** Until the saved values load, no control shows: a default there would read as the setting. */
 	const status = ref<{ kind: "loading" } | { kind: "loaded" } | { kind: "error"; message: string }>({ kind: "loading" });
 	const loading = computed(() => status.value.kind !== "loaded");
 	const loadError = computed(() => (status.value.kind === "error" ? status.value.message : ""));
+
+	const isSaving = (lock: SaveLock) => computed(() => savingLocks.value.has(lock));
+	const setLock = (lock: SaveLock, active: boolean) => {
+		const next = new Set(savingLocks.value);
+		if (active) next.add(lock);
+		else next.delete(lock);
+		savingLocks.value = next;
+	};
+
+	const savingPdf = isSaving("pdf");
+	const savingModel = isSaving("model");
+	const savingTitleModel = isSaving("titleModel");
+	const savingSuggestionsModel = isSaving("suggestionsModel");
+	const savingSuggestionsChatModel = isSaving("suggestionsChatModel");
+	const savingTier = isSaving("tier");
+	const savingSchedules = isSaving("schedules");
+	const savingTimezone = isSaving("timezone");
 
 	async function load() {
 		status.value = { kind: "loading" };
@@ -112,7 +125,14 @@ export function useSettingsForm() {
 	const maxDocumentMbChanged = computed(() => maxDocumentMb.value !== String(saved.value?.maxDocumentMb));
 	const changed = computed(() => creditsChanged.value || orgChanged.value || maxFileMbChanged.value || maxDocumentMbChanged.value);
 	const canSave = computed(
-		() => Boolean(saved.value) && changed.value && !defaultError.value && !perUsdError.value && !orgError.value && !maxFileMbError.value && !maxDocumentMbError.value,
+		() =>
+			saved.value !== null &&
+			changed.value &&
+			defaultError.value === "" &&
+			perUsdError.value === "" &&
+			orgError.value === "" &&
+			maxFileMbError.value === "" &&
+			maxDocumentMbError.value === "",
 	);
 
 	async function apply() {
@@ -154,135 +174,114 @@ export function useSettingsForm() {
 		});
 	}
 
-	/** The switch saves at once; a failure puts it back. */
-	async function setPdfReading(onServer: boolean) {
+	/** Optimistically updates one instant-save setting, commits the server answer, or rolls back on error. */
+	async function saveField<K extends keyof Settings>(options: {
+		lock: SaveLock;
+		field: K;
+		target: Ref<Settings[K]>;
+		value: Settings[K];
+		request: () => Promise<Settings>;
+		message: string;
+	}) {
 		if (!saved.value) return;
-		pdfTextOnServer.value = onServer;
-		savingPdf.value = true;
+		const before = saved.value[options.field];
+		options.target.value = options.value;
+		setLock(options.lock, true);
 		try {
-			const next = await unwrap(admin.settings["pdf-reading"].$put({ json: { onServer } }));
-			if (saved.value) saved.value.pdfTextOnServer = next.pdfTextOnServer;
-			settings.pdfTextOnServer = next.pdfTextOnServer;
-			pdfTextOnServer.value = next.pdfTextOnServer;
-			toast.success(onServer ? "PDFs are read on this server" : "PDFs go to the model");
+			const next = await options.request();
+			const updated = next[options.field];
+			if (saved.value) saved.value[options.field] = updated;
+			(settings as Partial<Settings>)[options.field] = updated;
+			options.target.value = updated;
+			toast.success(options.message);
 		} catch (e) {
-			pdfTextOnServer.value = !onServer;
+			options.target.value = before;
 			toast.error((e as Error).message);
 		} finally {
-			savingPdf.value = false;
+			setLock(options.lock, false);
 		}
 	}
 
-	/** The select saves at once; a failure puts it back. */
-	async function setCompactionModel(model: string) {
-		if (!saved.value || !model || model === saved.value.compactionModel) return;
-		const before = saved.value.compactionModel;
-		compactionModel.value = model;
-		savingModel.value = true;
-		try {
-			const next = await unwrap(admin.settings["compaction-model"].$put({ json: { model } }));
-			if (saved.value) saved.value.compactionModel = next.compactionModel;
-			settings.compactionModel = next.compactionModel;
-			compactionModel.value = next.compactionModel;
-			toast.success("Summary model saved");
-		} catch (e) {
-			compactionModel.value = before;
-			toast.error((e as Error).message);
-		} finally {
-			savingModel.value = false;
-		}
-	}
+	const setPdfReading = (onServer: boolean) =>
+		saveField({
+			lock: "pdf",
+			field: "pdfTextOnServer",
+			target: pdfTextOnServer,
+			value: onServer,
+			request: () => unwrap(admin.settings["pdf-reading"].$put({ json: { onServer } })),
+			message: onServer ? "PDFs are read on this server" : "PDFs go to the model",
+		});
 
-	/** The select saves at once; a failure puts it back. */
-	async function setTitleModel(model: string) {
-		if (!saved.value || !model || model === saved.value.titleModel) return;
-		const before = saved.value.titleModel;
-		titleModel.value = model;
-		savingTitleModel.value = true;
-		try {
-			const next = await unwrap(admin.settings["title-model"].$put({ json: { model } }));
-			if (saved.value) saved.value.titleModel = next.titleModel;
-			settings.titleModel = next.titleModel;
-			titleModel.value = next.titleModel;
-			toast.success("Title model saved");
-		} catch (e) {
-			titleModel.value = before;
-			toast.error((e as Error).message);
-		} finally {
-			savingTitleModel.value = false;
-		}
-	}
+	const setCompactionModel = (model: string) => {
+		if (!saved.value || model === "" || model === saved.value.compactionModel) return;
+		return saveField({
+			lock: "model",
+			field: "compactionModel",
+			target: compactionModel,
+			value: model,
+			request: () => unwrap(admin.settings["compaction-model"].$put({ json: { model } })),
+			message: "Summary model saved",
+		});
+	};
 
-	/** The select saves at once; a failure puts it back. */
-	async function setSuggestionsModel(model: string) {
-		if (!saved.value || !model || model === saved.value.suggestionsModel) return;
-		const before = saved.value.suggestionsModel;
-		suggestionsModel.value = model;
-		savingSuggestionsModel.value = true;
-		try {
-			const next = await unwrap(admin.settings["suggestions-model"].$put({ json: { model } }));
-			if (saved.value) saved.value.suggestionsModel = next.suggestionsModel;
-			settings.suggestionsModel = next.suggestionsModel;
-			suggestionsModel.value = next.suggestionsModel;
-			toast.success("Suggestions model saved");
-		} catch (e) {
-			suggestionsModel.value = before;
-			toast.error((e as Error).message);
-		} finally {
-			savingSuggestionsModel.value = false;
-		}
-	}
+	const setTitleModel = (model: string) => {
+		if (!saved.value || model === "" || model === saved.value.titleModel) return;
+		return saveField({
+			lock: "titleModel",
+			field: "titleModel",
+			target: titleModel,
+			value: model,
+			request: () => unwrap(admin.settings["title-model"].$put({ json: { model } })),
+			message: "Title model saved",
+		});
+	};
 
-	/** The switch saves at once; a failure puts it back. */
-	async function setSuggestionsUseChatModel(on: boolean) {
-		if (!saved.value) return;
-		suggestionsUseChatModel.value = on;
-		savingSuggestionsChatModel.value = true;
-		try {
-			const next = await unwrap(admin.settings["suggestions-chat-model"].$put({ json: { on } }));
-			if (saved.value) saved.value.suggestionsUseChatModel = next.suggestionsUseChatModel;
-			settings.suggestionsUseChatModel = next.suggestionsUseChatModel;
-			suggestionsUseChatModel.value = next.suggestionsUseChatModel;
-			toast.success(on ? "Suggestions use the chat's model" : "Suggestions use DeepSeek V4.1 Flash");
-		} catch (e) {
-			suggestionsUseChatModel.value = !on;
-			toast.error((e as Error).message);
-		} finally {
-			savingSuggestionsChatModel.value = false;
-		}
-	}
+	const setSuggestionsModel = (model: string) => {
+		if (!saved.value || model === "" || model === saved.value.suggestionsModel) return;
+		return saveField({
+			lock: "suggestionsModel",
+			field: "suggestionsModel",
+			target: suggestionsModel,
+			value: model,
+			request: () => unwrap(admin.settings["suggestions-model"].$put({ json: { model } })),
+			message: "Suggestions model saved",
+		});
+	};
 
-	/** The select saves at once; a failure puts it back. */
-	async function setAutoCostTier(tier: AutoCostTier) {
+	const setSuggestionsUseChatModel = (on: boolean) =>
+		saveField({
+			lock: "suggestionsChatModel",
+			field: "suggestionsUseChatModel",
+			target: suggestionsUseChatModel,
+			value: on,
+			request: () => unwrap(admin.settings["suggestions-chat-model"].$put({ json: { on } })),
+			message: on ? "Suggestions use the chat's model" : "Suggestions use DeepSeek V4.1 Flash",
+		});
+
+	const setAutoCostTier = (tier: AutoCostTier) => {
 		if (!saved.value || tier === saved.value.autoCostTier) return;
-		const before = saved.value.autoCostTier;
-		autoCostTier.value = tier;
-		savingTier.value = true;
-		try {
-			const next = await unwrap(admin.settings["auto-cost-tier"].$put({ json: { tier } }));
-			if (saved.value) saved.value.autoCostTier = next.autoCostTier;
-			settings.autoCostTier = next.autoCostTier;
-			autoCostTier.value = next.autoCostTier;
-			toast.success("Auto cost level saved");
-		} catch (e) {
-			autoCostTier.value = before;
-			toast.error((e as Error).message);
-		} finally {
-			savingTier.value = false;
-		}
-	}
+		return saveField({
+			lock: "tier",
+			field: "autoCostTier",
+			target: autoCostTier,
+			value: tier,
+			request: () => unwrap(admin.settings["auto-cost-tier"].$put({ json: { tier } })),
+			message: "Auto cost level saved",
+		});
+	};
 
-	/** Both save at once; a failure puts them back. */
+	/** Both schedule fields save at once; a failure puts both back. */
 	async function saveSchedules(change: { enabled: boolean } | { max: number }) {
 		if (!saved.value) return;
 		const before = { enabled: saved.value.schedulesEnabled, max: saved.value.maxSchedulesPerUser };
 		if ("enabled" in change) schedulesEnabled.value = change.enabled;
 		else maxSchedulesPerUser.value = change.max;
-		savingSchedules.value = true;
+		setLock("schedules", true);
 		try {
 			const next = await unwrap("enabled" in change ? admin.settings.schedules.$put({ json: change }) : admin.settings["max-schedules"].$put({ json: change }));
-			if (saved.value) Object.assign(saved.value, { schedulesEnabled: next.schedulesEnabled, maxSchedulesPerUser: next.maxSchedulesPerUser });
-			Object.assign(settings, { schedulesEnabled: next.schedulesEnabled, maxSchedulesPerUser: next.maxSchedulesPerUser });
+			const patch = { schedulesEnabled: next.schedulesEnabled, maxSchedulesPerUser: next.maxSchedulesPerUser };
+			if (saved.value) Object.assign(saved.value, patch);
+			Object.assign(settings, patch);
 			schedulesEnabled.value = next.schedulesEnabled;
 			maxSchedulesPerUser.value = next.maxSchedulesPerUser;
 			toast.success("enabled" in change ? (change.enabled ? "Schedules are on" : "Schedules are off") : "Schedule limit saved");
@@ -291,7 +290,7 @@ export function useSettingsForm() {
 			maxSchedulesPerUser.value = before.max;
 			toast.error((e as Error).message);
 		} finally {
-			savingSchedules.value = false;
+			setLock("schedules", false);
 		}
 	}
 
@@ -301,25 +300,17 @@ export function useSettingsForm() {
 		return saveSchedules({ max });
 	}
 
-	/** The picker saves at once; a failure puts it back. */
-	async function setTimezone(zone: string) {
+	const setTimezone = (zone: string) => {
 		if (!saved.value || zone === saved.value.timezone) return;
-		const before = saved.value.timezone;
-		timezone.value = zone;
-		savingTimezone.value = true;
-		try {
-			const next = await unwrap(admin.settings.timezone.$put({ json: { timezone: zone } }));
-			if (saved.value) saved.value.timezone = next.timezone;
-			settings.timezone = next.timezone;
-			timezone.value = next.timezone;
-			toast.success("Time zone saved");
-		} catch (e) {
-			timezone.value = before;
-			toast.error((e as Error).message);
-		} finally {
-			savingTimezone.value = false;
-		}
-	}
+		return saveField({
+			lock: "timezone",
+			field: "timezone",
+			target: timezone,
+			value: zone,
+			request: () => unwrap(admin.settings.timezone.$put({ json: { timezone: zone } })),
+			message: "Time zone saved",
+		});
+	};
 
 	void load();
 	return reactive({

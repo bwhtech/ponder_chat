@@ -53,10 +53,16 @@ import {
 const props = defineProps<{ slugOrId: string }>();
 const emit = defineEmits<{ openChat: [id: string]; ask: [message: FirstMessage]; deleted: []; newChat: [] }>();
 
+type PageState = { kind: "loading" } | { kind: "ready"; workspace: WorkspaceDetail } | { kind: "missing" } | { kind: "error"; message: string };
+
 const { listLoaded: sidebarListLoaded } = useThreads();
-const detail = shallowRef<WorkspaceDetail>();
-const missing = ref(false);
-const loadError = ref("");
+const pageState = shallowRef<PageState>({ kind: "loading" });
+const detail = computed(() => (pageState.value.kind === "ready" ? pageState.value.workspace : undefined));
+const missing = computed(() => pageState.value.kind === "missing");
+const loadError = computed(() => (pageState.value.kind === "error" ? pageState.value.message : ""));
+const setDetail = (workspace: WorkspaceDetail) => {
+	pageState.value = { kind: "ready", workspace };
+};
 /** What the page shows before the workspace loads: the sidebar's row. */
 const summary = computed(() => detail.value ?? workspaceByKey(props.slugOrId));
 const workspaceId = computed(() => summary.value?.id ?? "");
@@ -185,21 +191,20 @@ watch(
 async function load() {
 	const mine = ++asked;
 	const made = takeMadeWorkspace(props.slugOrId);
-	detail.value = made ?? peekWorkspace(props.slugOrId);
+	const cached = made ?? peekWorkspace(props.slugOrId);
+	pageState.value = cached ? { kind: "ready", workspace: cached } : { kind: "loading" };
 	madeHere.value = made?.id ?? "";
-	missing.value = false;
-	loadError.value = "";
 	const seen = changes;
 	try {
 		const found = await openingWorkspace(props.slugOrId);
 		if (mine !== asked) return;
 		replaceWorkspaceKey(props.slugOrId, found.slug);
 		if (seen !== changes) return void poller.start(0);
-		if (JSON.stringify(found) !== JSON.stringify(detail.value)) detail.value = found;
+		if (JSON.stringify(found) !== JSON.stringify(detail.value)) setDetail(found);
 	} catch (error) {
 		if (mine !== asked) return;
 		if (isGone(error)) gone();
-		else if (!detail.value) loadError.value = (error as Error).message;
+		else if (pageState.value.kind !== "ready") pageState.value = { kind: "error", message: (error as Error).message };
 	}
 }
 
@@ -212,8 +217,7 @@ function gone() {
 	const shown = detail.value?.id ?? workspaceId.value;
 	if (shown) forgetWorkspace(shown);
 	poller.stop();
-	detail.value = undefined;
-	missing.value = true;
+	pageState.value = { kind: "missing" };
 	closePanel();
 	void loadWorkspaces();
 }
@@ -228,7 +232,7 @@ async function readAgain(current: () => boolean = () => true) {
 	const seen = changes;
 	try {
 		const fresh = await fetchWorkspace(workspaceId.value);
-		if (current() && mine === asked && seen === changes && JSON.stringify(fresh) !== JSON.stringify(detail.value)) detail.value = fresh;
+		if (current() && mine === asked && seen === changes && JSON.stringify(fresh) !== JSON.stringify(detail.value)) setDetail(fresh);
 		return true;
 	} catch (error) {
 		if (!isGone(error)) return true;
@@ -238,7 +242,7 @@ async function readAgain(current: () => boolean = () => true) {
 }
 
 function recheck() {
-	if (document.visibilityState === "visible" && detail.value && !missing.value) void readAgain();
+	if (document.visibilityState === "visible" && pageState.value.kind === "ready") void readAgain();
 }
 addEventListener("online", recheck);
 document.addEventListener("visibilitychange", recheck);
@@ -279,7 +283,7 @@ async function poll(current: () => boolean) {
 function documentsChanged(documents: WorkspaceDocument[]) {
 	if (!detail.value) return;
 	changes++;
-	detail.value = { ...detail.value, documents };
+	setDetail({ ...detail.value, documents });
 	if (reading.value) startPolling();
 }
 
@@ -324,7 +328,7 @@ function browseChats(from: HTMLElement | null = null) {
 function connectorsChanged(connectors: WorkspaceConnector[]) {
 	if (!detail.value) return;
 	changes++;
-	detail.value = { ...detail.value, connectors };
+	setDetail({ ...detail.value, connectors });
 }
 
 function connectorAdded(connector: WorkspaceConnector) {
@@ -337,7 +341,7 @@ function connectorAdded(connector: WorkspaceConnector) {
 function dashboardsChanged(dashboards: WorkspaceDashboard[]) {
 	if (!detail.value) return;
 	changes++;
-	detail.value = { ...detail.value, dashboards };
+	setDetail({ ...detail.value, dashboards });
 }
 
 // A Dashboard or Connector added, changed or removed from the sidebar's menus.
@@ -352,13 +356,13 @@ async function updateHeading(change: { name: string } | { icon: string | null })
 	if (!before) return;
 	changes++;
 	const field = "name" in change ? "name" : "icon";
-	detail.value = { ...before, ...change };
+	setDetail({ ...before, ...change });
 	const pending = detail.value[field];
 	try {
 		const saved = await updateWorkspace(before.id, change);
-		if (detail.value?.id === saved.id && detail.value[field] === pending) detail.value = { ...detail.value, [field]: saved[field] };
+		if (detail.value?.id === saved.id && detail.value[field] === pending) setDetail({ ...detail.value, [field]: saved[field] });
 	} catch (error) {
-		if (detail.value?.id === before.id && detail.value[field] === pending) detail.value = { ...detail.value, [field]: before[field] };
+		if (detail.value?.id === before.id && detail.value[field] === pending) setDetail({ ...detail.value, [field]: before[field] });
 		toast.error((error as Error).message);
 	}
 }
@@ -380,7 +384,7 @@ function sharedHere(saved: WorkspaceDetail) {
 
 function savedHere(saved: WorkspaceDetail) {
 	changes++;
-	detail.value = saved;
+	setDetail(saved);
 }
 </script>
 
@@ -485,7 +489,6 @@ function savedHere(saved: WorkspaceDetail) {
 								v-if="showDashboards"
 								:workspace="detail"
 								:editable="canEdit(detail)"
-								compact
 								@changed="dashboardsChanged"
 								@connector-added="connectorAdded"
 								@connectors-changed="connectorsChanged"

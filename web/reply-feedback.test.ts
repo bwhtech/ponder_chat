@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useReplyFeedback, type FeedbackClient, type Rating } from "./reply-feedback";
+import { clearReplyFeedbackCache, useReplyFeedback, type FeedbackClient, type Rating } from "./reply-feedback";
 import { toast } from "./toasts";
 
 function deferred() {
@@ -140,6 +140,7 @@ describe("useReplyFeedback", () => {
 
 	describe("default transport and error handler", () => {
 		afterEach(() => {
+			clearReplyFeedbackCache();
 			vi.unstubAllGlobals();
 			vi.restoreAllMocks();
 		});
