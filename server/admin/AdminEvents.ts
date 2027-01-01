@@ -25,6 +25,17 @@ export type AdminEvent = {
 	after?: Record<string, unknown> | null;
 };
 
+/** Optional request-scoped audit source attached automatically by non-browser surfaces (e.g. MCP). */
+export type EventSource = {
+	readonly via: "mcp";
+	readonly clientId: string;
+};
+
+/** Fiber-local audit source; defaults to null for normal browser admin actions. */
+export const EventSourceRef = Context.Reference<EventSource | null>("ponder/admin/EventSource", {
+	defaultValue: () => null,
+});
+
 /** The changes in a row: jsonb, parsed. */
 const Changes = Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown));
 
@@ -100,11 +111,13 @@ const make = Effect.gen(function* () {
 	});
 
 	const record = Effect.fn("AdminEvents.record")(function* (event: AdminEvent) {
+		const source = yield* EventSourceRef;
+		const after = source === null ? event.after : { ...event.after, via: source.via, clientId: source.clientId };
 		const failed = `admin-events: could not record ${event.action} by ${event.actor.email}:`;
 		const insert = sql`
 			insert into admin_events (actor_id, actor_email, action, target, before, after)
 			values (${event.actor.id}, ${event.actor.email}, ${event.action}, ${event.target ?? null},
-				${event.before ? sql.json(event.before) : null}, ${event.after ? sql.json(event.after) : null})`;
+				${event.before ? sql.json(event.before) : null}, ${after ? sql.json(after) : null})`;
 		// Inside the caller's transaction this is a savepoint: a failed insert does not undo the change.
 		yield* sql.withTransaction(insert).pipe(
 			Effect.catchTags({ SqlError: (error) => Effect.logError(failed, sqlMessage(error)) }),

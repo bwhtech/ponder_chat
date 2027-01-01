@@ -167,6 +167,7 @@ A person's page shows their numbers for 30 days and the devices they are signed 
 
 ### Also in Ponder
 
+- **Admin MCP server (`/mcp`).** Org admins can connect MCP clients such as Claude Code, Cursor, or Codex to `https://<host>/mcp` using OAuth 2.1 with PKCE and an interactive `/consent` approval screen (read-only or read/write). Access is governed by the same live permissions as `/admin`, exposes org reports, people, teams, settings, tools, and skills (never chats, private workspaces, or raw credentials), and can be disconnected immediately in **Settings › Account › Connected apps**. See [`docs/mcp-server-plan.md`](docs/mcp-server-plan.md).
 - **Sign in with Microsoft.** An admin can let the organisation's people sign in with their Microsoft 365 work accounts, beside sign-in by email. See "Sign in with Microsoft".
 - **Files in a side panel.** Attached PDFs, images, CSV, text, Markdown and JSON files open beside the chat, and a workspace's documents beside its page. A PDF draws each page as it comes near the screen. A CSV shows as a table, and Markdown as a reply does.
 - **Search and export.** The search box above the chat list finds chats by the words in their titles and messages. Each chat's menu exports it as a Markdown file.

@@ -73,6 +73,11 @@ export const LIMITS = {
 	],
 	/** Emails a person sends themselves from chat (email/tool.ts). */
 	sendEmail: [{ max: MAX_EMAILS_PER_HOUR, ms: HOUR }],
+	/** External MCP requests per authenticated person: generous for bulk admin work, stops runaway loops. */
+	mcp: [
+		{ max: 120, ms: MINUTE },
+		{ max: 3000, ms: HOUR },
+	],
 } satisfies Record<string, Window[]>;
 
 export type LimitName = keyof typeof LIMITS;

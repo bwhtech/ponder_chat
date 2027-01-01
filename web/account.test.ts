@@ -136,6 +136,16 @@ describe("sendSignInLink", () => {
 		expect(mocks.createAuthClient).toHaveBeenCalledTimes(1);
 	});
 
+	it("returns magic-link sign-ins to /consent when completing an OAuth request", async () => {
+		vi.stubGlobal("location", { assign, pathname: "/", search: "?client_id=c1&sig=s1&exp=999" });
+		await account.sendSignInLink("a@x.io");
+		expect(mocks.authClient.signIn.magicLink).toHaveBeenCalledWith({
+			email: "a@x.io",
+			callbackURL: "/consent?client_id=c1&sig=s1&exp=999",
+			errorCallbackURL: "/?sign-in=failed",
+		});
+	});
+
 	it("throws Better Auth's message, or a plain one", async () => {
 		mocks.authClient.signIn.magicLink.mockResolvedValueOnce({ error: { message: "Rate limited" } });
 		await expect(account.sendSignInLink("a@x.io")).rejects.toThrow("Rate limited");
@@ -150,6 +160,12 @@ describe("signInWithCode", () => {
 		await account.signInWithCode("a@x.io", "123456");
 		expect(mocks.authClient.signIn.emailOtp).toHaveBeenCalledWith({ email: "a@x.io", otp: "123456" });
 		expect(account.me.value).toEqual(person("u3"));
+	});
+
+	it("follows OAuth continuation redirects returned by Better Auth after OTP sign-in", async () => {
+		mocks.authClient.signIn.emailOtp.mockResolvedValueOnce({ data: { redirect: true, url: "/consent?client_id=c1&sig=s1" }, error: null } as unknown as { error: AuthError });
+		await account.signInWithCode("a@x.io", "123456");
+		expect(assign).toHaveBeenCalledWith("/consent?client_id=c1&sig=s1");
 	});
 
 	it("signs out again a code that worked but is no longer wanted", async () => {

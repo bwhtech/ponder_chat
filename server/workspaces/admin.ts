@@ -187,7 +187,8 @@ const make = Effect.gen(function* () {
 	const isOrgWorkspace = SqlSchema.findOneOption({
 		Request: Schema.String,
 		Result: CountRow,
-		execute: (workspaceId) => sql`select 1 as count from workspaces where id = ${workspaceId} and org_access <> 'none' and deleted_at is null`,
+		// FOR SHARE serializes against Workspaces.ts's FOR NO KEY UPDATE (org_access changes) and FOR UPDATE (deletes).
+		execute: (workspaceId) => sql`select 1 as count from workspaces where id = ${workspaceId} and org_access <> 'none' and deleted_at is null for share`,
 	});
 
 	const decoded = <A, E, R>(effect: Effect.Effect<A, E | Schema.SchemaError, R>) => effect.pipe(Effect.catchTags({ SchemaError: Effect.die }));
@@ -221,10 +222,14 @@ const make = Effect.gen(function* () {
 	const report = Effect.all({ org: orgWorkspaces, private: privateSummary }, { concurrency: "unbounded" }).pipe(Effect.withSpan("AdminWorkspaces.report"));
 
 	const documentLog = Effect.fn("AdminWorkspaces.documentLog")(function* (workspaceId: string, documentId: string) {
-		if (Option.isNone(yield* decoded(isOrgWorkspace(workspaceId)))) return Option.none<DocumentLog>();
-		const found = yield* store.find(workspaceId, documentId);
-		if (Option.isNone(found)) return Option.none<DocumentLog>();
-		return Option.some({ document: summaryOf(found.value), steps: yield* log.read(found.value.id) });
+		return yield* sql.withTransaction(
+			Effect.gen(function* () {
+				if (Option.isNone(yield* decoded(isOrgWorkspace(workspaceId)))) return Option.none<DocumentLog>();
+				const found = yield* store.find(workspaceId, documentId);
+				if (Option.isNone(found)) return Option.none<DocumentLog>();
+				return Option.some({ document: summaryOf(found.value), steps: yield* log.read(found.value.id) });
+			}),
+		);
 	});
 
 	return AdminWorkspaces.of({ report, documentLog });
