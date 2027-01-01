@@ -113,8 +113,12 @@ export function buildServerInstructions({ appName, tools, filter = EMPTY_MCP_FIL
 	else if (filter.readOnly) modeLine = "Read-only mode is active via ?read_only=true.";
 
 	const parts = [`Administrative MCP server for ${appName}.`, modeLine];
-	if (summaries.length > 0) parts.push(`Enabled toolsets: ${summaries.join("; ")}.`);
-	else parts.push("No tools match the active filter for this session.");
+	if (summaries.length > 0) {
+		parts.push(`Enabled toolsets: ${summaries.join("; ")}.`);
+		parts.push("Load the platform-admin MCP skill (skills/list -> skill://platform-admin/SKILL.md) for maintenance playbooks and safety checklists.");
+	} else {
+		parts.push("No tools match the active filter for this session.");
+	}
 	parts.push("Chat messages, thread contents, private workspaces, and raw credentials are never exposed.");
 	return parts.join(" ");
 }

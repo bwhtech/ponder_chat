@@ -1,4 +1,5 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import type { Context } from "hono";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,6 +17,7 @@ import type { Services } from "../runtime/layer.ts";
 import { route } from "../runtime/route.ts";
 import { runtime } from "../runtime/runtime.ts";
 import { buildServerInstructions, canUseAnyMcpTool, findToolByName, parseMcpFilter, toolsFor } from "./catalog.ts";
+import { skillsCatalogFor } from "./skills.ts";
 import {
 	descriptionForTool,
 	executeToolEffect,
@@ -26,6 +28,7 @@ import {
 	type McpCallContext,
 	type McpFeatures,
 	type McpToolFilter,
+	type McpToolSpec,
 } from "./tool.ts";
 
 /**
@@ -45,21 +48,28 @@ function jsonRpcError(status: 400 | 403 | 429, message: string, headers?: Record
 	});
 }
 
-function buildMcpServer(appName: string, callContext: McpCallContext, filter: McpToolFilter): McpServer {
+type ServerBuildInput = {
+	readonly appName: string;
+	readonly callContext: McpCallContext;
+	readonly filter: McpToolFilter;
+	readonly enabledTools: readonly McpToolSpec[];
+	readonly skills: SkillCatalog;
+};
+
+function buildMcpServer({ appName, callContext, filter, enabledTools, skills }: ServerBuildInput): McpServer {
 	const accessCheck = {
 		principal: callContext.principal,
 		scopes: callContext.scopes,
 		features: callContext.features,
 		filter,
 	};
-	const enabledTools = toolsFor(accessCheck);
 	const instructions = buildServerInstructions({
 		appName,
 		tools: enabledTools,
 		filter,
 		features: callContext.features,
 	});
-	const server = new McpServer({ name: appName, version: "1.0.0" }, { instructions });
+	const server = new McpServer({ name: appName, version: "1.0.0" }, { instructions, extensions: [skills] });
 	const currentRuntime = runtime();
 	const source: AdminEvents.EventSource = { via: "mcp", clientId: callContext.clientId };
 	const runExit = (effect: Effect.Effect<unknown, unknown, Services>): Promise<Exit.Exit<unknown, unknown>> =>
@@ -144,6 +154,26 @@ async function verifyTransport(c: Context): Promise<VerifiedTransport> {
 	return { ok: true, origin: transport.origin, ragEnabled: transport.ragEnabled };
 }
 
+type DispatchInput = {
+	readonly request: Request;
+	readonly appName: string;
+	readonly callContext: McpCallContext;
+	readonly filter: McpToolFilter;
+	readonly authInfo: { token: string; clientId: string; scopes: string[]; expiresAt?: number };
+};
+
+async function dispatchMcpRequest({ request, appName, callContext, filter, authInfo }: DispatchInput): Promise<Response> {
+	const enabledTools = toolsFor({
+		principal: callContext.principal,
+		scopes: callContext.scopes,
+		features: callContext.features,
+		filter,
+	});
+	const skills = await skillsCatalogFor({ appName, tools: enabledTools, features: callContext.features, filter });
+	const handler = createMcpHandler(() => buildMcpServer({ appName, callContext, filter, enabledTools, skills }), { legacy: "stateless" });
+	return handler.fetch(request, { authInfo });
+}
+
 /** Hono handler for ALL /mcp (mounted outside /api/* so cookie CSRF does not interfere with OAuth Bearer tokens). */
 export async function mcpServerHandler(c: Context): Promise<Response> {
 	const transport = await verifyTransport(c);
@@ -198,17 +228,18 @@ export async function mcpServerHandler(c: Context): Promise<Response> {
 		return insufficientScopeResponse(transport.origin, c.req.raw, stepUpScopes);
 	}
 
-	const callContext: McpCallContext = {
-		principal,
-		actor: { id: principal.id, email: principal.email },
-		origin: transport.origin,
-		scopes: claims.scopes,
-		clientId: claims.clientId,
-		features,
-	};
-
-	const handler = createMcpHandler(() => buildMcpServer(resolved.appName, callContext, parsedFilter.filter), { legacy: "stateless" });
-	return handler.fetch(c.req.raw, {
+	return dispatchMcpRequest({
+		request: c.req.raw,
+		appName: resolved.appName,
+		callContext: {
+			principal,
+			actor: { id: principal.id, email: principal.email },
+			origin: transport.origin,
+			scopes: claims.scopes,
+			clientId: claims.clientId,
+			features,
+		},
+		filter: parsedFilter.filter,
 		authInfo: {
 			token: claims.token,
 			clientId: claims.clientId,

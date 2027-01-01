@@ -10,6 +10,7 @@
  * - exercises every scoping mode (OAuth scopes, ?read_only=true, ?toolsets=..., RAG off, Microsoft SSO off)
  *   and asserts initialize.instructions never mentions hidden tools or disabled features.
  */
+import { createHash } from "node:crypto";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import { afterAll, afterEach, assert, describe, it } from "@effect/vitest";
 import type * as Context from "effect/Context";
@@ -773,6 +774,66 @@ describe("MCP server dynamic contract, scoping & OAuth routes", () => {
 		const msRejected = await mcpRpc("tools/call", { name: "revoke_user_access", arguments: { userId: "u2", target: "microsoft" } });
 		assert.isTrue((msRejected.body.result as { isError?: boolean }).isError);
 		assert.deepStrictEqual(offState.backendHits, []);
+	});
+
+	it("serves the SEP-2640 platform-admin MCP skill with verified digests and per-caller scoping", async () => {
+		install({ token: { ok: true, userId: "admin-1", scopes: ["openid", "mcp:read", "mcp:write"] }, appName: "Acme AI" });
+
+		// initialize advertises io.modelcontextprotocol/skills extension capability.
+		const init = await mcpRpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1.0" } });
+		const initResult = init.body.result as { capabilities: { extensions?: Record<string, unknown> }; instructions: string };
+		assert.isDefined(initResult.capabilities.extensions?.["io.modelcontextprotocol/skills"]);
+		assert.include(initResult.instructions, "skill://platform-admin/SKILL.md");
+
+		// skills/list returns platform-admin with white-label app name and verified SHA-256 file manifests.
+		const listed = await mcpRpc("skills/list");
+		const skills = (
+			listed.body.result as { skills: { uri: string; frontmatter: { name: string; description: string }; resources: { uri: string; digest: string; size: number }[] }[] }
+		).skills;
+		assert.strictEqual(skills.length, 1);
+		const adminSkill = skills.at(0);
+		assert.isDefined(adminSkill);
+		assert.strictEqual(adminSkill.uri, "skill://platform-admin/SKILL.md");
+		assert.strictEqual(adminSkill.frontmatter.name, "platform-admin");
+		assert.include(adminSkill.frontmatter.description, "Acme AI");
+		assert.notInclude(adminSkill.frontmatter.description, "Ponder");
+		assert.deepStrictEqual(
+			adminSkill.resources.map((entry) => entry.uri),
+			["skill://platform-admin/SKILL.md", "skill://platform-admin/references/safety.md", "skill://platform-admin/references/workflows.md"],
+		);
+
+		// skills/get and resources/read serve exact content matching every advertised digest.
+		const fetched = await mcpRpc("skills/get", { uri: "skill://platform-admin/SKILL.md" });
+		assert.strictEqual((fetched.body.result as { skill: { uri: string } }).skill.uri, "skill://platform-admin/SKILL.md");
+
+		for (const resource of adminSkill.resources) {
+			const readRes = await mcpRpc("resources/read", { uri: resource.uri });
+			const text = (readRes.body.result as { contents: { text: string }[] }).contents.at(0)?.text ?? "";
+			const digest = `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
+			assert.strictEqual(digest, resource.digest, `digest mismatch for ${resource.uri}`);
+			assert.notInclude(text, "Ponder");
+		}
+
+		// Narrowed read-only + reports-only + RAG-off session never mentions hidden write tools or document logs.
+		install({
+			token: { ok: true, userId: "admin-1", scopes: ["mcp:read"] },
+			appName: "Acme AI",
+			ragEnabled: false,
+			microsoftEnabled: false,
+		});
+		const narrowedUrl = "https://chat.acme.test/mcp?toolsets=reports";
+		const roSkill = await mcpRpc("resources/read", { uri: "skill://platform-admin/SKILL.md" }, {}, narrowedUrl);
+		const roSkillText = (roSkill.body.result as { contents: { text: string }[] }).contents.at(0)?.text ?? "";
+		assert.include(roSkillText, "get_usage_overview");
+		assert.notInclude(roSkillText, "ban_user");
+		assert.notInclude(roSkillText, "get_document_log");
+
+		const roWorkflows = await mcpRpc("resources/read", { uri: "skill://platform-admin/references/workflows.md" }, {}, narrowedUrl);
+		const roWorkflowsText = (roWorkflows.body.result as { contents: { text: string }[] }).contents.at(0)?.text ?? "";
+		assert.include(roWorkflowsText, "Daily Health");
+		assert.notInclude(roWorkflowsText, "get_document_log");
+		assert.notInclude(roWorkflowsText, "Team Maintenance");
+		assert.notInclude(roWorkflowsText, "ban_user");
 	});
 
 	it("validates Host and Origin headers on /mcp before authentication", async () => {
