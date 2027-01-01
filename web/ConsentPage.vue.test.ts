@@ -15,9 +15,9 @@ const stubs = await vi.hoisted(async () => {
 		props: { label: { type: String, default: "" }, loading: Boolean, disabled: Boolean },
 		emits: ["click"],
 		setup:
-			(props, { slots, emit }) =>
+			(props, { slots, emit, attrs }) =>
 			() =>
-				vue.h("button", { type: "button", "data-label": props.label, disabled: props.disabled, onClick: () => emit("click") }, [props.label, slots.default?.()]),
+				vue.h("button", { ...attrs, type: "button", "data-label": props.label, disabled: props.disabled, onClick: () => emit("click") }, [props.label, slots.default?.()]),
 	});
 	const Switch = vue.defineComponent({
 		name: "Switch",
@@ -59,7 +59,7 @@ import ConsentPage from "./ConsentPage.vue";
 
 const ADMIN_INFO: ConsentInfo = {
 	client: { id: "c1", name: "Claude Code", uri: "https://claude.ai", redirectUri: "http://127.0.0.1:4321/cb" },
-	requestedScopes: ["openid", "offline_access", "mcp:read", "mcp:write"],
+	requestedScopes: ["openid", "profile", "email", "offline_access", "mcp:read", "mcp:write"],
 	appName: "Acme AI",
 	mcpUrl: "https://chat.acme.test/mcp",
 	principal: { email: "boss@acme.test", name: "Boss", role: "admin", adminScope: "org" },
@@ -89,30 +89,34 @@ describe("ConsentPage.vue", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("renders client details, lets org admin downgrade to read-only, and redirects on allow", async () => {
+	it("renders client details, updates CTA when downgrading to read-only, and redirects on allow", async () => {
 		mocks.loadConsentInfo.mockResolvedValue(ADMIN_INFO);
 		mocks.submitConsent.mockResolvedValue("http://127.0.0.1:4321/cb?code=xyz");
 
 		const wrapper = mount(ConsentPage);
 		await flushPromises();
 
-		expect(wrapper.text()).toContain("Authorize Claude Code");
+		expect(wrapper.text()).toContain("Connect Claude Code");
 		expect(wrapper.text()).toContain("boss@acme.test");
 		expect(wrapper.text()).toContain("Org admin");
 		expect(wrapper.text()).toContain("127.0.0.1:4321");
-		expect(wrapper.text()).toContain("Stay connected");
-		expect(wrapper.text()).toContain("Verify your identity");
-		expect(wrapper.text()).toContain("ban or sign out users");
+		expect(wrapper.text()).toContain("Keep access in the background");
+		expect(wrapper.text()).toContain("Account identity");
+		expect(wrapper.text()).toContain("Change roles, ban or sign out users");
 		expect(wrapper.text()).toContain("Chat messages, private workspaces, and secret credentials are never shared.");
+		expect(wrapper.get('[data-slot="consent-allow"]').text()).toContain("Allow read and write");
 
-		// Toggle write access off -> only read scopes submitted.
+		// Toggle write access off -> CTA reflects read-only and only read scopes are submitted.
 		await wrapper.get('input[data-switch="write"]').trigger("change");
-		await wrapper.get('button[data-label="Allow access"]').trigger("click");
+		expect(wrapper.get('[data-slot="consent-allow"]').text()).toContain("Allow read-only");
+		expect(wrapper.text()).toContain("Not granted");
+
+		await wrapper.get('[data-slot="consent-allow"]').trigger("click");
 		await flushPromises();
 
 		expect(mocks.submitConsent).toHaveBeenCalledWith({
 			accept: true,
-			scope: "openid offline_access mcp:read",
+			scope: "openid profile email offline_access mcp:read",
 			oauthQuery: "client_id=c1&sig=abc&exp=9999999999",
 		});
 		expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4321/cb?code=xyz");
@@ -125,7 +129,7 @@ describe("ConsentPage.vue", () => {
 		const wrapper = mount(ConsentPage);
 		await flushPromises();
 
-		await wrapper.get('button[data-label="Allow access"]').trigger("click");
+		await wrapper.get('[data-slot="consent-allow"]').trigger("click");
 		await flushPromises();
 
 		expect(mocks.submitConsent).toHaveBeenCalledWith({
@@ -136,7 +140,7 @@ describe("ConsentPage.vue", () => {
 		expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4321/cb?code=full");
 	});
 
-	it("disables Allow and shows permission alert for non-admins while keeping Cancel working", async () => {
+	it("replaces permissions with an EmptyState for non-admins and sends access_denied on return", async () => {
 		mocks.loadConsentInfo.mockResolvedValue({
 			...ADMIN_INFO,
 			principal: { email: "may@acme.test", name: "May", role: "user", adminScope: null },
@@ -148,10 +152,12 @@ describe("ConsentPage.vue", () => {
 		const wrapper = mount(ConsentPage);
 		await flushPromises();
 
+		expect(wrapper.text()).toContain("Organisation admin required");
 		expect(wrapper.text()).toContain("MCP access is currently available only to Acme AI organisation admins.");
-		expect((wrapper.get('button[data-label="Allow access"]').element as HTMLButtonElement).disabled).toBe(true);
+		expect(wrapper.find('[data-slot="consent-allow"]').exists()).toBe(false);
+		expect(wrapper.find('input[data-switch="write"]').exists()).toBe(false);
 
-		await wrapper.get('button[data-label="Cancel"]').trigger("click");
+		await wrapper.get('[data-slot="consent-deny"]').trigger("click");
 		await flushPromises();
 		expect(mocks.submitConsent).toHaveBeenCalledWith({
 			accept: false,
@@ -159,5 +165,16 @@ describe("ConsentPage.vue", () => {
 			oauthQuery: "client_id=c1&sig=abc&exp=9999999999",
 		});
 		expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4321/cb?error=access_denied");
+	});
+
+	it("shows a branded EmptyState on expired link errors", async () => {
+		mocks.loadConsentInfo.mockRejectedValue(new Error("This link has expired."));
+
+		const wrapper = mount(ConsentPage);
+		await flushPromises();
+
+		expect(wrapper.text()).toContain("This connection link has expired");
+		expect(wrapper.text()).toContain("Back to");
+		expect(wrapper.find('[data-slot="consent-allow"]').exists()).toBe(false);
 	});
 });
