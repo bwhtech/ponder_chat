@@ -99,17 +99,17 @@ describe("ConsentPage.vue", () => {
 		expect(wrapper.text()).toContain("Connect Claude Code");
 		expect(wrapper.text()).toContain("boss@acme.test");
 		expect(wrapper.text()).toContain("Org admin");
-		expect(wrapper.text()).toContain("127.0.0.1:4321");
-		expect(wrapper.text()).toContain("Keep access in the background");
-		expect(wrapper.text()).toContain("Account identity");
+		expect(wrapper.text()).toContain("Returns to this device (127.0.0.1:4321)");
+		expect(wrapper.text()).toContain("Stay connected");
+		expect(wrapper.text()).toContain("See your name and email");
 		expect(wrapper.text()).toContain("Change roles, ban or sign out users");
 		expect(wrapper.text()).toContain("Chat messages, private workspaces, and secret credentials are never shared.");
 		expect(wrapper.get('[data-slot="consent-allow"]').text()).toContain("Allow read and write");
 
-		// Toggle write access off -> CTA reflects read-only and only read scopes are submitted.
+		// Toggle write access off -> CTA reflects read-only, write summary stays visible (zero reflow), and only read scopes are submitted.
 		await wrapper.get('input[data-switch="write"]').trigger("change");
 		expect(wrapper.get('[data-slot="consent-allow"]').text()).toContain("Allow read-only");
-		expect(wrapper.text()).toContain("Not granted");
+		expect(wrapper.text()).toContain("Change roles, ban or sign out users");
 
 		await wrapper.get('[data-slot="consent-allow"]').trigger("click");
 		await flushPromises();
@@ -140,7 +140,7 @@ describe("ConsentPage.vue", () => {
 		expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4321/cb?code=full");
 	});
 
-	it("replaces permissions with an EmptyState for non-admins and sends access_denied on return", async () => {
+	it("replaces permissions with a jargon-free EmptyState for non-admins and sends access_denied on return", async () => {
 		mocks.loadConsentInfo.mockResolvedValue({
 			...ADMIN_INFO,
 			principal: { email: "may@acme.test", name: "May", role: "user", adminScope: null },
@@ -153,7 +153,8 @@ describe("ConsentPage.vue", () => {
 		await flushPromises();
 
 		expect(wrapper.text()).toContain("Organisation admin required");
-		expect(wrapper.text()).toContain("MCP access is currently available only to Acme AI organisation admins.");
+		expect(wrapper.text()).toContain("Only Acme AI organisation admins can connect Claude Code.");
+		expect(wrapper.text()).not.toContain("MCP");
 		expect(wrapper.find('[data-slot="consent-allow"]').exists()).toBe(false);
 		expect(wrapper.find('input[data-switch="write"]').exists()).toBe(false);
 
@@ -167,13 +168,14 @@ describe("ConsentPage.vue", () => {
 		expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4321/cb?error=access_denied");
 	});
 
-	it("shows a branded EmptyState on expired link errors", async () => {
-		mocks.loadConsentInfo.mockRejectedValue(new Error("This link has expired."));
+	it("shows a branded EmptyState on expired link errors without echoing server jargon", async () => {
+		mocks.loadConsentInfo.mockRejectedValue(new Error("This authorization link has expired or is invalid."));
 
 		const wrapper = mount(ConsentPage);
 		await flushPromises();
 
-		expect(wrapper.text()).toContain("This connection link has expired");
+		expect(wrapper.text()).toContain("This connection link no longer works");
+		expect(wrapper.text()).toContain("Start a new connection from the app you are connecting.");
 		expect(wrapper.text()).toContain("Back to");
 		expect(wrapper.find('[data-slot="consent-allow"]').exists()).toBe(false);
 	});
