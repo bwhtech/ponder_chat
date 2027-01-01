@@ -250,6 +250,7 @@ function settingsTabInUrl() {
 	const found = ALL_SETTINGS_TABS.find((tab) => tab.value === value)?.value;
 	if (!found) return undefined;
 	if (isOrgAdminTab(found) && me.value?.user.adminScope !== "org") return "account";
+	if (found === "mcp-server" && me.value?.mcp?.enabled !== true) return "account";
 	return found;
 }
 

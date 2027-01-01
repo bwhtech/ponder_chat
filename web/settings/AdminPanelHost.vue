@@ -5,7 +5,9 @@ import { createMemoryHistory, createRouter, routeLocationKey, routerKey } from "
 import { me } from "../account";
 import { confirmDiscardSettings, SETTINGS_DIRTY_KEY, SETTINGS_TAB_KEY } from "../admin/lib/settings-guard";
 import { refreshCounts, viewer } from "../admin/store";
-import { leaveGuard, openAdminPath, openSettings, settings, type SettingsTab } from "./state";
+import { leaveGuard, openAdminPath, openSettings, settings, type AdminOrgSettingsTab, type AdminSystemSettingsTab } from "./state";
+
+type HostedAdminTab = "teams" | AdminOrgSettingsTab | AdminSystemSettingsTab;
 
 /**
  * Lazy host for all Admin operations and System configuration views embedded inside the
@@ -17,7 +19,7 @@ import { leaveGuard, openAdminPath, openSettings, settings, type SettingsTab } f
  * into `leaveGuard`.
  */
 const props = defineProps<{
-	tab: SettingsTab;
+	tab: HostedAdminTab;
 }>();
 
 const Overview = defineAsyncComponent(() => import("../admin/pages/Overview.vue"));
@@ -78,26 +80,23 @@ const stopBeforeEach = embeddedRouter.beforeEach((to) => {
 	return true;
 });
 
+const ROUTE_RESOLVERS: Record<HostedAdminTab, () => string> = {
+	overview: () => "/",
+	requests: () => "/requests",
+	people: () => (settings.person ? `/people/${encodeURIComponent(settings.person)}` : "/people"),
+	teams: () => (settings.team ? `/teams/${encodeURIComponent(settings.team)}` : "/teams"),
+	"org-teams": () => (settings.team ? `/teams/${encodeURIComponent(settings.team)}` : "/teams"),
+	skills: () => (settings.skill ? `/skills/${encodeURIComponent(settings.skill)}` : "/skills"),
+	workspaces: () => "/workspaces",
+	activity: () => (settings.activityPerson ? `/activity?person=${encodeURIComponent(settings.activityPerson)}` : "/activity"),
+	general: () => "/settings",
+	branding: () => "/settings",
+	"sign-in": () => "/settings",
+	email: () => "/settings",
+};
+
 function routePathForState(): string {
-	switch (props.tab) {
-		case "overview":
-			return "/";
-		case "requests":
-			return "/requests";
-		case "people":
-			return settings.person ? `/people/${encodeURIComponent(settings.person)}` : "/people";
-		case "teams":
-		case "org-teams":
-			return settings.team ? `/teams/${encodeURIComponent(settings.team)}` : "/teams";
-		case "skills":
-			return settings.skill ? `/skills/${encodeURIComponent(settings.skill)}` : "/skills";
-		case "workspaces":
-			return "/workspaces";
-		case "activity":
-			return settings.activityPerson ? `/activity?person=${encodeURIComponent(settings.activityPerson)}` : "/activity";
-		default:
-			return "/settings";
-	}
+	return ROUTE_RESOLVERS[props.tab]();
 }
 
 watch(

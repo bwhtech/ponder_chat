@@ -51,10 +51,10 @@ const EMPTY_ROUTE: RouteLocation = {
 
 function parseTarget(to: RouteLocationRaw): RouteLocation {
 	if (typeof to === "string") {
-		const [pathPart, queryPart] = to.split("?");
-		const path = pathPart || "/";
+		const [pathPart = "", queryPart = ""] = to.split("?");
+		const path = pathPart === "" ? "/" : pathPart;
 		const query: Record<string, string> = {};
-		if (queryPart) {
+		if (queryPart !== "") {
 			new URLSearchParams(queryPart).forEach((value, key) => {
 				query[key] = value;
 			});
@@ -63,13 +63,13 @@ function parseTarget(to: RouteLocationRaw): RouteLocation {
 	}
 	const path = to.path ?? "/";
 	const query: Record<string, string> = {};
-	if (to.query) {
+	if (to.query !== undefined) {
 		for (const [k, v] of Object.entries(to.query)) {
 			if (typeof v === "string") query[k] = v;
 		}
 	}
 	const qs = new URLSearchParams(query).toString();
-	return { path, fullPath: qs ? `${path}?${qs}` : path, query, params: {}, matched: [], name: to.name, hash: "", redirectedFrom: undefined, meta: {} };
+	return { path, fullPath: qs === "" ? path : `${path}?${qs}`, query, params: {}, matched: [], name: to.name, hash: "", redirectedFrom: undefined, meta: {} };
 }
 
 /** Returns the embedded router when inside AdminPanelHost, or undefined outside (as vue-router does). */
@@ -139,7 +139,8 @@ export function createRouter(options?: { history?: unknown; routes?: unknown[] }
 		},
 		resolve: (to) => {
 			const parsed = parseTarget(to);
-			return { href: typeof to === "string" || to.path ? parsed.fullPath : "", fullPath: parsed.fullPath };
+			const hasPath = typeof to === "string" || (to.path !== undefined && to.path !== "");
+			return { href: hasPath ? parsed.fullPath : "", fullPath: parsed.fullPath };
 		},
 		beforeEach: (guard) => {
 			beforeGuards.add(guard);
@@ -157,7 +158,7 @@ export function useLink(props: { to: unknown }) {
 	const router = useRouter();
 	const href = computed(() => {
 		if (typeof props.to === "string") return props.to;
-		if (props.to && typeof props.to === "object" && "path" in props.to) return parseTarget(props.to as RouteLocationRaw).fullPath;
+		if (props.to !== null && typeof props.to === "object" && "path" in props.to) return parseTarget(props.to as RouteLocationRaw).fullPath;
 		return "";
 	});
 	return {
@@ -181,7 +182,7 @@ export const RouterLink = defineComponent({
 		const router = useRouter();
 		const href = computed(() => {
 			if (typeof props.to === "string") return props.to;
-			if (props.to && typeof props.to === "object" && "path" in props.to) return parseTarget(props.to as RouteLocationRaw).fullPath;
+			if (props.to !== null && typeof props.to === "object" && "path" in props.to) return parseTarget(props.to as RouteLocationRaw).fullPath;
 			return undefined;
 		});
 		function onClick(event: MouseEvent) {

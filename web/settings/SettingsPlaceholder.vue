@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button, Skeleton } from "frappe-ui";
+import { computed } from "vue";
 import { me, signOut } from "../account";
 import DialogFrame from "../DialogFrame.vue";
 import ScheduleRowsSkeleton from "../schedules/ScheduleRowsSkeleton.vue";
@@ -11,6 +12,7 @@ import {
 	ADMIN_ORG_TABS,
 	ADMIN_SYSTEM_TABS,
 	CONNECTORS_INTRO,
+	MCP_SERVER_INTRO,
 	MEMORY_INTRO,
 	MEMORY_TABS,
 	SCHEDULES_INTRO,
@@ -31,6 +33,8 @@ import UsageToday from "./UsageToday.vue";
  * Nothing moves when the dialog takes its place. The markup copies frappe-ui's SettingsDialog,
  * and Memory's tabs copy frappe-ui's TabButtons, with Memories chosen.
  */
+const personalTabs = computed(() => (me.value?.mcp?.enabled ? SETTINGS_TABS : SETTINGS_TABS.filter((tab) => tab.value !== "mcp-server")));
+
 function pick(tab: SettingsTab) {
 	settings.tab = tab;
 	settings.connector = null;
@@ -56,7 +60,7 @@ function pick(tab: SettingsTab) {
 						<div class="flex h-7 items-center px-2 text-base text-ink-gray-5">Personal</div>
 						<div class="flex flex-col gap-0.5">
 							<button
-								v-for="tab in SETTINGS_TABS"
+								v-for="tab in personalTabs"
 								:key="tab.value"
 								type="button"
 								:data-state="settings.tab === tab.value ? 'active' : 'inactive'"
@@ -167,6 +171,15 @@ function pick(tab: SettingsTab) {
 					<PanelHeader title="Schedules" :description="SCHEDULES_INTRO" />
 					<div class="min-h-0 flex-1 overflow-hidden px-4 pb-16 sm:px-12">
 						<ScheduleRowsSkeleton class="pt-2" />
+					</div>
+				</template>
+				<template v-else-if="settings.tab === 'mcp-server'">
+					<PanelHeader title="MCP server" :description="MCP_SERVER_INTRO" />
+					<div class="min-h-0 flex-1 overflow-hidden px-4 pb-16 sm:px-12">
+						<div class="space-y-4 pt-5">
+							<Skeleton class="h-11 w-full rounded-4" />
+							<Skeleton class="h-28 w-full rounded-5" />
+						</div>
 					</div>
 				</template>
 				<template v-else>

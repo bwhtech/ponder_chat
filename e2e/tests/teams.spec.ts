@@ -203,7 +203,7 @@ test("Settings > Teams lists my active teams with their members, Manage for thos
 		for (const userId of memberIds) expect((await page.request.put(`/api/admin/teams/${team.id}/members/${userId}`, { data: { role: "member" }, headers })).ok()).toBe(true);
 		return team.id;
 	};
-	const led = await teamOf(`Led ${mark}`, lead.person.id);
+	await teamOf(`Led ${mark}`, lead.person.id);
 	await teamOf(`Joined ${mark}`, admin.id, [lead.person.id]);
 	const gone = await teamOf(`Gone ${mark}`, admin.id, [lead.person.id]);
 	expect((await page.request.post(`/api/admin/teams/${gone}/archive`, { headers })).ok()).toBe(true);
@@ -216,7 +216,7 @@ test("Settings > Teams lists my active teams with their members, Manage for thos
 			.click();
 		await who.getByRole("menuitem", { name: "Settings" }).click();
 		const settings = who.getByRole("dialog", { name: "Settings" });
-		await settings.getByRole("tab", { name: "Teams" }).click();
+		await settings.getByRole("tab", { name: /Teams/ }).click();
 		await expect(settings.getByRole("heading", { name: "Teams" })).toBeVisible();
 		return settings;
 	};
@@ -224,10 +224,10 @@ test("Settings > Teams lists my active teams with their members, Manage for thos
 	const settings = await openTeams(lead.page);
 	const ledCard = settings.locator(`[data-team="Led ${mark}"]`);
 	const joinedCard = settings.locator(`[data-team="Joined ${mark}"]`);
-	await expect(ledCard.getByRole("link", { name: "Manage" })).toHaveAttribute("href", `/admin/teams/${led}`);
+	await expect(ledCard.getByRole("button", { name: "Manage" })).toBeVisible();
 	await expect(joinedCard.locator(`[data-member="${admin.email}"]`).getByText("Team admin")).toBeVisible();
 	await expect(joinedCard.locator(`[data-member="${lead.person.email}"]`)).toBeVisible();
-	await expect(joinedCard.getByRole("link", { name: "Manage" })).toHaveCount(0);
+	await expect(joinedCard.getByRole("button", { name: "Manage" })).toHaveCount(0);
 	await expect(settings.locator(`[data-team="Gone ${mark}"]`)).toHaveCount(0);
 
 	await test.step("on a phone, in dark mode, it fits", async () => {
@@ -237,6 +237,10 @@ test("Settings > Teams lists my active teams with their members, Manage for thos
 		const width = await lead.page.evaluate(() => document.documentElement.scrollWidth);
 		expect(width, "no sideways scroll").toBeLessThanOrEqual(390);
 	});
+
+	await lead.page.setViewportSize({ width: 1280, height: 800 });
+	await ledCard.getByRole("button", { name: "Manage" }).click();
+	await expect(settings.getByRole("heading", { name: `Led ${mark}`, exact: true })).toBeVisible();
 
 	const empty = await openTeams(loner.page);
 	await expect(empty.getByText("You're in no team yet")).toBeVisible();

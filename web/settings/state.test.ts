@@ -9,6 +9,7 @@ import {
 	leaveGuard,
 	leaving,
 	matchSettingsTab,
+	MCP_SERVER_INTRO,
 	MEMORY_INTRO,
 	MEMORY_TABS,
 	openAdminPath,
@@ -40,32 +41,40 @@ afterEach(() => {
 
 describe("web/settings/state", () => {
 	it("exposes personal, organization, and system tabs plus intro constants", () => {
-		expect(SETTINGS_TABS.map((t) => t.value)).toEqual(["account", "usage", "memory", "teams", "connectors", "schedules", "trash"]);
+		expect(SETTINGS_TABS.map((t) => t.value)).toEqual(["account", "usage", "memory", "teams", "connectors", "mcp-server", "schedules", "trash"]);
 		expect(ADMIN_ORG_TABS.map((t) => t.value)).toEqual(["overview", "requests", "people", "org-teams", "skills", "workspaces", "activity"]);
 		expect(ADMIN_SYSTEM_TABS.map((t) => t.value)).toEqual(["general", "branding", "sign-in", "email"]);
-		expect(ALL_SETTINGS_TABS).toHaveLength(18);
+		expect(ALL_SETTINGS_TABS).toHaveLength(19);
 		expect(isOrgAdminTab("overview")).toBe(true);
 		expect(isOrgAdminTab("email")).toBe(true);
 		expect(isOrgAdminTab("account")).toBe(false);
+		expect(isOrgAdminTab("mcp-server")).toBe(false);
 
 		expect(MEMORY_TABS.map((t) => t.value)).toEqual(["memories", "decisions", "prompt"]);
 		expect(USAGE_INTRO).toContain("credits");
 		expect(MEMORY_INTRO.value).toContain("Ponder remembers");
 		expect(CONNECTORS_INTRO.value).toContain("Apps that Ponder can use for you.");
+		expect(MCP_SERVER_INTRO.value).toContain("to Ponder using OAuth 2.1.");
 		expect(SCHEDULES_INTRO.value).toContain("Prompts that Ponder runs at set times.");
 
 		setAppName("BWH AI");
 		expect(MEMORY_INTRO.value).toContain("BWH AI remembers");
 		expect(CONNECTORS_INTRO.value).toContain("Apps that BWH AI can use for you.");
+		expect(MCP_SERVER_INTRO.value).toContain("to BWH AI using OAuth 2.1.");
 		expect(SCHEDULES_INTRO.value).toContain("Prompts that BWH AI runs at set times.");
 	});
 
 	it("matchSettingsTab matches labels and inner-setting keywords", () => {
-		const emailTab = ADMIN_SYSTEM_TABS.find((t) => t.value === "email")!;
+		const emailTab = ADMIN_SYSTEM_TABS.find((t) => t.value === "email");
+		if (emailTab === undefined) throw new Error("Expected email tab");
 		expect(matchSettingsTab(emailTab, "")).toEqual({ matched: true, hint: "" });
 		expect(matchSettingsTab(emailTab, "ema")).toEqual({ matched: true, hint: "" });
 		expect(matchSettingsTab(emailTab, "smtp")).toEqual({ matched: true, hint: "smtp" });
 		expect(matchSettingsTab(emailTab, "nonexistent")).toEqual({ matched: false, hint: "" });
+
+		const mcpTab = SETTINGS_TABS.find((t) => t.value === "mcp-server");
+		if (mcpTab === undefined) throw new Error("Expected mcp-server tab");
+		expect(matchSettingsTab(mcpTab, "claude")).toEqual({ matched: true, hint: "claude" });
 	});
 
 	it("openSettings updates tab and scopes item to the matching detail field", () => {

@@ -40,7 +40,7 @@ describe("no-router", () => {
 			setup() {
 				const route = useRoute();
 				const r = useRouter();
-				return () => h("span", `${route.path}|${Boolean(r)}`);
+				return () => h("span", `${route.path}|${r !== undefined ? "true" : "false"}`);
 			},
 		});
 		const Host = defineComponent({

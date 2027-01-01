@@ -6,7 +6,7 @@ import { brandName } from "../brand";
  * person, team, skill, or activity filter). Kept here so the chat (a connector that needs a
  * new sign-in, a memory note under a reply, the credits meter) and the account menu can open it.
  */
-export type PersonalSettingsTab = "account" | "usage" | "memory" | "teams" | "connectors" | "schedules" | "trash";
+export type PersonalSettingsTab = "account" | "usage" | "memory" | "teams" | "connectors" | "mcp-server" | "schedules" | "trash";
 export type AdminOrgSettingsTab = "overview" | "requests" | "people" | "org-teams" | "skills" | "workspaces" | "activity";
 export type AdminSystemSettingsTab = "general" | "branding" | "sign-in" | "email";
 export type SettingsTab = PersonalSettingsTab | AdminOrgSettingsTab | AdminSystemSettingsTab;
@@ -18,13 +18,19 @@ export interface SettingsTabMeta<T extends SettingsTab = SettingsTab> {
 	keywords: readonly string[];
 }
 
-/** Personal settings tabs, always visible to every signed-in user. */
+/** Personal settings tabs, always visible to every signed-in user (except `mcp-server`, gated by `me.mcp.enabled`). */
 export const SETTINGS_TABS: SettingsTabMeta<PersonalSettingsTab>[] = [
-	{ value: "account", label: "Account", icon: "lucide-circle-user", keywords: ["profile", "email", "sign out", "logout"] },
+	{ value: "account", label: "Account", icon: "lucide-circle-user", keywords: ["profile", "email", "sign out", "logout", "connected apps"] },
 	{ value: "usage", label: "Usage", icon: "lucide-gauge", keywords: ["credits", "limit", "refill", "quota", "charts", "spend"] },
 	{ value: "memory", label: "Memory", icon: "lucide-brain", keywords: ["remember", "notes", "decisions", "preferences", "prompt"] },
 	{ value: "teams", label: "Teams", icon: "lucide-users-round", keywords: ["members", "group", "team admin", "my teams"] },
-	{ value: "connectors", label: "Connectors", icon: "lucide-plug", keywords: ["apps", "mcp", "integrations", "oauth", "reconnect"] },
+	{ value: "connectors", label: "Connectors", icon: "lucide-plug", keywords: ["apps", "outbound", "integrations", "reconnect", "mcp"] },
+	{
+		value: "mcp-server",
+		label: "MCP server",
+		icon: "lucide-arrow-left-right",
+		keywords: ["mcp", "claude", "cursor", "codex", "oauth", "read_only", "toolsets", "connected apps", "skill", "external agents", "api"],
+	},
 	{ value: "schedules", label: "Schedules", icon: "lucide-calendar-clock", keywords: ["cron", "digest", "automated prompts", "recurring", "runs"] },
 	{ value: "trash", label: "Trash", icon: "lucide-trash-2", keywords: ["deleted", "restore", "removed chats", "30 days"] },
 ];
@@ -57,10 +63,10 @@ export function isOrgAdminTab(tab: SettingsTab): tab is AdminOrgSettingsTab | Ad
 /** Match a settings tab by title or inner-setting keyword; returns the matched keyword hint when matched via keywords. */
 export function matchSettingsTab(tab: SettingsTabMeta, rawQuery: string): { matched: boolean; hint: string } {
 	const query = rawQuery.trim().toLowerCase();
-	if (!query) return { matched: true, hint: "" };
+	if (query === "") return { matched: true, hint: "" };
 	if (tab.label.toLowerCase().includes(query)) return { matched: true, hint: "" };
 	const hit = tab.keywords.find((keyword) => keyword.toLowerCase().includes(query));
-	return hit ? { matched: true, hint: hit } : { matched: false, hint: "" };
+	return hit !== undefined ? { matched: true, hint: hit } : { matched: false, hint: "" };
 }
 
 /** The Usage tab's first line, in the tab (UsagePanel.vue) and in its stand-in. */
@@ -81,6 +87,9 @@ export const MEMORY_TABS = [
 
 /** The Trash tab's first line, in the tab (TrashPanel.vue) and in its stand-in. */
 export const TRASH_INTRO = "Deleted chats stay here for 30 days.";
+
+/** The MCP server tab's first line, in the tab (McpServerPanel.vue) and in its stand-in. */
+export const MCP_SERVER_INTRO = computed(() => `Connect external AI agents (Claude Code, Cursor, Codex) to ${brandName.value} using OAuth 2.1.`);
 
 /** The Connectors tab's first line, in the tab (connectors/ConnectorsPanel.vue) and in its stand-in. */
 export const CONNECTORS_INTRO = computed(() => `Apps that ${brandName.value} can use for you.`);
@@ -114,31 +123,55 @@ export function openSettings(tab: SettingsTab = "account", item: string | null =
 	});
 }
 
+const EXACT_ADMIN_ROUTES = new Map<string, SettingsTab>([
+	["/requests", "requests"],
+	["/people", "people"],
+	["/skills", "skills"],
+	["/workspaces", "workspaces"],
+	["/settings", "general"],
+]);
+
+function parseAdminTarget(target: string | { path?: string; query?: Record<string, unknown> }) {
+	const rawPath = typeof target === "string" ? target : (target.path ?? "/");
+	const [pathnamePart = "/", searchPart = ""] = rawPath.split("?");
+	const stripped = (pathnamePart === "" ? "/" : pathnamePart).replace(/^\/admin(?=\/|$)/, "");
+	const pathname = stripped === "" ? "/" : stripped;
+	const query = new URLSearchParams(searchPart);
+	if (typeof target === "object" && target.query !== undefined) {
+		for (const [key, value] of Object.entries(target.query)) {
+			if (typeof value === "string") query.set(key, value);
+		}
+	}
+	return { pathname, query };
+}
+
+function openAdminDetailPath(pathname: string, scope: "org" | "team" | null): boolean {
+	if (pathname.startsWith("/people/")) {
+		openSettings("people", decodeURIComponent(pathname.slice("/people/".length)));
+		return true;
+	}
+	if (pathname.startsWith("/teams/")) {
+		openSettings(scope === "team" ? "teams" : "org-teams", decodeURIComponent(pathname.slice("/teams/".length)));
+		return true;
+	}
+	if (pathname.startsWith("/skills/")) {
+		openSettings("skills", decodeURIComponent(pathname.slice("/skills/".length)));
+		return true;
+	}
+	return false;
+}
+
 /**
  * Navigates to an admin route path (e.g. "/people/u1", "/teams/t1", "/requests",
  * "/activity?person=u1") inside the unified Settings dialog.
  */
 export function openAdminPath(target: string | { path?: string; query?: Record<string, unknown> }, scope: "org" | "team" | null = "org") {
-	const rawPath = typeof target === "string" ? target : (target.path ?? "/");
-	const [pathnamePart, searchPart] = rawPath.split("?");
-	const pathname = (pathnamePart || "/").replace(/^\/admin(?=\/|$)/, "") || "/";
-	const query = new URLSearchParams(searchPart ?? "");
-	if (typeof target === "object" && target.query) {
-		for (const [key, value] of Object.entries(target.query)) {
-			if (typeof value === "string") query.set(key, value);
-		}
-	}
-
-	if (pathname === "/requests") return openSettings("requests");
-	if (pathname === "/people") return openSettings("people");
-	if (pathname.startsWith("/people/")) return openSettings("people", decodeURIComponent(pathname.slice("/people/".length)));
+	const { pathname, query } = parseAdminTarget(target);
+	const exact = EXACT_ADMIN_ROUTES.get(pathname);
+	if (exact !== undefined) return openSettings(exact);
 	if (pathname === "/teams") return openSettings(scope === "team" ? "teams" : "org-teams");
-	if (pathname.startsWith("/teams/")) return openSettings(scope === "team" ? "teams" : "org-teams", decodeURIComponent(pathname.slice("/teams/".length)));
-	if (pathname === "/skills") return openSettings("skills");
-	if (pathname.startsWith("/skills/")) return openSettings("skills", decodeURIComponent(pathname.slice("/skills/".length)));
-	if (pathname === "/workspaces") return openSettings("workspaces");
 	if (pathname === "/activity") return openSettings("activity", query.get("person"));
-	if (pathname === "/settings") return openSettings("general");
+	if (openAdminDetailPath(pathname, scope)) return;
 	return openSettings("overview");
 }
 

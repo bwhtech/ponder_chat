@@ -13,12 +13,14 @@ const props = withDefaults(
 	defineProps<{
 		open: boolean;
 		adminScope: "org" | "team" | null;
+		mcpEnabled?: boolean;
 		connectorAttention?: number;
 		scheduleAttention?: number;
 		pendingRequests?: number;
 		invitedCount?: number;
 	}>(),
 	{
+		mcpEnabled: false,
 		connectorAttention: 0,
 		scheduleAttention: 0,
 		pendingRequests: 0,
@@ -46,7 +48,8 @@ interface FilteredGroup {
 }
 
 const groups = computed<FilteredGroup[]>(() => {
-	const raw: { key: string; label: string; items: SettingsTabMeta[] }[] = [{ key: "personal", label: "Personal", items: SETTINGS_TABS }];
+	const personalTabs = props.mcpEnabled ? SETTINGS_TABS : SETTINGS_TABS.filter((tab) => tab.value !== "mcp-server");
+	const raw: { key: string; label: string; items: SettingsTabMeta[] }[] = [{ key: "personal", label: "Personal", items: personalTabs }];
 	if (props.adminScope === "org") {
 		raw.push({ key: "organization", label: "Organization", items: ADMIN_ORG_TABS }, { key: "system", label: "System", items: ADMIN_SYSTEM_TABS });
 	}
@@ -96,11 +99,13 @@ function onSearchKeydown(event: KeyboardEvent) {
 	if (event.key === "ArrowDown") {
 		event.preventDefault();
 		highlightIndex.value = (highlightIndex.value + 1) % flatResults.value.length;
-		emit("select", flatResults.value[highlightIndex.value]!.tab.value);
+		const next = flatResults.value.at(highlightIndex.value);
+		if (next !== undefined) emit("select", next.tab.value);
 	} else if (event.key === "ArrowUp") {
 		event.preventDefault();
 		highlightIndex.value = (highlightIndex.value - 1 + flatResults.value.length) % flatResults.value.length;
-		emit("select", flatResults.value[highlightIndex.value]!.tab.value);
+		const prev = flatResults.value.at(highlightIndex.value);
+		if (prev !== undefined) emit("select", prev.tab.value);
 	} else if (event.key === "Enter") {
 		event.preventDefault();
 		const target = flatResults.value[highlightIndex.value] ?? flatResults.value[0];

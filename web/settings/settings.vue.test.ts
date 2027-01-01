@@ -493,7 +493,9 @@ describe("TeamsPanel", () => {
 		const manageButtons = wrapper.findAll("[data-stub=Button]").filter((button) => button.text().includes("Manage"));
 		expect(manageButtons).toHaveLength(1);
 		expect(wrapper.get("[data-member='bo@example.com']").text()).toContain("bo@example.com");
-		await manageButtons[0]!.trigger("click");
+		const firstManage = manageButtons.at(0);
+		if (firstManage === undefined) throw new Error("Expected Manage button");
+		await firstManage.trigger("click");
 		expect(settings.team).toBe("team 1");
 	});
 
@@ -585,7 +587,7 @@ describe("PanelHeader", () => {
 });
 
 describe("SettingsModal", () => {
-	const ConnectorStubs = { AccountPanel: true, UsagePanel: true, MemoryPanel: stubs.named("MemoryPanel"), TeamsPanel: true };
+	const ConnectorStubs = { AccountPanel: true, McpServerPanel: true, UsagePanel: true, MemoryPanel: stubs.named("MemoryPanel"), TeamsPanel: true, AdminPanelHost: true };
 
 	beforeEach(() => {
 		vi.useFakeTimers();
@@ -650,21 +652,28 @@ describe("SettingsModal", () => {
 		wrapper.unmount();
 	});
 
-	it("filters settings via the sidebar search bar and unlocks Organization and System groups for org admins", async () => {
+	it("filters settings via the sidebar search bar and unlocks Organization, System, and MCP server for org admins", async () => {
 		meRef.value = {
 			user: { id: "u1", name: "Ada", email: "ada@example.com", adminScope: "org" },
 			credits: { remaining: 50, limit: 100, resetsAt: "2026-04-02T00:00:00.000Z", request: null },
+			mcp: { enabled: true, toolsets: ["reports", "people", "teams", "config", "skills"], toolCount: 24 },
 		} as unknown as Me;
 		Object.assign(settings, { open: true, tab: "account" });
-		const wrapper = mount(SettingsModal, { global: { stubs: { ...ConnectorStubs, AdminPanelHost: true } } });
+		const wrapper = mount(SettingsModal, { global: { stubs: ConnectorStubs } });
 		await flushPromises();
 
-		// Org admins see Personal, Organization, and System nav items.
+		// Org admins see Personal (including MCP server), Organization, and System nav items.
+		expect(wrapper.text()).toContain("MCP server");
 		expect(wrapper.text()).toContain("Overview");
 		expect(wrapper.text()).toContain("Branding");
 
-		// Searching by inner-setting keyword ("smtp") narrows the sidebar to Email with a hint.
+		// Searching by inner-setting keyword ("claude") surfaces MCP server with a hint.
 		const search = wrapper.get<HTMLInputElement>("[data-slot='settings-search']");
+		await search.setValue("claude");
+		expect(wrapper.text()).toContain("MCP server");
+		expect(wrapper.text()).toContain("claude");
+
+		// Searching by inner-setting keyword ("smtp") narrows the sidebar to Email with a hint.
 		await search.setValue("smtp");
 		expect(wrapper.text()).toContain("Email");
 		expect(wrapper.text()).toContain("smtp");

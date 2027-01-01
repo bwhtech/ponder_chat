@@ -9,6 +9,7 @@ import { isRunning, loadSchedules, needsAttention, RUNNING_POLL_MS, schedules, s
 import SchedulePage from "../schedules/SchedulePage.vue";
 import SchedulesPanel from "../schedules/SchedulesPanel.vue";
 import AccountPanel from "./AccountPanel.vue";
+import McpServerPanel from "./McpServerPanel.vue";
 import MemoryPanel from "./MemoryPanel.vue";
 import SettingsSearchSidebar from "./SettingsSearchSidebar.vue";
 import { ADMIN_ORG_TABS, ADMIN_SYSTEM_TABS, isOrgAdminTab, leaving, settings, type SettingsTab } from "./state";
@@ -27,6 +28,7 @@ const emit = defineEmits<{ openThread: [id: string] }>();
 const AdminPanelHost = defineAsyncComponent(() => import("./AdminPanelHost.vue"));
 const adminScope = computed(() => me.value?.user.adminScope ?? null);
 const isOrgAdmin = computed(() => adminScope.value === "org");
+const mcpEnabled = computed(() => me.value?.mcp?.enabled === true);
 
 // Sidebar counts for org admins (lazy-fetched from /api/admin/summary only for org admins).
 const pendingRequests = ref(0);
@@ -50,6 +52,7 @@ const tab = computed({
 		const next = value as SettingsTab;
 		if (!next || next === settings.tab) return;
 		if (isOrgAdminTab(next) && !isOrgAdmin.value) return;
+		if (next === "mcp-server" && !mcpEnabled.value) return;
 		leaving(() => {
 			settings.tab = next;
 			settings.connector = null;
@@ -80,11 +83,12 @@ function setOpen(open: boolean) {
 	else leaving(() => (settings.open = false));
 }
 
-// Guard against a non-org-admin landing on an org tab (e.g., via stale URL param).
+// Guard against a caller landing on an org or MCP tab they cannot access (e.g., via stale URL param).
 watch(
-	[() => settings.open, () => settings.tab, isOrgAdmin],
-	([open, currentTab, org]) => {
-		if (open && !org && isOrgAdminTab(currentTab)) settings.tab = "account";
+	[() => settings.open, () => settings.tab, isOrgAdmin, mcpEnabled],
+	([open, currentTab, org, canMcp]) => {
+		if (!open) return;
+		if ((!org && isOrgAdminTab(currentTab)) || (currentTab === "mcp-server" && !canMcp)) settings.tab = "account";
 	},
 	{ immediate: true },
 );
@@ -118,6 +122,7 @@ onBeforeUnmount(() => clearTimeout(poll));
 		<SettingsSearchSidebar
 			:open="settings.open"
 			:admin-scope="adminScope"
+			:mcp-enabled="mcpEnabled"
 			:connector-attention="attention"
 			:schedule-attention="scheduleAttention"
 			:pending-requests="pendingRequests"
@@ -136,6 +141,7 @@ onBeforeUnmount(() => clearTimeout(poll));
 				<ConnectorPage v-if="connector && !connectorsError" :key="connector.id" :connector="connector" />
 				<ConnectorsPanel v-else />
 			</SettingsPanel>
+			<SettingsPanel v-if="mcpEnabled" value="mcp-server"><McpServerPanel /></SettingsPanel>
 			<SettingsPanel value="schedules">
 				<SchedulePage v-if="settings.schedule && !schedulesError" :key="settings.schedule" :id="settings.schedule" @open-thread="openThread" />
 				<SchedulesPanel v-else />
