@@ -31,7 +31,6 @@ import type { AdminToolEntry } from "../tools/ToolRegistry.ts";
 import { expected, jsonBody } from "../test-json.ts";
 import * as AdminWorkspaces from "../workspaces/admin.ts";
 import * as AdminActions from "./AdminActions.ts";
-import * as AdminEvents from "./AdminEvents.ts";
 import * as AdminReports from "./AdminReports.ts";
 import { adminApi } from "./routes.ts";
 
@@ -196,6 +195,10 @@ function install(stubs: Stubs = {}) {
 			tools: Effect.succeed([TOOL]),
 			setTool: (actor, name, change) => Effect.as(called("setTool", actor, name, change), { ...TOOL, ...change }),
 			testEmail: (input) => Effect.as(called("testEmail", input), { to: input.to, via: "smtp" as const, provider: "outlook", host: "smtp.office365.com" }),
+			createSkill: (actor, input) => Effect.as(called("createSkill", actor, input), { ok: true as const, skill: { ...SKILL, ...input, id: 8 } }),
+			updateSkill: (actor, id, input) => Effect.as(called("updateSkill", actor, id, input), { ok: true as const, skill: { ...SKILL, ...input, id } }),
+			setSkillEnabled: (actor, id, enabled) => Effect.as(called("setSkillEnabled", actor, id, enabled), id === SKILL.id ? ("ok" as const) : ("missing" as const)),
+			deleteSkill: (actor, id) => Effect.as(called("deleteSkill", actor, id), id === SKILL.id),
 			answer: (actor, origin, id, decision) => called("answer", actor.id, origin, id, decision),
 			...stubs.actions,
 		}),
@@ -208,13 +211,9 @@ function install(stubs: Stubs = {}) {
 		stub(Skills.Skills, {
 			list: Effect.succeed([SKILL]),
 			get: (id) => Effect.succeed(id === SKILL.id ? Option.some(SKILL) : Option.none()),
-			save: (input) => Effect.as(called("saveSkill", input), { ok: true as const, skill: { ...SKILL, ...input, id: input.id ?? 8 } }),
-			setEnabled: (id, enabled) => Effect.as(called("setEnabled", id, enabled), id === SKILL.id ? ("ok" as const) : ("missing" as const)),
-			remove: (id) => Effect.as(called("removeSkill", id), id === SKILL.id),
 			...stubs.skills,
 		}),
 		stub(Settings.Settings, { get: Effect.succeed(SETTINGS) }),
-		stub(AdminEvents.AdminEvents, { record: (event) => called("record", event) }),
 		stub(PonderConfig.PonderConfig, { hosts: ["chat.example.org", "localhost:3500"] }),
 	);
 	void installed?.dispose();
@@ -681,7 +680,6 @@ describe("the admin API", () => {
 
 	describe("skills", () => {
 		const input = { name: "tone", description: "Write plainly.", body: "Be brief." };
-		const records = () => callsTo("record").map(([event]) => event);
 
 		it("lists the skills and answers one, or 404 for one that is gone or not an id", async () => {
 			install();
@@ -693,40 +691,24 @@ describe("the admin API", () => {
 			assert.deepStrictEqual(await call("GET", "/skills/0"), gone);
 		});
 
-		it("creates a skill, off by default, and logs its settings without its instructions", async () => {
+		it("creates a skill via AdminActions, off by default and stripping expectedUpdatedAt", async () => {
 			install();
 			const answer = await call<Skills.SkillDetail>("POST", "/skills", { ...input, expectedUpdatedAt: "2026-12-01T00:00:00.000Z" });
 			assert.strictEqual(answer.status, 200);
-			assert.deepStrictEqual(callsTo("saveSkill"), [[{ ...input, automatic: true, enabled: false }]]);
-			assert.deepStrictEqual(records(), [{ actor: boss, action: "create-skill", after: { id: 8, name: "tone", description: "Write plainly.", automatic: true, enabled: false } }]);
+			assert.deepStrictEqual(callsTo("createSkill"), [[boss, { ...input, automatic: true, enabled: false }]]);
 		});
 
-		it("answers the service's refusal of a skill, and logs nothing", async () => {
-			install({ skills: { save: () => Effect.succeed({ ok: false as const, status: 409 as const, error: "Taken.", errors: ["name"] }) } });
+		it("answers AdminActions' refusal of a skill create or update", async () => {
+			const conflict = { ok: false as const, status: 409 as const, error: "Taken.", errors: ["name"] };
+			install({ actions: { createSkill: () => Effect.succeed(conflict), updateSkill: () => Effect.succeed(conflict) } });
 			assert.deepStrictEqual(await call("POST", "/skills", input), { status: 409, body: { error: "Taken.", errors: ["name"] } });
 			assert.deepStrictEqual(await call("PUT", "/skills/7", input), { status: 409, body: { error: "Taken.", errors: ["name"] } });
-			assert.deepStrictEqual(records(), []);
 		});
 
-		it("updates a skill and logs whether its instructions changed", async () => {
+		it("updates a skill via AdminActions", async () => {
 			install();
 			assert.strictEqual((await call("PUT", "/skills/7", { ...input, body: "Be kind." })).status, 200);
-			assert.deepStrictEqual(records(), [
-				{
-					actor: boss,
-					action: "update-skill",
-					before: { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false },
-					after: { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false, instructionsChanged: true },
-				},
-			]);
-		});
-
-		it("updates a skill that the list no longer had, with no before in the log", async () => {
-			install({ skills: { get: () => Effect.succeed(Option.none()) } });
-			assert.strictEqual((await call("PUT", "/skills/9", input)).status, 200);
-			assert.deepStrictEqual(records(), [
-				{ actor: boss, action: "update-skill", before: undefined, after: { id: 9, name: "tone", description: "Write plainly.", automatic: true, enabled: false } },
-			]);
+			assert.deepStrictEqual(callsTo("updateSkill"), [[boss, 7, { ...input, body: "Be kind.", automatic: true, enabled: false }]]);
 		});
 
 		it("answers 404 to a change of a skill that is not an id", async () => {
@@ -737,33 +719,28 @@ describe("the admin API", () => {
 			assert.deepStrictEqual(calls, []);
 		});
 
-		it("turns a skill on and off, and logs each", async () => {
+		it("turns a skill on and off via AdminActions", async () => {
 			install();
 			assert.deepStrictEqual(await call("PUT", "/skills/7/enabled", { enabled: true }), OK);
 			assert.deepStrictEqual(await call("PUT", "/skills/7/enabled", { enabled: false }), OK);
-			assert.deepStrictEqual(
-				records().map((event) => [event && typeof event === "object" && "action" in event ? event.action : null]),
-				[["enable-skill"], ["disable-skill"]],
-			);
+			assert.deepStrictEqual(callsTo("setSkillEnabled"), [
+				[boss, 7, true],
+				[boss, 7, false],
+			]);
 		});
 
 		it("refuses to turn on a skill with no instructions, and answers 404 for one that is gone", async () => {
-			install({ skills: { setEnabled: () => Effect.succeed("empty" as const) } });
+			install({ actions: { setSkillEnabled: () => Effect.succeed("empty" as const) } });
 			assert.deepStrictEqual(await call("PUT", "/skills/7/enabled", { enabled: true }), { status: 400, body: { error: "Write the instructions before you turn the skill on." } });
 			install();
 			assert.deepStrictEqual(await call("PUT", "/skills/8/enabled", { enabled: true }), { status: 404, body: { error: "This skill was deleted." } });
-			install({ skills: { get: () => Effect.succeed(Option.none()), setEnabled: () => Effect.succeed("ok" as const) } });
-			assert.strictEqual((await call("PUT", "/skills/7/enabled", { enabled: true })).status, 404);
-			assert.deepStrictEqual(records(), []);
 		});
 
-		it("deletes a skill and logs it, and answers 404 for one that is gone", async () => {
+		it("deletes a skill via AdminActions and answers 404 for one that is gone", async () => {
 			install();
 			assert.deepStrictEqual(await call("DELETE", "/skills/7"), OK);
-			assert.deepStrictEqual(records(), [{ actor: boss, action: "delete-skill", before: { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false } }]);
+			assert.deepStrictEqual(callsTo("deleteSkill"), [[boss, 7]]);
 			assert.strictEqual((await call("DELETE", "/skills/8")).status, 404);
-			install({ skills: { remove: () => Effect.succeed(false) } });
-			assert.strictEqual((await call("DELETE", "/skills/7")).status, 404);
 		});
 	});
 

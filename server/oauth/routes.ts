@@ -9,7 +9,7 @@ import * as Auth from "../auth/Auth.ts";
 import { hasValidMcpResource, mcpResourcesFor } from "../auth/oauth-mcp.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
-import { canUseAnyMcpTool } from "../mcp-server/catalog.ts";
+import * as McpServer from "../mcp-server/McpServer.ts";
 import { route } from "../runtime/route.ts";
 import { validate } from "../validate.ts";
 
@@ -72,7 +72,7 @@ export const oauthApi = new Hono<Env>()
 				}
 				if (Option.isNone(principalOpt) || principalOpt.value.banned) return c.json({ error: "This account is not active." }, 403);
 				const principal = principalOpt.value;
-				const canApprove = canUseAnyMcpTool(principal);
+				const canApprove = yield* McpServer.McpServer.useSync((mcp) => mcp.canAccess(principal));
 				return c.json({
 					client: {
 						id: inspected.value.clientId,
@@ -153,7 +153,8 @@ const evaluateConsentGate = Effect.fn("OAuth.guardConsent")(function* (headers: 
 	if (!decision.accept) return { status: "ok" as const };
 
 	const principal = yield* Access.resolvePrincipal(session.value.user.id);
-	if (Option.isNone(principal) || !canUseAnyMcpTool(principal.value)) return { status: "forbidden" as const };
+	const canApprove = Option.isSome(principal) && (yield* McpServer.McpServer.useSync((mcp) => mcp.canAccess(principal.value)));
+	if (!canApprove) return { status: "forbidden" as const };
 
 	const oauthQuery = decision.oauth_query ?? "";
 	if (oauthQuery.length === 0) return { status: "bad_request" as const, message: "Missing authorization request query." };

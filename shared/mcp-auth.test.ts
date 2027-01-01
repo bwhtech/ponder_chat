@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { describeScope, MCP_READ_SCOPE, MCP_WRITE_SCOPE, scopeForMode, visibleScopes } from "./mcp-auth.ts";
+import { describeScope, MCP_READ_SCOPE, MCP_TOOLSETS, MCP_WRITE_SCOPE, scopeForMode, visibleScopes } from "./mcp-auth.ts";
 
 describe("shared/mcp-auth", () => {
-	it("maps read and write tool modes to their OAuth delegation scopes", () => {
+	it("maps read and write tool modes to their OAuth delegation scopes and exposes canonical toolsets", () => {
 		expect(scopeForMode("read")).toBe(MCP_READ_SCOPE);
 		expect(scopeForMode("write")).toBe(MCP_WRITE_SCOPE);
+		expect(MCP_TOOLSETS).toEqual(["reports", "people", "teams", "config", "skills"]);
 	});
 
 	it("describes scopes using the configured white-label app name", () => {

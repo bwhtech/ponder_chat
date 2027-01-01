@@ -13,6 +13,7 @@ import * as PonderConfig from "../config.ts";
 import * as EmailSettings from "../email/EmailSettings.ts";
 import * as Mailer from "../email/Mailer.ts";
 import * as Mcp from "../mcp/layer.ts";
+import * as McpServer from "../mcp-server/McpServer.ts";
 import * as WorkspaceConnectors from "../mcp/WorkspaceConnectors.ts";
 import * as Memory from "../memory.ts";
 import type * as MemoryStore from "../memory/postgres.ts";
@@ -61,6 +62,7 @@ import * as Http from "./Http.ts";
 
 /** What an effect run by the runtime (route, runStep, runMain, the boundaries' runPromise) may require. */
 export type Services =
+	| McpServer.McpServer
 	| AdminActions.AdminActions
 	| ToolRegistry.ToolRegistry
 	| ToolPolicy.ToolPolicy
@@ -124,7 +126,8 @@ export type Errors = Config.ConfigError | SqlError;
  * Tracing and the logger come last, so every layer above, and every effect the runtime
  * runs, logs and traces through them.
  */
-export const layer: Layer.Layer<Services, Errors> = Layer.mergeAll(Builtins.layer, AdminActions.layer).pipe(
+export const layer: Layer.Layer<Services, Errors> = McpServer.layer.pipe(
+	Layer.provideMerge(Layer.mergeAll(Builtins.layer, AdminActions.layer)),
 	Layer.provideMerge(ToolRegistry.live),
 	// Every service is below the registry, for the built-in Tools to use.
 	Layer.provideMerge(Layer.mergeAll(Replies.layer, ChatModels.layer, Documents.layer, Schedules.layer, WorkspaceConnectors.layer)),

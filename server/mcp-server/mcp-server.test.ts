@@ -1,140 +1,364 @@
 /**
- * HTTP integration tests for /mcp, /.well-known/oauth-*, /api/oauth/*, and POST /api/auth/oauth2/consent
- * through the real Hono app (server/app.ts) and @modelcontextprotocol/server (createMcpHandler + McpServer).
- * Covers transport host/origin security, 403 insufficient_scope step-up, fail-closed consent gating,
- * MCP audit source attribution (via: "mcp" + clientId), privacy isolation, and bulk org-admin mutations.
+ * Integration tests for the deepened `McpServer` module (`server/mcp-server/McpServer.ts`),
+ * plus thin HTTP wiring tests for `/mcp`, `/.well-known/oauth-*`, `/api/oauth/*`, and
+ * `guardOAuthConsent` through the real Hono app (`server/app.ts`).
  */
-import * as PgClient from "@effect/sql-pg/PgClient";
+import { createHash } from "node:crypto";
 import { afterAll, afterEach, assert, describe, it } from "@effect/vitest";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
-import * as AdminActions from "../admin/AdminActions.ts";
-import * as AdminEvents from "../admin/AdminEvents.ts";
-import * as AdminReports from "../admin/AdminReports.ts";
 import app from "../app.ts";
 import * as Auth from "../auth/Auth.ts";
 import { protectedResourceMetadataResponse } from "../auth/oauth-mcp.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
-import * as RateLimits from "../limits/RateLimits.ts";
-import * as Models from "../models/Models.ts";
 import * as Accounts from "../people/Accounts.ts";
 import type { runtime } from "../runtime/runtime.ts";
-import * as Settings from "../settings/Settings.ts";
-import * as Skills from "../skills.ts";
 import * as Teams from "../teams/Teams.ts";
 import { expected } from "../test-json.ts";
-import * as AdminWorkspaces from "../workspaces/admin.ts";
+import { buildRpcRequest, parseMcpResponse, testMcpServer } from "./test-env.ts";
 
+type AdvertisedTool = {
+	name: string;
+	title?: string;
+	description?: string;
+	inputSchema: Record<string, unknown>;
+	annotations?: {
+		title?: string;
+		readOnlyHint?: boolean;
+		destructiveHint?: boolean;
+		idempotentHint?: boolean;
+		openWorldHint?: boolean;
+	};
+};
+
+function assertStrictObjectSchemas(node: unknown, path: string): void {
+	if (typeof node !== "object" || node === null) return;
+	const schema = node as Record<string, unknown>;
+	const hasProperties = typeof schema.properties === "object" && schema.properties !== null;
+	if (schema.type === "object" && hasProperties) {
+		assert.strictEqual(schema.additionalProperties, false, `${path} must set additionalProperties: false`);
+	}
+	if (hasProperties) {
+		for (const [key, child] of Object.entries(schema.properties as Record<string, unknown>)) {
+			assertStrictObjectSchemas(child, `${path}.properties.${key}`);
+		}
+	}
+	if (schema.items !== undefined) assertStrictObjectSchemas(schema.items, `${path}.items`);
+}
+
+/** Valid end-to-end sample input for every tool advertised by `/mcp`. */
+const TOOL_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
+	get_usage_overview: { days: 7, topPeople: 10 },
+	list_admin_activity: { limit: 10 },
+	list_org_workspaces: {},
+	get_document_log: { workspaceId: "org-1", documentId: "doc-1" },
+	list_people: { status: "active", limit: 10 },
+	get_person: { id: "u2" },
+	list_credit_requests: { status: "pending" },
+	invite_people: { emails: ["new@acme.test"] },
+	remove_invite: { emails: ["new@acme.test"] },
+	adjust_credits: { mode: "daily_limit", entries: [{ id: "u2", credits: 500 }] },
+	decide_credit_requests: { decisions: [{ requestId: 1, status: "approved", credits: 50 }] },
+	update_user: { userId: "u2", role: "admin" },
+	ban_user: { userId: "u2", reason: "test", days: 7 },
+	revoke_user_access: { userId: "u2", target: "sessions" },
+	get_teams: {},
+	save_team: { name: "Ops 2", adminUserId: "u2" },
+	set_team_members: { teamId: "t1", members: [{ id: "u2", role: "member" }] },
+	remove_team_members: { teamId: "t1", ids: ["u2"] },
+	delete_team: { teamId: "t1" },
+	get_org_settings: { sections: ["settings", "sign_in", "email", "chat_tools"] },
+	update_org_settings: { timezone: "UTC", chatTools: [{ name: "web_search", enabled: false }] },
+	get_platform_skills: {},
+	save_platform_skill: { name: "tone", description: "Plain voice", body: "Keep it brief.", enabled: true },
+	delete_platform_skill: { id: 9 },
+};
+
+function assertAdvertisedToolContract(tool: AdvertisedTool): void {
+	assert.match(tool.name, /^[a-z]+_[a-z_]+$/, `tool name ${tool.name} must be plain verb_noun`);
+	assert.isDefined(tool.description, `${tool.name} must have a description`);
+	assert.isAtMost((tool.description ?? "").length, 250, `${tool.name} description exceeds 250 chars`);
+	assert.isUndefined(tool.inputSchema.anyOf, `${tool.name} must not have root anyOf`);
+	assert.isUndefined(tool.inputSchema.oneOf, `${tool.name} must not have root oneOf`);
+	assertStrictObjectSchemas(tool.inputSchema, tool.name);
+
+	assert.isDefined(tool.annotations, `${tool.name} must have annotations`);
+	const ann = tool.annotations;
+	assert.isBoolean(ann.readOnlyHint, `${tool.name} readOnlyHint`);
+	assert.isBoolean(ann.destructiveHint, `${tool.name} destructiveHint`);
+	assert.isBoolean(ann.idempotentHint, `${tool.name} idempotentHint`);
+	assert.isBoolean(ann.openWorldHint, `${tool.name} openWorldHint`);
+	if (ann.readOnlyHint === true) assert.isFalse(ann.destructiveHint, `${tool.name} read tool cannot be destructive`);
+	assert.property(TOOL_SAMPLE_ARGS, tool.name, `advertised tool ${tool.name} is missing from TOOL_SAMPLE_ARGS`);
+}
+
+describe("McpServer dynamic contract, scoping & SEP-2640 skills", () => {
+	it("dynamically covers every advertised tool, enforces schema/token/annotation budgets, and rejects unknown args before hitting any backend", async () => {
+		const env = testMcpServer();
+
+		const listRes = await env.rpc("tools/list");
+		assert.strictEqual(listRes.status, 200);
+		const result = listRes.body.result as { tools: AdvertisedTool[] };
+		const serialized = JSON.stringify(result);
+		const roughTokens = Math.ceil(serialized.length / 4);
+
+		assert.isBelow(result.tools.length, 25, `expected < 25 tools, got ${result.tools.length}`);
+		assert.isBelow(roughTokens, 6_000, `expected < 6000 rough tokens, got ${roughTokens}`);
+
+		const advertisedNames = new Set(result.tools.map((tool) => tool.name));
+		for (const tool of result.tools) assertAdvertisedToolContract(tool);
+		for (const covered of Object.keys(TOOL_SAMPLE_ARGS)) {
+			assert.isTrue(advertisedNames.has(covered), `stale sample entry ${covered} is not advertised`);
+		}
+
+		// Unknown arguments on EVERY advertised tool must fail BEFORE touching any backend adapter.
+		for (const tool of result.tools) {
+			env.backendHits.length = 0;
+			const badCall = await env.rpc("tools/call", {
+				name: tool.name,
+				arguments: { ...TOOL_SAMPLE_ARGS[tool.name], __unexpected_extra_key__: "reject-me" },
+			});
+			assert.strictEqual(badCall.status, 200, `${tool.name} unknown-arg status`);
+			const callResult = badCall.body.result as { isError?: boolean };
+			assert.isTrue(callResult.isError, `${tool.name} must reject unknown arguments`);
+			assert.deepStrictEqual(env.backendHits, [], `${tool.name} hit backend before rejecting unknown arguments`);
+		}
+
+		// Every advertised tool executes cleanly end-to-end and returns compact valid JSON.
+		for (const tool of result.tools) {
+			const okCall = await env.rpc("tools/call", { name: tool.name, arguments: TOOL_SAMPLE_ARGS[tool.name] });
+			assert.strictEqual(okCall.status, 200, `${tool.name} call status`);
+			const callResult = okCall.body.result as { isError?: boolean; content: { text: string }[] };
+			assert.isNotTrue(callResult.isError, `${tool.name} failed: ${callResult.content.at(0)?.text ?? ""}`);
+			const text = callResult.content.at(0)?.text ?? "";
+			assert.notInclude(text, "\n  ", `${tool.name} output must be compact JSON`);
+			assert.doesNotThrow(() => JSON.parse(text), `${tool.name} output must be valid JSON`);
+		}
+	});
+
+	it("scopes tools and dynamic instructions across OAuth scopes, ?read_only, ?toolsets, and runtime feature flags", async () => {
+		const readEnv = testMcpServer({ token: { ok: true, userId: "admin-1", scopes: ["openid", "mcp:read"] } });
+		const readInit = await readEnv.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0" } });
+		const readInstructions = (readInit.body.result as { instructions: string }).instructions;
+		assert.include(readInstructions, "Read-only access");
+		assert.notInclude(readInstructions, "Read and write");
+
+		const readTools = ((await readEnv.rpc("tools/list")).body.result as { tools: AdvertisedTool[] }).tools;
+		assert.strictEqual(readTools.length, 10);
+		assert.isTrue(readTools.every((tool) => tool.annotations?.readOnlyHint === true));
+
+		const stepUp = await readEnv.rpc("tools/call", { name: "adjust_credits", arguments: { mode: "daily_limit", entries: [{ id: "u2", credits: 100 }] } });
+		assert.strictEqual(stepUp.status, 403);
+		assert.include(stepUp.headers.get("www-authenticate") ?? "", 'error="insufficient_scope"');
+		assert.include(stepUp.headers.get("www-authenticate") ?? "", "mcp:write");
+
+		// ?read_only=true narrows read+write token without triggering 403 step-up.
+		const rwEnv = testMcpServer();
+		const roUrl = "https://chat.acme.test/mcp?read_only=true";
+		const roInit = await rwEnv.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0" } }, {}, roUrl);
+		assert.include((roInit.body.result as { instructions: string }).instructions, "?read_only=true");
+		const roTools = ((await rwEnv.rpc("tools/list", {}, {}, roUrl)).body.result as { tools: AdvertisedTool[] }).tools;
+		assert.strictEqual(roTools.length, 10);
+		const roWrite = await rwEnv.rpc("tools/call", { name: "ban_user", arguments: { userId: "u2" } }, {}, roUrl);
+		assert.strictEqual(roWrite.status, 200);
+		assert.isDefined(roWrite.body.error);
+
+		// ?toolsets=reports,skills narrows tools/list and instructions cleanly.
+		const tsUrl = "https://chat.acme.test/mcp?toolsets=reports,skills";
+		const tsInstructions = (
+			(await rwEnv.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0" } }, {}, tsUrl)).body.result as {
+				instructions: string;
+			}
+		).instructions;
+		assert.include(tsInstructions, "reports");
+		assert.include(tsInstructions, "skills");
+		assert.notInclude(tsInstructions, "people (");
+		assert.notInclude(tsInstructions, "teams (");
+		assert.notInclude(tsInstructions, "config (");
+		const tsNames = ((await rwEnv.rpc("tools/list", {}, {}, tsUrl)).body.result as { tools: AdvertisedTool[] }).tools.map((tool) => tool.name);
+		assert.deepStrictEqual(tsNames, [
+			"get_usage_overview",
+			"list_admin_activity",
+			"list_org_workspaces",
+			"get_document_log",
+			"get_platform_skills",
+			"save_platform_skill",
+			"delete_platform_skill",
+		]);
+
+		// Filtered-out write tool on read-only token must NOT trigger 403 step-up.
+		const noStepUp = await readEnv.rpc("tools/call", { name: "ban_user", arguments: { userId: "u2" } }, {}, "https://chat.acme.test/mcp?toolsets=reports");
+		assert.strictEqual(noStepUp.status, 200);
+		assert.isDefined(noStepUp.body.error);
+
+		// Invalid query parameters -> 400 JSON-RPC error.
+		assert.strictEqual((await rwEnv.rpc("tools/list", {}, {}, "https://chat.acme.test/mcp?read_only=maybe")).status, 400);
+		assert.strictEqual((await rwEnv.rpc("tools/list", {}, {}, "https://chat.acme.test/mcp?toolsets=bogus")).status, 400);
+		assert.strictEqual((await rwEnv.rpc("tools/list", {}, {}, "https://chat.acme.test/mcp?toolsets=")).status, 400);
+
+		// Feature flags off: RAG off hides get_document_log; Microsoft SSO off narrows revoke_user_access.
+		const offEnv = testMcpServer({ ragEnabled: false, microsoftEnabled: false });
+		const offInstructions = (
+			(await offEnv.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0" } })).body.result as { instructions: string }
+		).instructions;
+		assert.notInclude(offInstructions, "document logs");
+		assert.notInclude(offInstructions, "Microsoft");
+
+		const offTools = ((await offEnv.rpc("tools/list")).body.result as { tools: AdvertisedTool[] }).tools;
+		assert.strictEqual(offTools.length, 23);
+		assert.isFalse(offTools.some((tool) => tool.name === "get_document_log"));
+		const revokeTool = offTools.find((tool) => tool.name === "revoke_user_access");
+		assert.isDefined(revokeTool);
+		assert.notInclude(revokeTool.description ?? "", "Microsoft");
+
+		offEnv.backendHits.length = 0;
+		const msRejected = await offEnv.rpc("tools/call", { name: "revoke_user_access", arguments: { userId: "u2", target: "microsoft" } });
+		assert.isTrue((msRejected.body.result as { isError?: boolean }).isError);
+		assert.deepStrictEqual(offEnv.backendHits, []);
+	});
+
+	it("serves the SEP-2640 platform-admin MCP skill with verified digests and per-caller scoping", async () => {
+		const env = testMcpServer({ appName: "Acme AI" });
+
+		const init = await env.rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1.0" } });
+		const initResult = init.body.result as { capabilities: { extensions?: Record<string, unknown> }; instructions: string };
+		assert.isDefined(initResult.capabilities.extensions?.["io.modelcontextprotocol/skills"]);
+		assert.include(initResult.instructions, "skill://platform-admin/SKILL.md");
+
+		const listed = await env.rpc("skills/list");
+		const skills = (
+			listed.body.result as { skills: { uri: string; frontmatter: { name: string; description: string }; resources: { uri: string; digest: string; size: number }[] }[] }
+		).skills;
+		assert.strictEqual(skills.length, 1);
+		const adminSkill = skills.at(0);
+		assert.isDefined(adminSkill);
+		assert.strictEqual(adminSkill.uri, "skill://platform-admin/SKILL.md");
+		assert.strictEqual(adminSkill.frontmatter.name, "platform-admin");
+		assert.include(adminSkill.frontmatter.description, "Acme AI");
+		assert.notInclude(adminSkill.frontmatter.description, "Ponder");
+		assert.deepStrictEqual(
+			adminSkill.resources.map((entry) => entry.uri),
+			["skill://platform-admin/SKILL.md", "skill://platform-admin/references/safety.md", "skill://platform-admin/references/workflows.md"],
+		);
+
+		const fetched = await env.rpc("skills/get", { uri: "skill://platform-admin/SKILL.md" });
+		assert.strictEqual((fetched.body.result as { skill: { uri: string } }).skill.uri, "skill://platform-admin/SKILL.md");
+
+		for (const resource of adminSkill.resources) {
+			const readRes = await env.rpc("resources/read", { uri: resource.uri });
+			const text = (readRes.body.result as { contents: { text: string }[] }).contents.at(0)?.text ?? "";
+			const digest = `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
+			assert.strictEqual(digest, resource.digest, `digest mismatch for ${resource.uri}`);
+			assert.notInclude(text, "Ponder");
+		}
+
+		// Narrowed read-only + reports-only + RAG-off session never mentions hidden write tools or document logs.
+		const roEnv = testMcpServer({
+			token: { ok: true, userId: "admin-1", scopes: ["mcp:read"] },
+			appName: "Acme AI",
+			ragEnabled: false,
+			microsoftEnabled: false,
+		});
+		const narrowedUrl = "https://chat.acme.test/mcp?toolsets=reports";
+		const roSkillText =
+			((await roEnv.rpc("resources/read", { uri: "skill://platform-admin/SKILL.md" }, {}, narrowedUrl)).body.result as { contents: { text: string }[] }).contents.at(0)?.text ?? "";
+		assert.include(roSkillText, "get_usage_overview");
+		assert.notInclude(roSkillText, "ban_user");
+		assert.notInclude(roSkillText, "get_document_log");
+
+		const roWorkflowsText =
+			((await roEnv.rpc("resources/read", { uri: "skill://platform-admin/references/workflows.md" }, {}, narrowedUrl)).body.result as { contents: { text: string }[] }).contents.at(
+				0,
+			)?.text ?? "";
+		assert.include(roWorkflowsText, "Daily Health");
+		assert.notInclude(roWorkflowsText, "get_document_log");
+		assert.notInclude(roWorkflowsText, "Team Maintenance");
+		assert.notInclude(roWorkflowsText, "ban_user");
+	});
+
+	it("validates Host/Origin, auth challenges, audit EventSourceRef stamping, and live role/ban/rate-limit gates", async () => {
+		const env = testMcpServer({ token: { ok: true, userId: "admin-1", clientId: "cursor-cli", scopes: ["openid", "mcp:read", "mcp:write"] } });
+		assert.strictEqual((await env.rpc("tools/list", {}, { Host: "evil.example" }, "https://evil.example/mcp")).status, 400);
+		assert.strictEqual((await env.rpc("tools/list", {}, { Origin: "https://attacker.example" })).status, 403);
+		assert.strictEqual((await env.rpc("tools/list", {}, { Origin: "https://chat.acme.test" })).status, 200);
+
+		const unauth = await testMcpServer({ token: { ok: false, status: 401 } }).rpc("tools/list", {}, { Authorization: "" });
+		assert.strictEqual(unauth.status, 401);
+		assert.include(unauth.headers.get("www-authenticate") ?? "", "/.well-known/oauth-protected-resource/mcp");
+
+		// Mutations stamp { via: "mcp", clientId } on the executing fiber's EventSourceRef.
+		const credits = await env.rpc("tools/call", {
+			name: "adjust_credits",
+			arguments: {
+				mode: "daily_limit",
+				entries: [
+					{ id: "u1", credits: 500 },
+					{ id: "ghost", credits: 250 },
+				],
+			},
+		});
+		assert.deepStrictEqual(JSON.parse((credits.body.result as { content: { text: string }[] }).content.at(0)?.text ?? "{}"), {
+			mode: "daily_limit",
+			updated: [{ id: "u1", credits: 500 }],
+			failed: [{ id: "ghost", error: "No one here." }],
+		});
+		assert.deepStrictEqual(env.creditUpdates, [{ id: "u1", credits: 500 }]);
+		assert.deepStrictEqual(env.seenSources[0], { via: "mcp", clientId: "cursor-cli" });
+
+		await env.rpc("tools/call", { name: "update_org_settings", arguments: { timezone: "UTC", appName: "Acme AI" } });
+		assert.deepStrictEqual(env.settingPatches, [{ timezone: "UTC", appName: "Acme AI" }]);
+
+		// Demoted admin, banned admin, and rate-limited callers are rejected immediately.
+		assert.strictEqual(
+			(await testMcpServer({ account: Option.some({ id: "demoted", email: "ex@acme.test", name: "Ex", role: "user", banned: false }) }).rpc("tools/list")).status,
+			403,
+		);
+		assert.strictEqual(
+			(await testMcpServer({ account: Option.some({ id: "banned", email: "b@acme.test", name: "Ban", role: "admin", banned: true }) }).rpc("tools/list")).status,
+			403,
+		);
+		const limited = await testMcpServer({ rateLimitWait: 42 }).rpc("tools/list");
+		assert.strictEqual(limited.status, 429);
+		assert.strictEqual(limited.headers.get("retry-after"), "42");
+	});
+});
+
+// Thin HTTP wiring & OAuth consent route integration through real Hono app (`server/app.ts`).
 const RUNTIME = Symbol.for("ponder.runtime");
 let installed: ReturnType<typeof runtime> | undefined;
-
 const stub = <I, S>(tag: Context.Key<I, S>, impl: Partial<S>) => Layer.succeed(tag, expected<S>(impl));
 
-const SETTINGS: Settings.AppSettings = {
-	defaultDailyCredits: 100,
-	creditsPerUsd: 1000,
-	pdfTextOnServer: true,
-	compactionModel: Settings.DEFAULT_COMPACTION_MODEL,
-	titleModel: Settings.DEFAULT_TITLE_MODEL,
-	suggestionsModel: Settings.DEFAULT_SUGGESTIONS_MODEL,
-	suggestionsUseChatModel: false,
-	autoCostTier: "medium",
-	schedulesEnabled: true,
-	maxSchedulesPerUser: 10,
-	timezone: Settings.DEFAULT_TIMEZONE,
-	orgDailyCredits: null,
-	maxFileMb: 10,
-	maxDocumentMb: 10,
-};
-
-type TokenConfig = { ok: false; status?: number } | { ok: true; userId: string; clientId?: string; scopes: string[] };
-
-type HarnessOptions = {
-	token?: TokenConfig;
-	sessionUser?: { id: string; email: string; name: string } | null;
-	authoritativeSessionUser?: { id: string; email: string; name: string } | null;
-	account?: Option.Option<Accounts.AccountStatus>;
-	teamScope?: Option.Option<Teams.AdminScope>;
-	rateLimitWait?: number;
-	appName?: string;
-	inspected?: Option.Option<Auth.InspectedOAuthQuery>;
-	consents?: Auth.OAuthConsentSummary[];
-	revokeResult?: boolean;
-};
-
-function install(options: HarnessOptions = {}) {
+function installHttpRoutes(
+	options: {
+		sessionUser?: { id: string; email: string; name: string } | null;
+		authoritativeSessionUser?: { id: string; email: string; name: string } | null;
+		account?: Option.Option<Accounts.AccountStatus>;
+		appName?: string;
+		inspected?: Option.Option<Auth.InspectedOAuthQuery>;
+		consents?: Auth.OAuthConsentSummary[];
+	} = {},
+) {
 	const account = options.account ?? Option.some<Accounts.AccountStatus>({ id: "admin-1", email: "boss@acme.test", name: "Boss", role: "admin", banned: false });
-	const teamScope = options.teamScope ?? Option.none<Teams.AdminScope>();
-	const appName = options.appName ?? "Acme Chat";
-	const events: { event: AdminEvents.AdminEvent; source: AdminEvents.EventSource | null }[] = [];
-	const creditUpdates: { id: string; credits: number | null }[] = [];
-	const teamMemberChanges: { teamId: string; userId: string; role: string }[] = [];
-	const settingCalls: string[] = [];
-
 	const authSession = (user: { id: string; email: string; name: string } | null | undefined) =>
 		Effect.succeed(user ? Option.some(expected<Auth.Session>({ user, session: { id: "s1" } })) : Option.none());
-
-	const authoritativeUser = options.authoritativeSessionUser !== undefined ? options.authoritativeSessionUser : options.sessionUser;
-
-	const sqlStub = Object.assign(() => Effect.succeed([{ default_daily_credits: SETTINGS.defaultDailyCredits, credits_per_usd: SETTINGS.creditsPerUsd }]), {
-		withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
-	}) as unknown as PgClient.PgClient;
+	const authoritative = options.authoritativeSessionUser !== undefined ? options.authoritativeSessionUser : options.sessionUser;
+	const mcp = testMcpServer({ account, appName: options.appName ?? "Acme Chat" });
 
 	const merged = Layer.mergeAll(
-		Layer.succeed(PgClient.PgClient, sqlStub),
+		mcp.layer,
 		stub(PonderConfig.PonderConfig, { hosts: ["chat.acme.test"], embedHost: Option.none() }),
-		stub(Branding.Branding, { appName: Effect.succeed(appName) }),
-		stub(RateLimits.RateLimits, { take: () => Effect.succeed(options.rateLimitWait ?? 0) }),
-		stub(Models.Models, {
-			privateModels: Effect.succeed([{ id: "openai/gpt-5-mini", name: "GPT-5 Mini", provider: "openai", description: "Fast", readsPdf: false }]),
-		}),
-		stub(Accounts.Accounts, {
-			statusOf: () => Effect.succeed(account),
-			isAdmin: () => Effect.succeed(Option.isSome(account) && account.value.role === "admin"),
-		}),
-		stub(Teams.Teams, {
-			adminScope: () => Effect.succeed(teamScope),
-			list: () => Effect.succeed([{ id: "t1", name: "Ops", description: "", memberCount: 3, adminCount: 1, inviteCount: 1, archived: false }]),
-			setMember: (_actor, teamId, userId, role) => {
-				if (userId === "missing") return Effect.fail(new Teams.TeamRefused({ reason: "no-account" }));
-				teamMemberChanges.push({ teamId, userId, role });
-				return Effect.succeed(null);
-			},
-		}),
+		stub(Branding.Branding, { appName: Effect.succeed(options.appName ?? "Acme Chat") }),
+		stub(Accounts.Accounts, { statusOf: () => Effect.succeed(account) }),
+		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.none<Teams.AdminScope>()) }),
 		stub(Auth.Auth, {
 			session: () => authSession(options.sessionUser),
-			getSession: () => authSession(authoritativeUser),
+			getSession: () => authSession(authoritative),
 			handler: () => Effect.succeed(Response.json({ redirect: true, url: "http://127.0.0.1:9999/cb?code=abc" })),
 			oauthMetadata: (req) => Effect.succeed(protectedResourceMetadataResponse("https://chat.acme.test", req.method)),
-			verifyMcpRequest: (req) => {
-				const cfg = options.token;
-				if (!cfg || !cfg.ok) {
-					const status = cfg ? (cfg.status ?? 401) : 401;
-					return Effect.succeed({
-						ok: false as const,
-						response: new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Unauthorized" }, id: null }), {
-							status,
-							headers: {
-								"Content-Type": "application/json",
-								"WWW-Authenticate": 'Bearer resource_metadata="https://chat.acme.test/.well-known/oauth-protected-resource/mcp"',
-							},
-						}),
-					});
-				}
-				return Effect.succeed({
-					ok: true as const,
-					claims: {
-						userId: cfg.userId,
-						clientId: cfg.clientId ?? "claude-code",
-						scopes: new Set(cfg.scopes),
-						token: req.headers.get("authorization")?.slice(7) ?? "tok",
-					},
-				});
-			},
 			inspectOAuthQuery: () =>
 				Effect.succeed(
 					options.inspected ??
@@ -148,75 +372,12 @@ function install(options: HarnessOptions = {}) {
 						}),
 				),
 			listOAuthConsents: () => Effect.succeed(options.consents ?? []),
-			revokeOAuthConsent: () => Effect.succeed(options.revokeResult ?? true),
-		}),
-		stub(Settings.Settings, { get: Effect.succeed(SETTINGS) }),
-		stub(AdminEvents.AdminEvents, {
-			record: (event) =>
-				Effect.gen(function* () {
-					const source = yield* AdminEvents.EventSourceRef;
-					events.push({ event, source });
-				}),
-		}),
-		stub(AdminReports.AdminReports, {
-			summary: Effect.succeed({ pendingRequests: 2, invited: 5 }),
-			people: Effect.succeed([]),
-			requests: Effect.succeed({ pending: [], decided: [] }),
-			activity: () => Effect.succeed({ events: [], next: null, person: null }),
-		}),
-		stub(AdminWorkspaces.AdminWorkspaces, {
-			report: Effect.succeed({
-				org: [],
-				private: { workspaces: 4, documents: { reading: 0, ready: 10, failed: 0 }, costUsd: 0.12, errors: [], dashboardCount: 1 },
-			}),
-		}),
-		stub(AdminActions.AdminActions, {
-			settings: Effect.succeed({
-				...SETTINGS,
-				admins: [{ id: "admin-1", name: "Boss", email: "boss@acme.test" }],
-				openRouterKey: { source: "settings", hint: "sk-...1234", unreadable: false, updatedAt: null, updatedBy: null },
-				models: [{ id: "openai/gpt-5-mini", name: "GPT-5 Mini" }],
-			}),
-			setDailyCredits: (_actor, id, credits) => {
-				if (id === "ghost") return Effect.fail(new AdminActions.NoOne());
-				creditUpdates.push({ id, credits });
-				return Effect.void;
-			},
-			setTimezone: (_actor, tz) => {
-				settingCalls.push(`timezone:${tz}`);
-				return Effect.succeed({ ...SETTINGS, timezone: tz });
-			},
-			setAppName: (_actor, name) => {
-				settingCalls.push(`appName:${name}`);
-				return Effect.succeed(name);
-			},
-			tools: Effect.succeed([]),
-		}),
-		stub(Skills.Skills, {
-			list: Effect.succeed([]),
-			get: () => Effect.succeed(Option.none()),
-			save: (input) =>
-				Effect.succeed({
-					ok: true as const,
-					skill: {
-						id: 9,
-						name: input.name,
-						description: input.description,
-						automatic: input.automatic,
-						enabled: input.enabled,
-						body: input.body,
-						source: "---",
-						updatedAt: "2026-12-01T00:00:00.000Z",
-						updatedBy: "Boss",
-					},
-				}),
+			revokeOAuthConsent: () => Effect.succeed(true),
 		}),
 	);
-
 	const built = ManagedRuntime.make(merged) as unknown as ReturnType<typeof runtime>;
 	installed = built;
 	(globalThis as Record<PropertyKey, unknown>)[RUNTIME] = built;
-	return { events, creditUpdates, teamMemberChanges, settingCalls };
 }
 
 afterEach(async () => {
@@ -228,151 +389,38 @@ afterAll(() => {
 	delete (globalThis as Record<PropertyKey, unknown>)[RUNTIME];
 });
 
-async function mcpRpc(method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}, url = "https://chat.acme.test/mcp") {
-	const response = await app.request(url, {
-		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			Accept: "application/json, text/event-stream",
-			Authorization: "Bearer valid-jwt",
-			...headers,
-		},
-		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-	});
-	const text = await response.text();
-	const json = text.startsWith("event:")
-		? JSON.parse(
-				text
-					.split("\n")
-					.find((line) => line.startsWith("data:"))
-					?.slice(5)
-					.trim() ?? "{}",
-			)
-		: JSON.parse(text);
-	return { status: response.status, headers: response.headers, body: json as Record<string, unknown> };
-}
+describe("Hono /mcp wiring, RFC 9728 discovery & OAuth consent guard", () => {
+	it("routes /mcp through McpServer, serves RFC 9728 metadata, and blocks Bearer tokens on browser /api/threads", async () => {
+		installHttpRoutes({ sessionUser: null });
 
-describe("MCP server & OAuth routes", () => {
-	it("validates Host and Origin headers on /mcp before authentication", async () => {
-		install({ token: { ok: true, userId: "admin-1", scopes: ["mcp:read"] } });
+		const mcpRes = await parseMcpResponse(await app.request(buildRpcRequest("tools/list")));
+		assert.strictEqual(mcpRes.status, 200);
+		assert.strictEqual((mcpRes.body.result as { tools: unknown[] }).tools.length, 24);
 
-		// Unknown Host -> 400.
-		const badHost = await mcpRpc("tools/list", {}, { Host: "evil.example" }, "https://evil.example/mcp");
-		assert.strictEqual(badHost.status, 400);
-
-		// Present untrusted Origin -> 403.
-		const badOrigin = await mcpRpc("tools/list", {}, { Origin: "https://attacker.example" });
-		assert.strictEqual(badOrigin.status, 403);
-
-		// Present trusted Origin -> 200.
-		const goodOrigin = await mcpRpc("tools/list", {}, { Origin: "https://chat.acme.test" });
-		assert.strictEqual(goodOrigin.status, 200);
-	});
-
-	it("challenges unauthenticated /mcp requests with RFC 9728 WWW-Authenticate metadata", async () => {
-		install({ token: { ok: false, status: 401 } });
-		const res = await mcpRpc("tools/list", {}, { Authorization: "" });
-		assert.strictEqual(res.status, 401);
-		assert.include(res.headers.get("www-authenticate") ?? "", "/.well-known/oauth-protected-resource/mcp");
-	});
-
-	it("serves RFC 9728 protected resource metadata without authentication", async () => {
-		install();
-		const res = await app.request("https://chat.acme.test/.well-known/oauth-protected-resource/mcp");
-		assert.strictEqual(res.status, 200);
-		const body = (await res.json()) as Record<string, unknown>;
+		const meta = await app.request("https://chat.acme.test/.well-known/oauth-protected-resource/mcp");
+		assert.strictEqual(meta.status, 200);
+		const body = (await meta.json()) as Record<string, unknown>;
 		assert.strictEqual(body.resource, "https://chat.acme.test/mcp");
 		assert.deepStrictEqual(body.authorization_servers, ["https://chat.acme.test/api/auth"]);
-	});
 
-	it("filters read-only tools/list and returns 403 insufficient_scope step-up challenge when calling a write tool", async () => {
-		install({ token: { ok: true, userId: "admin-1", scopes: ["openid", "mcp:read"] } });
-		const list = await mcpRpc("tools/list");
-		assert.strictEqual(list.status, 200);
-		const tools = (list.body.result as { tools: { name: string }[] }).tools.map((tool) => tool.name);
-		assert.include(tools, "get_admin_summary");
-		assert.notInclude(tools, "set_daily_credits");
-		assert.isFalse(tools.some((name) => name.includes("chat") || name.includes("thread") || name.includes("memory")));
-
-		// Calling a known write tool permitted by org-admin role triggers RFC 6750 403 insufficient_scope.
-		const stepUp = await mcpRpc("tools/call", { name: "set_daily_credits", arguments: { updates: [{ id: "u1", credits: 100 }] } });
-		assert.strictEqual(stepUp.status, 403);
-		assert.include(stepUp.headers.get("www-authenticate") ?? "", 'error="insufficient_scope"');
-		assert.include(stepUp.headers.get("www-authenticate") ?? "", "mcp:write");
-
-		const summary = await mcpRpc("tools/call", { name: "get_admin_summary", arguments: {} });
-		assert.strictEqual(summary.status, 200);
-		const content = (summary.body.result as { content: { text: string }[] }).content[0]?.text ?? "";
-		assert.deepStrictEqual(JSON.parse(content), { pendingRequests: 2, invited: 5 });
-	});
-
-	it("executes bulk org-admin mutations and stamps via: mcp + clientId on audit events", async () => {
-		const state = install({ token: { ok: true, userId: "admin-1", clientId: "cursor-cli", scopes: ["openid", "mcp:read", "mcp:write"] } });
-
-		const batchCredits = await mcpRpc("tools/call", {
-			name: "set_daily_credits",
-			arguments: {
-				updates: [
-					{ id: "u1", credits: 500 },
-					{ id: "ghost", credits: 250 },
-				],
-			},
-		});
-		const parsedCredits = JSON.parse((batchCredits.body.result as { content: { text: string }[] }).content[0]?.text ?? "{}");
-		assert.deepStrictEqual(parsedCredits, { updated: ["u1"], failed: [{ id: "ghost", error: "No one here." }] });
-		assert.deepStrictEqual(state.creditUpdates, [{ id: "u1", credits: 500 }]);
-
-		await mcpRpc("tools/call", { name: "update_org_settings", arguments: { timezone: "UTC", appName: "Acme AI" } });
-		assert.deepStrictEqual(state.settingCalls, ["timezone:UTC", "appName:Acme AI"]);
-
-		await mcpRpc("tools/call", {
-			name: "create_skill",
-			arguments: { name: "tone", description: "Plain voice", body: "Keep it brief.", enabled: true },
-		});
-		assert.strictEqual(state.events[0]?.event.action, "create-skill");
-		assert.deepStrictEqual(state.events[0]?.source, { via: "mcp", clientId: "cursor-cli" });
-	});
-
-	it("immediately rejects demoted admins, banned admins, and rate-limited callers", async () => {
-		install({
-			token: { ok: true, userId: "demoted", scopes: ["mcp:read", "mcp:write"] },
-			account: Option.some({ id: "demoted", email: "ex@acme.test", name: "Ex", role: "user", banned: false }),
-		});
-		assert.strictEqual((await mcpRpc("tools/list")).status, 403);
-
-		install({
-			token: { ok: true, userId: "banned-admin", scopes: ["mcp:read"] },
-			account: Option.some({ id: "banned-admin", email: "b@acme.test", name: "Ban", role: "admin", banned: true }),
-		});
-		assert.strictEqual((await mcpRpc("tools/list")).status, 403);
-
-		install({
-			token: { ok: true, userId: "admin-1", scopes: ["mcp:read"] },
-			rateLimitWait: 42,
-		});
-		const limited = await mcpRpc("tools/list");
-		assert.strictEqual(limited.status, 429);
-		assert.strictEqual(limited.headers.get("retry-after"), "42");
-	});
-
-	it("prevents OAuth Bearer tokens from reaching browser /api/threads routes", async () => {
-		install({ token: { ok: true, userId: "admin-1", scopes: ["mcp:read", "mcp:write"] }, sessionUser: null });
 		const threads = await app.request("https://chat.acme.test/api/threads", { headers: { Authorization: "Bearer valid-jwt" } });
 		assert.strictEqual(threads.status, 401);
 	});
 
-	it("enforces fail-closed guardOAuthConsent (authoritative session, resource indicator, read prerequisite, non-admin block)", async () => {
-		// Unauthenticated / stale cached cookie (getSession returns none) -> 401, never falls through!
-		install({ sessionUser: { id: "admin-1", email: "boss@acme.test", name: "Boss" }, authoritativeSessionUser: null });
-		const unauth = await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ accept: true, oauth_query: "signed-q" }),
-		});
-		assert.strictEqual(unauth.status, 401);
+	it("enforces fail-closed guardOAuthConsent via McpServer.canAccess", async () => {
+		installHttpRoutes({ sessionUser: { id: "admin-1", email: "boss@acme.test", name: "Boss" }, authoritativeSessionUser: null });
+		assert.strictEqual(
+			(
+				await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ accept: true, oauth_query: "q" }),
+				})
+			).status,
+			401,
+		);
 
-		// Missing MCP resource indicator -> 400 on both consent-info and POST consent.
-		install({
+		installHttpRoutes({
 			sessionUser: { id: "admin-1", email: "boss@acme.test", name: "Boss" },
 			inspected: Option.some({
 				clientId: "claude-code",
@@ -383,40 +431,43 @@ describe("MCP server & OAuth routes", () => {
 				resources: [],
 			}),
 		});
-		const badInfo = await app.request("https://chat.acme.test/api/oauth/consent-info?oauth_query=signed-q");
-		assert.strictEqual(badInfo.status, 400);
-		const badConsent = await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ accept: true, oauth_query: "signed-q" }),
-		});
-		assert.strictEqual(badConsent.status, 400);
-
-		// Accepting mcp:write without mcp:read -> 400.
-		install({ sessionUser: { id: "admin-1", email: "boss@acme.test", name: "Boss" } });
-		const writeWithoutRead = await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ accept: true, scope: "openid mcp:write", oauth_query: "signed-q" }),
-		});
-		assert.strictEqual(writeWithoutRead.status, 400);
-
-		// Non-admin user: JSON and form-encoded approval blocked with 403; explicit deny allowed.
-		install({
-			sessionUser: { id: "u2", email: "member@acme.test", name: "May" },
-			account: Option.some({ id: "u2", email: "member@acme.test", name: "May", role: "user", banned: false }),
-			appName: "Acme AI",
-		});
-		const infoRes = await app.request("https://chat.acme.test/api/oauth/consent-info?oauth_query=signed-q");
-		assert.strictEqual(infoRes.status, 200);
-		assert.strictEqual(((await infoRes.json()) as { canApprove: boolean }).canApprove, false);
-
+		assert.strictEqual((await app.request("https://chat.acme.test/api/oauth/consent-info?oauth_query=q")).status, 400);
 		assert.strictEqual(
 			(
 				await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ accept: true, oauth_query: "signed-q" }),
+					body: JSON.stringify({ accept: true, oauth_query: "q" }),
+				})
+			).status,
+			400,
+		);
+
+		installHttpRoutes({ sessionUser: { id: "admin-1", email: "boss@acme.test", name: "Boss" } });
+		assert.strictEqual(
+			(
+				await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ accept: true, scope: "openid mcp:write", oauth_query: "q" }),
+				})
+			).status,
+			400,
+		);
+
+		installHttpRoutes({
+			sessionUser: { id: "u2", email: "member@acme.test", name: "May" },
+			account: Option.some({ id: "u2", email: "member@acme.test", name: "May", role: "user", banned: false }),
+			appName: "Acme AI",
+		});
+		const info = (await (await app.request("https://chat.acme.test/api/oauth/consent-info?oauth_query=q")).json()) as { canApprove: boolean };
+		assert.isFalse(info.canApprove);
+		assert.strictEqual(
+			(
+				await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ accept: true, oauth_query: "q" }),
 				})
 			).status,
 			403,
@@ -426,7 +477,7 @@ describe("MCP server & OAuth routes", () => {
 				await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
 					method: "POST",
 					headers: { "Content-Type": "application/x-www-form-urlencoded" },
-					body: "accept=true&oauth_query=signed-q",
+					body: "accept=true&oauth_query=q",
 				})
 			).status,
 			415,
@@ -436,14 +487,13 @@ describe("MCP server & OAuth routes", () => {
 				await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ accept: false, oauth_query: "signed-q" }),
+					body: JSON.stringify({ accept: false, oauth_query: "q" }),
 				})
 			).status,
 			200,
 		);
 
-		// Org admin approves and revokes connected app cleanly.
-		install({
+		installHttpRoutes({
 			sessionUser: { id: "admin-1", email: "boss@acme.test", name: "Boss" },
 			consents: [
 				{
@@ -462,20 +512,12 @@ describe("MCP server & OAuth routes", () => {
 				await app.request("https://chat.acme.test/api/auth/oauth2/consent", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ accept: true, oauth_query: "signed-q" }),
+					body: JSON.stringify({ accept: true, oauth_query: "q" }),
 				})
 			).status,
 			200,
 		);
 		assert.strictEqual(((await (await app.request("https://chat.acme.test/api/oauth/consents")).json()) as { consents: unknown[] }).consents.length, 1);
-		assert.strictEqual(
-			(
-				await app.request("https://chat.acme.test/api/oauth/consents/con-1", {
-					method: "DELETE",
-					headers: { Origin: "https://chat.acme.test" },
-				})
-			).status,
-			200,
-		);
+		assert.strictEqual((await app.request("https://chat.acme.test/api/oauth/consents/con-1", { method: "DELETE", headers: { Origin: "https://chat.acme.test" } })).status, 200);
 	});
 });

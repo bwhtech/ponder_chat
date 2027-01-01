@@ -21,7 +21,6 @@ import { MAX_BODY } from "../../shared/skill-file.ts";
 import * as Skills from "../skills.ts";
 import type { SaveResult, SkillDetail } from "../skills.ts";
 import * as AdminActions from "./AdminActions.ts";
-import * as AdminEvents from "./AdminEvents.ts";
 import * as AdminReports from "./AdminReports.ts";
 import { checked, jsonOnly, refusal, validate } from "../validate.ts";
 import { emailStatus, savedMicrosoftSignIn, signInSettings } from "./answers.ts";
@@ -766,12 +765,13 @@ export const adminApi = new Hono<Env>()
 	.post("/skills", body(skillBody), (c) =>
 		route(
 			c,
-			Effect.gen(function* () {
-				const { expectedUpdatedAt: _, ...fields } = c.req.valid("json");
-				const result = yield* skills((service) => service.save(fields, adminOf(c)));
-				if (result.ok) yield* record(c, "create-skill", { after: skillFields(result.skill) });
-				return savedSkill(c, result);
-			}),
+			Effect.map(
+				actions((service) => {
+					const { expectedUpdatedAt: _, ...fields } = c.req.valid("json");
+					return service.createSkill(actorOf(c), fields);
+				}),
+				(result) => savedSkill(c, result),
+			),
 		),
 	)
 
@@ -780,11 +780,8 @@ export const adminApi = new Hono<Env>()
 			c,
 			Effect.gen(function* () {
 				const id = skillId(c);
-				const input = c.req.valid("json");
 				if (!id) return noSkill(c);
-				const before = Option.getOrUndefined(yield* skills((service) => service.get(id)));
-				const result = yield* skills((service) => service.save({ id, ...input }, adminOf(c)));
-				if (result.ok) yield* record(c, "update-skill", { before: before && skillFields(before), after: skillFields(result.skill, before) });
+				const result = yield* actions((service) => service.updateSkill(actorOf(c), id, c.req.valid("json")));
 				return savedSkill(c, result);
 			}),
 		),
@@ -796,11 +793,9 @@ export const adminApi = new Hono<Env>()
 			Effect.gen(function* () {
 				const id = skillId(c);
 				const input = c.req.valid("json");
-				const skill = id ? Option.getOrUndefined(yield* skills((service) => service.get(id))) : undefined;
-				const result = id ? yield* skills((service) => service.setEnabled(id, input.enabled, adminOf(c))) : "missing";
+				const result = id ? yield* actions((service) => service.setSkillEnabled(actorOf(c), id, input.enabled)) : "missing";
 				if (result === "empty") return c.json({ error: "Write the instructions before you turn the skill on." }, 400);
-				if (result !== "ok" || !skill) return noSkill(c);
-				yield* record(c, input.enabled ? "enable-skill" : "disable-skill", { after: { id: skill.id, name: skill.name, enabled: input.enabled } });
+				if (result !== "ok") return noSkill(c);
 				return c.json({ ok: true });
 			}),
 		),
@@ -811,9 +806,7 @@ export const adminApi = new Hono<Env>()
 			c,
 			Effect.gen(function* () {
 				const id = skillId(c);
-				const skill = id ? Option.getOrUndefined(yield* skills((service) => service.get(id))) : undefined;
-				if (!skill || !(yield* skills((service) => service.remove(skill.id, adminOf(c))))) return noSkill(c);
-				yield* record(c, "delete-skill", { before: skillFields(skill) });
+				if (!id || !(yield* actions((service) => service.deleteSkill(actorOf(c), id)))) return noSkill(c);
 				return c.json({ ok: true });
 			}),
 		),
@@ -848,12 +841,6 @@ function noSkill(c: Context<Env>) {
 	return c.json({ error: "This skill was deleted." }, 404);
 }
 
-/** A skill in the activity log: its settings, and whether the instructions changed since `before`, not the instructions. */
-function skillFields(skill: SkillDetail, before?: SkillDetail) {
-	const { id, name, description, automatic, enabled } = skill;
-	return { id, name, description, automatic, enabled, ...(before && { instructionsChanged: before.body !== skill.body }) };
-}
-
 /** Records the answer, then emails the person. A failed email does not undo the answer. */
 function answer(c: Context<Env>, decision: ExtraCredits.Decision) {
 	const id = Number(c.req.param("id"));
@@ -867,9 +854,4 @@ function answer(c: Context<Env>, decision: ExtraCredits.Decision) {
 		}),
 		{ AnsweredAlready: (error, c) => c.json({ error: error.message }, 409) },
 	);
-}
-
-/** Records the admin's change in the activity log (AdminEvents.ts). */
-function record(c: Context<Env>, action: string, details: Pick<AdminEvents.AdminEvent, "target" | "before" | "after"> = {}) {
-	return AdminEvents.AdminEvents.use((events) => events.record({ actor: actorOf(c), action, ...details }));
 }

@@ -19,8 +19,12 @@ export const MCP_RESOURCE_SCOPES = [MCP_READ_SCOPE, MCP_WRITE_SCOPE] as const;
 /** All scopes supported by the OAuth 2.1 authorization server. */
 export const MCP_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access", MCP_READ_SCOPE, MCP_WRITE_SCOPE] as const;
 
+/** Toolset names accepted by `?toolsets=...` opt-in narrowing on `/mcp`. */
+export const MCP_TOOLSETS = ["reports", "people", "teams", "config", "skills"] as const;
+
 export type McpResourceScope = (typeof MCP_RESOURCE_SCOPES)[number];
 export type McpOAuthScope = (typeof MCP_OAUTH_SCOPES)[number];
+export type McpToolset = (typeof MCP_TOOLSETS)[number];
 
 /**
  * Coarse app permission requirements shared between HTTP routes and MCP tools.

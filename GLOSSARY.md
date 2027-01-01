@@ -18,6 +18,14 @@ A built-in capability that Ponder runs inside a reply, such as web search, Artif
 
 An MCP server that Ponder calls tools on. A personal Connector belongs to one person. A Workspace Connector belongs to a Workspace: its editors add it (a row in `shared_connectors`), and each member signs in to it as themselves (their own row in `mcp_connections`, with `shared_connector_id`). Code: `server/mcp/`.
 
+## MCP Server
+
+This app's own OAuth 2.1 Streamable HTTP endpoint at `/mcp` that exposes organisation-admin tools and SEP-2640 MCP skills to external agents. Do not confuse it with a Connector (an external MCP server that Ponder calls). Code: `server/mcp-server/`, `server/auth/oauth-mcp.ts`.
+
+## Platform Skill
+
+An organisation-wide Markdown instruction file that admins manage in `/admin` or via the `*_platform_skill(s)` MCP tools, loaded inside chats automatically (`use_skill`) or when a person types `$name`. Distinct from SEP-2640 MCP skills served over `/mcp` or discovered from a Connector. Code: `server/skills.ts`.
+
 ## Dashboard
 
 A live page of a Frappe site that a Workspace shows next to its chats, such as an Insights dashboard or a Desk report. It uses one OAuth Connector of the Workspace, and each person sees the page as themselves, with their own sign-in to that Connector. A chat from a Dashboard knows which Dashboard it is and which page it shows. Do not call it a page, a web page, a view or a widget. Code: `server/workspaces/dashboards/`, `server/embed/`. Decisions: `docs/adr/0001-per-user-oauth-for-workspace-dashboards.md`, `docs/adr/0002-dedicated-embed-host-for-dashboard-proxy.md`.

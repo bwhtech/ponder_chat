@@ -1,3 +1,4 @@
+import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,10 +19,16 @@ import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
 import * as Accounts from "../people/Accounts.ts";
 import * as Invites from "../people/Invites.ts";
 import * as Settings from "../settings/Settings.ts";
+import * as Skills from "../skills.ts";
 import { ToolPolicy, InvalidToolPolicy, type PolicyDefaults, type ResolvedPolicy, type ToolConfig } from "../tools/ToolPolicy.ts";
 import { ToolRegistry, type AdminToolEntry, type ServerTool } from "../tools/ToolRegistry.ts";
 import * as AdminEvents from "./AdminEvents.ts";
 import * as AdminReports from "./AdminReports.ts";
+import { makeActorModeration } from "./moderation-ops.ts";
+import { makeOrgSettingsPatch, type OrgSettingsPatch, type OrgSettingsPatchResult } from "./org-settings-patch.ts";
+import { makeSkillOps } from "./skill-ops.ts";
+
+export type { OrgSettingsPatch, OrgSettingsPatchResult } from "./org-settings-patch.ts";
 
 /**
  * What admins change on /admin (admin/routes.ts): people's limits and roles, bans, invites,
@@ -114,6 +121,11 @@ export class AdminActions extends Context.Service<
 		readonly signOut: (headers: Headers, userId: string) => Effect.Effect<void, Auth.AuthRefused>;
 		readonly ban: (headers: Headers, ban: Ban) => Effect.Effect<void, Auth.AuthRefused>;
 		readonly unban: (headers: Headers, userId: string) => Effect.Effect<void, Auth.AuthRefused>;
+		/** Non-cookie actor-based moderation (MCP Server): atomic advisory lock, OAuth revocation, cache eviction, and audit. */
+		readonly setRoleByActor: (actor: Actor, userId: string, role: Accounts.Role) => Effect.Effect<void, LastAdmin | NoOne | SqlError>;
+		readonly banByActor: (actor: Actor, ban: Ban) => Effect.Effect<void, LastAdmin | NoOne | Auth.AuthRefused | SqlError>;
+		readonly unbanByActor: (actor: Actor, userId: string) => Effect.Effect<void, NoOne | SqlError>;
+		readonly signOutByActor: (actor: Actor, userId: string) => Effect.Effect<void, NoOne | SqlError>;
 		/** Invites these lowercase emails, none if any is taken, and emails them if asked, with links to `origin`. */
 		readonly invite: (actor: Actor, origin: string, invites: NewInvites) => Effect.Effect<InviteResult, Invites.AssignmentRefused | SqlError>;
 		/** Emails an invite again. */
@@ -185,6 +197,13 @@ export class AdminActions extends Context.Service<
 		>;
 		/** Answers a request for more credits, then emails the person, with a link to `origin`. A failed email does not undo the answer. */
 		readonly answer: (actor: Actor, origin: string, requestId: number, decision: ExtraCredits.Decision) => Effect.Effect<void, AnsweredAlready | SqlError>;
+		/** Atomically pre-validates models, locks the settings row, and applies org settings + built-in Tool updates. */
+		readonly patchOrgSettings: (actor: Actor, patch: OrgSettingsPatch) => Effect.Effect<OrgSettingsPatchResult, NoPrivateEndpoint | NoTool | InvalidToolPolicy | SqlError>;
+		/** Audited Platform Skill mutations shared by `/api/admin/skills` and `/mcp`. */
+		readonly createSkill: (actor: Actor, input: Omit<Skills.SkillInput, "id" | "expectedUpdatedAt">) => Effect.Effect<Skills.SaveResult, SqlError>;
+		readonly updateSkill: (actor: Actor, id: number, changes: Skills.PatchSkillInput) => Effect.Effect<Skills.SaveResult, SqlError>;
+		readonly setSkillEnabled: (actor: Actor, id: number, enabled: boolean) => Effect.Effect<"ok" | "missing" | "empty", SqlError>;
+		readonly deleteSkill: (actor: Actor, id: number) => Effect.Effect<boolean, SqlError>;
 	}
 >()("ponder/admin/AdminActions") {}
 
@@ -199,12 +218,14 @@ type SettingsPage = Settings.AppSettings & {
 };
 
 const make = Effect.gen(function* () {
+	const sql = yield* PgClient.PgClient;
 	const auth = yield* Auth.Auth;
 	const accounts = yield* Accounts.Accounts;
 	const invites = yield* Invites.Invites;
 	const credits = yield* Credits.Credits;
 	const extraCredits = yield* ExtraCredits.ExtraCredits;
 	const settings = yield* Settings.Settings;
+	const skills = yield* Skills.Skills;
 	const branding = yield* Branding.Branding;
 	const signInProviders = yield* SignInProviders.SignInProviders;
 	const openRouterKey = yield* OpenRouterKey.OpenRouterKey;
@@ -591,6 +612,41 @@ const make = Effect.gen(function* () {
 		if (Option.isSome(email)) yield* mailer.send(Mailer.creditAnswerEmail(email.value, origin, granted)).pipe(Effect.catchTags({ EmailNotSent: logEmailError }));
 	});
 
+	const moderation = makeActorModeration({
+		sql,
+		auth,
+		events: adminEvents,
+		branding,
+		noOne: () => new NoOne(),
+		lastAdmin: (appName) => new LastAdmin({ appName }),
+	});
+	const skillOps = makeSkillOps({ skills, events: adminEvents });
+	const patchOrgSettings = makeOrgSettingsPatch({
+		sql,
+		settings,
+		models,
+		branding,
+		noPrivateEndpoint: () => new NoPrivateEndpoint(),
+		mutators: {
+			settings: settingsPage,
+			updateSettings,
+			setOrgDailyCredits,
+			setPdfReading,
+			setCompactionModel,
+			setTitleModel,
+			setSuggestionsModel,
+			setSuggestionsUseChatModel,
+			setAutoCostTier,
+			setSchedulesEnabled,
+			setMaxSchedulesPerUser,
+			setTimezone,
+			setMaxFileMb,
+			setMaxDocumentMb,
+			setAppName,
+			setTool,
+		},
+	});
+
 	return AdminActions.of({
 		setDailyCredits,
 		grant,
@@ -598,6 +654,7 @@ const make = Effect.gen(function* () {
 		signOut,
 		ban,
 		unban,
+		...moderation,
 		invite,
 		sendInvite,
 		removeInvite,
@@ -631,6 +688,8 @@ const make = Effect.gen(function* () {
 		setTool,
 		testEmail,
 		answer,
+		patchOrgSettings,
+		...skillOps,
 	});
 });
 
