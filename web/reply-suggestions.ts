@@ -42,6 +42,7 @@ export function prefetchReplySuggestions(threadId: string) {
 	void queryClient.prefetchQuery({ queryKey: suggestionsKey(threadId), queryFn: () => apiClient.load(threadId) });
 }
 
+/** Cancels a load on its way too: its suggestions are for an older reply, and `loadCachedSuggestions` takes that as none. */
 export function invalidateReplySuggestions(threadId: string) {
 	queryClient.removeQueries({ queryKey: suggestionsKey(threadId), exact: true });
 }

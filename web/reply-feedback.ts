@@ -44,8 +44,9 @@ export function prefetchReplyFeedback(threadId: string) {
 	void queryClient.prefetchQuery({ queryKey: feedbackKey(threadId), queryFn: () => apiClient.load(threadId) });
 }
 
+/** Marks the votes stale rather than removing them, which would cancel a load on its way and lose every vote in it. */
 export function invalidateReplyFeedback(threadId: string) {
-	queryClient.removeQueries({ queryKey: feedbackKey(threadId), exact: true });
+	void queryClient.invalidateQueries({ queryKey: feedbackKey(threadId), exact: true, refetchType: "none" });
 }
 
 export function clearReplyFeedbackCache() {

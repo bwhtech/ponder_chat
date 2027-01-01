@@ -145,6 +145,24 @@ describe("useReplyFeedback", () => {
 			vi.restoreAllMocks();
 		});
 
+		it("shows the saved votes of a load on its way when a vote fails meanwhile", async () => {
+			const votes = Promise.withResolvers<Response>();
+			vi.stubGlobal(
+				"fetch",
+				vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+					(init?.method ?? "GET") === "GET" ? votes.promise : Promise.resolve(Response.json({ error: "boom" }, { status: 500 })),
+				),
+			);
+			vi.spyOn(toast, "error").mockImplementation(() => {});
+
+			const fb = useReplyFeedback("t1");
+			const loading = fb.load();
+			await fb.toggle("msg-1", "up");
+			votes.resolve(Response.json({ feedback: { "msg-2": "down" } }));
+			await loading;
+			expect([...fb.byMessage.value]).toEqual([["msg-2", "down"]]);
+		});
+
 		it("calls the feedback API endpoints for load, vote, and clear, and reports errors via toast", async () => {
 			const calls: { url: string; method: string; body?: string }[] = [];
 			let failNext = false;
