@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { DOCUMENT_TYPES } from "../../shared/document-types.ts";
 import { AUTO_FAIL, AUTO_FAIL_ERROR, AUTO_NOT_FOUND, AUTO_RETRY_ASK, AUTO_SLOW } from "../../server/rag/fake-rag-max.ts";
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
@@ -47,9 +48,9 @@ test("7. an editor uploads PDFs; they go from Indexing to Ready, and a question 
 	await expect(documents(page).getByRole("button", { name: "Upload", exact: true })).toHaveCount(0);
 	await expect(rows(page)).toHaveCount(0);
 
-	await test.step("a file that is not a PDF, picked from the empty area, shows why", async () => {
+	await test.step("a file of another type, picked from the empty area, shows why", async () => {
 		await choose(page, documents(page).getByRole("button", { name: "Upload files" }), { name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Notes") });
-		await expect(ws.sourcesPanel(page).locator('[data-upload-status="failed"]')).toContainText("“notes.md” can't be read. Upload a PDF.");
+		await expect(ws.sourcesPanel(page).locator('[data-upload-status="failed"]')).toContainText("“notes.md” can't be read. Upload a PDF, Word (.docx) or Excel (.xlsx) file.");
 		await expect(rows(page)).toHaveCount(0);
 	});
 
@@ -509,6 +510,16 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 	const tag = person.id.slice(0, 6);
 	const { id, slug } = await createWorkspace(page, `Ward reports ${tag}`);
 	const pdfId = await uploadReady(page, id, { name: "report.pdf", mimeType: "application/pdf", buffer: textPdf(["Ward report", `Beds and staff, ${tag}`]) });
+	const docxId = await uploadReady(page, id, {
+		name: "agreement.docx",
+		mimeType: DOCUMENT_TYPES.docx,
+		buffer: Buffer.from(`PK\x03\x04/Type /Page /Type /Page agreement ${tag}`),
+	});
+	const xlsxId = await uploadReady(page, id, {
+		name: "rates.xlsx",
+		mimeType: DOCUMENT_TYPES.xlsx,
+		buffer: Buffer.from(`PK\x03\x04 rates ${tag}`),
+	});
 	const asker = await newPerson(browser, db, fake, "opens documents");
 	await share(page, id, [{ userId: asker.person.id, access: "ask" }]);
 	await asker.page.goto(`/?w=${slug}`);
@@ -548,9 +559,34 @@ test("11. a person who can only ask opens a document in the side viewer; a perso
 		await asker.page.setViewportSize({ width: 1280, height: 720 });
 	});
 
-	await test.step("a person outside the workspace gets 404 for the file", async () => {
+	await test.step("a Word or Excel document opens as its rendered pages in the side panel", async () => {
+		await ws.openSources(asker.page);
+		await row(asker.page, "agreement.docx").getByRole("button", { name: "agreement.docx" }).click();
+		await expect(panel.getByRole("heading", { name: "agreement.docx" })).toBeVisible();
+		await expect(panel).toContainText("2 pages");
+		await expect(panel.locator('a[download="agreement.docx"]')).toBeVisible();
+		const firstPage = panel.getByRole("img", { name: "Page 1 of agreement.docx" });
+		await expect(firstPage).toBeVisible();
+		await expect.poll(() => firstPage.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+		await expect(panel.locator('[data-slot="document-page-label"]').first()).toHaveText("Page 1 of 2");
+		await asker.page.getByRole("button", { name: "Back to Sources" }).click();
+
+		await row(asker.page, "rates.xlsx").getByRole("button", { name: "rates.xlsx" }).click();
+		await expect(panel.getByRole("heading", { name: "rates.xlsx" })).toBeVisible();
+		await expect(panel).toContainText("1 page");
+		await expect(panel.locator('a[download="rates.xlsx"]')).toBeVisible();
+		const sheetPage = panel.getByRole("img", { name: "Page 1 of rates.xlsx" });
+		await expect(sheetPage).toBeVisible();
+		await expect.poll(() => sheetPage.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+		await asker.page.keyboard.press("Escape");
+		await expect(panel).toHaveCount(0);
+	});
+
+	await test.step("a person outside the workspace gets 404 for the file and rendered pages", async () => {
 		const outsider = await newPerson(browser, db, fake, "not a member");
 		expect((await outsider.page.request.get(`/api/workspaces/${id}/documents/${pdfId}/file`)).status()).toBe(404);
+		expect((await outsider.page.request.get(`/api/workspaces/${id}/documents/${docxId}/pages/1/image`)).status()).toBe(404);
+		expect((await outsider.page.request.get(`/api/workspaces/${id}/documents/${xlsxId}/pages/1/image`)).status()).toBe(404);
 		await outsider.context.close();
 	});
 
@@ -603,9 +639,10 @@ test("the Sources side panel lists every source with search, and multi-file uplo
 	}
 	await page.goto(`/?w=${slug}`);
 
-	// The page has one row for them, which opens the panel.
+	// The page names the first three, and says how many more there are, which opens them all in the panel.
 	await expect(rows(page)).toHaveCount(0);
-	const browse = documents(page).getByRole("button", { name: /^View all 6 sources/ });
+	await expect(documents(page).locator('[data-slot="document-list"] [data-slot="document-name"]')).toHaveCount(3);
+	const browse = documents(page).getByRole("button", { name: "+3 more" });
 	await expect(browse).toBeVisible();
 	await browse.click();
 
@@ -668,5 +705,5 @@ test("several sources are selected and deleted at once, and Escape leaves select
 	await expect(confirm).toHaveCount(0);
 	await expect(panel.locator('[data-slot="workspace-document"]')).toHaveCount(1);
 	await page.reload();
-	await expect(documents(page).getByRole("button", { name: "View 1 source" })).toBeVisible();
+	await expect(documents(page).getByRole("button", { name: "View sources" })).toBeVisible();
 });

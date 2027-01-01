@@ -6,12 +6,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const stubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
 	const Skeleton = vue.defineComponent({ name: "Skeleton", setup: () => () => vue.h("div", { "data-stub": "Skeleton" }) });
+	const Button = vue.defineComponent({
+		name: "Button",
+		props: { label: { type: String, default: "" } },
+		emits: ["click"],
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "Button", onClick: () => emit("click") }, props.label),
+	});
 	const Response = vue.defineComponent({
 		name: "Response",
 		props: { content: { type: String, default: "" } },
 		setup: (props) => () => vue.h("article", { "data-stub": "Response" }, props.content),
 	});
-	return { Skeleton, Response };
+	return { Skeleton, Button, Response };
 });
 
 type Viewport = { width: number; height: number };
@@ -27,7 +36,7 @@ const pdf = vi.hoisted(() => ({
 	renderHook: null as (() => { promise: Promise<void>; cancel: () => void }) | null,
 }));
 
-vi.mock("frappe-ui", () => ({ Skeleton: stubs.Skeleton }));
+vi.mock("frappe-ui", () => ({ Skeleton: stubs.Skeleton, Button: stubs.Button }));
 vi.mock("frappe-ui-ai-elements", () => ({ Response: stubs.Response }));
 vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
 vi.mock("pdfjs-dist", () => {
@@ -49,6 +58,8 @@ vi.mock("pdfjs-dist", () => {
 	};
 });
 
+import { DOCUMENT_TYPES } from "../../shared/document-types";
+import DocumentPages from "./DocumentPages.vue";
 import PdfPages from "./PdfPages.vue";
 import TableView from "./TableView.vue";
 import TextView from "./TextView.vue";
@@ -290,5 +301,102 @@ describe("PdfPages", () => {
 
 		wrapper.unmount();
 		expect(cancelled).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("DocumentPages", () => {
+	type Watch = (entries: { isIntersecting: boolean; target: Element }[]) => void;
+	let onVisible: Watch | undefined;
+	const observe = vi.fn<(element: Element) => void>();
+
+	const doc = (pages = 2) => ({
+		workspaceId: "w1",
+		documentId: "d1",
+		name: "Agreement.docx",
+		mediaType: DOCUMENT_TYPES.docx,
+		pages,
+		downloadUrl: "/api/workspaces/w1/documents/d1/file",
+	});
+
+	beforeEach(() => {
+		observe.mockReset();
+		onVisible = undefined;
+		vi.stubGlobal(
+			"IntersectionObserver",
+			class {
+				constructor(callback: Watch) {
+					onVisible = callback;
+				}
+				observe(element: Element) {
+					observe(element);
+				}
+				unobserve() {}
+				disconnect() {}
+			},
+		);
+	});
+
+	it("lazily requests page images as they enter view, shows page labels, and clears the skeleton on load", async () => {
+		const wrapper = mount(DocumentPages, { props: { document: doc(2) } });
+		const [first, second] = wrapper.findAll("[data-page]");
+		expect(observe).toHaveBeenCalledTimes(2);
+		expect(first?.find("img").exists()).toBe(false);
+		expect(first?.find("[data-stub=Skeleton]").exists()).toBe(true);
+		expect(first?.get("[data-slot=document-page-label]").text()).toBe("Page 1 of 2");
+		expect(second?.get("[data-slot=document-page-label]").text()).toBe("Page 2 of 2");
+
+		onVisible?.([
+			{ isIntersecting: false, target: second!.element },
+			{ isIntersecting: true, target: first!.element },
+		]);
+		await flushPromises();
+		const img = first!.get("img");
+		expect(img.attributes("src")).toBe("/api/workspaces/w1/documents/d1/pages/1/image");
+		expect(img.attributes("alt")).toBe("Page 1 of Agreement.docx");
+		expect(second?.find("img").exists()).toBe(false);
+
+		Object.defineProperty(img.element, "naturalWidth", { configurable: true, value: 1200 });
+		Object.defineProperty(img.element, "naturalHeight", { configurable: true, value: 800 });
+		await img.trigger("load");
+		expect(first!.find("[data-stub=Skeleton]").exists()).toBe(false);
+		wrapper.unmount();
+	});
+
+	it("caps concurrent page loads to 3 and pumps the next page once one settles", async () => {
+		const wrapper = mount(DocumentPages, { props: { document: doc(5) } });
+		const pageEls = wrapper.findAll("[data-page]");
+		onVisible?.(pageEls.map((page) => ({ isIntersecting: true, target: page.element })));
+		await flushPromises();
+		expect(wrapper.findAll("img")).toHaveLength(3);
+
+		await pageEls[0]!.get("img").trigger("load");
+		expect(wrapper.findAll("img")).toHaveLength(4);
+		await pageEls[1]!.get("img").trigger("load");
+		expect(wrapper.findAll("img")).toHaveLength(5);
+		wrapper.unmount();
+	});
+
+	it("shows a recoverable error with Try again and Download when a page fails to load", async () => {
+		const wrapper = mount(DocumentPages, { props: { document: doc(1) } });
+		const page = wrapper.get("[data-page]");
+		onVisible?.([{ isIntersecting: true, target: page.element }]);
+		await flushPromises();
+
+		await page.get("img").trigger("error");
+		expect(page.get("[data-slot=document-page-error]").text()).toContain("Page 1 could not load.");
+		expect(page.get("a").attributes("download")).toBe("Agreement.docx");
+
+		await page.get("[data-stub=Button]").trigger("click");
+		await flushPromises();
+		expect(page.find("[data-slot=document-page-error]").exists()).toBe(false);
+		expect(page.find("img").exists()).toBe(true);
+		wrapper.unmount();
+	});
+
+	it("shows a download fallback when there are no pages", () => {
+		const wrapper = mount(DocumentPages, { props: { document: doc(0) } });
+		expect(wrapper.text()).toContain("This document could not load.");
+		expect(wrapper.get("a").attributes("download")).toBe("Agreement.docx");
+		wrapper.unmount();
 	});
 });

@@ -36,6 +36,14 @@ describe("the pages a reply names", () => {
 		]);
 	});
 
+	it("knows a Word or Excel file named without its extension", () => {
+		const read = [pages("Leave policy.docx", 2), pages("Budget.xlsx", 1)];
+		expect(named("Leave policy, p. 2. Budget, p. 1.", ...read)).toEqual([
+			["Leave policy.docx", [2]],
+			["Budget.xlsx", [1]],
+		]);
+	});
+
 	it("does not take a longer name for the shorter one inside it", () => {
 		expect(named("Team Notes.pdf, p. 1", pages("Notes.pdf", 1), pages("Team Notes.pdf", 1))).toEqual([["Team Notes.pdf", [1]]]);
 	});

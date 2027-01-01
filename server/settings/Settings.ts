@@ -51,7 +51,7 @@ export type AppSettings = {
 	timezone: string;
 	/** The largest file people can upload, in MB (shared/file-size.ts). */
 	maxFileMb: number;
-	/** The largest PDF a workspace takes, in MB (shared/file-size.ts). */
+	/** The largest document a workspace takes, in MB (shared/file-size.ts). */
 	maxDocumentMb: number;
 };
 

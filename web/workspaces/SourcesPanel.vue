@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { Button, Checkbox } from "frappe-ui";
-import { useFileViewer } from "frappe-ui-ai-elements";
 import { computed, ref, watch } from "vue";
 import { dialog } from "../dialogs";
 import { count } from "../numbers";
-import { closeDocumentDetails, closeFile, viewDocumentDetails, type WorkspaceSourcesRequest } from "../side-panel/panel";
+import { closeDocumentDetails, closeDocumentPages, closeFile, viewDocumentDetails, type WorkspaceSourcesRequest } from "../side-panel/panel";
 import { toast } from "../toasts";
 import DocumentRow from "./DocumentRow.vue";
-import { deleteDocument, documentFile, DOCUMENT_TYPES, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
+import { ACCEPTED_DOCUMENTS, deleteDocument, documentFile, fileSize, retryDocument, sortDocumentsForDisplay, type WorkspaceDocument } from "./documents";
 import { useFileDrop } from "./file-drop";
+import { useOpenDocument } from "./open-document";
 import { dismissFailedUploads, pickedFiles, workspaceUploadQueue } from "./upload";
 
 /**
@@ -24,7 +24,7 @@ const query = ref("");
 const filter = ref<FilterKind>("all");
 const picker = ref<HTMLInputElement>();
 const retrying = ref(new Set<string>());
-const viewFile = useFileViewer();
+const open = useOpenDocument(() => props.request.workspaceId);
 
 const documents = computed(() => props.request.documents());
 const { items: queue, activeCount, dismiss } = workspaceUploadQueue(() => props.request.workspaceId);
@@ -111,11 +111,6 @@ const picked = (event: Event) => void props.request.onUpload(pickedFiles(event))
 const retryFailedUploads = () => void props.request.onUpload(failedUploads.value.map((item) => item.file));
 defineExpose({ pick: () => picker.value?.click(), stopSelecting });
 
-function open(document: WorkspaceDocument) {
-	const file = documentFile(props.request.workspaceId, document);
-	if (!viewFile(file)) window.open(file.url, "_blank", "noopener");
-}
-
 function details(document: WorkspaceDocument, menu: HTMLElement | null) {
 	const current = () => props.request.documents().find((other) => other.id === document.id);
 	viewDocumentDetails({ workspaceId: props.request.workspaceId, document, current, onChanged: replace }, menu);
@@ -150,6 +145,7 @@ function askDelete(document: WorkspaceDocument) {
 async function remove(document: WorkspaceDocument) {
 	await deleteDocument(props.request.workspaceId, document.id);
 	closeFile(documentFile(props.request.workspaceId, document).url);
+	closeDocumentPages(document.id);
 	closeDocumentDetails(document.id);
 	props.request.onChanged(documents.value.filter((other) => other.id !== document.id));
 }
@@ -199,7 +195,7 @@ async function removeAll(chosen: WorkspaceDocument[]) {
 			type="file"
 			class="hidden"
 			multiple
-			:accept="DOCUMENT_TYPES"
+			:accept="ACCEPTED_DOCUMENTS"
 			aria-label="Upload files"
 			data-slot="sources-panel-picker"
 			@change="picked"
@@ -377,7 +373,7 @@ async function removeAll(chosen: WorkspaceDocument[]) {
 			data-slot="sources-panel-drop"
 			aria-hidden="true"
 		>
-			<span class="lucide-upload size-4 shrink-0" aria-hidden="true" />Drop PDFs to upload
+			<span class="lucide-upload size-4 shrink-0" aria-hidden="true" />Drop files to upload
 		</div>
 	</div>
 </template>

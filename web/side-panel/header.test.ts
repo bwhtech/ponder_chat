@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { ref } from "vue";
+import { DOCUMENT_TYPES } from "../../shared/document-types";
 import type { WorkspaceDocument } from "../workspaces/documents";
 import { ARTIFACT_LOOK, panelHeader } from "./header";
 import type { Artifact, PanelItem } from "./panel";
@@ -133,8 +134,93 @@ describe("web/side-panel/header", () => {
 		expect(page).toMatchObject({
 			title: "Handbook.pdf",
 			label: "Page 7 of “Handbook.pdf”",
+			icon: "lucide-file-text",
+			ink: "text-ink-red-6",
 			meta: "Page 7",
 			download: null,
+			inset: true,
+		});
+
+		const wordPage = panelHeader(
+			{
+				type: "page",
+				key: "p2",
+				page: { workspaceId: "w1", sourceId: "s2", sourceName: "Agreement.docx", page: 2, quotes: [] },
+			},
+			null,
+		);
+		expect(wordPage).toMatchObject({ icon: "lucide-file-text", ink: "text-ink-blue-6", meta: "Page 2", inset: true });
+
+		const excelPage = panelHeader(
+			{
+				type: "page",
+				key: "p3",
+				page: { workspaceId: "w1", sourceId: "s3", sourceName: "Rates.xlsx", page: 1, quotes: [] },
+			},
+			null,
+		);
+		expect(excelPage).toMatchObject({ icon: "lucide-file-spreadsheet", ink: "text-ink-green-6", meta: "Page 1", inset: true });
+
+		const excelDetails = panelHeader(
+			{
+				type: "details",
+				key: "det3",
+				details: {
+					workspaceId: "w1",
+					document: { ...doc, name: "Rates.xlsx", mediaType: DOCUMENT_TYPES.xlsx },
+					current: () => doc,
+					onChanged: () => undefined,
+				},
+			},
+			null,
+		);
+		expect(excelDetails).toMatchObject({ icon: "lucide-file-spreadsheet", ink: "text-ink-green-6", meta: "Details" });
+
+		const wordDoc = panelHeader(
+			{
+				type: "document",
+				key: "document:w1:d1",
+				document: {
+					workspaceId: "w1",
+					documentId: "d1",
+					name: "Agreement.docx",
+					mediaType: DOCUMENT_TYPES.docx,
+					pages: 4,
+					downloadUrl: "/api/workspaces/w1/documents/d1/file",
+				},
+			},
+			null,
+		);
+		expect(wordDoc).toMatchObject({
+			title: "Agreement.docx",
+			label: "Agreement.docx",
+			icon: "lucide-file-text",
+			ink: "text-ink-blue-6",
+			meta: "4 pages",
+			download: { url: "/api/workspaces/w1/documents/d1/file", name: "Agreement.docx" },
+			inset: true,
+		});
+
+		const onePageExcel = panelHeader(
+			{
+				type: "document",
+				key: "document:w1:d2",
+				document: {
+					workspaceId: "w1",
+					documentId: "d2",
+					name: "Rates.xlsx",
+					mediaType: DOCUMENT_TYPES.xlsx,
+					pages: 1,
+					downloadUrl: "/api/workspaces/w1/documents/d2/file",
+				},
+			},
+			null,
+		);
+		expect(onePageExcel).toMatchObject({
+			icon: "lucide-file-spreadsheet",
+			ink: "text-ink-green-6",
+			meta: "1 page",
+			download: { url: "/api/workspaces/w1/documents/d2/file", name: "Rates.xlsx" },
 			inset: true,
 		});
 

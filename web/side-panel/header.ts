@@ -1,7 +1,7 @@
 import { slideCount, standaloneDeck } from "../artifacts/slides";
 import { count } from "../numbers";
-import { ARTIFACT_LOOK, FILE_LOOK } from "./look";
-import { fileKind, type Artifact, type PanelItem, type ViewedFile } from "./panel";
+import { ARTIFACT_LOOK, FILE_LOOK, officeLook, sourceLook } from "./look";
+import { fileKind, type Artifact, type DocumentPagesRequest, type PanelItem, type ViewedFile } from "./panel";
 
 /** What the panel's header shows for the item it holds: icon, title, a short detail and the download. */
 export type PanelHeader = {
@@ -20,6 +20,7 @@ export type PanelHeader = {
 export function panelHeader(item: PanelItem | null, rows: number | null): PanelHeader {
 	if (item?.type === "artifact") return artifactHeader(item.artifact.value);
 	if (item?.type === "file") return fileHeader(item.file, rows);
+	if (item?.type === "document") return documentHeader(item.document);
 	if (item?.type === "details") return detailsHeader(item.details.document.name, item.details.document.mediaType);
 	if (item?.type === "sources") return sourcesHeader(item.sources.workspaceName);
 	if (item?.type === "chats") return chatsHeader(item.chats.workspaceName, item.chats.chats().length);
@@ -38,7 +39,7 @@ export function panelHeader(item: PanelItem | null, rows: number | null): PanelH
 		return {
 			title: item.page.sourceName,
 			label: `Page ${item.page.page} of “${item.page.sourceName}”`,
-			...FILE_LOOK.pdf,
+			...sourceLook(item.page.sourceName),
 			meta: `Page ${item.page.page}`,
 			copyLabel: "",
 			download: null,
@@ -77,7 +78,28 @@ function chatsHeader(workspaceName: string, total: number): PanelHeader {
 
 /** A workspace document's Details: its name and its file's icon, and "Details" beside them, so they are not taken for the file. */
 function detailsHeader(name: string, mediaType: string): PanelHeader {
-	return { title: name, label: `Details of “${name}”`, ...FILE_LOOK[fileKind(mediaType, name) ?? "text"], meta: "Details", copyLabel: "", download: null, inset: false };
+	return {
+		title: name,
+		label: `Details of “${name}”`,
+		...(officeLook(name, mediaType) ?? FILE_LOOK[fileKind(mediaType, name) ?? "text"]),
+		meta: "Details",
+		copyLabel: "",
+		download: null,
+		inset: false,
+	};
+}
+
+/** A workspace document shown as its rendered pages (Word, Excel), with its page count and original-file download. */
+function documentHeader(document: DocumentPagesRequest): PanelHeader {
+	return {
+		title: document.name,
+		label: document.name,
+		...sourceLook(document.name, document.mediaType),
+		meta: plural(document.pages, "page"),
+		copyLabel: "",
+		download: { url: document.downloadUrl, name: document.name },
+		inset: true,
+	};
 }
 
 /** For the card in the reply (artifacts/ArtifactPart.vue). */
@@ -124,8 +146,8 @@ function fileHeader(file: ViewedFile, rows: number | null): PanelHeader {
 	};
 }
 
-function plural(count: number, noun: string) {
-	return `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
+function plural(total: number, noun: string) {
+	return `${count(total)} ${noun}${total === 1 ? "" : "s"}`;
 }
 
 function wordCount(text: string) {

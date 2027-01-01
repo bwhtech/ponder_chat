@@ -2,9 +2,21 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
+import { DOCUMENT_TYPES } from "../../shared/document-types";
 import type { WorkspaceDocument } from "../workspaces/documents";
 import { panelStandIn } from "./look";
-import { closePanel, panelItem, viewArtifact, viewCitedPage, viewDocumentDetails, viewFile, viewWorkspaceChats, viewWorkspaceSources, type Artifact } from "./panel";
+import {
+	closePanel,
+	panelItem,
+	viewArtifact,
+	viewCitedPage,
+	viewDocumentDetails,
+	viewDocumentPages,
+	viewFile,
+	viewWorkspaceChats,
+	viewWorkspaceSources,
+	type Artifact,
+} from "./panel";
 
 // frappe-ui ships its TypeScript sources, which the test runner cannot load: stand-ins render their slots.
 const stubs = await vi.hoisted(async () => {
@@ -61,6 +73,7 @@ vi.mock("../artifacts/HtmlView.vue", () => ({ __esModule: true, default: stubs.n
 vi.mock("../artifacts/PresentMode.vue", () => ({ __esModule: true, default: stubs.PresentMode }));
 vi.mock("../artifacts/SlidesView.vue", () => ({ __esModule: true, default: stubs.named("SlidesView") }));
 vi.mock("./PdfPages.vue", () => ({ __esModule: true, default: stubs.named("PdfPages") }));
+vi.mock("./DocumentPages.vue", () => ({ __esModule: true, default: stubs.named("DocumentPages") }));
 vi.mock("./TableView.vue", () => ({ __esModule: true, default: stubs.TableView }));
 vi.mock("./TextView.vue", () => ({ __esModule: true, default: stubs.named("TextView") }));
 vi.mock("../workspaces/DocumentDetails.vue", () => ({ __esModule: true, default: stubs.named("DocumentDetails") }));
@@ -186,6 +199,23 @@ describe("SidePanel", () => {
 		await flushPromises();
 		expect(wrapper.find("[data-stub=SourcesPanel]").exists()).toBe(true);
 
+		viewDocumentPages({
+			workspaceId: "w1",
+			documentId: "d-docx",
+			name: "Agreement.docx",
+			mediaType: DOCUMENT_TYPES.docx,
+			pages: 4,
+			downloadUrl: "/api/workspaces/w1/documents/d-docx/file",
+		});
+		await flushPromises();
+		expect(wrapper.find("[data-stub=DocumentPages]").exists()).toBe(true);
+		expect(wrapper.text()).toContain("4 pages");
+		expect(wrapper.find("a[download='Agreement.docx']").exists()).toBe(true);
+		expect(wrapper.find("a[aria-label='Open in a new tab']").exists()).toBe(false);
+		await wrapper.get("[data-slot=panel-back]").trigger("click");
+		await flushPromises();
+		expect(wrapper.find("[data-stub=SourcesPanel]").exists()).toBe(true);
+
 		chats();
 		await flushPromises();
 		expect(wrapper.find("[data-stub=WorkspaceChatsPanel]").exists()).toBe(true);
@@ -268,6 +298,18 @@ describe("PanelPlaceholder", () => {
 			[sources, "Sources"],
 			[chats, "Your chats"],
 			[() => viewCitedPage({ workspaceId: "w", sourceId: "s", sourceName: "Report", page: 4, quotes: [] }), "Page 4"],
+			[
+				() =>
+					viewDocumentPages({
+						workspaceId: "w",
+						documentId: "d",
+						name: "Rates.xlsx",
+						mediaType: DOCUMENT_TYPES.xlsx,
+						pages: 3,
+						downloadUrl: "/api/workspaces/w/documents/d/file",
+					}),
+				"3 pages",
+			],
 			[() => viewFile({ url: "/t.csv", name: "t.csv", mediaType: "text/csv" }), "t.csv"],
 			[() => viewFile({ url: "/i.png", name: "i.png", mediaType: "image/png" }), "i.png"],
 		];

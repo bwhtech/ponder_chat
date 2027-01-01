@@ -167,6 +167,7 @@ use GET     /api/workspaces/:id/sources/:source/pages/:page/highlight  [middlewa
     GET     /api/workspaces/:id/sources/:source/pages/:page/highlight  [handler]
     GET     /api/workspaces/:id/documents/:doc/log  [handler]
     GET     /api/workspaces/:id/documents/:doc/file  [handler]
+    GET     /api/workspaces/:id/documents/:doc/pages/:page/image  [handler]
     POST    /api/workspaces/:id/documents/:doc/retry  [handler]
     GET     /api/workspaces/:id/connectors  [handler]
 use POST    /api/workspaces/:id/connectors  [middleware]

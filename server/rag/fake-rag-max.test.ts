@@ -47,7 +47,7 @@ describe("the fake RAG Max", () => {
 		expect((await call("POST", "/v1/knowledge-bases/kb/sources", new FormData())).status).toBe(400);
 		const notPdf = await upload("kb", Buffer.from("hello"), "notes.txt");
 		expect(notPdf.status).toBe(400);
-		expect(await json(notPdf)).toMatchObject({ error: { message: "notes.txt is not a PDF." } });
+		expect(await json(notPdf)).toMatchObject({ error: { message: "notes.txt is not a PDF, Word (.docx) or Excel (.xlsx) file." } });
 		for (const path of ["/v1/knowledge-bases/kb/sources/nope", "/v1/knowledge-bases/kb/sources/nope/pages", "/v1/knowledge-bases/kb/sources/nope/pages/1/highlight", "/v1/runs/nope", "/v1/runs/nope/events"]) {
 			expect((await call("GET", path)).status, path).toBe(404);
 		}

@@ -8,7 +8,7 @@ export const MIN_FILE_MB = 1;
 export const MAX_FILE_MB = 30;
 
 /**
- * The largest PDF a workspace takes as a Source, in MB, also set on /admin. RAG Max reads it in
+ * The largest document a workspace takes as a Source, in MB, also set on /admin. RAG Max reads it in
  * parts, so no model call carries the whole file. The top is the largest request Cloudflare's
  * smallest plans pass on; deploy/Caddyfile lets the upload route take that much.
  */

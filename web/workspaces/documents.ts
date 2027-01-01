@@ -1,8 +1,10 @@
 import type { ViewedFile } from "frappe-ui-ai-elements";
+import { DOCUMENT_TYPES } from "../../shared/document-types";
 import { ApiError, client, unwrap } from "../api";
 import { features, overDocumentLimit } from "../features";
 import { isRecord } from "../json";
 import { count } from "../numbers";
+import type { DocumentPagesRequest } from "../side-panel/panel";
 
 /**
  * A workspace's documents (server/workspaces/documents/): the list comes with the workspace
@@ -33,7 +35,9 @@ export type LogEntry = { generation: number; step: LogStep; at: string; detail: 
 export type DocumentLog = { document: WorkspaceDocument; steps: LogEntry[] };
 
 /** The file picker's types: the server decides, and says why it refuses one. */
-export const DOCUMENT_TYPES = "application/pdf,.pdf";
+export const ACCEPTED_DOCUMENTS = Object.entries(DOCUMENT_TYPES)
+	.map(([extension, mediaType]) => `${mediaType},.${extension}`)
+	.join(",");
 
 const param = (workspaceId: string, documentId?: string) => ({ id: encodeURIComponent(workspaceId), doc: encodeURIComponent(documentId ?? "") });
 
@@ -70,6 +74,26 @@ export async function fetchDocumentLog(workspaceId: string, documentId: string):
 export function documentFile(workspaceId: string, document: WorkspaceDocument): ViewedFile {
 	const { id, doc } = param(workspaceId, document.id);
 	return { name: document.name, mediaType: document.mediaType, url: `/api/workspaces/${id}/documents/${doc}/file` };
+}
+
+/** A rendered page image of a workspace document (Word, Excel), for the side viewer. */
+export function documentPageImage(workspaceId: string, documentId: string, page: number) {
+	const { id, doc } = param(workspaceId, documentId);
+	return `/api/workspaces/${id}/documents/${doc}/pages/${page}/image`;
+}
+
+/** Request for the side-panel multi-page viewer when a Word or Excel source is Ready with rendered pages; null otherwise. */
+export function documentPagesRequest(workspaceId: string, document: WorkspaceDocument): DocumentPagesRequest | null {
+	const isOffice = document.mediaType === DOCUMENT_TYPES.docx || document.mediaType === DOCUMENT_TYPES.xlsx || /\.(docx|xlsx)$/i.test(document.name);
+	if (!isOffice || document.status !== "ready" || !document.pages || document.pages < 1) return null;
+	return {
+		workspaceId,
+		documentId: document.id,
+		name: document.name,
+		mediaType: document.mediaType,
+		pages: document.pages,
+		downloadUrl: documentFile(workspaceId, document).url,
+	};
 }
 
 /** The picture of a page that an answer cites (server/workspaces/routes.ts): for everyone who can ask. */
@@ -149,10 +173,10 @@ export function failureCause(error: string | null) {
 	return error?.trim() || null;
 }
 
-/** A PDF's icon, or a text file's. */
+/** The icon of a document's type. */
 export function documentIcon(document: Pick<WorkspaceDocument, "mediaType">) {
-	if (document.mediaType === "application/pdf") return "lucide-file-text";
-	if (document.mediaType === "text/csv" || document.mediaType === "text/tab-separated-values") return "lucide-file-spreadsheet";
+	if (document.mediaType === DOCUMENT_TYPES.pdf || document.mediaType === DOCUMENT_TYPES.docx) return "lucide-file-text";
+	if (document.mediaType === DOCUMENT_TYPES.xlsx || document.mediaType === "text/csv" || document.mediaType === "text/tab-separated-values") return "lucide-file-spreadsheet";
 	if (document.mediaType === "application/json") return "lucide-file-json";
 	return "lucide-file";
 }

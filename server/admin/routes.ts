@@ -540,7 +540,7 @@ export const adminApi = new Hono<Env>()
 		),
 	)
 
-	// The largest chat attachment and the largest workspace PDF, in MB (shared/file-size.ts).
+	// The largest chat attachment and the largest workspace document, in MB (shared/file-size.ts).
 	.put("/settings/max-file-size", body(z.object({ mb: z.number().int().min(MIN_FILE_MB).max(MAX_FILE_MB) })), (c) =>
 		route(
 			c,

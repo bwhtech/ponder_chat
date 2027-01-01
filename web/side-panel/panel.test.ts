@@ -5,6 +5,7 @@ import type { WorkspaceDocument } from "../workspaces/documents";
 import {
 	canView,
 	closeDocumentDetails,
+	closeDocumentPages,
 	closeFile,
 	closePanel,
 	fileKind,
@@ -14,6 +15,7 @@ import {
 	viewArtifact,
 	viewCitedPage,
 	viewDocumentDetails,
+	viewDocumentPages,
 	viewFile,
 	viewInPanel,
 	viewReplySources,
@@ -60,6 +62,8 @@ describe("web/side-panel/panel", () => {
 
 		expect(canView("application/pdf")).toBe(true);
 		expect(canView("application/zip", "archive.zip")).toBe(false);
+		expect(canView("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "agreement.docx")).toBe(false);
+		expect(canView("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "rates.xlsx")).toBe(false);
 	});
 
 	it("opens and closes file, cited page, artifact, and document details items", () => {
@@ -123,6 +127,39 @@ describe("web/side-panel/panel", () => {
 		returnToSources();
 		expect(panelItem.value).toMatchObject({ type: "sources", key: "sources:w1" });
 		expect(panelBack.value).toBeNull();
+
+		// Opening rendered document pages from Sources keeps the return target and returns on delete.
+		const rendered = {
+			workspaceId: "w1",
+			documentId: "d-docx",
+			name: "Agreement.docx",
+			mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+			pages: 4,
+			downloadUrl: "/api/workspaces/w1/documents/d-docx/file",
+		};
+		viewDocumentPages(rendered);
+		expect(panelItem.value).toMatchObject({ type: "document", key: "document:w1:d-docx" });
+		expect(panelBack.value).toMatchObject({ type: "sources", key: "sources:w1" });
+		closeDocumentPages("other");
+		expect(panelItem.value).toMatchObject({ type: "document", key: "document:w1:d-docx" });
+		closeDocumentPages("d-docx");
+		expect(panelItem.value).toMatchObject({ type: "sources", key: "sources:w1" });
+		expect(panelBack.value).toBeNull();
+
+		// Opening rendered pages from Details opened from Sources keeps Sources as the return target.
+		viewDocumentDetails({ workspaceId: "w1", document: doc, current: () => doc, onChanged: () => undefined }, null);
+		viewDocumentPages(rendered);
+		expect(panelBack.value).toMatchObject({ type: "sources", key: "sources:w1" });
+		returnToSources();
+		expect(panelItem.value).toMatchObject({ type: "sources", key: "sources:w1" });
+
+		// Standalone rendered document closes the panel when deleted.
+		closePanel();
+		viewDocumentPages(rendered);
+		expect(panelBack.value).toBeNull();
+		closeDocumentPages("d-docx");
+		expect(panelItem.value).toBeNull();
+
 		returnToSources();
 		viewWorkspaceChats({ workspaceId: "w1", workspaceName: "HQ", shared: false, chats: () => [], onOpen: () => undefined });
 		expect(panelItem.value).toMatchObject({ type: "chats", key: "chats:w1" });
