@@ -99,7 +99,9 @@ describe("ConsentPage.vue", () => {
 		expect(wrapper.text()).toContain("Connect Claude Code");
 		expect(wrapper.text()).toContain("boss@acme.test");
 		expect(wrapper.text()).toContain("Org admin");
-		expect(wrapper.text()).toContain("Returns to this device (127.0.0.1:4321)");
+		expect(wrapper.text()).not.toContain("Returns to this device");
+		expect(wrapper.text()).not.toContain("127.0.0.1:4321");
+		expect(wrapper.text()).toContain("App site · claude.ai");
 		expect(wrapper.text()).toContain("Stay connected");
 		expect(wrapper.text()).toContain("See your name and email");
 		expect(wrapper.text()).toContain("Change roles, ban or sign out users");
@@ -178,5 +180,64 @@ describe("ConsentPage.vue", () => {
 		expect(wrapper.text()).toContain("Start a new connection from the app you are connecting.");
 		expect(wrapper.text()).toContain("Back to");
 		expect(wrapper.find('[data-slot="consent-allow"]').exists()).toBe(false);
+
+		await wrapper.find("button").trigger("click");
+		expect(assign).toHaveBeenCalledWith("/");
+	});
+
+	it("renders remote redirect hosts, non-standard and identity-only scopes, transient retry, and submit errors", async () => {
+		mocks.loadConsentInfo.mockRejectedValueOnce(new Error("503 upstream timeout"));
+		const wrapper = mount(ConsentPage);
+		await flushPromises();
+
+		expect(wrapper.text()).toContain("Could not load connection request");
+		expect(wrapper.text()).toContain("Try again");
+
+		mocks.loadConsentInfo.mockResolvedValueOnce({
+			...ADMIN_INFO,
+			client: { id: "c2", name: "Web Helper", uri: "https://helper.example", redirectUri: "https://app.example/cb" },
+			requestedScopes: ["openid", "custom:read"],
+			principal: { email: "lead@acme.test", name: "Lead", role: "user", adminScope: "team" },
+		});
+		const retryBtn = wrapper.findAll("button").find((b) => b.text() === "Try again");
+		expect(retryBtn).toBeDefined();
+		await retryBtn?.trigger("click");
+		await flushPromises();
+
+		expect(wrapper.text()).toContain("Team admin");
+		expect(wrapper.text()).toContain("Verify your identity");
+		expect(wrapper.text()).toContain("Other permission");
+		expect(wrapper.text()).toContain("Returns to app.example");
+		expect(wrapper.text()).toContain("App site · helper.example");
+		expect(wrapper.get('[data-slot="consent-allow"]').text()).toContain("Continue");
+
+		mocks.submitConsent.mockRejectedValueOnce(new Error("Consent expired"));
+		await wrapper.get('[data-slot="consent-allow"]').trigger("click");
+		await flushPromises();
+		expect(wrapper.text()).toContain("Consent expired");
+	});
+
+	it("handles missing query strings and profile/email-only scopes cleanly", async () => {
+		Object.defineProperty(window, "location", {
+			configurable: true,
+			value: { pathname: "/consent", search: "", origin: "https://chat.acme.test", assign },
+		});
+		const emptyWrapper = mount(ConsentPage);
+		await flushPromises();
+		expect(emptyWrapper.text()).toContain("This connection link no longer works");
+
+		Object.defineProperty(window, "location", {
+			configurable: true,
+			value: { pathname: "/consent", search: "?client_id=c1", origin: "https://chat.acme.test", assign },
+		});
+		mocks.loadConsentInfo.mockResolvedValueOnce({
+			...ADMIN_INFO,
+			client: { id: "c3", name: "Profile App", uri: "not a url", redirectUri: null },
+			requestedScopes: ["profile"],
+		});
+		const profileWrapper = mount(ConsentPage);
+		await flushPromises();
+		expect(profileWrapper.text()).toContain("See your name");
+		expect(profileWrapper.text()).toContain("App site · not a url");
 	});
 });

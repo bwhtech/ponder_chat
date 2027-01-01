@@ -645,4 +645,72 @@ describe("oauth-mcp helpers & real OAuth 2.1 provider flow", () => {
 		);
 		assert.strictEqual(userInfoRevoked.status, 401);
 	});
+
+	it("rejects banned users, ended sessions, malformed tokens at /oauth2/userinfo and handles consent lookup edge cases", async () => {
+		const { auth, userId, cookie } = await createTestOAuthProvider();
+		const mcpAuth = auth as unknown as McpAuthInstance;
+		const client = await registerClient(auth, "Guard Agent");
+
+		// Invalid / empty OAuth queries and cross-user consent revocation fail safely.
+		assert.isNull(await inspectOAuthQuery(mcpAuth, "", "client_id=x"));
+		assert.isNull(await inspectOAuthQuery(mcpAuth, SECRET, ""));
+		assert.isNull(await inspectOAuthQuery(mcpAuth, SECRET, "client_id=x&sig=invalid&exp=9999999999"));
+		assert.isFalse(await revokeUserConsent(mcpAuth, "other-user", "missing-consent"));
+
+		// Unknown opaque token and JWT missing grant_id are rejected at /oauth2/userinfo.
+		const unknownOpaque = await auth.handler(
+			new Request(`${ORIGIN}/api/auth/oauth2/userinfo`, {
+				method: "GET",
+				headers: { Host: "chat.acme.test", Authorization: "Bearer unknown-opaque-token" },
+			}),
+		);
+		assert.strictEqual(unknownOpaque.status, 401);
+
+		const headerB64 = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "at+jwt" })).toString("base64url");
+		const payloadB64 = Buffer.from(JSON.stringify({ sub: userId, azp: client.client_id, scope: "openid" })).toString("base64url");
+		const noGrantJwt = await auth.handler(
+			new Request(`${ORIGIN}/api/auth/oauth2/userinfo`, {
+				method: "GET",
+				headers: { Host: "chat.acme.test", Authorization: `Bearer ${headerB64}.${payloadB64}.sig` },
+			}),
+		);
+		assert.strictEqual(noGrantJwt.status, 401);
+
+		// Mint a non-offline JWT, verify /oauth2/userinfo works, then ban user -> 401, unban & delete session -> 401.
+		const tokenRes = await authorizeAndConsent({ auth, cookie, clientId: client.client_id, scope: "openid email mcp:read" });
+		assert.strictEqual(tokenRes.status, 200);
+		const jwt = tokenRes.body.access_token ?? "";
+		assert.isAbove(jwt.length, 0);
+
+		const ctx = await auth.$context;
+		await ctx.adapter.update({ model: "user", where: [{ field: "id", value: userId }], update: { banned: true, banExpires: new Date(Date.now() + 60_000) } });
+		const bannedRes = await auth.handler(
+			new Request(`${ORIGIN}/api/auth/oauth2/userinfo`, {
+				method: "GET",
+				headers: { Host: "chat.acme.test", Authorization: `Bearer ${jwt}` },
+			}),
+		);
+		assert.strictEqual(bannedRes.status, 401);
+
+		// Unban with expired ban -> allowed again until session ends.
+		await ctx.adapter.update({ model: "user", where: [{ field: "id", value: userId }], update: { banned: true, banExpires: new Date(Date.now() - 60_000) } });
+		const unbannedRes = await auth.handler(
+			new Request(`${ORIGIN}/api/auth/oauth2/userinfo`, {
+				method: "GET",
+				headers: { Host: "chat.acme.test", Authorization: `Bearer ${jwt}` },
+			}),
+		);
+		assert.strictEqual(unbannedRes.status, 200);
+
+		// Deleting the user's session immediately invalidates non-offline_access JWT at /oauth2/userinfo.
+		const sessions = await ctx.adapter.findMany<{ id: string }>({ model: "session", where: [{ field: "userId", value: userId }] });
+		for (const s of sessions) await ctx.adapter.delete({ model: "session", where: [{ field: "id", value: s.id }] });
+		const endedSessionRes = await auth.handler(
+			new Request(`${ORIGIN}/api/auth/oauth2/userinfo`, {
+				method: "GET",
+				headers: { Host: "chat.acme.test", Authorization: `Bearer ${jwt}` },
+			}),
+		);
+		assert.strictEqual(endedSessionRes.status, 401);
+	});
 });

@@ -88,7 +88,7 @@ function isLoopbackHost(host: string): boolean {
 }
 
 const redirectHost = computed(() => hostOf(info.value?.client.redirectUri));
-const redirectIsLoopback = computed(() => isLoopbackHost(redirectHost.value));
+const remoteRedirectHost = computed(() => (redirectHost.value && !isLoopbackHost(redirectHost.value) ? redirectHost.value : ""));
 const clientHost = computed(() => hostOf(info.value?.client.uri));
 
 const writeSummary = computed(() =>
@@ -362,12 +362,9 @@ onMounted(() => {
 								<span class="lucide-lock mt-0.5 size-4 shrink-0 text-ink-gray-5" aria-hidden="true" />
 								<div class="min-w-0 flex-1 space-y-1">
 									<p class="text-pretty">Chat messages, private workspaces, and secret credentials are never shared.</p>
-									<div class="space-y-0.5 text-xs">
-										<div class="flex h-[1lh] items-center">
-											<span class="fui-skeleton block h-3 w-52 animate-pulse rounded bg-surface-gray-4 motion-reduce:animate-none" />
-										</div>
-										<div class="flex h-[1lh] items-center">
-											<span class="fui-skeleton block h-3 w-28 animate-pulse rounded bg-surface-gray-4 motion-reduce:animate-none" />
+									<div class="text-xs leading-4">
+										<div class="flex h-4 items-center">
+											<span class="fui-skeleton block h-3 w-32 animate-pulse rounded bg-surface-gray-4 motion-reduce:animate-none" />
 										</div>
 									</div>
 								</div>
@@ -469,15 +466,9 @@ onMounted(() => {
 								<span data-rail-icon="lock" class="lucide-lock mt-0.5 size-4 shrink-0 text-ink-gray-5" aria-hidden="true" />
 								<div class="min-w-0 flex-1 space-y-1">
 									<p data-rail-text="lock" class="text-pretty">Chat messages, private workspaces, and secret credentials are never shared.</p>
-									<div v-if="redirectHost || clientHost" class="space-y-0.5 text-xs text-ink-gray-6">
-										<p v-if="redirectHost" class="break-words">
-											<template v-if="redirectIsLoopback">
-												Returns to this device (<span class="font-medium text-ink-gray-8">{{ redirectHost }}</span
-												>)
-											</template>
-											<template v-else>
-												Returns to <span class="font-medium text-ink-gray-8">{{ redirectHost }}</span>
-											</template>
+									<div v-if="remoteRedirectHost || clientHost" class="space-y-0.5 text-xs leading-4 text-ink-gray-6">
+										<p v-if="remoteRedirectHost" class="break-words">
+											Returns to <span class="font-medium text-ink-gray-8">{{ remoteRedirectHost }}</span>
 										</p>
 										<p v-if="clientHost" class="break-words">
 											App site · <span class="font-medium text-ink-gray-8">{{ clientHost }}</span>
@@ -549,9 +540,9 @@ onMounted(() => {
 [data-slot="oauth-consent"] .consent-press {
 	transition:
 		transform 120ms var(--ease-out-strong),
-		background-color 150ms ease,
-		border-color 150ms ease,
-		color 150ms ease;
+		background-color 150ms var(--ease-out-strong),
+		border-color 150ms var(--ease-out-strong),
+		color 150ms var(--ease-out-strong);
 }
 
 [data-slot="oauth-consent"] .consent-press:active:not(:disabled) {
