@@ -117,7 +117,20 @@ const ADMINS: Record<string, Teams.AdminScope> = { boss: "org", lead: "team" };
 /** Makes the app's runtime one of stand-ins, with the test's changes to them. */
 function install(stubs: Stubs = {}) {
 	const layer = Layer.mergeAll(
-		stub(Accounts.Accounts, { isAdmin: (id) => Effect.succeed(ADMINS[id] === "org"), ...stubs.accounts }),
+		stub(Accounts.Accounts, {
+			isAdmin: (id) => Effect.succeed(ADMINS[id] === "org"),
+			statusOf: (id) =>
+				Effect.succeed(
+					Option.some({
+						id,
+						email: `${id}@example.invalid`,
+						name: id,
+						role: ADMINS[id] === "org" ? ("admin" as const) : ("user" as const),
+						banned: false,
+					}),
+				),
+			...stubs.accounts,
+		}),
 		stub(Teams.Teams, { adminScope: (id) => Effect.succeed(Option.fromNullishOr(ADMINS[id])), ...stubs.teams }),
 		stub(AdminReports.AdminReports, {
 			summary: Effect.succeed({ pendingRequests: 2, invited: 3 }),
@@ -243,6 +256,16 @@ describe("the admin API", () => {
 		it("tells the admin shell what to show to an org admin and to a team admin", async () => {
 			install();
 			assert.deepStrictEqual(await call("GET", "/me"), { status: 200, body: { scope: "org" } });
+			assert.deepStrictEqual(await call("GET", "/me", undefined, "lead"), { status: 200, body: { scope: "team" } });
+			// A banned org admin is rejected even with a warm browser session via unified Access.
+			install({
+				accounts: {
+					statusOf: (id) => Effect.succeed(Option.some({ id, email: `${id}@example.invalid`, name: id, role: "admin" as const, banned: true })),
+				},
+			});
+			assert.strictEqual((await call("GET", "/summary")).status, 403);
+			assert.strictEqual((await call("GET", "/me")).status, 403);
+			install();
 			assert.deepStrictEqual(await call("GET", "/me", undefined, "lead"), { status: 200, body: { scope: "team" } });
 		});
 

@@ -1,9 +1,11 @@
 import { computed, ref } from "vue";
 import type { DashboardsFeature } from "../shared/dashboards";
+import { CONSENT_PATH } from "../shared/mcp-auth";
 import { client, type Answer } from "./api";
 import { fromBoot } from "./boot";
 import { appName } from "./brand";
 import { newThreadInHistory } from "./new-thread";
+import { hasOAuthSignInQuery, oauthQueryClientPlugin } from "./oauth";
 import { once } from "./once";
 
 /**
@@ -22,7 +24,7 @@ export type Credits = Me["credits"];
 const auth = once(() => Promise.all([import("better-auth/vue"), import("better-auth/client/plugins")]).then(([vue, plugins]) => makeAuthClient(vue, plugins)));
 
 function makeAuthClient({ createAuthClient }: typeof import("better-auth/vue"), { adminClient, emailOTPClient, magicLinkClient }: typeof import("better-auth/client/plugins")) {
-	return createAuthClient({ plugins: [magicLinkClient(), emailOTPClient(), adminClient()] });
+	return createAuthClient({ plugins: [magicLinkClient(), emailOTPClient(), adminClient(), oauthQueryClientPlugin()] });
 }
 
 /** Undefined while loading, null when signed out. */
@@ -70,8 +72,16 @@ export async function refreshCredits() {
 
 /** Sends the email with the link and the code. The page then waits for the code, or for the link to be opened. */
 export async function sendSignInLink(email: string) {
-	const { error } = await (await auth()).signIn.magicLink({ email, callbackURL: "/", errorCallbackURL: "/?sign-in=failed" });
+	const callbackURL = hasOAuthSignInQuery() ? `${CONSENT_PATH}${location.search}` : "/";
+	const { error } = await (await auth()).signIn.magicLink({ email, callbackURL, errorCallbackURL: "/?sign-in=failed" });
 	if (error) throw new Error(error.message ?? "The email could not be sent.");
+}
+
+function oauthRedirectUrl(data: unknown): string | null {
+	if (typeof data !== "object" || data === null) return null;
+	if (!("redirect" in data) || data.redirect !== true) return null;
+	if (!("url" in data) || typeof data.url !== "string" || data.url.length === 0) return null;
+	return data.url;
 }
 
 /**
@@ -81,12 +91,18 @@ export async function sendSignInLink(email: string) {
  */
 export async function signInWithCode(email: string, code: string, stillWanted = () => true) {
 	const authClient = await auth();
-	const { error } = await authClient.signIn.emailOtp({ email, otp: code });
+	const { data, error } = await authClient.signIn.emailOtp({ email, otp: code });
 	if (!stillWanted()) {
 		if (!error) await authClient.signOut().catch(() => undefined);
 		return;
 	}
 	if (error) throw new Error(codeErrors[error.code ?? ""] ?? (error.status === 429 ? TOO_FAST : (error.message ?? "Could not sign in.")));
+	// OAuth sign-in continuation returns { redirect: true, url } directly from Better Auth's oauthProvider hook.
+	const redirectUrl = oauthRedirectUrl(data);
+	if (redirectUrl !== null) {
+		location.assign(redirectUrl);
+		return;
+	}
 	// The code worked, but who is signed in could not be read: say so, rather than stay on this page with no word.
 	if (!(await loadMe())) throw new Error(meError.value ? `${meError.value} Then reload the page.` : "Could not sign in. Reload the page and try again.");
 }

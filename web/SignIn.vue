@@ -5,6 +5,7 @@ import { Alert, Button, FormControl } from "frappe-ui";
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { sendSignInLink, signInWithCode, signInWithMicrosoft } from "./account";
 import { appName } from "./brand";
+import { hasOAuthSignInQuery } from "./oauth";
 import { loadSignInProviders, signInWith } from "./sign-in-providers";
 
 /**
@@ -37,6 +38,7 @@ const LINK_FAILED = "That link has expired or was already used. Ask for a new on
 const MICROSOFT_FAILED = "The Microsoft sign-in did not finish. Try again, or sign in by email.";
 
 const email = ref("");
+const oauthSignIn = hasOAuthSignInQuery();
 const sending = ref(false);
 const sentTo = ref("");
 /** On the way to Microsoft: the button stays busy until the browser leaves the page. */
@@ -139,7 +141,8 @@ function useAnotherEmail() {
 			<div class="flex flex-col items-center gap-3 text-center">
 				<BrandLogo class="mb-1 size-11" />
 				<h1 class="text-4xl-semibold text-ink-gray-9">Sign in to {{ appName }}</h1>
-				<p v-if="signInWith.microsoft && !signInWith.email" class="text-p-base text-ink-gray-6">Use your Microsoft work account.</p>
+				<p v-if="oauthSignIn" class="text-p-base text-ink-gray-6">Sign in to review and approve your app connection.</p>
+				<p v-else-if="signInWith.microsoft && !signInWith.email" class="text-p-base text-ink-gray-6">Use your Microsoft work account.</p>
 				<p v-else-if="signInWith.microsoft" class="text-p-base text-ink-gray-6">Use your Microsoft work account, or get a code and a link by email.</p>
 				<p v-else class="text-p-base text-ink-gray-6">We'll email you a code and a link. No password needed.</p>
 			</div>
@@ -147,7 +150,8 @@ function useAnotherEmail() {
 			<div v-if="sentTo" class="flex flex-col gap-3 rounded-7 border border-outline-gray-2 p-4 text-center">
 				<span class="lucide-mail-check mx-auto size-6 text-ink-gray-6" aria-hidden="true" />
 				<p class="text-p-base text-ink-gray-8">
-					Check your email. We sent a code to <span class="font-medium text-ink-gray-9">{{ sentTo }}</span>.
+					Check your email. We sent a code to <span class="font-medium text-ink-gray-9">{{ sentTo }}</span
+					>.
 				</p>
 				<form class="flex flex-col gap-3" @submit.prevent="checkCode">
 					<FormControl
@@ -183,7 +187,16 @@ function useAnotherEmail() {
 					</div>
 				</template>
 				<form v-if="signInWith.email || !signInWith.microsoft" class="flex flex-col gap-3" @submit.prevent="send">
-					<FormControl v-model="email" type="email" aria-label="Email" size="md" class="[@media(pointer:coarse)]:[&_input]:h-11" placeholder="Email address" autocomplete="email" :autofocus="!signInWith.microsoft" />
+					<FormControl
+						v-model="email"
+						type="email"
+						aria-label="Email"
+						size="md"
+						class="[@media(pointer:coarse)]:[&_input]:h-11"
+						placeholder="Email address"
+						autocomplete="email"
+						:autofocus="!signInWith.microsoft"
+					/>
 					<Button type="submit" :variant="signInWith.microsoft ? 'subtle' : 'solid'" size="md" class="[@media(pointer:coarse)]:h-11" :loading="sending">Email me a link</Button>
 				</form>
 			</div>

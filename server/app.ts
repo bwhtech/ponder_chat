@@ -18,6 +18,8 @@ import { z } from "zod";
 import { ARTIFACT_CDNS } from "../shared/cdns.ts";
 import { adminApi } from "./admin/routes.ts";
 import { connectorsApi, oauthCallback } from "./mcp/routes.ts";
+import { mcpServerHandler } from "./mcp-server/handler.ts";
+import { guardOAuthConsent, oauthApi } from "./oauth/routes.ts";
 import type { SignedInEnv } from "./auth.ts";
 import * as Auth from "./auth/Auth.ts";
 import * as SignInProviders from "./auth/SignInProviders.ts";
@@ -142,10 +144,11 @@ app.use(
 	}),
 );
 
-// The API's files set their own policy (/api/files/:id), and JSON needs none.
+// The API's files set their own policy (/api/files/:id), and JSON/MCP/discovery routes need none.
 app.use("*", async (c, next) => {
 	await next();
-	if (!c.req.path.startsWith("/api/") && !c.res.headers.has("Content-Security-Policy")) c.res.headers.set("Content-Security-Policy", pagePolicy(c.get("frameSrc") ?? "'none'"));
+	if (!c.req.path.startsWith("/api/") && c.req.path !== "/mcp" && !c.req.path.startsWith("/.well-known/") && !c.res.headers.has("Content-Security-Policy"))
+		c.res.headers.set("Content-Security-Policy", pagePolicy(c.get("frameSrc") ?? "'none'"));
 });
 
 // For the uptime checks: the server answers and its database does, within 3 seconds. 503 otherwise.
@@ -164,6 +167,21 @@ app.route("/", internalRoutes);
 
 // The end of a connector's OAuth sign-in (mcp/routes.ts). It reads the session itself.
 app.get("/oauth/mcp/callback", oauthCallback);
+
+// OAuth 2.1 / OIDC / RFC 9728 Protected Resource Metadata discovery for external MCP clients.
+const oauthDiscovery = (c: Context) =>
+	route(
+		c,
+		Auth.Auth.use((auth) => auth.oauthMetadata(c.req.raw)),
+	);
+app.on(["GET", "HEAD"], "/.well-known/oauth-protected-resource", oauthDiscovery);
+app.on(["GET", "HEAD"], "/.well-known/oauth-protected-resource/mcp", oauthDiscovery);
+app.on(["GET", "HEAD"], "/.well-known/oauth-authorization-server", oauthDiscovery);
+app.on(["GET", "HEAD"], "/.well-known/oauth-authorization-server/api/auth", oauthDiscovery);
+app.on(["GET", "HEAD"], "/.well-known/openid-configuration", oauthDiscovery);
+
+// Stateless Streamable HTTP MCP server (server/mcp-server/). Authenticates via OAuth 2.1 Bearer/DPoP tokens.
+app.all("/mcp", mcpServerHandler);
 
 // The organisation's branding (branding/Branding.ts). Before the session check: the sign-in page shows it.
 // Which logos an admin set, and the configured app name (default "Ponder Chat"). Both are cached in memory.
@@ -219,7 +237,8 @@ app.use("/", timing());
 app.use("/api/threads", timing());
 app.use("/api/threads/:id", timing());
 
-// Sign-in (auth.ts): magic links, sessions. Every other /api route needs a signed-in person.
+// Sign-in and OAuth 2.1 provider endpoints (auth/Auth.ts). Every other /api route needs a signed-in person.
+app.post("/api/auth/oauth2/consent", guardOAuthConsent);
 app.on(["GET", "POST"], "/api/auth/*", (c) =>
 	route(
 		c,
@@ -339,6 +358,9 @@ const api = app
 
 	// The admin pages' API (admin/routes.ts). Every route there needs the admin role.
 	.route("/api/admin", adminApi)
+
+	// OAuth 2.1 consent inspection and connected-app revocation (oauth/routes.ts).
+	.route("/api/oauth", oauthApi)
 
 	// Connectors: the MCP servers each person connected (server/mcp/).
 	.route("/api/connectors", connectorsApi)
@@ -734,8 +756,9 @@ const adminPage = serveStatic({ path: join(WEB_BUILD, "admin.html"), precompress
 app.get("/admin", adminPage);
 app.get("/admin/*", adminPage);
 
-// The chat page, with the data its first screen needs (boot-page.ts).
+// The chat page and OAuth consent page, with the data their first screen needs (boot-page.ts).
 app.get("/", bootPage);
+app.get("/consent", bootPage);
 
 // Vite names each file in assets/ by its content, so a browser may keep it for good: a new
 // build has new names. Without this, Cloudflare told browsers to keep them 4 hours, after

@@ -129,6 +129,7 @@ function install(stubs: Stubs = {}) {
 			onboarding: { seen: () => Effect.succeed(["chat", "org", "team"]), dismiss: () => Effect.void },
 			roleOf: () => Effect.succeed("user" as const),
 			isAdmin: () => Effect.succeed(true),
+			statusOf: (id) => Effect.succeed(Option.some({ id, email: `${id}@example.invalid`, name: id, role: "admin" as const, banned: false })),
 		}),
 		stub(AdminActions.AdminActions, { ...stubs.adminActions }),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.none()) }),

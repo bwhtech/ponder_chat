@@ -1,0 +1,163 @@
+// @vitest-environment happy-dom
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConsentInfo } from "./oauth";
+
+const mocks = vi.hoisted(() => ({
+	loadConsentInfo: vi.fn<(q: string) => Promise<ConsentInfo>>(),
+	submitConsent: vi.fn<(input: { accept: boolean; scope?: string; oauthQuery: string }) => Promise<string>>(),
+}));
+
+const stubs = await vi.hoisted(async () => {
+	const vue = await import("vue");
+	const Button = vue.defineComponent({
+		name: "Button",
+		props: { label: { type: String, default: "" }, loading: Boolean, disabled: Boolean },
+		emits: ["click"],
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-label": props.label, disabled: props.disabled, onClick: () => emit("click") }, [props.label, slots.default?.()]),
+	});
+	const Switch = vue.defineComponent({
+		name: "Switch",
+		props: { modelValue: Boolean, disabled: Boolean },
+		emits: ["update:modelValue"],
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h("input", {
+					type: "checkbox",
+					"data-switch": "write",
+					checked: props.modelValue,
+					disabled: props.disabled,
+					onChange: () => emit("update:modelValue", !props.modelValue),
+				}),
+	});
+	const Alert = vue.defineComponent({
+		name: "Alert",
+		props: { title: { type: String, default: "" }, description: { type: String, default: "" } },
+		setup: (props) => () => vue.h("div", { "data-alert": props.title }, `${props.title}: ${props.description}`),
+	});
+	const Badge = vue.defineComponent({
+		name: "Badge",
+		props: { label: { type: String, default: "" } },
+		setup: (props) => () => vue.h("span", { "data-badge": props.label }, props.label),
+	});
+	return { Button, Switch, Alert, Badge };
+});
+
+vi.mock("frappe-ui", () => stubs);
+vi.mock("./BrandLogo.vue", () => ({ default: { template: "<div data-logo />" } }));
+vi.mock("./oauth", () => ({
+	extractConsentQuery: (search: string) => (search.startsWith("?") ? search.slice(1) : search),
+	loadConsentInfo: (q: string) => mocks.loadConsentInfo(q),
+	submitConsent: (input: { accept: boolean; scope?: string; oauthQuery: string }) => mocks.submitConsent(input),
+}));
+
+import ConsentPage from "./ConsentPage.vue";
+
+const ADMIN_INFO: ConsentInfo = {
+	client: { id: "c1", name: "Claude Code", uri: "https://claude.ai", redirectUri: "http://127.0.0.1:4321/cb" },
+	requestedScopes: ["openid", "offline_access", "mcp:read", "mcp:write"],
+	appName: "Acme AI",
+	mcpUrl: "https://chat.acme.test/mcp",
+	principal: { email: "boss@acme.test", name: "Boss", role: "admin", adminScope: "org" },
+	canApprove: true,
+	reason: null,
+};
+
+describe("ConsentPage.vue", () => {
+	const assign = vi.fn();
+
+	beforeEach(() => {
+		mocks.loadConsentInfo.mockReset();
+		mocks.submitConsent.mockReset();
+		assign.mockReset();
+		Object.defineProperty(window, "location", {
+			configurable: true,
+			value: {
+				pathname: "/consent",
+				search: "?client_id=c1&sig=abc&exp=9999999999",
+				origin: "https://chat.acme.test",
+				assign,
+			},
+		});
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("renders client details, lets org admin downgrade to read-only, and redirects on allow", async () => {
+		mocks.loadConsentInfo.mockResolvedValue(ADMIN_INFO);
+		mocks.submitConsent.mockResolvedValue("http://127.0.0.1:4321/cb?code=xyz");
+
+		const wrapper = mount(ConsentPage);
+		await flushPromises();
+
+		expect(wrapper.text()).toContain("Authorize Claude Code");
+		expect(wrapper.text()).toContain("boss@acme.test");
+		expect(wrapper.text()).toContain("Org admin");
+		expect(wrapper.text()).toContain("127.0.0.1:4321");
+		expect(wrapper.text()).toContain("Stay connected");
+		expect(wrapper.text()).toContain("Verify your identity");
+		expect(wrapper.text()).toContain("ban or sign out users");
+		expect(wrapper.text()).toContain("Chat messages, private workspaces, and secret credentials are never shared.");
+
+		// Toggle write access off -> only read scopes submitted.
+		await wrapper.get('input[data-switch="write"]').trigger("change");
+		await wrapper.get('button[data-label="Allow access"]').trigger("click");
+		await flushPromises();
+
+		expect(mocks.submitConsent).toHaveBeenCalledWith({
+			accept: true,
+			scope: "openid offline_access mcp:read",
+			oauthQuery: "client_id=c1&sig=abc&exp=9999999999",
+		});
+		expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4321/cb?code=xyz");
+	});
+
+	it("accepts full requested scopes by omitting scope when write access stays enabled", async () => {
+		mocks.loadConsentInfo.mockResolvedValue(ADMIN_INFO);
+		mocks.submitConsent.mockResolvedValue("http://127.0.0.1:4321/cb?code=full");
+
+		const wrapper = mount(ConsentPage);
+		await flushPromises();
+
+		await wrapper.get('button[data-label="Allow access"]').trigger("click");
+		await flushPromises();
+
+		expect(mocks.submitConsent).toHaveBeenCalledWith({
+			accept: true,
+			scope: undefined,
+			oauthQuery: "client_id=c1&sig=abc&exp=9999999999",
+		});
+		expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4321/cb?code=full");
+	});
+
+	it("disables Allow and shows permission alert for non-admins while keeping Cancel working", async () => {
+		mocks.loadConsentInfo.mockResolvedValue({
+			...ADMIN_INFO,
+			principal: { email: "may@acme.test", name: "May", role: "user", adminScope: null },
+			canApprove: false,
+			reason: "MCP access is currently available only to Acme AI organisation admins.",
+		});
+		mocks.submitConsent.mockResolvedValue("http://127.0.0.1:4321/cb?error=access_denied");
+
+		const wrapper = mount(ConsentPage);
+		await flushPromises();
+
+		expect(wrapper.text()).toContain("MCP access is currently available only to Acme AI organisation admins.");
+		expect((wrapper.get('button[data-label="Allow access"]').element as HTMLButtonElement).disabled).toBe(true);
+
+		await wrapper.get('button[data-label="Cancel"]').trigger("click");
+		await flushPromises();
+		expect(mocks.submitConsent).toHaveBeenCalledWith({
+			accept: false,
+			scope: undefined,
+			oauthQuery: "client_id=c1&sig=abc&exp=9999999999",
+		});
+		expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4321/cb?error=access_denied");
+	});
+});
