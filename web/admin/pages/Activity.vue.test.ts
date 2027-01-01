@@ -36,17 +36,26 @@ const kit = vi.hoisted(() => {
 			defineComponent({
 				name,
 				inheritAttrs: false,
-				setup: (_, { attrs, slots }) => () => {
-					const given = both(attrs);
-					seen.set(name, given);
-					return render(given, slots);
-				},
+				setup:
+					(_, { attrs, slots }) =>
+					() => {
+						const given = both(attrs);
+						seen.set(name, given);
+						return render(given, slots);
+					},
 			});
 		const generic = (name: string) =>
 			component(name, (attrs, slots) =>
 				h(
 					"div",
-					{ ...data(attrs), class: attrs.class, "data-stub": name, "data-route": text(attrs.route), "aria-label": text(attrs["aria-label"]), onClick: (event: Event) => invoke(attrs.onClick, event) },
+					{
+						...data(attrs),
+						class: attrs.class,
+						"data-stub": name,
+						"data-route": text(attrs.route),
+						"aria-label": text(attrs["aria-label"]),
+						onClick: (event: Event) => invoke(attrs.onClick, event),
+					},
 					[...texts(attrs), ...list(attrs.items).map((item) => h("span", { "data-item": "" }, text(item.label))), ...all(slots)],
 				),
 			);
@@ -111,7 +120,13 @@ const kit = vi.hoisted(() => {
 				action ? h("button", { "data-action": "primary", onClick: () => invoke(action.onClick) }, text(action.label)) : null,
 			]);
 		});
-		const ListRows = component("ListRows", (attrs, slots) => h("div", { "data-stub": "ListRows" }, list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? [])));
+		const ListRows = component("ListRows", (attrs, slots) =>
+			h(
+				"div",
+				{ "data-stub": "ListRows" },
+				list(attrs.items).flatMap((item) => slots.default?.({ item }) ?? []),
+			),
+		);
 		return {
 			generic,
 			input,
@@ -206,8 +221,6 @@ const button = (w: VueWrapper, label: string) => {
 };
 /** A prop the page last gave the stub `name`. */
 const attr = (name: string, key: string): unknown => kit.seen.get(name)?.[key];
-/** Emits `event` from the stub `name`, as the real component would. */
-const emit = (name: string, event: string, ...args: unknown[]): unknown => kit.invoke(attr(name, `on${event[0]?.toUpperCase() ?? ""}${event.slice(1)}`), ...args);
 let wrapper: VueWrapper | undefined;
 function open() {
 	wrapper = mount(Activity, { global: { components: { RouterLink: RouterLinkStub } } });

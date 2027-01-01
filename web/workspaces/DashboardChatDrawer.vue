@@ -32,12 +32,16 @@ const emit = defineEmits<{ close: [] }>();
 // The side panel's code, the same chunk as the shell's: it loads the first time the chat opens something.
 const SidePanel = defineAsyncComponent(() => import("../side-panel/SidePanel.vue"));
 
+type ReadyThread = { kind: "new"; id: string } | { kind: "loaded"; id: string; messages: UIMessage[]; running: boolean; failed: boolean };
+type DrawerThread = ReadyThread | { kind: "opening"; previous: ReadyThread };
+
 const newThreadId = () => crypto.randomUUID().slice(0, 8);
-const threadId = ref(newThreadId());
-const initialMessages = shallowRef<UIMessage[]>([]);
-const running = ref(false);
-const failed = ref(false);
-const opening = ref(false);
+const threadState = shallowRef<DrawerThread>({ kind: "new", id: newThreadId() });
+const threadId = computed(() => (threadState.value.kind === "opening" ? threadState.value.previous.id : threadState.value.id));
+const initialMessages = computed(() => (threadState.value.kind === "loaded" ? threadState.value.messages : []));
+const running = computed(() => threadState.value.kind === "loaded" && threadState.value.running);
+const failed = computed(() => threadState.value.kind === "loaded" && threadState.value.failed);
+const opening = computed(() => threadState.value.kind === "opening");
 
 const context = computed<DashboardContextInput>(() => {
 	const path = contextPath(props.currentPath);
@@ -53,11 +57,7 @@ const title = computed(() => chats.value.find((chat) => chat.id === threadId.val
 function startNew() {
 	asked++;
 	closePanel();
-	opening.value = false;
-	threadId.value = newThreadId();
-	initialMessages.value = [];
-	running.value = false;
-	failed.value = false;
+	threadState.value = { kind: "new", id: newThreadId() };
 }
 
 // Each pick takes a number: a slower answer for a chat no longer wanted is dropped.
@@ -65,16 +65,16 @@ let asked = 0;
 async function pick(id: string) {
 	if (id === threadId.value) return;
 	const mine = ++asked;
+	const previous: ReadyThread = threadState.value.kind === "opening" ? threadState.value.previous : threadState.value;
 	closePanel();
-	opening.value = true;
+	threadState.value = { kind: "opening", previous };
 	const thread = await threadForDrawer(id);
 	if (mine !== asked) return;
-	opening.value = false;
-	if (!thread) return void toast.error("That chat could not load.");
-	threadId.value = id;
-	initialMessages.value = thread.messages;
-	running.value = thread.running;
-	failed.value = Boolean(thread.failed);
+	if (!thread) {
+		threadState.value = previous;
+		return void toast.error("That chat could not load.");
+	}
+	threadState.value = { kind: "loaded", id, messages: thread.messages, running: thread.running, failed: Boolean(thread.failed) };
 }
 
 const chatMenu = computed(() => [

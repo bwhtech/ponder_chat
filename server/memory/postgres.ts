@@ -11,7 +11,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as PonderConfig from "../config.ts";
 import { problem, recoverAll } from "./errors.ts";
-import { KINDS, makeLlmExtractor, quotedIn, type Decision, type ExistingMemory, type Extractor, type MemoryKind, type Operation } from "./extract.ts";
+import { KINDS, makeLlmExtractor, quotedIn, type ExistingMemory, type Extractor, type MemoryKind, type Operation } from "./extract.ts";
 import { makePgvectorIndex, type IndexError, type PgvectorIndex, type SearchOptions } from "./pgvector-index.ts";
 import { saveLog, type AppliedOperation, type MemorySave } from "./save-log.ts";
 import type { IndexedMemory, IndexEntry, MemoryAdapter, MemoryFact, MemoryIndex, MemoryScope, MemorySnapshot, MemoryTurn, RecallResult, SaveReceipt } from "./types.ts";

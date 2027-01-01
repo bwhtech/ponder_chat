@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { h, nextTick } from "vue";
 import SidebarHeaderControls from "./SidebarHeaderControls.vue";
 import { setSidebarCollapsed, sidebarCollapsed, sidebarToggleCount } from "./sidebar";

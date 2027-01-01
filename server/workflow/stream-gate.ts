@@ -39,7 +39,7 @@ export async function closeRunStream<T>(runId: string, close: () => Promise<T>):
 	}
 	closedRuns.add(runId);
 	for (let set = inFlightWrites.get(runId); set && set.size > 0; set = inFlightWrites.get(runId)) {
-		await Promise.allSettled([...set]);
+		await Promise.allSettled(set);
 	}
 	return close();
 }

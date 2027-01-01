@@ -82,14 +82,14 @@ export class SessionCache<Session> {
 	evictSession(sessionId: string) {
 		const keys = this.bySessionId.get(sessionId);
 		if (!keys) return;
-		for (const key of [...keys]) this.evictKey(key);
+		for (const key of Array.from(keys)) this.evictKey(key);
 	}
 
 	/** Evicts every cached session belonging to `userId`. */
 	evictUser(userId: string) {
 		const keys = this.byUser.get(userId);
 		if (!keys) return;
-		for (const key of [...keys]) this.evictKey(key);
+		for (const key of Array.from(keys)) this.evictKey(key);
 	}
 
 	/** Clears every cached session (fallback for global provider changes or unknown mutations). */

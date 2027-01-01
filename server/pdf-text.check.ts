@@ -4,15 +4,13 @@
  * Run: npx tsx server/pdf-text.check.ts
  */
 import assert from "node:assert/strict";
-import * as Effect from "effect/Effect";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import { pagesPdf, slowPdf, textPdf } from "../e2e/pdfs.ts";
 import * as PdfText from "./pdf-text.ts";
 
 // The service on a runtime of its own: one set of reading slots for every check.
 const runtime = ManagedRuntime.make(PdfText.layer);
-const extractPdfText = (data: Buffer, timeoutMs?: number) =>
-	runtime.runPromise(PdfText.PdfText.use((pdf) => pdf.extract(data, timeoutMs)));
+const extractPdfText = (data: Buffer, timeoutMs?: number) => runtime.runPromise(PdfText.PdfText.use((pdf) => pdf.extract(data, timeoutMs)));
 
 let failed = 0;
 
@@ -59,7 +57,10 @@ await check("two PDFs are read at once, and the others wait", async () => {
 	const start = performance.now();
 	const ends = await Promise.all(Array.from({ length: 6 }, () => extractPdfText(SLOW, 500).catch(() => performance.now() - start)));
 	// Three pairs, each stopped after half a second.
-	assert.deepEqual(ends.map((end) => Math.round(Number(end) / 500)), [1, 1, 2, 2, 3, 3]);
+	assert.deepEqual(
+		ends.map((end) => Math.round(Number(end) / 500)),
+		[1, 1, 2, 2, 3, 3],
+	);
 });
 
 await check("a usual PDF is still read after the slow ones", async () => {

@@ -160,7 +160,10 @@ const make = (overrideEndpoint?: SmtpEndpoint) =>
 		const secrets = yield* Secrets.Secrets;
 		const config = yield* PonderConfig.PonderConfig;
 		const branding = yield* Branding.Branding;
-		const cached = yield* Ref.make(Option.none<{ smtp: Option.Option<SmtpConfig>; at: number }>());
+		const cached = yield* Ref.make<{ version: number; entry: Option.Option<{ smtp: Option.Option<SmtpConfig>; at: number }> }>({
+			version: 0,
+			entry: Option.none(),
+		});
 		const cloudflareFrom = Option.match(config.email, { onNone: () => null, onSome: (email) => email.from });
 
 		const migrate = Effect.gen(function* () {
@@ -202,8 +205,7 @@ const make = (overrideEndpoint?: SmtpEndpoint) =>
 			secrets.unseal(SEAL_CONTEXT, sealed).pipe(
 				Effect.map(Option.some),
 				Effect.catchTags({
-					UnreadableSecret: (error) =>
-						Effect.as(Effect.logError("email: saved SMTP password can't be decrypted:", error.message), Option.none<string>()),
+					UnreadableSecret: (error) => Effect.as(Effect.logError("email: saved SMTP password can't be decrypted:", error.message), Option.none<string>()),
 				}),
 			);
 
@@ -211,27 +213,26 @@ const make = (overrideEndpoint?: SmtpEndpoint) =>
 			const row = yield* readRow;
 			if (Option.isNone(row)) return Option.none<SmtpConfig>();
 			const password = yield* unsealSaved(row.value.password);
-			return Option.map(
-				password,
-				(decrypted): SmtpConfig => ({
-					provider: row.value.provider,
-					host: row.value.host,
-					port: row.value.port,
-					tls: row.value.tls,
-					fromEmail: row.value.from_email,
-					username: row.value.username,
-					password: decrypted,
-					senderName: row.value.sender_name,
-				}),
-			);
+			return Option.map(password, (decrypted): SmtpConfig => ({
+				provider: row.value.provider,
+				host: row.value.host,
+				port: row.value.port,
+				tls: row.value.tls,
+				fromEmail: row.value.from_email,
+				username: row.value.username,
+				password: decrypted,
+				senderName: row.value.sender_name,
+			}));
 		});
 
 		const smtp = Effect.gen(function* () {
 			const now = yield* Clock.currentTimeMillis;
-			const known = yield* Ref.get(cached);
-			if (Option.isSome(known) && now - known.value.at < CACHE_MS) return known.value.smtp;
+			const state = yield* Ref.get(cached);
+			if (Option.isSome(state.entry) && now - state.entry.value.at < CACHE_MS) return state.entry.value.smtp;
 			const loaded = yield* loadSmtp;
-			yield* Ref.set(cached, Option.some({ smtp: loaded, at: yield* Clock.currentTimeMillis }));
+			const at = yield* Clock.currentTimeMillis;
+			// Only write if no saveSmtp/removeSmtp invalidated the cache while loadSmtp was in flight.
+			yield* Ref.update(cached, (current) => (current.version === state.version ? { version: current.version, entry: Option.some({ smtp: loaded, at }) } : current));
 			return loaded;
 		});
 
@@ -245,10 +246,7 @@ const make = (overrideEndpoint?: SmtpEndpoint) =>
 					defaultSenderName,
 				} satisfies EmailStatus;
 			}
-			const readable = yield* secrets.unseal(SEAL_CONTEXT, row.value.password).pipe(
-				Effect.as(true),
-				Effect.catchTags({ UnreadableSecret: () => Effect.succeed(false) }),
-			);
+			const readable = yield* secrets.unseal(SEAL_CONTEXT, row.value.password).pipe(Effect.as(true), Effect.catchTags({ UnreadableSecret: () => Effect.succeed(false) }));
 			return {
 				source: readable ? "smtp" : cloudflareFrom ? "cloudflare" : "none",
 				smtp: {
@@ -284,7 +282,7 @@ const make = (overrideEndpoint?: SmtpEndpoint) =>
 			const fromEmail = input.fromEmail.trim().toLowerCase();
 			if (!EMAIL_FORMAT.test(fromEmail)) return yield* new InvalidEmailSettings({ problem: "from-email", provider });
 
-			const username = provider === "custom" ? (input.username?.trim() || fromEmail) : fromEmail;
+			const username = provider === "custom" ? input.username?.trim() || fromEmail : fromEmail;
 			if (!username || /[\r\n]/.test(username)) return yield* new InvalidEmailSettings({ problem: "username", provider });
 
 			const senderName = (input.senderName ?? "").replace(/[\r\n]+/g, " ").trim();
@@ -332,14 +330,16 @@ const make = (overrideEndpoint?: SmtpEndpoint) =>
 				on conflict (id) do update set provider = excluded.provider, host = excluded.host, port = excluded.port,
 					tls = excluded.tls, from_email = excluded.from_email, username = excluded.username, password = excluded.password,
 					sender_name = excluded.sender_name, updated_by = excluded.updated_by, updated_at = now()`;
-			yield* Ref.set(cached, Option.some({ smtp: Option.some(resolved), at: yield* Clock.currentTimeMillis }));
+			const at = yield* Clock.currentTimeMillis;
+			yield* Ref.update(cached, (current) => ({ version: current.version + 1, entry: Option.some({ smtp: Option.some(resolved), at }) }));
 			return yield* status;
 		});
 
 		const removeSmtp = Effect.gen(function* () {
 			const rows = yield* sql<{ provider: EmailProvider; from_email: string }>`
 				delete from email_settings where id = 1 returning provider, from_email`;
-			yield* Ref.set(cached, Option.some({ smtp: Option.none(), at: yield* Clock.currentTimeMillis }));
+			const at = yield* Clock.currentTimeMillis;
+			yield* Ref.update(cached, (current) => ({ version: current.version + 1, entry: Option.some({ smtp: Option.none(), at }) }));
 			const removed = rows[0] ? Option.some({ provider: rows[0].provider, fromEmail: rows[0].from_email }) : Option.none();
 			return { removed, status: yield* status };
 		}).pipe(Effect.withSpan("EmailSettings.removeSmtp"));

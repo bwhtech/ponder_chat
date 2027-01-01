@@ -38,7 +38,7 @@ export class CoalescingWriter {
 		const key = delta && `${delta.type}:${delta.id}`;
 		if (!delta || !key || !this.started.has(key)) {
 			if (key) this.started.add(key);
-			this.flush();
+			void this.flush();
 			return this.send(part);
 		}
 		if (this.pending && sameDelta(this.pending, delta)) {

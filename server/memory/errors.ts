@@ -1,10 +1,11 @@
-import { APICallError } from "ai";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { isSqlError } from "effect/sql/SqlError";
 import { sqlMessage } from "../runtime/Database.ts";
+
+export { EmbeddingFailed, EmbeddingTimedOut, statusOf } from "../openrouter/embeddings.ts";
 
 /**
  * Memory's failures. Each names the model and, when it answered, its HTTP status: never
@@ -33,31 +34,6 @@ export class MemoryWriterFailed extends Schema.TaggedError<MemoryWriterFailed>()
 	override get message() {
 		return `Memory writer (${this.model}) failed${this.status === undefined ? "" : ` (HTTP ${this.status})`}`;
 	}
-}
-
-/** The embeddings for the search index (pgvector-index.ts) could not be made. */
-export class EmbeddingFailed extends Schema.TaggedError<EmbeddingFailed>()("EmbeddingFailed", {
-	model: Schema.String,
-	status: Schema.optional(Schema.Number),
-	cause: Schema.optional(Schema.Defect()),
-}) {
-	override get message() {
-		return `Embeddings (${this.model}) failed${this.status === undefined ? "" : ` (HTTP ${this.status})`}`;
-	}
-}
-
-/** An embedding call that did not end in time: the request was aborted. */
-export class EmbeddingTimedOut extends Schema.TaggedError<EmbeddingTimedOut>()("EmbeddingTimedOut", {
-	model: Schema.String,
-}) {
-	override get message() {
-		return `Embeddings (${this.model}) timed out`;
-	}
-}
-
-/** The HTTP status of a failed AI SDK call, when the provider answered. */
-export function statusOf(error: unknown): number | undefined {
-	return APICallError.isInstance(error) ? error.statusCode : undefined;
 }
 
 /**

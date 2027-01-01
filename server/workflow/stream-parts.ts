@@ -35,7 +35,21 @@ export function storedPart(part: TextStreamPart<ToolSet>): ModelCallStreamPart |
 			} as ModelCallStreamPart;
 		case "file":
 			return { type: "file", file: { mediaType: part.file.mediaType, base64: part.file.base64 } } as ModelCallStreamPart;
-		default:
+		case "abort":
+		case "custom":
+		case "error":
+		case "finish":
+		case "finish-step":
+		case "raw":
+		case "reasoning-file":
+		case "start":
+		case "start-step":
+		case "tool-approval-request":
+		case "tool-approval-response":
+		case "tool-error":
+		case "tool-input-end":
+		case "tool-output-denied":
+		case "tool-result":
 			return undefined;
 	}
 }

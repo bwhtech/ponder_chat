@@ -618,7 +618,7 @@ describe.skipIf(!base)("Sign in with Microsoft", () => {
 
 					// Signing in User B must NOT emit a global invalidation or wipe User A's cached session.
 					const { jar: jarB } = yield* signIn(userB);
-					assert.isFalse(events.some((event) => event.all === true));
+					assert.isFalse(events.some((event) => event.kind === "all"));
 					const sessionB = Option.getOrThrow(yield* auth.session(cookieHeaders(jarB)));
 					// Delete User A's row directly in Postgres to prove User A is still served from SessionCache.
 					yield* sql`delete from sessions where id = ${sessionA.session.id}`;
@@ -630,7 +630,7 @@ describe.skipIf(!base)("Sign in with Microsoft", () => {
 					events.length = 0;
 					const signedOut = yield* request(jarA2, "/api/auth/sign-out", { method: "POST" });
 					assert.strictEqual(signedOut.status, 200);
-					assert.isTrue(events.some((event) => event.sessionId === sessionA2.session.id));
+					assert.isTrue(events.some((event) => event.kind === "session" && event.sessionId === sessionA2.session.id));
 					assert.isTrue(Option.isNone(yield* auth.session(cookieHeaders(jarA2))));
 					// Promote User A to admin (via DB) and ban User B via Better Auth: User B is evicted immediately with userId event.
 					const { jar: adminJar } = yield* signIn(userA);
@@ -639,7 +639,7 @@ describe.skipIf(!base)("Sign in with Microsoft", () => {
 					events.length = 0;
 					const banned = yield* request(adminJar, "/api/auth/admin/ban-user", { method: "POST", body: { userId: sessionB.user.id } });
 					assert.strictEqual(banned.status, 200);
-					assert.isTrue(events.some((event) => event.userId === sessionB.user.id));
+					assert.isTrue(events.some((event) => event.kind === "user" && event.userId === sessionB.user.id));
 					assert.isTrue(Option.isNone(yield* auth.session(cookieHeaders(jarB))));
 				} finally {
 					off?.();

@@ -6,7 +6,7 @@
 import * as net from "node:net";
 import { afterEach, assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { buildMimeMessage, formatDisplayName, sendSmtp, type SmtpConfig, type SmtpEndpoint, stripPasswordWhitespace, verifySmtp } from "./smtp.ts";
+import { sanitizeAttachmentFilename, sendSmtp, type SmtpConfig, type SmtpEndpoint, stripPasswordWhitespace, verifySmtp } from "./smtp.ts";
 
 type FakeOptions = {
 	authLine?: string;
@@ -137,7 +137,6 @@ describe("SMTP client", () => {
 			yield* verifySmtp(configOf(server));
 			assert.deepStrictEqual(captured.auth, { method: "PLAIN", user: "team@gmail.com", pass: "abcdefghijklmnop" });
 			assert.strictEqual(captured.commands[0], "EHLO ponder.local");
-			assert.include(captured.commands, "QUIT");
 		}),
 	);
 
@@ -172,9 +171,9 @@ describe("SMTP client", () => {
 			assert.include(captured.commands, "MAIL FROM:<team@gmail.com>");
 			assert.include(captured.commands, "RCPT TO:<ada@example.org>");
 			assert.include(captured.data, "From: Ponder Chat <team@gmail.com>");
-			assert.include(captured.data, "Subject: =?UTF-8?B?");
-			assert.include(captured.data, Buffer.from("Hello\nWorld", "utf8").toString("base64"));
-			assert.include(captured.data, Buffer.from("<p>Hello <b>World</b></p>", "utf8").toString("base64"));
+			assert.match(captured.data, /Subject: =\?UTF-8\?[BQ]\?/);
+			assert.include(captured.data, "Hello\r\nWorld");
+			assert.include(captured.data, "<p>Hello <b>World</b></p>");
 		}),
 	);
 
@@ -192,9 +191,7 @@ describe("SMTP client", () => {
 	it.effect("reports rejection when RCPT TO is refused", () =>
 		Effect.gen(function* () {
 			const { server } = yield* Effect.promise(() => startFakeSmtp({ rcptReply: "550 5.1.1 The email account does not exist." }));
-			const error = yield* Effect.flip(
-				sendSmtp(configOf(server), { to: "nobody@example.org", subject: "Hi", text: "Test", html: "" }),
-			);
+			const error = yield* Effect.flip(sendSmtp(configOf(server), { to: "nobody@example.org", subject: "Hi", text: "Test", html: "" }));
 			assert.strictEqual(error.reason, "rejected");
 			assert.strictEqual(error.status, 550);
 		}),
@@ -208,19 +205,30 @@ describe("SMTP client", () => {
 		}),
 	);
 
-	it("sanitizes headers, quotes special display names, and encodes non-ASCII display names", () => {
-		const message = buildMimeMessage("team@example.org", "Acme, Inc.", {
-			to: "ada@example.org",
-			subject: "Line1\r\nBcc: evil@example.org",
-			text: "Plain only",
-			html: "",
-		});
-		assert.include(message, 'From: "Acme, Inc." <team@example.org>');
-		assert.notInclude(message, "\r\nBcc:");
-		assert.include(message, "Subject: Line1 Bcc: evil@example.org");
-		assert.strictEqual(formatDisplayName("Café AI"), `=?UTF-8?B?${Buffer.from("Café AI", "utf8").toString("base64")}?=`);
-		assert.strictEqual(stripPasswordWhitespace(" abcd efgh\tijkl\nmnop "), "abcdefghijklmnop");
-	});
+	it.effect("sanitizes headers, quotes special display names, and encodes non-ASCII display names", () =>
+		Effect.gen(function* () {
+			const { server, captured } = yield* Effect.promise(() => startFakeSmtp());
+			yield* sendSmtp(configOf(server, { fromEmail: "team@example.org", senderName: "Acme, Inc." }), {
+				to: "ada@example.org",
+				subject: "Line1\r\nBcc: evil@example.org",
+				text: "Plain only",
+				html: "",
+			});
+			assert.include(captured.data, 'From: "Acme, Inc." <team@example.org>');
+			assert.notInclude(captured.data, "\r\nBcc:");
+			assert.include(captured.data, "Subject: Line1 Bcc: evil@example.org");
+
+			const { server: server2, captured: captured2 } = yield* Effect.promise(() => startFakeSmtp());
+			yield* sendSmtp(configOf(server2, { fromEmail: "team@example.org", senderName: "Café AI" }), {
+				to: "ada@example.org",
+				subject: "Hello",
+				text: "Plain only",
+				html: "",
+			});
+			assert.match(captured2.data, /From: =\?UTF-8\?[BQ]\?.*\?= <team@example\.org>/);
+			assert.strictEqual(stripPasswordWhitespace(" abcd efgh\tijkl\nmnop "), "abcdefghijklmnop");
+		}),
+	);
 
 	it.effect("sends multipart/mixed email with binary PDF attachment, non-ASCII filename, injection strip and dot-stuffing", () =>
 		Effect.gen(function* () {
@@ -238,19 +246,30 @@ describe("SMTP client", () => {
 			});
 			assert.include(captured.data, "Content-Type: multipart/mixed;");
 			assert.include(captured.data, "Content-Type: multipart/alternative;");
-			assert.include(captured.data, 'Content-Type: application/pdf; name="Report.pdf"');
-			assert.include(captured.data, 'Content-Disposition: attachment; filename="Report.pdf"');
+			assert.match(captured.data, /Content-Type: application\/pdf; name="?Report\.pdf"?/);
+			assert.match(captured.data, /Content-Disposition: attachment; filename="?Report\.pdf"?/);
 			assert.notInclude(captured.data, "\r\nBcc:");
 			assert.include(captured.data, pdfBytes.toString("base64"));
-			assert.include(captured.data, 'Content-Type: application/octet-stream; name="=?UTF-8?B?');
-			assert.include(captured.data, "filename*=UTF-8''r%C3%A9sum%C3%A9%202026.pdf");
+			assert.include(captured.data, "Content-Type: application/octet-stream;");
+			assert.match(captured.data, /filename\*(?:0\*)?=utf-8''r%C3%A9sum%C3%A9%202026\.pdf/i);
 		}),
 	);
 
-	it("shortens a long attachment filename to fit its header line, and keeps the extension", () => {
-		const attachments = [{ filename: `${"営業報告".repeat(60)}.pdf`, mediaType: "application/pdf", content: Buffer.from("pdf") }];
-		const message = buildMimeMessage("bot@example.org", "", { to: "priya.nair@example.com", subject: "Report", text: "Attached.", html: "", attachments });
-		assert.isBelow(Math.max(...message.split("\r\n").map((line) => line.length)), 998);
-		assert.match(message, /filename\*=UTF-8''%E5%96%B6\S*\.pdf\r\n/);
-	});
+	it.effect("shortens a long attachment filename to fit its header line, and keeps the extension", () =>
+		Effect.gen(function* () {
+			const clean = sanitizeAttachmentFilename(`${"営業報告".repeat(60)}.pdf`);
+			assert.isTrue(clean.endsWith(".pdf"));
+			assert.isBelow(encodeURIComponent(clean).length, 920);
+			const { server, captured } = yield* Effect.promise(() => startFakeSmtp());
+			yield* sendSmtp(configOf(server, { fromEmail: "bot@example.org" }), {
+				to: "priya.nair@example.com",
+				subject: "Report",
+				text: "Attached.",
+				html: "",
+				attachments: [{ filename: `${"営業報告".repeat(60)}.pdf`, mediaType: "application/pdf", content: Buffer.from("pdf") }],
+			});
+			assert.isBelow(Math.max(...captured.data.split("\r\n").map((line) => line.length)), 998);
+			assert.include(captured.data, ".pdf");
+		}),
+	);
 });

@@ -11,17 +11,29 @@ import * as Files from "./files.ts";
 import { parseDeferredFileUrl } from "./workflow/deferred-files.ts";
 
 const MB = 1024 * 1024;
-/** Every id is a PDF of `size` bytes, and each load is counted. */
+/** Every id is a PDF of `size` bytes, and each metadata/byte lookup is counted. */
 const store = (size: number) => {
-	const loads: string[] = [];
+	const metaIds: string[] = [];
+	const byteLoads: string[] = [];
 	const files = Files.Files.of({
 		migrate: Effect.void,
 		save: () => Effect.die("not used"),
 		store: () => Effect.die("not used"),
-		load: (id) => Effect.sync(() => (loads.push(id), Option.some({ name: `${id}.pdf`, media_type: "application/pdf", data: Buffer.alloc(size), text: null }))),
+		load: () => Effect.die("load should not be used by resolveFileParts"),
+		loadMetaMany: (ids, owner) =>
+			Effect.sync(() => {
+				metaIds.push(...ids);
+				return new Map(ids.map((id): [string, Files.FileMeta] => [id, { id, owner, name: `${id}.pdf`, media_type: "application/pdf", size, text: null }]));
+			}),
+		loadBytes: (id) =>
+			Effect.sync(() => {
+				byteLoads.push(id);
+				return Option.some(Buffer.alloc(size));
+			}),
+		pendingPdfText: () => Effect.succeed(Option.none()),
 		pdfText: () => Effect.succeed(""),
 	});
-	return { files, loads };
+	return { files, metaIds, byteLoads };
 };
 const pdf = (url: string) => ({ type: "file" as const, url, mediaType: "application/pdf", filename: "doc.pdf" });
 const message = (...parts: UIMessage["parts"]): UIMessage => ({ id: "u1", role: "user", parts });
@@ -30,32 +42,35 @@ const kinds = (messages: UIMessage[]) => messages.flatMap((one) => one.parts.map
 describe("resolveFileParts", () => {
 	it.effect("a link to a file outside Ponder is named, never fetched", () =>
 		Effect.gen(function* () {
-			const { files, loads } = store(10);
+			const { files, metaIds, byteLoads } = store(10);
 			const [resolved] = yield* resolveFileParts([message(pdf("https://example.com/huge.pdf"))], "owner", { pdfAsText: false }).pipe(Effect.provideService(Files.Files, files));
 			assert.deepStrictEqual(kinds([resolved!]), ["text"]);
 			assert.match(resolved!.parts[0]!.type === "text" ? resolved!.parts[0]!.text : "", /linked from outside Ponder/);
-			assert.lengthOf(loads, 0);
+			assert.lengthOf(metaIds, 0);
+			assert.lengthOf(byteLoads, 0);
 		}),
 	);
 
-	it.effect("the same large file linked many times: data up to the call's budget, and at most 40 reads", () =>
+	it.effect("the same large file linked many times: data up to the call's budget, at most 40 eligible links, and one deduplicated blob fetch", () =>
 		Effect.gen(function* () {
-			const { files, loads } = store(10 * MB);
+			const { files, metaIds, byteLoads } = store(10 * MB);
 			const links = Array.from({ length: 100 }, () => pdf("/api/files/big"));
 			const [resolved] = yield* resolveFileParts([message(...links)], "owner", { pdfAsText: false }).pipe(Effect.provideService(Files.Files, files));
 			// 30 MB of data: three 10 MB files. Each is named, with its data or a note.
 			assert.strictEqual(kinds([resolved!]).filter((kind) => kind === "data").length, 3);
-			assert.lengthOf(loads, 40);
+			assert.lengthOf(metaIds, 40);
+			assert.deepStrictEqual(byteLoads, ["big"]);
 		}),
 	);
 
 	it.effect("data the model wrote stays as it is", () =>
 		Effect.gen(function* () {
-			const { files, loads } = store(10);
+			const { files, metaIds, byteLoads } = store(10);
 			const reply: UIMessage = { id: "a1", role: "assistant", parts: [{ type: "file", url: "data:image/png;base64,AAAA", mediaType: "image/png" }] };
 			const resolved = yield* resolveFileParts([reply], "owner", { pdfAsText: false }).pipe(Effect.provideService(Files.Files, files));
 			assert.deepStrictEqual(resolved, [reply]);
-			assert.lengthOf(loads, 0);
+			assert.lengthOf(metaIds, 0);
+			assert.lengthOf(byteLoads, 0);
 		}),
 	);
 
@@ -80,6 +95,7 @@ describe("resolveFileParts", () => {
 						byteFetches.push(id);
 						return id === "notes" ? Option.some(Buffer.from("hello notes!")) : Option.none();
 					}),
+				pendingPdfText: () => Effect.succeed(Option.none()),
 				pdfText: () => Effect.die("pdfText should not run when text is already cached"),
 			});
 			const messages: UIMessage[] = [

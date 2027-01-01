@@ -7,9 +7,9 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import type { SqlError } from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import { makeKeyedLock } from "../runtime/keyed-lock.ts";
 import { endReplyTrace } from "../tracing/reply-trace.ts";
 import { purgeThreadWorkflowRuns } from "./prune.ts";
 
@@ -275,32 +275,23 @@ const make = Effect.gen(function* () {
 		return row.count;
 	});
 
-	return ThreadRuns.of({ migrate, setActive, active, latest, unfinished, finish, superseded, forget, awaitFinished, withLock: keyedLock(), withPersonLock: keyedLock(), inFlight });
+	return ThreadRuns.of({
+		migrate,
+		setActive,
+		active,
+		latest,
+		unfinished,
+		finish,
+		superseded,
+		forget,
+		awaitFinished,
+		withLock: makeKeyedLock(),
+		withPersonLock: makeKeyedLock(),
+		inFlight,
+	});
 });
 
 export const layer = Layer.effect(ThreadRuns, make);
-
-/**
- * One lock per key with work waiting or running, gone when the last one is done. A
- * Semaphore serves its waiters in order, as the old chain of promises did.
- */
-function keyedLock() {
-	const locks = new Map<string, { lock: Semaphore.Semaphore; holders: number }>();
-	return <A, E, R>(key: string, work: Effect.Effect<A, E, R>) =>
-		Effect.acquireUseRelease(
-			Effect.sync(() => {
-				const entry = locks.get(key) ?? { lock: Semaphore.makeUnsafe(1), holders: 0 };
-				entry.holders++;
-				locks.set(key, entry);
-				return entry;
-			}),
-			(entry) => entry.lock.withPermit(work),
-			(entry) =>
-				Effect.sync(() => {
-					if (--entry.holders === 0) locks.delete(key);
-				}),
-		);
-}
 
 function threadRun(row: typeof RunRow.Type): ThreadRun {
 	return {

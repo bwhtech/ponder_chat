@@ -158,7 +158,10 @@ await check("a span loses every attribute, event, status message and name that i
 	assert.ok(!sent([clean]).includes(MARKER), sent([clean]));
 	assert.equal(clean.name, "span");
 	assert.deepEqual(clean.attributes, { "gen_ai.usage.input_tokens": 120, "gen_ai.request.model": "test/model", "workflow.run.id": RUN_ID, "workflow.queue.overhead_ms": 12 });
-	assert.deepEqual(clean.events.map((event) => [event.name, event.attributes]), [["exception", { "exception.type": "TypeError" }]]);
+	assert.deepEqual(
+		clean.events.map((event) => [event.name, event.attributes]),
+		[["exception", { "exception.type": "TypeError" }]],
+	);
 	assert.deepEqual(clean.status, { code: SpanStatusCode.ERROR });
 	assert.equal(clean.spanContext().spanId, "b".repeat(16));
 	assert.equal(cleanSpan({ ...fake, name: "execute_tool web_fetch" } as ReadableSpan).name, "execute_tool web_fetch");
@@ -220,7 +223,10 @@ await check("the AI SDK records no inputs or outputs through Ponder's integratio
 	// Without Ponder's wrapper the same call records the prompt, the tool's input and output, and the answer.
 	assert.ok(sent(await record(false)).includes(MARKER), "the integration recorded no content without the wrapper: this check would prove nothing");
 	const spans = await record(true);
-	assert.ok(spans.some((each) => each.name.startsWith("chat ")), spans.map((each) => each.name).join(", "));
+	assert.ok(
+		spans.some((each) => each.name.startsWith("chat ")),
+		spans.map((each) => each.name).join(", "),
+	);
 	assert.ok(!sent(spans).includes(MARKER), sent(spans));
 });
 
@@ -283,7 +289,9 @@ await withReplyTrace(RUN_ID, async () => {
 			Effect.gen(function* () {
 				yield* Tracing.annotate({ "ponder.messages": 2, "ponder.skipped": undefined });
 				yield* Effect.logWarning("check: a warning inside an Effect span");
-				yield* Effect.tryPromise(() => streamText({ model: answeringModel(), prompt: `Tell me about ${MARKER}`, telemetry: { recordInputs: true, recordOutputs: true } }).consumeStream());
+				yield* Effect.tryPromise(() =>
+					streamText({ model: answeringModel(), prompt: `Tell me about ${MARKER}`, telemetry: { recordInputs: true, recordOutputs: true } }).consumeStream(),
+				);
 				yield* Effect.fail(new CheckFailed()).pipe(Effect.withSpan("Check.failing"), Effect.ignore);
 				// A statement's span from Effect's SQL client is not recorded (setup.ts).
 				trace.getTracer("check").startSpan(SQL_STATEMENT_SPAN).end();
@@ -355,7 +363,10 @@ await check("an HTTP span has the method, status and kind of peer, and never the
 		assert.equal(request.name, "GET");
 		assert.equal(request.attributes["server.address"], undefined);
 	}
-	assert.deepEqual(pages.map((each) => each.attributes["http.response.status_code"]).sort(), [200, 404]);
+	assert.deepEqual(
+		pages.map((each) => each.attributes["http.response.status_code"]).sort((a, b) => Number(a) - Number(b)),
+		[200, 404],
+	);
 	assert.equal(pages.find((each) => each.attributes["http.response.status_code"] === 404)?.status.code, SpanStatusCode.ERROR);
 	const openRouter = requests.filter((each) => each.attributes["ponder.peer"] === "openrouter");
 	assert.equal(openRouter.length, 1);
@@ -397,7 +408,10 @@ await check("a failed Effect span keeps its error's tag, not its message", async
 	assert.equal(failing?.status.code, SpanStatusCode.ERROR);
 	assert.equal(failing.status.message, undefined);
 	assert.equal(failing.attributes["error.type"], "CheckFailed");
-	assert.deepEqual(failing.events.map((event) => [event.name, event.attributes]), [["exception", { "exception.type": "CheckFailed" }]]);
+	assert.deepEqual(
+		failing.events.map((event) => [event.name, event.attributes]),
+		[["exception", { "exception.type": "CheckFailed" }]],
+	);
 });
 
 await check("an Effect log inside a reply's trace ends with its trace id, as console.warn's lines do", async () => {
@@ -407,7 +421,12 @@ await check("an Effect log inside a reply's trace ends with its trace id, as con
 
 await check("a span outside a reply records nothing", async () => {
 	const ran = await context.with(trace.deleteSpan(context.active()), () =>
-		effects.runPromise(OtelTracer.currentOtelSpan.pipe(Effect.map((active) => active.isRecording()), Effect.withSpan("thread.load"))),
+		effects.runPromise(
+			OtelTracer.currentOtelSpan.pipe(
+				Effect.map((active) => active.isRecording()),
+				Effect.withSpan("thread.load"),
+			),
+		),
 	);
 	assert.equal(ran, false);
 });
@@ -423,7 +442,14 @@ await check("a compaction's span keeps its outcome and counts, and no summary or
 		ended: true,
 		status: { code: SpanStatusCode.OK },
 		// What compaction/compact.ts sets, and what it must never set.
-		attributes: { "ponder.between_steps": false, "ponder.last_attempt": false, "ponder.outcome": "compacted", "ponder.tokens": 24_000, "ponder.summary": MARKER, "ponder.messages": MARKER },
+		attributes: {
+			"ponder.between_steps": false,
+			"ponder.last_attempt": false,
+			"ponder.outcome": "compacted",
+			"ponder.tokens": 24_000,
+			"ponder.summary": MARKER,
+			"ponder.messages": MARKER,
+		},
 		links: [],
 		events: [],
 		resource: { attributes: {} },
@@ -469,7 +495,6 @@ await check("a workspace's spans keep their names, and no workspace name or inst
 	assert.equal(cleanSpan(span(`Workspaces.${MARKER}`)).name, "span");
 	assert.equal(cleanSpan(span(`workspace.${MARKER}`)).name, "span");
 });
-
 
 await effects.dispose();
 process.exit(failed ? 1 : 0);

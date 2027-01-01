@@ -1,6 +1,7 @@
 import { ref } from "vue";
 import { client, unwrap } from "./api";
 import { isRecord } from "./json";
+import { queryClient } from "./query-client";
 
 export type Suggestions = { messageId: string; suggestions: string[] };
 
@@ -21,7 +22,7 @@ const apiClient: SuggestionsClient = {
 			const lines = (rest + read.value).split("\n");
 			rest = lines.pop() ?? "";
 			for (const line of lines) {
-				if (!line) continue;
+				if (line === "") continue;
 				const found: unknown = JSON.parse(line);
 				// The server's own answer, as the typed client's are (server/reply-suggestions.ts).
 				if (isRecord(found)) yield found as Suggestions;
@@ -30,57 +31,24 @@ const apiClient: SuggestionsClient = {
 	},
 };
 
-const MAX_CACHED_THREADS = 50;
-const suggestionsCache = new Map<string, Suggestions>();
-const inflightSuggestions = new Map<string, Promise<Suggestions | null>>();
-
-function rememberSuggestions(threadId: string, found: Suggestions) {
-	suggestionsCache.delete(threadId);
-	suggestionsCache.set(threadId, found);
-	if (suggestionsCache.size > MAX_CACHED_THREADS) {
-		const oldest = suggestionsCache.keys().next().value;
-		if (oldest !== undefined) suggestionsCache.delete(oldest);
-	}
-}
+const suggestionsKey = (threadId: string) => ["thread-suggestions", threadId] as const;
 
 function loadCachedSuggestions(threadId: string): Promise<Suggestions | null> {
-	const cached = suggestionsCache.get(threadId);
-	if (cached) return Promise.resolve(cached);
-	const pending = inflightSuggestions.get(threadId);
-	if (pending) return pending;
-	let request: Promise<Suggestions | null> | undefined = undefined;
-	request = (async () => {
-		try {
-			const found = await apiClient.load(threadId);
-			rememberSuggestions(threadId, found);
-			return found;
-		} catch {
-			return null;
-		} finally {
-			if (request && inflightSuggestions.get(threadId) === request) inflightSuggestions.delete(threadId);
-		}
-	})();
-	inflightSuggestions.set(threadId, request);
-	return request;
+	return queryClient.fetchQuery({ queryKey: suggestionsKey(threadId), queryFn: () => apiClient.load(threadId) }).catch(() => null);
 }
 
 /** Prefetches a thread's saved next-prompt suggestions in parallel with opening an uncached thread. */
 export function prefetchReplySuggestions(threadId: string) {
-	if (suggestionsCache.has(threadId) || inflightSuggestions.has(threadId)) return;
-	try {
-		void loadCachedSuggestions(threadId);
-	} catch {
-		// Safe when API client is partially mocked or unavailable.
-	}
+	void queryClient.prefetchQuery({ queryKey: suggestionsKey(threadId), queryFn: () => apiClient.load(threadId) });
 }
 
+/** Cancels a load on its way too: its suggestions are for an older reply, and `loadCachedSuggestions` takes that as none. */
 export function invalidateReplySuggestions(threadId: string) {
-	suggestionsCache.delete(threadId);
+	queryClient.removeQueries({ queryKey: suggestionsKey(threadId), exact: true });
 }
 
 export function clearReplySuggestionsCache() {
-	suggestionsCache.clear();
-	inflightSuggestions.clear();
+	queryClient.removeQueries({ queryKey: ["thread-suggestions"] });
 }
 
 /**
@@ -94,7 +62,7 @@ export function useReplySuggestions(threadId: string, newestId: () => string | u
 	const useCache = transport === apiClient;
 
 	function take(found: Suggestions | null) {
-		if (found?.suggestions.length && found.messageId === newestId()) shown.value = found;
+		if (found && found.suggestions.length > 0 && found.messageId === newestId()) shown.value = found;
 	}
 
 	async function ask() {
@@ -105,7 +73,7 @@ export function useReplySuggestions(threadId: string, newestId: () => string | u
 		} catch {
 			// The chat works the same without them.
 		}
-		if (useCache && written) rememberSuggestions(threadId, written);
+		if (useCache && written) queryClient.setQueryData(suggestionsKey(threadId), written);
 		take(written);
 	}
 

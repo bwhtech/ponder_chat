@@ -401,18 +401,9 @@ const resolveDeferredFiles = Effect.fnUntraced(function* (messages: ModelMessage
 		const filesOption = yield* Effect.serviceOption(Files.Files);
 		if (Option.isNone(filesOption)) return yield* Effect.die(new Error("Files service is not available to resolve attached files."));
 		const files = filesOption.value;
-		const loaded = yield* Effect.forEach(
-			missing,
-			(id) =>
-				(files.loadBytes
-					? files.loadBytes(id, owner)
-					: Effect.map(
-							files.load(id, owner),
-							Option.map((file) => file.data),
-						)
-				).pipe(Effect.map((data) => [id, data] as const)),
-			{ concurrency: FILE_FETCH_CONCURRENCY },
-		);
+		const loaded = yield* Effect.forEach(missing, (id) => Effect.map(files.loadBytes(id, owner), (data) => [id, data] as const), {
+			concurrency: FILE_FETCH_CONCURRENCY,
+		});
 		const storedAt = yield* Clock.currentTimeMillis;
 		for (const [id, data] of loaded) {
 			if (Option.isNone(data)) continue;

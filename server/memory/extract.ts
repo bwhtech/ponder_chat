@@ -152,7 +152,7 @@ export function quotedIn(said: string, quote: string) {
 			.replace(/\s+/g, " ")
 			.trim();
 	const needle = plain(quote).replace(/^[\s"'.,;:!?।-]+|[\s"'.,;:!?।-]+$/gu, "");
-	return [...needle].length >= 3 && plain(said).includes(needle);
+	return Array.from(needle).length >= 3 && plain(said).includes(needle);
 }
 
 /** The saved memories and the quoted turn: the turn is data, not instructions. */

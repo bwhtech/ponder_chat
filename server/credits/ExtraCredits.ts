@@ -22,15 +22,9 @@ export type CreditRequest = { status: RequestStatus; createdAt: string; credits:
 export type Decision = { status: "approved"; credits: number } | { status: "declined" };
 
 // The columns as they come back: integer and ::int are numbers, timestamptz a Date.
-const CreditsRow = Schema.Struct({ credits: Schema.Number });
 const CountRow = Schema.Struct({ count: Schema.Number });
 const IdRow = Schema.Struct({ id: Schema.Number });
 const UserRow = Schema.Struct({ user_id: Schema.String });
-const CurrentRow = Schema.Struct({
-	status: Schema.Literals(["pending", "approved", "declined"]),
-	created_at: Schema.Date,
-	credits: Schema.NullOr(Schema.Number),
-});
 const PendingRow = Schema.Struct({ id: Schema.Number, user_id: Schema.String, created_at: Schema.Date });
 const DecidedRow = Schema.Struct({
 	id: Schema.Number,
@@ -41,8 +35,6 @@ const DecidedRow = Schema.Struct({
 	decided_by: Schema.String,
 	decided_at: Schema.Date,
 });
-const UserDay = Schema.Struct({ user: Schema.String, day: Schema.String });
-const UserSince = Schema.Struct({ user: Schema.String, since: Schema.Date });
 
 export type PendingRequest = typeof PendingRow.Type;
 export type DecidedRequest = typeof DecidedRow.Type;
@@ -52,10 +44,6 @@ export class ExtraCredits extends Context.Service<
 	{
 		/** Creates the requests and grants tables and their indexes. */
 		readonly migrate: Effect.Effect<void, SqlError>;
-		/** Extra credits a person got for one UTC day ("2026-11-05"). */
-		readonly extraCredits: (user: string, day: string) => Effect.Effect<number, SqlError>;
-		/** What the chat page shows: the pending request, or the latest one answered since `since`. */
-		readonly currentRequest: (user: string, since: Date) => Effect.Effect<CreditRequest | null, SqlError>;
 		/** A new request's id, or none when one is already waiting. */
 		readonly ask: (user: string) => Effect.Effect<Option.Option<number>, SqlError>;
 		/** Answers a pending request. The person's id, or none when it was answered already. */
@@ -103,20 +91,6 @@ const make = Effect.gen(function* () {
 		yield* sql`create index if not exists credit_grants_day on credit_grants (day)`;
 	});
 
-	const findExtra = SqlSchema.findOne({
-		Request: UserDay,
-		Result: CreditsRow,
-		execute: ({ user, day }) => sql`
-			select coalesce(sum(credits), 0)::int as credits from credit_grants where user_id = ${user} and day = ${day}`,
-	});
-	const findCurrent = SqlSchema.findOneOption({
-		Request: UserSince,
-		Result: CurrentRow,
-		execute: ({ user, since }) => sql`
-			select status, created_at, credits from credit_requests
-			where user_id = ${user} and (status = 'pending' or decided_at >= ${since})
-			order by created_at desc limit 1`,
-	});
 	const insertRequest = SqlSchema.findOneOption({
 		Request: Schema.String,
 		Result: IdRow,
@@ -145,19 +119,6 @@ const make = Effect.gen(function* () {
 	});
 
 	// A row that does not decode, or an aggregate with no row, is not Ponder's database: a defect.
-	const extraCredits = Effect.fn("ExtraCredits.extraCredits")(function* (user: string, day: string) {
-		const row = yield* findExtra({ user, day }).pipe(Effect.catchTags({ SchemaError: Effect.die, NoSuchElementError: Effect.die }));
-		return row.credits;
-	});
-
-	const currentRequest = Effect.fn("ExtraCredits.currentRequest")(function* (user: string, since: Date) {
-		const row = yield* findCurrent({ user, since }).pipe(Effect.catchTags({ SchemaError: Effect.die }));
-		return Option.match(row, {
-			onNone: (): CreditRequest | null => null,
-			onSome: (found) => ({ status: found.status, createdAt: found.created_at.toISOString(), credits: found.credits }),
-		});
-	});
-
 	const ask = Effect.fn("ExtraCredits.ask")(function* (user: string) {
 		const row = yield* insertRequest(user).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		return Option.map(row, (found) => found.id);
@@ -200,7 +161,7 @@ const make = Effect.gen(function* () {
 		Effect.withSpan("ExtraCredits.pendingCount"),
 	);
 
-	return ExtraCredits.of({ migrate, extraCredits, currentRequest, ask, decide, grant, pending, decided, pendingCount });
+	return ExtraCredits.of({ migrate, ask, decide, grant, pending, decided, pendingCount });
 });
 
 export const layer = Layer.effect(ExtraCredits, make);

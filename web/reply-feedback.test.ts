@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useReplyFeedback, type FeedbackClient, type Rating } from "./reply-feedback";
+import { clearReplyFeedbackCache, useReplyFeedback, type FeedbackClient, type Rating } from "./reply-feedback";
 import { toast } from "./toasts";
 
 function deferred() {
@@ -140,8 +140,27 @@ describe("useReplyFeedback", () => {
 
 	describe("default transport and error handler", () => {
 		afterEach(() => {
+			clearReplyFeedbackCache();
 			vi.unstubAllGlobals();
 			vi.restoreAllMocks();
+		});
+
+		it("shows the saved votes of a load on its way when a vote fails meanwhile", async () => {
+			const votes = Promise.withResolvers<Response>();
+			vi.stubGlobal(
+				"fetch",
+				vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+					(init?.method ?? "GET") === "GET" ? votes.promise : Promise.resolve(Response.json({ error: "boom" }, { status: 500 })),
+				),
+			);
+			vi.spyOn(toast, "error").mockImplementation(() => {});
+
+			const fb = useReplyFeedback("t1");
+			const loading = fb.load();
+			await fb.toggle("msg-1", "up");
+			votes.resolve(Response.json({ feedback: { "msg-2": "down" } }));
+			await loading;
+			expect([...fb.byMessage.value]).toEqual([["msg-2", "down"]]);
 		});
 
 		it("calls the feedback API endpoints for load, vote, and clear, and reports errors via toast", async () => {

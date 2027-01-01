@@ -349,7 +349,7 @@ async function request<T>(
       body === undefined
         ? { Accept: "application/json" }
         : { Accept: "application/json", "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const decoded = await readBody(response)
   if (!response.ok) {

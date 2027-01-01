@@ -35,6 +35,9 @@ function world({ attachments = {}, answer = () => Effect.succeed(reply()) }: { a
 				return { id: `f${stored.length}`, url: `/api/files/f${stored.length}`, name, mediaType, size: data.length };
 			}),
 		load: (id, owner) => Effect.succeed(owner === context.owner ? Option.fromNullishOr(attachments[id]) : Option.none()),
+		loadMetaMany: () => unused,
+		loadBytes: () => unused,
+		pendingPdfText: () => unused,
 		pdfText: () => unused,
 	});
 	const sandbox = Sandbox.Sandbox.of({
@@ -210,6 +213,9 @@ describe("run_python", () => {
 					if (id === "f2") yield* Deferred.succeed(secondStarted, undefined);
 					return Option.some(attachment(`${id}.csv`, `data-${id}`));
 				}),
+			loadMetaMany: () => unused,
+			loadBytes: () => unused,
+			pendingPdfText: () => unused,
 			pdfText: () => unused,
 		});
 		const sandbox = Sandbox.Sandbox.of({

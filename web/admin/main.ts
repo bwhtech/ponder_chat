@@ -1,8 +1,10 @@
+import { VueQueryPlugin } from "@tanstack/vue-query";
 import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
 import { loadLogos } from "../brand";
 import "../option-highlight";
+import { queryClient } from "../query-client";
 import { isMobile } from "./lib/viewport";
 import { routes, warmablePages } from "./router";
 import { askViewer, scope, viewer, viewerError } from "./store";
@@ -10,7 +12,7 @@ import "./style.css";
 
 // The admin pages: their own app, with routes under /admin/ (server/app.ts serves admin.html for all of them).
 const router = createRouter({ history: createWebHistory("/admin/"), routes });
-const app = createApp(App).use(router);
+const app = createApp(App).use(router).use(VueQueryPlugin, { queryClient });
 
 // admin.html draws the frame with skeletons before any code runs. Mounting replaces it, so
 // mount only once there is something to draw in its place: who is signed in, the logo and the

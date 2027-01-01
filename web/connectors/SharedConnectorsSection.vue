@@ -25,17 +25,46 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ changed: [connectors: SharedConnector[]] }>();
 
-const addOpen = ref(false);
-const editing = ref<SharedConnector | null>(null);
-const editingFromDetails = ref(false);
-const authOpen = ref(false);
-const authTarget = ref<SharedConnector | null>(null);
-const authChangingKey = ref(false);
-const detailOpen = ref(false);
-const detailId = ref<string | null>(null);
+type ModalState =
+	| { kind: "closed" }
+	| { kind: "add" }
+	| { kind: "edit"; connector: SharedConnector; fromDetails: boolean }
+	| { kind: "auth"; connector: SharedConnector; changingKey: boolean }
+	| { kind: "detail"; id: string };
+
+const modal = ref<ModalState>({ kind: "closed" });
+/** Remembered across the edit dialog's `update:open(false)` -> `@back` sequence. */
+let returnToDetailId: string | null = null;
 const authenticatingIds = ref(new Set<string>());
 
-const detailConnector = computed(() => (detailId.value ? (props.connectors.find((each) => each.id === detailId.value) ?? null) : null));
+const addDialogOpen = computed({
+	get: () => modal.value.kind === "add" || modal.value.kind === "edit",
+	set: (open: boolean) => {
+		if (!open && (modal.value.kind === "add" || modal.value.kind === "edit")) modal.value = { kind: "closed" };
+	},
+});
+const editing = computed(() => (modal.value.kind === "edit" ? modal.value.connector : null));
+const editingFromDetails = computed(() => modal.value.kind === "edit" && modal.value.fromDetails);
+
+const authDialogOpen = computed({
+	get: () => modal.value.kind === "auth",
+	set: (open: boolean) => {
+		if (!open && modal.value.kind === "auth") modal.value = { kind: "closed" };
+	},
+});
+const authTarget = computed(() => (modal.value.kind === "auth" ? modal.value.connector : null));
+const authChangingKey = computed(() => modal.value.kind === "auth" && modal.value.changingKey);
+
+const detailDialogOpen = computed({
+	get: () => modal.value.kind === "detail",
+	set: (open: boolean) => {
+		if (!open && modal.value.kind === "detail") modal.value = { kind: "closed" };
+	},
+});
+const detailConnector = computed(() => {
+	const current = modal.value;
+	return current.kind === "detail" ? (props.connectors.find((each) => each.id === current.id) ?? null) : null;
+});
 
 function replaceOne(connector: SharedConnector) {
 	const exists = props.connectors.some((each) => each.id === connector.id);
@@ -51,35 +80,32 @@ function removeOne(id: string) {
 }
 
 function openAdd() {
-	editing.value = null;
-	editingFromDetails.value = false;
-	addOpen.value = true;
+	returnToDetailId = null;
+	modal.value = { kind: "add" };
 }
 
 function openEdit(connector: SharedConnector, fromDetails = false) {
-	detailOpen.value = false;
-	editing.value = connector;
-	editingFromDetails.value = fromDetails;
-	addOpen.value = true;
+	returnToDetailId = fromDetails ? connector.id : null;
+	modal.value = { kind: "edit", connector, fromDetails };
+}
+
+function backToDetail() {
+	if (returnToDetailId !== null) modal.value = { kind: "detail", id: returnToDetailId };
 }
 
 function openDetail(connector: SharedConnector) {
-	detailId.value = connector.id;
-	detailOpen.value = true;
+	returnToDetailId = connector.id;
+	modal.value = { kind: "detail", id: connector.id };
 }
 
 function openChangeKey(connector: SharedConnector) {
-	authTarget.value = connector;
-	authChangingKey.value = true;
-	authOpen.value = true;
+	modal.value = { kind: "auth", connector, changingKey: true };
 }
 
 /** Starts OAuth in a popup synchronously on click, or opens the personal API key dialog. */
 function authenticate(connector: SharedConnector) {
 	if (connector.auth === "headers") {
-		authTarget.value = connector;
-		authChangingKey.value = false;
-		authOpen.value = true;
+		modal.value = { kind: "auth", connector, changingKey: false };
 		return;
 	}
 	if (connector.auth !== "oauth") return;
@@ -199,17 +225,17 @@ defineExpose({ openAdd, authenticate });
 		</TransitionGroup>
 
 		<AddSharedConnectorDialog
-			v-model:open="addOpen"
+			v-model:open="addDialogOpen"
 			:adapter="adapter"
 			:connector="editing"
 			:from-details="editingFromDetails"
 			@saved="replaceOne"
 			@authenticate-now="authenticate"
-			@back="detailOpen = true"
+			@back="backToDetail"
 		/>
-		<AuthenticateConnectorDialog v-model:open="authOpen" :adapter="adapter" :connector="authTarget" :changing-key="authChangingKey" @authenticated="replaceOne" />
+		<AuthenticateConnectorDialog v-model:open="authDialogOpen" :adapter="adapter" :connector="authTarget" :changing-key="authChangingKey" @authenticated="replaceOne" />
 		<SharedConnectorDialog
-			v-model:open="detailOpen"
+			v-model:open="detailDialogOpen"
 			:adapter="adapter"
 			:connector="detailConnector"
 			:editable="editable"

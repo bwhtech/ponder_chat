@@ -214,7 +214,7 @@ async function call<Body = unknown>(method: string, path: string, json?: unknown
 	return { status: response.status, headers: response.headers, body: await jsonBody<Body>(response) };
 }
 
-async function text(method: string, path: string, init: RequestInit = {}) {
+async function text(method: string, path: string, init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {}) {
 	const response = await app.request(path, { method, ...init, headers: { Origin: ORIGIN, ...init.headers } });
 	return { status: response.status, headers: response.headers, body: await response.text() };
 }

@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import type { ScheduleNotify, ScheduleRule, ScheduleRunView, ScheduleView, ScheduleWeb } from "../../shared/schedules";
+import type { ScheduleNotify, ScheduleRule, ScheduleView, ScheduleWeb } from "../../shared/schedules";
 import { client, unwrap } from "../api";
 
 /**

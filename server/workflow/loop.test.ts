@@ -27,6 +27,7 @@ const fakes = vi.hoisted(() => ({
 const record = (name: string, ...args: unknown[]) => void fakes.asked.push([name, ...args]);
 
 vi.mock("../runtime/step.ts", () => ({ runStep: async () => "test-approval-secret" }));
+vi.mock("./approval-secret.ts", () => ({ toolApprovalSecret: null }));
 vi.mock("./tool-spans.ts", () => ({ sendToolSpans: (spans: unknown[]) => void fakes.spans.push(...spans) }));
 vi.mock("./model-call.ts", async (importOriginal) => {
 	const original = await importOriginal<typeof import("./model-call.ts")>();

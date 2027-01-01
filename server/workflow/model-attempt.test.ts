@@ -241,11 +241,13 @@ describe("a model call's stall timeout", () => {
 				save: () => Effect.die("unused"),
 				store: () => Effect.die("unused"),
 				load: () => Effect.die("load should not be used when loadBytes is present"),
+				loadMetaMany: () => Effect.die("unused"),
 				loadBytes: (id, owner) =>
 					Effect.sync(() => {
 						loads.push(`${owner}:${id}`);
 						return id === `doc-${tag}` && owner === `owner-a-${tag}` ? Option.some(pdfBytes) : Option.none();
 					}),
+				pendingPdfText: () => Effect.die("unused"),
 				pdfText: () => Effect.succeed(""),
 			});
 			const runWithFile = (owner: string, fileId: string) =>

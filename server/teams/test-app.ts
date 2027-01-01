@@ -72,19 +72,20 @@ export async function call<Body = unknown>(person: Who, method: string, path: st
 
 export const database = <A>(work: (sql: PgClient.PgClient) => Effect.Effect<A, unknown>) => runPromise(PgClient.PgClient.use(work).pipe(Effect.orDie));
 
-export const create = (by: Who, name: string, admin: Who, description = "") =>
-	call<One & Refusal>(by, "POST", "/api/admin/teams", { name, description, adminUserId: who[admin] });
-export const setMember = (by: Who, teamId: string, person: Who | string, role: "member" | "admin" | "owner") =>
+export const create = (by: Who, name: string, admin: Who, description = "") => call<One & Refusal>(by, "POST", "/api/admin/teams", { name, description, adminUserId: who[admin] });
+export const setMember = (by: Who, teamId: string, person: string, role: "member" | "admin" | "owner") =>
 	call<One & Refusal>(by, "PUT", `/api/admin/teams/${teamId}/members/${person in who ? who[person as Who] : person}`, { role });
 export const removeMember = (by: Who, teamId: string, person: Who) => call<One & Refusal>(by, "DELETE", `/api/admin/teams/${teamId}/members/${who[person]}`);
 export const roles = (team: TeamDetail): string[][] => team.members.map((member) => [member.id, member.role]);
 
 /** The first sign-in's join of the teams that invited the email (joins.ts). */
 export const joinTeams = (user: { id: string; email: string }) =>
-	runPromise(Effect.gen(function* () {
-		const events = yield* AdminEvents.AdminEvents;
-		yield* joinInvitedTeams(yield* PgClient.PgClient, events, user);
-	}));
+	runPromise(
+		Effect.gen(function* () {
+			const events = yield* AdminEvents.AdminEvents;
+			yield* joinInvitedTeams(yield* PgClient.PgClient, events, user);
+		}),
+	);
 
 const PidRow = Schema.Struct({ pid: Schema.Number });
 const CountRow = Schema.Struct({ count: Schema.Number });
@@ -128,7 +129,11 @@ export const holdEvents = () => holdOpen((sql) => sql`lock table admin_events in
  */
 async function waitingBehind(pid: number, requests: Promise<unknown>[]) {
 	let done = 0;
-	for (const request of requests) void request.then(() => done++, () => done++);
+	for (const request of requests)
+		void request.then(
+			() => done++,
+			() => done++,
+		);
 	await database((sql) =>
 		sql`
 			with recursive behind (pid) as (

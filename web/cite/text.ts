@@ -1,4 +1,4 @@
-import type { Citation, TextSelector } from "./citations";
+import type { TextSelector } from "./citations";
 
 /**
  * Finding a citation's text in the page: what a selection quotes (captureSelection), and where
@@ -42,8 +42,7 @@ export function findQuote(text: string, selector: TextSelector): { start: number
 	if (!quote.trim()) return null;
 	const prefix = collapse(selector.prefix);
 	const suffix = collapse(selector.suffix);
-	const inContext = (start: number, end: number) =>
-		normalized.slice(Math.max(0, start - prefix.length), start) === prefix && normalized.slice(end, end + suffix.length) === suffix;
+	const inContext = (start: number, end: number) => normalized.slice(Math.max(0, start - prefix.length), start) === prefix && normalized.slice(end, end + suffix.length) === suffix;
 
 	let match =
 		selector.end - selector.start === quote.length && normalized.slice(selector.start, selector.end) === quote && inContext(selector.start, selector.end)

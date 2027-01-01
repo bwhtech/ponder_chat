@@ -2,7 +2,7 @@ import type { ModelCallStreamPart } from "@ai-sdk/workflow";
 import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
 import type { ChatSourceTool, SourceToolScope } from "../workspaces/documents/source-tools.ts";
 import type { RunPythonInput } from "../python/schema.ts";
-import type { BuiltinStepCall, PlanContextRule } from "../tools/workflow-types.ts";
+import type { BuiltinStepCall, PlanContextRule, PlannedToolCall } from "../tools/workflow-types.ts";
 
 /**
  * Tool calls as the reply's workflow code sees them (loop.ts): their outcomes, and the
@@ -58,10 +58,7 @@ export function isStepRequest(output: unknown): output is StepRequest {
  * (`answers`: the call is the question, and their answer is its result: ask_user), run it in its own step, or its outcome already (an invalid call, a failed check, or a
  * tool that needs no step).
  */
-export type PlannedCall =
-	| { call: ToolCallPart; ask: true; answers?: true }
-	| { call: ToolCallPart; ask: false; step: StepCall }
-	| { call: ToolCallPart; ask: false; outcome: Pick<ToolOutcome, "output" | "failed" | "invalid"> };
+export type PlannedCall = PlannedToolCall<StepCall>;
 
 export function errorText(error: unknown) {
 	return error instanceof Error ? error.message : String(error);

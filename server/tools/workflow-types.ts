@@ -41,8 +41,11 @@ export type ToolStepContext = { readonly owner: string; readonly threadId: strin
 /** A step's result. `refused`: the call did not run, and `output` says why. */
 export type BuiltinStepOutcome = { readonly ok: true; readonly output: unknown } | { readonly ok: false; readonly output: string; readonly refused?: boolean };
 
-/** What the planning step decided for one call of a built-in Tool: PlannedCall (workflow/tool-outcomes.ts) with a BuiltinStepCall as its step. */
-export type BuiltinPlannedCall =
+/** What the planning step decided for one tool call, parameterized by its step payload. */
+export type PlannedToolCall<TStep> =
 	| { call: ToolCallPart; ask: true; answers?: true }
-	| { call: ToolCallPart; ask: false; step: BuiltinStepCall }
+	| { call: ToolCallPart; ask: false; step: TStep }
 	| { call: ToolCallPart; ask: false; outcome: { output: unknown; failed: boolean; invalid?: boolean } };
+
+/** What the planning step decided for one call of a built-in Tool. */
+export type BuiltinPlannedCall = PlannedToolCall<BuiltinStepCall>;

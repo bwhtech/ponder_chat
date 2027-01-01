@@ -1,5 +1,5 @@
 import type { UIMessage } from "ai";
-import { addressesIn, pageKey } from "../server/search/trusted-pages";
+import { addressesIn, pageKey } from "../shared/web-tools";
 import { toolOfPart } from "./tool-lines";
 import { webToolRegistry } from "./tools/builtins";
 
