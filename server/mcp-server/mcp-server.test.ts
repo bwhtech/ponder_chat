@@ -612,9 +612,9 @@ const TOOL_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
 	delete_team: { teamId: "t1" },
 	get_org_settings: { sections: ["settings", "sign_in", "email", "chat_tools"] },
 	update_org_settings: { timezone: "UTC", chatTools: [{ name: "web_search", enabled: false }] },
-	get_skills: {},
-	save_skill: { name: "tone", description: "Plain voice", body: "Keep it brief.", enabled: true },
-	delete_skill: { id: 9 },
+	get_platform_skills: {},
+	save_platform_skill: { name: "tone", description: "Plain voice", body: "Keep it brief.", enabled: true },
+	delete_platform_skill: { id: 9 },
 };
 
 function assertAdvertisedToolContract(tool: AdvertisedTool): void {
@@ -724,7 +724,15 @@ describe("MCP server dynamic contract, scoping & OAuth routes", () => {
 		assert.notInclude(tsInstructions, "config (");
 		const tsList = await mcpRpc("tools/list", {}, {}, tsUrl);
 		const tsNames = (tsList.body.result as { tools: AdvertisedTool[] }).tools.map((tool) => tool.name);
-		assert.deepStrictEqual(tsNames, ["get_usage_overview", "list_admin_activity", "list_org_workspaces", "get_document_log", "get_skills", "save_skill", "delete_skill"]);
+		assert.deepStrictEqual(tsNames, [
+			"get_usage_overview",
+			"list_admin_activity",
+			"list_org_workspaces",
+			"get_document_log",
+			"get_platform_skills",
+			"save_platform_skill",
+			"delete_platform_skill",
+		]);
 
 		// Combined ?toolsets=reports&read_only=true.
 		const comboList = await mcpRpc("tools/list", {}, {}, "https://chat.acme.test/mcp?toolsets=reports&read_only=true");
@@ -808,7 +816,7 @@ describe("MCP server dynamic contract, scoping & OAuth routes", () => {
 		assert.deepStrictEqual(state.settingCalls, ["timezone:UTC", "appName:Acme AI"]);
 
 		await mcpRpc("tools/call", {
-			name: "save_skill",
+			name: "save_platform_skill",
 			arguments: { name: "tone", description: "Plain voice", body: "Keep it brief.", enabled: true },
 		});
 		assert.strictEqual(state.events[0]?.event.action, "create-skill");

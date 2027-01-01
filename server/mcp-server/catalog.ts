@@ -83,7 +83,7 @@ function describeToolset(toolset: McpToolset, names: ReadonlySet<string>, hasWri
 		case "config":
 			return hasWrite ? "config (read and update org settings and built-in chat tool policies)" : "config (org settings, sign-in/email status, chat tools)";
 		case "skills":
-			return hasWrite ? "skills (inspect, create/update, delete org skills)" : "skills (read-only inspection)";
+			return hasWrite ? "skills (inspect, create/update, delete platform skills)" : "skills (read-only platform skills inspection)";
 	}
 }
 

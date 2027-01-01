@@ -56,7 +56,7 @@ MCP never introduces a second RBAC system. Every authorization decision resolves
   - **`people` (`mcp:read` / `mcp:write`):** `list_people`, `get_person`, `list_credit_requests`, `invite_people` (batch up to 100, supports `resendExisting`), `remove_invite` (batch), `adjust_credits` (`daily_limit` / `extra_today` batch), `decide_credit_requests` (batch), `update_user` (role / unban), `ban_user`, `revoke_user_access` (`sessions` / `microsoft` when Microsoft SSO is enabled)
   - **`teams` (`mcp:read` / `mcp:write`):** `get_teams`, `save_team` (create / update / archive / restore), `set_team_members` (batch user IDs or emails), `remove_team_members` (batch user IDs or emails), `delete_team`
   - **`config` (`mcp:read` / `mcp:write`):** `get_org_settings` (settings, sign-in/email status, built-in chat tools, optional `models`), `update_org_settings` (atomic org settings + `chatTools` policies)
-  - **`skills` (`mcp:read` / `mcp:write`):** `get_skills`, `save_skill` (create / update / toggle `enabled`), `delete_skill`
+  - **`skills` (`mcp:read` / `mcp:write`):** `get_platform_skills`, `save_platform_skill` (create / update / toggle `enabled`), `delete_platform_skill`
 - **Intentionally excluded from MCP:**
   - All chat/thread/message/memory/file/schedule actions
   - Private workspace details and private workspace invitations (anonymized totals and coarse error categories only)

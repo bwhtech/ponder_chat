@@ -120,10 +120,11 @@ const updateSkill = Effect.fn("McpSkills.update")(function* (input: z.infer<type
  */
 export const SKILL_TOOLS: readonly McpToolSpec[] = [
 	defineMcpTool({
-		name: "get_skills",
+		name: "get_platform_skills",
 		toolset: "skills",
-		title: "Get organisation skills",
-		description: "Lists all org skills (summaries without body) when `id` is omitted, or returns one skill including its full Markdown instructions when `id` is provided.",
+		title: "Get platform skills",
+		description:
+			"Lists all platform skills (summaries without body) when `id` is omitted, or returns one platform skill including its full Markdown instructions when `id` is provided.",
 		access: "org:admin",
 		mode: "read",
 		inputSchema: z.strictObject({
@@ -140,11 +141,11 @@ export const SKILL_TOOLS: readonly McpToolSpec[] = [
 	}),
 
 	defineMcpTool({
-		name: "save_skill",
+		name: "save_platform_skill",
 		toolset: "skills",
-		title: "Create or update skill",
+		title: "Create or update platform skill",
 		description:
-			"Creates a skill (omit `id`; defaults `automatic: true`, `enabled: false`) or updates one preserving omitted fields (including toggling `enabled`). Use delete_skill to remove.",
+			"Creates a platform skill (omit `id`; defaults `automatic: true`, `enabled: false`) or updates one preserving omitted fields (including toggling `enabled`). Use delete_platform_skill to remove.",
 		access: "org:admin",
 		mode: "write",
 		inputSchema: saveSkillSchema,
@@ -152,10 +153,10 @@ export const SKILL_TOOLS: readonly McpToolSpec[] = [
 	}),
 
 	defineMcpTool({
-		name: "delete_skill",
+		name: "delete_platform_skill",
 		toolset: "skills",
-		title: "Delete organisation skill",
-		description: "Deletes an organisation skill by ID. Use save_skill with `enabled: false` to disable without deleting.",
+		title: "Delete platform skill",
+		description: "Deletes a platform skill by ID. Use save_platform_skill with `enabled: false` to disable without deleting.",
 		access: "org:admin",
 		mode: "write",
 		destructive: true,

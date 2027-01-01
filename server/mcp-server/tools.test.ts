@@ -599,13 +599,13 @@ describe("MCP refactored tool catalog & response hygiene", () => {
 			assert.strictEqual((removed.failed as unknown[]).length, 1);
 			assert.isNotTrue((await runner.call("delete_team", { teamId: "t1" })).isError);
 
-			// get_skills & save_skill strip duplicated source field and preserve omitted fields.
-			const oneSkill = parseText(await runner.call("get_skills", { id: 7 }));
+			// get_platform_skills & save_platform_skill strip duplicated source field and preserve omitted fields.
+			const oneSkill = parseText(await runner.call("get_platform_skills", { id: 7 }));
 			assert.strictEqual(oneSkill.body, SKILL.body);
 			assert.isUndefined(oneSkill.source);
-			assert.isTrue((await runner.call("get_skills", { id: 999 })).isError);
+			assert.isTrue((await runner.call("get_platform_skills", { id: 999 })).isError);
 
-			const updated = await runner.call("save_skill", { id: 7, name: "renamed-tone" });
+			const updated = await runner.call("save_platform_skill", { id: 7, name: "renamed-tone" });
 			assert.isNotTrue(updated.isError);
 			assert.isUndefined(parseText(updated).source);
 			assert.deepStrictEqual(runner.savedSkills[0], {
@@ -618,11 +618,11 @@ describe("MCP refactored tool catalog & response hygiene", () => {
 				expectedUpdatedAt: SKILL.updatedAt,
 			});
 
-			// Toggle-only save_skill delegates to setEnabled.
-			assert.isNotTrue((await runner.call("save_skill", { id: 7, enabled: false })).isError);
-			assert.isTrue((await runner.call("save_skill", { name: "x", description: "y", expectedUpdatedAt: "2026-12-01T00:00:00.000Z" })).isError);
-			assert.isTrue((await runner.call("delete_skill", { id: 999 })).isError);
-			assert.isNotTrue((await runner.call("delete_skill", { id: 7 })).isError);
+			// Toggle-only save_platform_skill delegates to setEnabled.
+			assert.isNotTrue((await runner.call("save_platform_skill", { id: 7, enabled: false })).isError);
+			assert.isTrue((await runner.call("save_platform_skill", { name: "x", description: "y", expectedUpdatedAt: "2026-12-01T00:00:00.000Z" })).isError);
+			assert.isTrue((await runner.call("delete_platform_skill", { id: 999 })).isError);
+			assert.isNotTrue((await runner.call("delete_platform_skill", { id: 7 })).isError);
 		} finally {
 			await runner.dispose();
 		}
@@ -632,10 +632,10 @@ describe("MCP refactored tool catalog & response hygiene", () => {
 			skillSetEnabled: "empty",
 		});
 		try {
-			const saveErr = await failRunner.call("save_skill", { name: "x", description: "y" });
+			const saveErr = await failRunner.call("save_platform_skill", { name: "x", description: "y" });
 			assert.isTrue(saveErr.isError);
 			assert.include(saveErr.content[0]?.type === "text" ? saveErr.content[0].text : "", "Name is invalid.");
-			assert.isTrue((await failRunner.call("save_skill", { id: 7, enabled: true })).isError);
+			assert.isTrue((await failRunner.call("save_platform_skill", { id: 7, enabled: true })).isError);
 		} finally {
 			await failRunner.dispose();
 		}
