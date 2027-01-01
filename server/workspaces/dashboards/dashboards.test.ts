@@ -956,7 +956,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 
 			// Sign-out deletes the session's row (Better Auth) and notifies embed authz invalidation immediately.
 			await database((sql) => sql`delete from sessions where id = ${laptop}`);
-			await dashboards((s) => s.invalidateAuthz({ sessionId: laptop }));
+			await dashboards((s) => s.invalidateAuthz({ kind: "session", sessionId: laptop }));
 			const before = site.seen.length;
 			const page = await embed("/app/home", cookie, { headers: addressBar });
 			assert.strictEqual(page.status, 401);
@@ -1003,7 +1003,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 
 			// Ban Bob + Auth invalidation takes effect immediately on the warmed session.
 			await database((sql) => sql`update users set banned = true where id = ${who.bob}`);
-			await dashboards((s) => s.invalidateAuthz({ userId: who.bob }));
+			await dashboards((s) => s.invalidateAuthz({ kind: "user", userId: who.bob }));
 			assert.strictEqual((await embed("/api/method/whoami", bobCookie)).status, 404);
 			await database((sql) => sql`update users set banned = false where id = ${who.bob}`);
 			assert.strictEqual((await embed("/api/method/whoami", bobCookie)).status, 200);

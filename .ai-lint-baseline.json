@@ -571,7 +571,7 @@
 	},
 	"server/embed/session.ts": {
 		"eslint(complexity)": 1,
-		"typescript(strict-boolean-expressions)": 3
+		"typescript(strict-boolean-expressions)": 1
 	},
 	"server/fetch-page.check.ts": {
 		"typescript(restrict-template-expressions)": 1,
@@ -584,10 +584,7 @@
 		"typescript(no-unnecessary-type-assertion)": 14
 	},
 	"server/file-context.ts": {
-		"eslint(complexity)": 2,
-		"eslint(max-depth)": 1,
-		"typescript(no-non-null-assertion)": 6,
-		"typescript(strict-boolean-expressions)": 9
+		"eslint(complexity)": 1
 	},
 	"server/files.test.ts": {
 		"typescript(strict-boolean-expressions)": 2
@@ -1234,7 +1231,6 @@
 	},
 	"server/workflow/approvals.ts": {
 		"eslint(complexity)": 1,
-		"typescript(no-non-null-assertion)": 1,
 		"typescript(strict-boolean-expressions)": 3
 	},
 	"server/workflow/chat.ts": {
@@ -1437,10 +1433,10 @@
 	"server/workspaces/dashboards/Dashboards.ts": {
 		"eslint(complexity)": 3,
 		"eslint(max-lines)": 1,
-		"eslint(max-lines-per-function)": 2,
+		"eslint(max-lines-per-function)": 1,
 		"eslint(max-params)": 3,
 		"eslint(no-nested-ternary)": 1,
-		"typescript(no-non-null-assertion)": 8,
+		"typescript(no-non-null-assertion)": 5,
 		"typescript(no-unnecessary-condition)": 5,
 		"typescript(no-unnecessary-type-assertion)": 2,
 		"typescript(strict-boolean-expressions)": 22

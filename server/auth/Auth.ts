@@ -82,7 +82,8 @@ const LINKED_TO_ANOTHER = "This Ponder account is linked to another Microsoft ac
 const MICROSOFT_FAILED = "/?sign-in=failed&with=microsoft";
 
 /** What an auth invalidation listener receives when a session or user changes. */
-export type AuthInvalidation = { readonly all?: boolean; readonly userId?: string; readonly sessionId?: string };
+export type AuthInvalidation =
+	{ readonly kind: "all" } | { readonly kind: "user"; readonly userId: string } | { readonly kind: "session"; readonly sessionId: string; readonly userId?: string };
 
 /** What Better Auth calls back, run on the runtime's services. */
 type Callbacks = {
@@ -385,7 +386,7 @@ const make = Effect.gen(function* () {
 
 	const forgetAllSessions = () => {
 		sessions.clear();
-		emitInvalidation({ all: true });
+		emitInvalidation({ kind: "all" });
 	};
 
 	const callbacks: Callbacks = {
@@ -404,15 +405,15 @@ const make = Effect.gen(function* () {
 		forgetCookie: (key, notify = false) => {
 			const identity = notify ? sessions.identityOf(key) : undefined;
 			sessions.evictKey(key);
-			if (identity?.sessionId) emitInvalidation({ sessionId: identity.sessionId, userId: identity.userId });
+			if (identity?.sessionId) emitInvalidation({ kind: "session", sessionId: identity.sessionId, userId: identity.userId });
 		},
 		forgetSession: (sessionId, userId) => {
 			sessions.evictSession(sessionId);
-			emitInvalidation({ sessionId, ...(userId !== undefined && { userId }) });
+			emitInvalidation({ kind: "session", sessionId, ...(userId !== undefined && { userId }) });
 		},
 		forgetUser: (userId) => {
 			sessions.evictUser(userId);
-			emitInvalidation({ userId });
+			emitInvalidation({ kind: "user", userId });
 		},
 		forgetAllSessions,
 		send: (email) => run(mailer.send(email)),

@@ -112,11 +112,11 @@ export class Files extends Context.Service<
 		/** A file by id, only if `owner` uploaded it (or Python wrote it for them). Files are private to their owner. */
 		readonly load: (id: string, owner: string) => Effect.Effect<Option.Option<LoadedFile>, SqlError | ObjectStore.ObjectStoreError>;
 		/** Metadata and cached PDF text for many files in one query, without reading R2 or bytea blobs. */
-		readonly loadMetaMany?: (ids: ReadonlyArray<string>, owner: string) => Effect.Effect<Map<string, FileMeta>, SqlError>;
+		readonly loadMetaMany: (ids: ReadonlyArray<string>, owner: string) => Effect.Effect<Map<string, FileMeta>, SqlError>;
 		/** Just a file's bytes, only if `owner` uploaded it. */
-		readonly loadBytes?: (id: string, owner: string) => Effect.Effect<Option.Option<Buffer>, SqlError | ObjectStore.ObjectStoreError>;
+		readonly loadBytes: (id: string, owner: string) => Effect.Effect<Option.Option<Buffer>, SqlError | ObjectStore.ObjectStoreError>;
 		/** Awaits an already running PDF extraction for `id`, or none if none is in flight. */
-		readonly pendingPdfText?: (id: string) => Effect.Effect<Option.Option<string>, SqlError>;
+		readonly pendingPdfText: (id: string) => Effect.Effect<Option.Option<string>, SqlError>;
 		/** A PDF's text, read the first time it is asked for and kept. "" for a PDF with no text, or one that can't be read. */
 		readonly pdfText: (id: string, file: Pick<LoadedFile, "data" | "text">) => Effect.Effect<string, SqlError>;
 	}

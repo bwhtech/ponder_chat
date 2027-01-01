@@ -6,6 +6,8 @@
  *    type-only imports from `#server/app` are allowed). Put shared code in `shared/`.
  * 2. Shared purity: `shared/` must stay runtime-agnostic — no imports from `server/`,
  *    `web/`, `node:*`, `effect`, or `hono`.
+ * 3. Server layering: `server/openrouter/` is a leaf provider layer and may never import
+ *    from domain modules like `server/memory/`.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -18,7 +20,7 @@ const violations: string[] = [];
 
 for (const file of trackedAndNewFiles()) {
 	if (!CODE_FILE.test(file)) continue;
-	if (!file.startsWith("web/") && !file.startsWith("shared/")) continue;
+	if (!file.startsWith("web/") && !file.startsWith("shared/") && !file.startsWith("server/openrouter/")) continue;
 	let source: string;
 	try {
 		source = readFileSync(file, "utf8");
@@ -61,6 +63,11 @@ function checkImport(file: string, specifier: string, isTypeOnly: boolean, line:
 		if (specifier.startsWith("node:") || specifier === "effect" || specifier.startsWith("effect/") || specifier === "hono" || specifier.startsWith("hono/")) {
 			violations.push(`${file}:${line}: shared/ must stay runtime-agnostic (found "${specifier}").`);
 		}
+		return;
+	}
+
+	if (file.startsWith("server/openrouter/") && /(?:^|\/)memory(?:\/|$)/.test(specifier)) {
+		violations.push(`${file}:${line}: server/openrouter/ is a leaf provider layer and cannot import from server/memory/ ("${specifier}").`);
 	}
 }
 

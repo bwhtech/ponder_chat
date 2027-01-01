@@ -146,7 +146,7 @@ export class UnknownPerson extends Schema.TaggedError<UnknownPerson>()("UnknownP
 }
 
 /** Event emitted after a workspace's access rules or lifecycle change. */
-export type WorkspaceAccessChange = { readonly workspaceId: string; readonly userId?: string };
+export type WorkspaceAccessChange = { readonly kind: "workspace"; readonly workspaceId: string; readonly userId?: string };
 
 export class Workspaces extends Context.Service<
 	Workspaces,
@@ -507,7 +507,7 @@ const make = Effect.gen(function* () {
 					yield* audit(actor, "share-workspace", before.orgAccess !== "none" || after.orgAccess !== "none", before, after);
 				}),
 			);
-			if (changed) notifyAccessChange({ workspaceId, ...(affectedUserId !== undefined && { userId: affectedUserId }) });
+			if (changed) notifyAccessChange({ kind: "workspace", workspaceId, ...(affectedUserId !== undefined && { userId: affectedUserId }) });
 			const now = yield* resolve(actor.id, workspaceId);
 			return yield* detail(workspaceId, actor.id, now.access, now.admin);
 		});
@@ -604,7 +604,7 @@ const make = Effect.gen(function* () {
 			}),
 		);
 		// The bytes in the bucket only once the rows are gone for good: no bucket call holds the transaction open.
-		notifyAccessChange({ workspaceId });
+		notifyAccessChange({ kind: "workspace", workspaceId });
 		yield* documents.removeObjects(keys);
 		yield* audit(actor, "delete-workspace", before.orgAccess !== "none", auditView(before), null);
 		return connectionIds;

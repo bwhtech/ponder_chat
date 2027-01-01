@@ -27,7 +27,7 @@ import { embedOriginOf } from "../../config.ts";
 import { EmbedAuthzCache, embedAuthzKey, matchesAuthzInvalidation, type EmbedAuthzInvalidation } from "../../embed/session.ts";
 import * as ConnectorOAuth from "../../mcp/ConnectorOAuth.ts";
 import * as ConnectorStore from "../../mcp/ConnectorStore.ts";
-import { type Connection, type Credentials, tokenExpiry } from "../../mcp/ConnectorStore.ts";
+import { type Credentials, tokenExpiry } from "../../mcp/ConnectorStore.ts";
 import { describeError } from "../../mcp/errors.ts";
 import * as McpClients from "../../mcp/McpClients.ts";
 import { offersFrappeSiteSignIn } from "../../mcp/probe.ts";
@@ -264,7 +264,7 @@ const make = Effect.gen(function* () {
 
 	const evictAuthz = (filter: EmbedAuthzInvalidation) => {
 		authzCache.invalidate(filter);
-		if (filter.all) {
+		if (filter.kind === "all") {
 			inFlight.clear();
 			return;
 		}
@@ -281,13 +281,13 @@ const make = Effect.gen(function* () {
 	};
 	if (Option.isSome(auth)) subscribe(auth.value.onInvalidate?.(evictAuthz));
 	subscribe(workspaces.onAccessChange?.(evictAuthz));
-	subscribe(clients.onForget?.((connectionId) => evictAuthz({ connectionId })));
+	subscribe(clients.onForget?.((connectionId) => evictAuthz({ kind: "connection", connectionId })));
 	subscribe(sharedStore.onChange?.(evictAuthz));
 	yield* Effect.addFinalizer(() =>
 		Effect.sync(() => {
 			for (const off of unsubscribers) off();
 			unsubscribers.length = 0;
-			authzCache.invalidate({ all: true });
+			authzCache.invalidate({ kind: "all" });
 			inFlight.clear();
 		}),
 	);
@@ -535,7 +535,7 @@ const make = Effect.gen(function* () {
 			pathChanged: before.path !== after.path,
 			descriptionChanged: before.description !== after.description,
 		});
-		evictAuthz({ dashboardId: existing.id });
+		evictAuthz({ kind: "dashboard", dashboardId: existing.id });
 		return yield* viewOf(actor.id, workspaceId, existing.id);
 	});
 
@@ -552,7 +552,7 @@ const make = Effect.gen(function* () {
 				return row ?? (yield* new DashboardNotFound());
 			}),
 		);
-		evictAuthz({ dashboardId: existing.id });
+		evictAuthz({ kind: "dashboard", dashboardId: existing.id });
 		yield* auditIfOpen(actor, workspaceId, "remove-workspace-dashboard", yield* auditFields(removed), null);
 	});
 
@@ -701,49 +701,27 @@ const make = Effect.gen(function* () {
 				? { client: saved.client, clientIsDynamic: true }
 				: { client: undefined, clientIsDynamic: undefined };
 		const resolved: Credentials = { ...saved, headers: sharedCreds.headers, ...clientPatch };
-		const minimalConnection: Connection = {
-			id: connectionId,
-			userId: session.userId,
-			sharedConnectorId: connectorId,
-			name: "",
-			slug: "",
-			url: row.connection_url!,
-			transport: row.connection_transport ?? "http",
-			auth: row.connection_auth ?? "oauth",
-			status: row.connection_status ?? "connected",
-			enabled: true,
-			headerNames: [],
-			oauthClientId: null,
-			expiresAt,
-			serverInfo: null,
-			tools: [],
-			skills: [],
-			toolsCheckedAt: null,
-			toolRules: {},
-			lastError: null,
-			lastUsedAt: null,
-			icon: null,
-			createdAt: row.session_expires_at,
-			updatedAt: row.session_expires_at,
-			sealed: row.connection_credentials,
-		};
-		const refreshed = yield* oauth.freshCredentials(minimalConnection, resolved).pipe(
-			Effect.catchTags({
-				NeedsSignIn: () => store.setStatus(connectionId, "needs_sign_in", "The sign-in ended. Sign in again.").pipe(Effect.as(Option.none<Credentials>())),
-				ConnectorProblem: () => Effect.fail("error" as const),
-				ConnectorFailed: () => Effect.fail("error" as const),
-			}),
-			Effect.map((value) => (Option.isOption(value) ? value : Option.some(value))),
-			Effect.result,
-		);
+		if (!row.connection_url) return { kind: "blocked", reason: "error" } satisfies VerifiedSessionToken;
+		const refreshed = yield* oauth
+			.freshCredentials({ id: connectionId, url: row.connection_url, auth: row.connection_auth ?? "oauth", sharedConnectorId: connectorId }, resolved)
+			.pipe(
+				Effect.catchTags({
+					NeedsSignIn: () => store.setStatus(connectionId, "needs_sign_in", "The sign-in ended. Sign in again.").pipe(Effect.as(Option.none<Credentials>())),
+					ConnectorProblem: () => Effect.fail("error" as const),
+					ConnectorFailed: () => Effect.fail("error" as const),
+				}),
+				Effect.map((value) => (Option.isOption(value) ? value : Option.some(value))),
+				Effect.result,
+			);
 		if (Result.isFailure(refreshed)) return { kind: "blocked", reason: "error" } satisfies VerifiedSessionToken;
-		if (Option.isNone(refreshed.success) || !refreshed.success.value.tokens?.access_token) return { kind: "blocked", reason: "needs_sign_in" } satisfies VerifiedSessionToken;
-		const nextCreds = refreshed.success.value;
+		const nextCreds = Option.getOrUndefined(refreshed.success);
+		const nextTokens = nextCreds?.tokens;
+		if (!nextCreds || !nextTokens?.access_token) return { kind: "blocked", reason: "needs_sign_in" } satisfies VerifiedSessionToken;
 		const nextExpiry = tokenExpiry(nextCreds);
 		return {
 			kind: "ok",
-			accessToken: nextCreds.tokens!.access_token,
-			scope: nextCreds.tokens!.scope,
+			accessToken: nextTokens.access_token,
+			scope: nextTokens.scope,
 			siteResource: nextCreds.frappeSiteResource,
 			connectionId,
 			sessionExpiresAt: row.session_expires_at.getTime(),

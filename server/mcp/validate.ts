@@ -10,6 +10,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 const OPTIONS = { allErrors: true, strict: false, validateFormats: false };
 const DRAFT_2020 = "https://json-schema.org/draft/2020-12/schema";
 
+const MAX_COMPILED = 256;
 let draft7: Ajv | undefined;
 let draft2020: Ajv2020 | undefined;
 const compiled = new Map<string, ValidateFunction | null>();
@@ -23,14 +24,24 @@ export function inputProblems(schema: Record<string, unknown>, value: unknown): 
 
 function compile(schema: Record<string, unknown>) {
 	const key = JSON.stringify(schema);
-	if (!compiled.has(key)) {
-		try {
-			compiled.set(key, ajvFor(schema).compile(schema));
-		} catch {
-			compiled.set(key, null);
-		}
+	if (compiled.has(key)) {
+		const hit = compiled.get(key) ?? null;
+		compiled.delete(key);
+		compiled.set(key, hit);
+		return hit;
 	}
-	return compiled.get(key) ?? null;
+	let fn: ValidateFunction | null;
+	try {
+		fn = ajvFor(schema).compile(schema);
+	} catch {
+		fn = null;
+	}
+	if (compiled.size >= MAX_COMPILED) {
+		const oldest = compiled.keys().next().value;
+		if (oldest !== undefined) compiled.delete(oldest);
+	}
+	compiled.set(key, fn);
+	return fn;
 }
 
 function ajvFor(schema: Record<string, unknown>) {

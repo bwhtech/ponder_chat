@@ -77,9 +77,10 @@ export async function signApprovalStep(call: SignedCall): Promise<string> {
 /** Whether the person's approval carries a valid signature for exactly this call. */
 export async function verifyApprovalStep(call: SignedCall, signature: string | undefined): Promise<boolean> {
 	"use step";
+	if (signature === undefined || signature === "") return false;
 	const { runStep } = await import("../runtime/step.ts");
 	const { toolApprovalSecret } = await import("./approval-secret.ts");
-	return Boolean(signature) && verifyApproval(await runStep(toolApprovalSecret), call, signature!);
+	return verifyApproval(await runStep(toolApprovalSecret), call, signature);
 }
 
 export async function signApproval(secret: string, call: SignedCall): Promise<string> {
