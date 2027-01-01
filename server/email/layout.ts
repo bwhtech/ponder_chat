@@ -1,3 +1,9 @@
+import { renderSafeMarkdown } from "./markdown.ts";
+import { ESPRESSO, escapeHtml, safeHref } from "./tokens.ts";
+
+export { renderSafeMarkdown, type MarkdownLimits } from "./markdown.ts";
+export { ESPRESSO, escapeHtml, safeHref } from "./tokens.ts";
+
 /**
  * Standard base email layout and reusable HTML components styled with Frappe's Espresso
  * design tokens (frappe-ui/tailwind/tokens).
@@ -15,70 +21,6 @@
  *   `/api/brand/logo/*` image, because Ponder runs on private intranets where external mail
  *   proxies cannot fetch images and uploaded SVG logos are stripped by Gmail and Outlook.
  */
-
-/** Exact sRGB hex equivalents of Frappe Espresso semantic tokens (`frappe-ui/tailwind/tokens`). */
-export const ESPRESSO = {
-	light: {
-		// Surfaces
-		surfaceBase: "#ffffff", // --surface-base
-		surfaceGray1: "#f8f8f8", // --surface-gray-1 (page canvas, inset blocks)
-		surfaceGray2: "#f3f3f3", // --surface-gray-2 (subtle button, neutral pill)
-		surfaceGray10: "#171717", // --surface-gray-10 (solid gray primary button)
-		surfaceGreen2: "#e4faeb", // --surface-green-2
-		surfaceAmber2: "#fff4d3", // --surface-amber-2
-		surfaceRed2: "#ffe7e7", // --surface-red-2
-		// Ink
-		inkBase: "#ffffff", // --ink-base (inverse ink on solid gray button)
-		inkGray6: "#525252", // --ink-gray-6 (labels, captions — >=7.5:1 on #fff & #f8f8f8)
-		inkGray7: "#383838", // --ink-gray-7 (secondary body copy)
-		inkGray8: "#171717", // --ink-gray-8 (primary body copy)
-		inkGray9: "#0f0f0f", // --ink-gray-9 (headings, KPIs, OTP digits)
-		inkBlue7: "#0475d3", // --ink-blue-7 (accessible links on white)
-		inkGreen8: "#085e35", // --ink-green-8 (symmetric status text)
-		inkAmber8: "#91400d", // --ink-amber-8 (symmetric status text)
-		inkRed8: "#941f1f", // --ink-red-8 (symmetric status/danger text)
-		// Outlines
-		outlineGray1: "#ededed", // --outline-gray-1 (inner row hairlines)
-		outlineGray2: "#e2e2e2", // --outline-gray-2 (card, inset, button borders)
-		outlineGreen3: "#a8e6be", // --outline-green-3
-		outlineAmber3: "#f3e3b4", // --outline-amber-3
-		outlineRed3: "#fdc2c2", // --outline-red-3
-	},
-	dark: {
-		surfaceBase: "#171717", // dark --surface-base
-		surfaceGray1: "#1f1f1f", // dark --surface-gray-1
-		surfaceGray2: "#292929", // dark --surface-gray-2
-		surfaceGray10: "#f8f8f8", // dark --surface-gray-10
-		surfaceGreen2: "#0e3521", // dark --surface-green-2
-		surfaceAmber2: "#452608", // dark --surface-amber-2
-		surfaceRed2: "#592222", // dark --surface-red-2
-		inkBase: "#171717", // dark --ink-base
-		inkGray6: "#999999", // dark --ink-gray-6
-		inkGray7: "#afafaf", // dark --ink-gray-7
-		inkGray8: "#d9d9d9", // dark --ink-gray-8
-		inkGray9: "#f8f8f8", // dark --ink-gray-9
-		inkBlue7: "#76bef9", // dark --ink-blue-7
-		inkGreen8: "#9be6c1", // dark --ink-green-8
-		inkAmber8: "#f4c25f", // dark --ink-amber-8
-		inkRed8: "#ffc1c1", // dark --ink-red-8
-		outlineGray1: "#242424", // dark --outline-gray-1
-		outlineGray2: "#383838", // dark --outline-gray-2
-		outlineGreen3: "#085934", // dark --outline-green-3
-		outlineAmber3: "#753a08", // dark --outline-amber-3
-		outlineRed3: "#852929", // dark --outline-red-3
-	},
-	radius: {
-		sm: "6px", // rounded-3 (monogram badge)
-		control: "8px", // rounded-4 (buttons, meta cards, reply inset)
-		inset: "10px", // rounded-5 (OTP box)
-		card: "12px", // rounded-6 (email card)
-		pill: "999px", // rounded-full (status badges)
-	},
-	font: {
-		sans: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-		mono: "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Roboto Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace",
-	},
-} as const;
 
 export type BadgeTone = "success" | "warning" | "danger" | "neutral";
 export type ButtonVariant = "solid" | "subtle";
@@ -103,21 +45,6 @@ export type LayoutOptions = {
 	/** Center-align header and heading (used for focused single-purpose cards like OTP). */
 	centered?: boolean;
 };
-
-/**
- * Escapes HTML special characters for safe text nodes and double-quoted attributes.
- * Every attribute emitted by this module uses double quotes, so leaving `'` unescaped keeps
- * prose natural while remaining XSS-safe.
- */
-export function escapeHtml(text: string): string {
-	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-/** Allows only http, https, or mailto links inside generated anchors. */
-export function safeHref(url: string): string {
-	const trimmed = url.trim();
-	return /^(https?:|mailto:)/i.test(trimmed) ? escapeHtml(trimmed) : "#";
-}
 
 /** Extracts a clean hostname for footer attribution (e.g. `chat.example.com`), or empty when invalid. */
 export function hostOf(url: string): string {
@@ -212,9 +139,7 @@ a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !im
 	// Isolated block so a client rejecting attribute selectors cannot discard the mobile or prefers-color-scheme rules above.
 	const outlookDarkStyles = `${darkRules("[data-ogsc]")}\n${darkRules("[data-ogsb]")}`;
 
-	const badgeHtml = badge
-		? `<div style="margin:0 0 12px 0;text-align:${align}">${emailBadge(badge.label, badge.tone)}</div>`
-		: "";
+	const badgeHtml = badge ? `<div style="margin:0 0 12px 0;text-align:${align}">${emailBadge(badge.label, badge.tone)}</div>` : "";
 	const renderedFooter = footerHtml ?? escapeHtml(footerText ?? "");
 
 	return `<!doctype html>
@@ -269,10 +194,7 @@ ${bodyHtml}
  * - `secondary`: `ink-gray-7` in both light and dark
  * - `muted`: `ink-gray-6` in both light and dark
  */
-export function emailParagraph(
-	htmlContent: string,
-	options?: { tone?: "primary" | "secondary" | "muted"; align?: "left" | "center"; marginBottom?: number },
-): string {
+export function emailParagraph(htmlContent: string, options?: { tone?: "primary" | "secondary" | "muted"; align?: "left" | "center"; marginBottom?: number }): string {
 	const L = ESPRESSO.light;
 	const F = ESPRESSO.font;
 	const tone = options?.tone ?? "primary";
@@ -298,9 +220,7 @@ export function emailAddress(address: string, options?: { strong?: boolean }): s
 
 /** Inline anchor styled with Espresso ink-blue-7 (or inherited high-contrast ink inside tinted notices). */
 export function emailLink(label: string, href: string, options?: { inheritColor?: boolean }): string {
-	const style = options?.inheritColor
-		? "color:inherit;font-weight:600;text-decoration:underline"
-		: `color:${ESPRESSO.light.inkBlue7};text-decoration:underline`;
+	const style = options?.inheritColor ? "color:inherit;font-weight:600;text-decoration:underline" : `color:${ESPRESSO.light.inkBlue7};text-decoration:underline`;
 	const cls = options?.inheritColor ? "e-notice-text" : "e-link";
 	return `<a class="${cls}" href="${safeHref(href)}" target="_blank" rel="noopener noreferrer" style="${style}">${escapeHtml(label)}</a>`;
 }
@@ -350,11 +270,7 @@ export function emailOtpBox(code: string, caption: string): string {
  * (secondary `surface-gray-2` + `outline-gray-2`, used where another element like the OTP box
  * is the primary focus). Padding is 12px vertical to align with Outlook's 18pt/9pt MSO raise.
  */
-export function emailButton(
-	label: string,
-	href: string,
-	options?: { align?: "left" | "center"; variant?: ButtonVariant; padTop?: number; padBottom?: number },
-): string {
+export function emailButton(label: string, href: string, options?: { align?: "left" | "center"; variant?: ButtonVariant; padTop?: number; padBottom?: number }): string {
 	const L = ESPRESSO.light;
 	const F = ESPRESSO.font;
 	const R = ESPRESSO.radius;
@@ -456,356 +372,6 @@ export function emailSecurityNotice(title: string, bodyHtml: string): string {
 </td>
 </tr>
 </table>`;
-}
-
-const MAX_REPLY_CODEPOINTS = 1600;
-const MAX_REPLY_LINES = 24;
-const MAX_REPLY_HTML_BYTES = 16_384;
-
-/** Truncates text at a Unicode code-point and whitespace boundary so surrogate pairs and words are not split. */
-function truncateCodePoints(text: string, maxCodePoints: number): { text: string; truncated: boolean } {
-	const cps = Array.from(text);
-	if (cps.length <= maxCodePoints) return { text, truncated: false };
-	let end = maxCodePoints;
-	while (end > Math.floor(maxCodePoints * 0.75) && !/\s/.test(cps[end - 1]!)) end--;
-	const sliced = cps.slice(0, end).join("").trimEnd();
-	return { text: sliced, truncated: true };
-}
-
-const BOLD_RE = /(^|[^\w*])\*\*([^\s*](?:[^*]*?[^\s*])?)\*\*(?!\*)/g;
-const EM_RE = /(^|[\s(])\*([^\s*](?:[^*]*?[^\s*])?)\*(?=[\s).,!?;:]|$)/g;
-const CODE_RE = /`([^`\n]+)`/g;
-
-/** Finds balanced `[label](url)` link spans in a single line (supporting balanced parens in URLs). */
-function findMarkdownLinks(input: string): Array<{ open: number; closeBracket: number; end: number; label: string; url: string }> {
-	const links: Array<{ open: number; closeBracket: number; end: number; label: string; url: string }> = [];
-	let cursor = 0;
-	while (cursor < input.length) {
-		const open = input.indexOf("[", cursor);
-		if (open === -1) break;
-		const closeBracket = input.indexOf("]", open + 1);
-		if (closeBracket === -1 || input[closeBracket + 1] !== "(") {
-			cursor = open + 1;
-			continue;
-		}
-		const label = input.slice(open + 1, closeBracket);
-		if (!label || label.includes("\n")) {
-			cursor = open + 1;
-			continue;
-		}
-		let depth = 1;
-		let pos = closeBracket + 2;
-		let invalid = false;
-		while (pos < input.length && depth > 0) {
-			const ch = input[pos]!;
-			if (/\s/.test(ch)) {
-				invalid = true;
-				break;
-			}
-			if (ch === "(") depth++;
-			else if (ch === ")") depth--;
-			pos++;
-		}
-		if (invalid || depth !== 0) {
-			cursor = open + 1;
-			continue;
-		}
-		const url = input.slice(closeBracket + 2, pos - 1);
-		if (!url) {
-			cursor = open + 1;
-			continue;
-		}
-		links.push({ open, closeBracket, end: pos, label, url });
-		cursor = pos;
-	}
-	return links;
-}
-
-/** Replaces `[label](url)` Markdown links while supporting balanced parentheses inside URLs (e.g. `v1_(stable)`). */
-function replaceMarkdownLinks(input: string, replace: (label: string, url: string) => string): string {
-	const links = findMarkdownLinks(input);
-	if (links.length === 0) return input;
-	let result = "";
-	let cursor = 0;
-	for (const link of links) {
-		result += input.slice(cursor, link.open) + replace(link.label, link.url);
-		cursor = link.end;
-	}
-	return result + input.slice(cursor);
-}
-
-/** Masks characters inside backtick code spans with spaces of identical length so link/bold/italic scans ignore literal code. */
-function maskCodeSpans(text: string): string {
-	return text.replace(CODE_RE, (_, inner: string) => `\`${" ".repeat(inner.length)}\``);
-}
-
-/**
- * Uses the original uncut line to repair only inline Markdown spans that were genuinely
- * opened before `kept.length` and closed after it — closing cut code spans so literal code
- * never becomes Markdown, unwrapping cut links/bold/italic, and preserving literal `*`, `*.ts`,
- * `2**3`, `x ** 2`, `arr[0]`, `terms*`, and stray backticks untouched.
- */
-function stripCutInlineDelimiters(keptLine: string, fullLine: string): string {
-	let kept = keptLine;
-	let full = fullLine;
-	if (kept.length >= full.length) return kept;
-
-	for (const link of findMarkdownLinks(maskCodeSpans(full))) {
-		if (link.open < kept.length && link.end > kept.length) {
-			const realLabel = full.slice(link.open + 1, link.closeBracket);
-			kept = kept.slice(0, link.open) + kept.slice(link.open + 1, Math.min(kept.length, link.closeBracket));
-			full = full.slice(0, link.open) + realLabel + full.slice(link.end);
-			break;
-		}
-	}
-
-	for (const match of full.matchAll(CODE_RE)) {
-		const start = match.index;
-		const end = start + match[0].length;
-		if (start < kept.length && end > kept.length) {
-			// Close the truncated code span so its content stays literal code instead of parsing as Markdown.
-			kept = `${kept}\``;
-			full = `${full.slice(0, kept.length - 1)}\`${full.slice(end)}`;
-			break;
-		}
-	}
-
-	const maskedForBold = maskCodeSpans(full);
-	for (const match of maskedForBold.matchAll(BOLD_RE)) {
-		const openStar = match.index + match[1]!.length;
-		const end = match.index + match[0].length;
-		if (openStar < kept.length && end > kept.length) {
-			// If truncation split the closing `**`, drop the single trailing `*` too.
-			const trailingStar = Math.max(0, kept.length - (end - 2));
-			kept = kept.slice(0, openStar) + kept.slice(openStar + 2, kept.length - trailingStar);
-			full = full.slice(0, openStar) + full.slice(openStar + 2, end - 2) + full.slice(end);
-			break;
-		}
-	}
-
-	const maskedForEm = maskCodeSpans(full);
-	for (const match of maskedForEm.matchAll(EM_RE)) {
-		const openStar = match.index + match[1]!.length;
-		const end = match.index + match[0].length;
-		if (openStar < kept.length && end > kept.length) {
-			kept = kept.slice(0, openStar) + kept.slice(openStar + 1);
-			full = full.slice(0, openStar) + full.slice(openStar + 1, end - 1) + full.slice(end);
-			break;
-		}
-	}
-
-	return kept;
-}
-
-export type MarkdownLimits = {
-	maxCodePoints?: number;
-	maxLines?: number;
-	maxHtmlBytes?: number;
-};
-
-/**
- * Renders assistant Markdown safely into email-safe inline HTML (`p`, `ul`, `ol`, `li`,
- * `strong`, `em`, `code`, `pre`, `h3`, `a`, `br`) after escaping raw HTML first. Enforces
- * code-point, line, and rendered-HTML byte budgets at complete block boundaries so replies
- * never trigger Gmail's 102 KB clip threshold or bury the primary CTA button.
- */
-export function renderSafeMarkdown(markdown: string, limits?: MarkdownLimits): { html: string; truncated: boolean } {
-	const maxCodePoints = limits?.maxCodePoints ?? MAX_REPLY_CODEPOINTS;
-	const maxLines = limits?.maxLines ?? MAX_REPLY_LINES;
-	const maxHtmlBytes = limits?.maxHtmlBytes ?? MAX_REPLY_HTML_BYTES;
-	// Strip NUL bytes (disallowed in RFC 5322 bodies and used internally as placeholder sentinels).
-	const trimmed = markdown.replace(/\u0000/g, "").trim();
-	const cpBounded = truncateCodePoints(trimmed, maxCodePoints);
-	let truncated = cpBounded.truncated;
-	const L = ESPRESSO.light;
-	const F = ESPRESSO.font;
-	const R = ESPRESSO.radius;
-
-	const applyEmphasis = (escapedText: string, inheritColor = false): string => {
-		const strongAttr = inheritColor
-			? `style="font-weight:600;color:inherit"`
-			: `class="e-strong" style="font-weight:600;color:${L.inkGray9}"`;
-		const withBold = escapedText.replace(BOLD_RE, `$1<strong ${strongAttr}>$2</strong>`);
-		return withBold.replace(EM_RE, `$1<em>$2</em>`);
-	};
-
-	const formatInline = (raw: string, fullRaw?: string): string => {
-		const input = fullRaw !== undefined ? stripCutInlineDelimiters(raw, fullRaw) : raw;
-		const placeholders: string[] = [];
-		const stash = (html: string) => {
-			const idx = placeholders.push(html) - 1;
-			return `\u0000P${idx}\u0000`;
-		};
-		const restore = (text: string): string => {
-			let out = text;
-			for (let pass = 0; pass < 4 && out.includes("\u0000P"); pass++) {
-				out = out.replace(/\u0000P(\d+)\u0000/g, (_, idx: string) => placeholders[Number(idx)] ?? "");
-			}
-			return out;
-		};
-
-		// Extract inline code first so Markdown syntax inside code spans stays literal.
-		const withCode = input.replace(CODE_RE, (_, code: string) =>
-			stash(
-				`<code class="e-code" style="font-family:${F.mono};font-size:12.5px;background-color:${L.surfaceBase};border:1px solid ${L.outlineGray2};border-radius:4px;padding:1px 5px;color:${L.inkGray9};word-break:break-word;overflow-wrap:anywhere">${escapeHtml(code)}</code>`,
-			),
-		);
-
-		// Extract Markdown links [label](url) with balanced-parenthesis URL support (e.g. v1_(stable)).
-		const withLinks = replaceMarkdownLinks(withCode, (label, url) => {
-			const href = safeHref(url);
-			const safeLabel = restore(applyEmphasis(escapeHtml(label), href !== "#"));
-			if (href === "#") return stash(safeLabel);
-			return stash(
-				`<a class="e-link" href="${href}" target="_blank" rel="noopener noreferrer" style="color:${L.inkBlue7};text-decoration:underline;word-break:break-word;overflow-wrap:anywhere">${safeLabel}</a>`,
-			);
-		});
-
-		return restore(applyEmphasis(escapeHtml(withLinks)));
-	};
-
-	const originalLines = trimmed.replace(/\r\n/g, "\n").split("\n");
-	const allLines = cpBounded.text.replace(/\r\n/g, "\n").split("\n");
-	let lines = allLines;
-	if (lines.length > maxLines) {
-		lines = lines.slice(0, maxLines);
-		truncated = true;
-	}
-
-	const fullLineFor = (lineIndex: number, stripPrefix?: RegExp): string | undefined => {
-		if (!(cpBounded.truncated && lines.length === allLines.length && lineIndex === lines.length - 1)) return undefined;
-		const orig = originalLines[lineIndex];
-		if (orig === undefined) return undefined;
-		return stripPrefix ? orig.replace(stripPrefix, "") : orig;
-	};
-
-	type Block = { render: (isLast: boolean) => string };
-	const builtBlocks: Block[] = [];
-	let i = 0;
-
-	while (i < lines.length) {
-		const line = lines[i]!;
-		if (!line.trim()) {
-			i++;
-			continue;
-		}
-		if (line.trimStart().startsWith("```")) {
-			i++;
-			const codeLines: string[] = [];
-			while (i < lines.length && !lines[i]!.trimStart().startsWith("```")) {
-				codeLines.push(lines[i]!);
-				i++;
-			}
-			if (i < lines.length) i++;
-			else truncated = true;
-			const codeContent = escapeHtml(codeLines.join("\n"));
-			builtBlocks.push({
-				render: (isLast) =>
-					`<pre class="e-code" style="margin:${isLast ? "0" : "0 0 10px 0"};padding:10px 12px;background-color:${L.surfaceBase};border:1px solid ${L.outlineGray2};border-radius:${R.sm};font-family:${F.mono};font-size:12.5px;line-height:18px;color:${L.inkGray9};white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere">${codeContent}</pre>`,
-			});
-			continue;
-		}
-		const headingMatch = /^#{1,6}\s+(.+)$/.exec(line.trim());
-		if (headingMatch) {
-			const content = formatInline(headingMatch[1]!, fullLineFor(i, /^\s*#{1,6}\s+/));
-			builtBlocks.push({
-				render: (isLast) =>
-					`<h3 class="e-heading e-reply-heading" style="margin:${isLast ? "0" : "0 0 8px 0"};font-family:${F.sans};font-size:15px;font-weight:600;line-height:22px;color:${L.inkGray9};word-break:break-word;overflow-wrap:anywhere">${content}</h3>`,
-			});
-			i++;
-			continue;
-		}
-		if (/^\s*[-*•]\s+/.test(line)) {
-			const items: string[] = [];
-			while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i]!)) {
-				items.push(
-					`<li style="margin:0 0 4px 0;word-break:break-word;overflow-wrap:anywhere">${formatInline(lines[i]!.replace(/^\s*[-*•]\s+/, ""), fullLineFor(i, /^\s*[-*•]\s+/))}</li>`,
-				);
-				i++;
-			}
-			const listHtml = items.join("");
-			builtBlocks.push({
-				render: (isLast) =>
-					`<ul class="e-text" style="margin:${isLast ? "0" : "0 0 10px 0"};padding:0 0 0 18px;font-family:${F.sans};font-size:14px;line-height:21px;color:${L.inkGray8};word-break:break-word;overflow-wrap:anywhere">${listHtml}</ul>`,
-			});
-			continue;
-		}
-		const orderedStart = /^\s*(\d+)\.\s+/.exec(line);
-		if (orderedStart) {
-			const startNum = Number(orderedStart[1]);
-			const startAttr = startNum > 1 ? ` start="${startNum}"` : "";
-			const items: string[] = [];
-			while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i]!)) {
-				items.push(
-					`<li style="margin:0 0 4px 0;word-break:break-word;overflow-wrap:anywhere">${formatInline(lines[i]!.replace(/^\s*\d+\.\s+/, ""), fullLineFor(i, /^\s*\d+\.\s+/))}</li>`,
-				);
-				i++;
-			}
-			const listHtml = items.join("");
-			builtBlocks.push({
-				render: (isLast) =>
-					`<ol${startAttr} class="e-text" style="margin:${isLast ? "0" : "0 0 10px 0"};padding:0 0 0 20px;font-family:${F.sans};font-size:14px;line-height:21px;color:${L.inkGray8};word-break:break-word;overflow-wrap:anywhere">${listHtml}</ol>`,
-			});
-			continue;
-		}
-		const paraLines: string[] = [];
-		while (
-			i < lines.length &&
-			lines[i]!.trim() !== "" &&
-			!lines[i]!.trimStart().startsWith("```") &&
-			!/^#{1,6}\s+/.test(lines[i]!.trim()) &&
-			!/^\s*[-*•]\s+/.test(lines[i]!) &&
-			!/^\s*\d+\.\s+/.test(lines[i]!)
-		) {
-			paraLines.push(formatInline(lines[i]!, fullLineFor(i)));
-			i++;
-		}
-		const paraHtml = paraLines.join("<br>");
-		builtBlocks.push({
-			render: (isLast) =>
-				`<p class="e-text" style="margin:${isLast ? "0" : "0 0 10px 0"};font-family:${F.sans};font-size:14px;line-height:21px;color:${L.inkGray8};word-break:break-word;overflow-wrap:anywhere">${paraHtml}</p>`,
-		});
-	}
-
-	// Enforce the rendered HTML byte budget at complete block boundaries.
-	const accepted: Block[] = [];
-	let byteTotal = 0;
-	for (const block of builtBlocks) {
-		const sample = block.render(false);
-		const blockBytes = Buffer.byteLength(sample, "utf8");
-		if (accepted.length > 0 && byteTotal + blockBytes > maxHtmlBytes) {
-			truncated = true;
-			break;
-		}
-		accepted.push(block);
-		byteTotal += blockBytes;
-		if (byteTotal > maxHtmlBytes) {
-			// Single oversized block (e.g. hundreds of inline code spans in one paragraph): cap safely as
-			// plain text while stripping only recognized Markdown delimiters and preserving literal `*` / `**`.
-			const plain = trimmed
-				.replace(/\r\n/g, "\n")
-				.split("\n")
-				.map((rawLine) => {
-					const placeholders: string[] = [];
-					const withCode = rawLine.replace(CODE_RE, (_, code: string) => {
-						const idx = placeholders.push(code) - 1;
-						return `\u0000F${idx}\u0000`;
-					});
-					const noLinks = replaceMarkdownLinks(withCode, (label) => label);
-					const noEmphasis = noLinks.replace(BOLD_RE, "$1$2").replace(EM_RE, "$1$2");
-					return noEmphasis.replace(/\u0000F(\d+)\u0000/g, (_, idx: string) => placeholders[Number(idx)] ?? "");
-				})
-				.join("\n");
-			const fallbackText = truncateCodePoints(plain, 400).text;
-			return {
-				html: `<p class="e-text" style="margin:0;font-family:${F.sans};font-size:14px;line-height:21px;color:${L.inkGray8};word-break:break-word;overflow-wrap:anywhere">${escapeHtml(fallbackText).replace(/\n/g, "<br>")}…</p>`,
-				truncated: true,
-			};
-		}
-	}
-
-	const html = accepted.map((block, idx) => block.render(idx === accepted.length - 1)).join("");
-	return { html, truncated };
 }
 
 /** Full-bordered Espresso inset block for scheduled run replies with safe Markdown rendering. */

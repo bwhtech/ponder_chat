@@ -534,15 +534,11 @@
 		"typescript(strict-boolean-expressions)": 29
 	},
 	"server/email/layout.ts": {
-		"eslint(complexity)": 5,
+		"eslint(complexity)": 2,
 		"eslint(max-lines)": 1,
-		"eslint(max-lines-per-function)": 2,
-		"eslint(no-control-regex)": 3,
+		"eslint(max-lines-per-function)": 1,
 		"eslint(no-nested-ternary)": 2,
-		"typescript(no-non-null-assertion)": 18,
-		"typescript(no-unnecessary-condition)": 1,
-		"typescript(no-unnecessary-type-assertion)": 18,
-		"typescript(strict-boolean-expressions)": 10
+		"typescript(strict-boolean-expressions)": 7
 	},
 	"server/email/smtp.test.ts": {
 		"eslint(complexity)": 1,
@@ -550,11 +546,7 @@
 		"typescript(strict-boolean-expressions)": 3
 	},
 	"server/email/smtp.ts": {
-		"eslint(max-lines)": 1,
-		"eslint(no-control-regex)": 1,
-		"typescript(no-non-null-assertion)": 2,
-		"typescript(no-unnecessary-type-assertion)": 1,
-		"typescript(strict-boolean-expressions)": 13
+		"typescript(strict-boolean-expressions)": 2
 	},
 	"server/email/tool.test.ts": {
 		"typescript(no-non-null-assertion)": 8,
