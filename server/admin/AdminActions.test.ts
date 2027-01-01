@@ -4,6 +4,7 @@
  * log. No database: the stand-ins keep their state in memory, so each test sees exactly
  * which calls an action made.
  */
+import * as PgClient from "@effect/sql-pg/PgClient";
 import { assert, describe, it } from "@effect/vitest";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,7 @@ import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
 import * as Accounts from "../people/Accounts.ts";
 import * as Invites from "../people/Invites.ts";
 import * as Settings from "../settings/Settings.ts";
+import * as Skills from "../skills.ts";
 import * as RateLimits from "../limits/RateLimits.ts";
 import * as ToolPolicy from "../tools/ToolPolicy.ts";
 import * as ToolRegistry from "../tools/ToolRegistry.ts";
@@ -69,6 +71,94 @@ const toolOf = (name: string, changes: Partial<ToolRegistry.ServerTool["admin"]>
 
 type AuthCall = { endpoint: string; body: unknown; headers: Headers };
 
+function makeFakeSql(state: { settings: Settings.AppSettings; appName: string; events: AdminEvents.AdminEvent[]; sqlLocks: number }): PgClient.PgClient {
+	const fakeSqlTag = (strings: TemplateStringsArray) =>
+		Effect.sync(() => {
+			const query = strings.join("?").replace(/\s+/g, " ").trim().toLowerCase();
+			if (query.startsWith("select default_daily_credits, credits_per_usd from settings where id = 1 for update")) {
+				state.sqlLocks += 1;
+				return [{ default_daily_credits: state.settings.defaultDailyCredits, credits_per_usd: state.settings.creditsPerUsd }];
+			}
+			throw new Error(`Unexpected SQL in AdminActions.test.ts: ${query}`);
+		});
+	return Object.assign(fakeSqlTag, {
+		withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+			Effect.suspend(() => {
+				const prevSettings = { ...state.settings };
+				const prevAppName = state.appName;
+				const prevEventsLen = state.events.length;
+				return effect.pipe(
+					Effect.onError(() =>
+						Effect.sync(() => {
+							Object.assign(state.settings, prevSettings);
+							state.appName = prevAppName;
+							state.events.length = prevEventsLen;
+						}),
+					),
+				);
+			}),
+	}) as unknown as PgClient.PgClient;
+}
+
+function makeSkillsStub(options: {
+	skills?: readonly Skills.SkillDetail[];
+	saveSkillResult?: Skills.SaveResult;
+	patchSkillResult?: Skills.PatchResult;
+	setSkillEnabledResult?: "ok" | "empty" | "missing";
+}) {
+	const skills = new Map<number, Skills.SkillDetail>((options.skills ?? []).map((skill) => [skill.id, { ...skill }]));
+	const layer = stub(Skills.Skills, {
+		get: (id) => Effect.sync(() => Option.fromNullishOr(skills.get(id))),
+		save: (input, by) =>
+			Effect.sync(() => {
+				if (options.saveSkillResult !== undefined) return options.saveSkillResult;
+				const id = input.id ?? skills.size + 1;
+				const skill: Skills.SkillDetail = {
+					id,
+					name: input.name,
+					description: input.description,
+					automatic: input.automatic,
+					enabled: input.enabled,
+					body: input.body,
+					source: `---\nname: ${input.name}\n---\n${input.body}`,
+					updatedAt: "2026-12-09T00:00:00.000Z",
+					updatedBy: by,
+				};
+				skills.set(id, skill);
+				return { ok: true as const, skill };
+			}),
+		patch: (id, changes, by) =>
+			Effect.sync(() => {
+				if (options.patchSkillResult !== undefined) return options.patchSkillResult;
+				const before = skills.get(id);
+				if (before === undefined) return { ok: false as const, status: 404 as const, error: "This skill was deleted." };
+				const skill: Skills.SkillDetail = {
+					...before,
+					name: changes.name ?? before.name,
+					description: changes.description ?? before.description,
+					automatic: changes.automatic ?? before.automatic,
+					body: changes.body ?? before.body,
+					enabled: changes.enabled ?? before.enabled,
+					updatedAt: "2026-12-10T00:00:00.000Z",
+					updatedBy: by,
+				};
+				skills.set(id, skill);
+				return { ok: true as const, skill, before };
+			}),
+		setEnabled: (id, enabled) =>
+			Effect.sync(() => {
+				if (options.setSkillEnabledResult !== undefined) return options.setSkillEnabledResult;
+				const existing = skills.get(id);
+				if (existing === undefined) return "missing" as const;
+				if (enabled && existing.body.trim().length === 0) return "empty" as const;
+				skills.set(id, { ...existing, enabled });
+				return "ok" as const;
+			}),
+		remove: (id) => Effect.sync(() => skills.delete(id)),
+	});
+	return { skills, layer };
+}
+
 /** The stand-ins' state, and the layer of AdminActions on them. */
 function world(
 	options: {
@@ -100,12 +190,17 @@ function world(
 		resolveSmtp?: (input?: EmailSettings.SaveSmtpInput) => Effect.Effect<Option.Option<SmtpConfig>, EmailSettings.InvalidEmailSettings>;
 		failSmtpSend?: SmtpError;
 		policies?: readonly ToolPolicy.PolicySeed[];
+		skills?: readonly Skills.SkillDetail[];
+		saveSkillResult?: Skills.SaveResult;
+		patchSkillResult?: Skills.PatchResult;
+		setSkillEnabledResult?: "ok" | "empty" | "missing";
 	} = {},
 ) {
 	const accounts = new Map(Object.entries(options.accounts ?? { "ana-1": "ana@example.invalid", "admin-1": admin.email }));
 	const invited = new Map(Object.entries(options.invited ?? {}));
 	const ownLimits = new Map(Object.entries(options.ownLimits ?? {}));
 	const linked = new Set(options.linked ?? []);
+	const skillsStub = makeSkillsStub(options);
 	const state = {
 		events: [] as AdminEvents.AdminEvent[],
 		sent: [] as Mailer.Email[],
@@ -139,9 +234,13 @@ function world(
 		microsoft: options.microsoft ?? MICROSOFT_OFF,
 		emailStatus: options.emailStatus ?? { source: "none", smtp: null, cloudflareFrom: null, defaultSenderName: "Ponder Chat" },
 		logos: options.logos ?? { light: null, dark: null },
+		skills: skillsStub.skills,
+		sqlLocks: 0,
 		ownLimits,
 		invited,
 	};
+
+	const fakeSql = makeFakeSql(state);
 
 	const recordAuth = (endpoint: string) => (input: { body: unknown; headers: Headers }) => {
 		state.authCalls.push({ endpoint, ...input });
@@ -220,6 +319,8 @@ function world(
 			setMaxSchedulesPerUser: (max) => settingsChange((settings) => (settings.maxSchedulesPerUser = max)),
 			setTimezone: (timezone) => settingsChange((settings) => (settings.timezone = timezone)),
 			setOrgDailyCredits: (credits) => settingsChange((settings) => (settings.orgDailyCredits = credits)),
+			setMaxFileMb: (mb) => settingsChange((settings) => (settings.maxFileMb = mb)),
+			setMaxDocumentMb: (mb) => settingsChange((settings) => (settings.maxDocumentMb = mb)),
 		}),
 		stub(Branding.Branding, {
 			appName: Effect.sync(() => state.appName),
@@ -359,6 +460,8 @@ function world(
 		stub(AdminReports.AdminReports, {
 			admins: Effect.succeed((options.admins ?? ["admin-1"]).map((id) => ({ id, name: id, email: `${id}@example.invalid` }))),
 		}),
+		Layer.succeed(PgClient.PgClient, fakeSql),
+		skillsStub.layer,
 	);
 	const logger = Logger.make(({ message }) => state.logs.push((Array.isArray(message) ? message : [message]).join(" ")));
 	const sender = Effect.sync((): ToolRegistry.PrerequisiteStatus => (state.emailStatus.source === "none" ? { met: false, reason: "No sender." } : { met: true }));
@@ -1117,6 +1220,112 @@ describe("AdminActions", () => {
 			const badAuth = world({ failSmtpSend: new SmtpError({ reason: "auth", status: 535 }) });
 			const err2 = await badAuth.refusal((actions) => actions.testEmail({ to: "ada@example.org", smtp: { provider: "outlook", fromEmail: "bot@company.org", password: "wrong" } }));
 			assert.deepInclude(err2, { _tag: "InvalidEmailSettings", problem: "auth-failed", provider: "outlook" });
+		});
+	});
+
+	describe("patchOrgSettings", () => {
+		it("pre-validates private ZDR models before mutating any field or recording events", async () => {
+			const { state, refusal } = world();
+			const err = await refusal((actions) => actions.patchOrgSettings(admin, { defaultDailyCredits: 250, appName: "Changed Name", compactionModel: "not-a-private-model" }));
+			assert.instanceOf(err, AdminActions.NoPrivateEndpoint);
+			assert.strictEqual(state.settings.defaultDailyCredits, 100);
+			assert.strictEqual(state.appName, Branding.DEFAULT_APP_NAME);
+			assert.strictEqual(state.sqlLocks, 0);
+			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("locks settings row for update, preserves omitted creditsPerUsd, and updates appName and chatTools atomically", async () => {
+			const { state, run } = world();
+			const result = await run((actions) =>
+				actions.patchOrgSettings(admin, {
+					defaultDailyCredits: 250,
+					orgDailyCredits: 5000,
+					appName: "Acme AI",
+					chatTools: [{ name: "tuned_tool", enabled: false, config: { depth: 4, signed: false } }],
+				}),
+			);
+			assert.strictEqual(state.sqlLocks, 1);
+			assert.strictEqual(result.settings.defaultDailyCredits, 250);
+			assert.strictEqual(result.settings.creditsPerUsd, 1000);
+			assert.strictEqual(result.settings.orgDailyCredits, 5000);
+			assert.strictEqual(result.appName, "Acme AI");
+			const tuned = result.chatTools.find((tool) => tool.name === "tuned_tool");
+			assert.strictEqual(tuned?.enabled, false);
+			assert.deepStrictEqual(tuned?.config, { depth: 4, signed: false });
+		});
+
+		it("rolls back earlier settings writes when a chatTool policy fails validation", async () => {
+			const { state, refusal } = world();
+			const err = await refusal((actions) =>
+				actions.patchOrgSettings(admin, {
+					defaultDailyCredits: 400,
+					chatTools: [{ name: "unknown_tool", enabled: false }],
+				}),
+			);
+			assert.instanceOf(err, AdminActions.NoTool);
+			assert.strictEqual(state.settings.defaultDailyCredits, 100);
+			assert.deepStrictEqual(state.events, []);
+		});
+	});
+
+	describe("platform skills", () => {
+		const sample: Skills.SkillDetail = {
+			id: 7,
+			name: "tone",
+			description: "Write plainly.",
+			automatic: true,
+			enabled: false,
+			body: "Be brief.",
+			source: "---\nname: tone\n---\nBe brief.",
+			updatedAt: "2026-12-01T00:00:00.000Z",
+			updatedBy: null,
+		};
+
+		it("creates a platform skill and records audit without instructions body", async () => {
+			const { state, run } = world();
+			const res = await run((actions) => actions.createSkill(admin, { name: "tone", description: "Write plainly.", body: "Secret prompt.", automatic: true, enabled: false }));
+			assert.isTrue(res.ok);
+			assert.deepStrictEqual(state.events, [
+				{ actor: admin, action: "create-skill", after: { id: 1, name: "tone", description: "Write plainly.", automatic: true, enabled: false } },
+			]);
+			assert.notInclude(JSON.stringify(state.events), "Secret prompt.");
+		});
+
+		it("logs nothing when createSkill or updateSkill is refused", async () => {
+			const conflict: Skills.SaveResult = { ok: false, status: 409, error: "Taken.", errors: ["name"] };
+			const { state, run } = world({ saveSkillResult: conflict, patchSkillResult: conflict });
+			assert.deepStrictEqual(await run((actions) => actions.createSkill(admin, { name: "tone", description: "d", body: "b", automatic: true, enabled: false })), conflict);
+			assert.deepStrictEqual(await run((actions) => actions.updateSkill(admin, 7, { description: "new" })), conflict);
+			assert.deepStrictEqual(state.events, []);
+		});
+
+		it("updates a platform skill via locked patch and records instructionsChanged", async () => {
+			const { state, run } = world({ skills: [sample] });
+			const res = await run((actions) => actions.updateSkill(admin, 7, { body: "Be kind." }));
+			assert.isTrue(res.ok);
+			assert.deepStrictEqual(state.events, [
+				{
+					actor: admin,
+					action: "update-skill",
+					before: { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false },
+					after: { id: 7, name: "tone", description: "Write plainly.", automatic: true, enabled: false, instructionsChanged: true },
+				},
+			]);
+		});
+
+		it("enables, disables, refuses empty, and deletes platform skills with audit trails", async () => {
+			const emptySkill: Skills.SkillDetail = { ...sample, id: 8, name: "blank", body: "" };
+			const { state, run } = world({ skills: [sample, emptySkill] });
+			assert.strictEqual(await run((actions) => actions.setSkillEnabled(admin, 8, true)), "empty");
+			assert.strictEqual(await run((actions) => actions.setSkillEnabled(admin, 99, true)), "missing");
+			assert.strictEqual(await run((actions) => actions.setSkillEnabled(admin, 7, true)), "ok");
+			assert.strictEqual(await run((actions) => actions.setSkillEnabled(admin, 7, false)), "ok");
+			assert.isFalse(await run((actions) => actions.deleteSkill(admin, 99)));
+			assert.isTrue(await run((actions) => actions.deleteSkill(admin, 7)));
+			assert.deepStrictEqual(
+				state.events.map((event) => event.action),
+				["enable-skill", "disable-skill", "delete-skill"],
+			);
 		});
 	});
 });

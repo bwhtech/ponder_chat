@@ -1,6 +1,7 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import type * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -11,14 +12,27 @@ import * as Schedule from "effect/Schedule";
 import * as SqlError from "effect/sql/SqlError";
 import * as Auth from "../auth/Auth.ts";
 import { banUserInDb, installAdminModerationTriggers, revokeUserSessionsInDb, setUserRoleInDb } from "../auth/admin-users.ts";
+import * as SignInProviders from "../auth/SignInProviders.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
+import * as Credits from "../credits/Credits.ts";
+import * as ExtraCredits from "../credits/ExtraCredits.ts";
+import * as EmailSettings from "../email/EmailSettings.ts";
+import * as Mailer from "../email/Mailer.ts";
+import * as Models from "../models/Models.ts";
+import * as OpenRouterKey from "../openrouter/OpenRouterKey.ts";
+import * as Accounts from "../people/Accounts.ts";
+import * as Invites from "../people/Invites.ts";
 import * as Database from "../runtime/Database.ts";
+import * as Settings from "../settings/Settings.ts";
+import * as Skills from "../skills.ts";
+import * as ToolPolicy from "../tools/ToolPolicy.ts";
+import * as ToolRegistry from "../tools/ToolRegistry.ts";
 import { expected } from "../test-json.ts";
 import { base as TEST_DB, USERS_TABLE } from "../workspaces/test-env.ts";
 import * as AdminActions from "./AdminActions.ts";
 import * as AdminEvents from "./AdminEvents.ts";
-import { banByActor, setRoleByActor, signOutByActor, unbanByActor } from "./actor-moderation.ts";
+import * as AdminReports from "./AdminReports.ts";
 
 const actor: AdminActions.Actor = { id: "admin-1", email: "boss@acme.test" };
 
@@ -164,13 +178,15 @@ function fakeSql(options: FakeDbOptions) {
 	return { client: client as unknown as PgClient.PgClient, users, sessions, consents, oauthRevokedUsers, getLocks: () => locks };
 }
 
+const unused = <I, S>(tag: Context.Key<I, S>) => Layer.succeed(tag, expected<S>({}));
+
 function harness(options: FakeDbOptions) {
 	const db = fakeSql(options);
 	const events: AdminEvents.AdminEvent[] = [];
 	const forgottenUsers: string[] = [];
 	const forgottenSessions: { sessionId: string; userId?: string }[] = [];
 
-	const layer = Layer.mergeAll(
+	const deps = Layer.mergeAll(
 		Layer.succeed(PgClient.PgClient, db.client),
 		Layer.succeed(Branding.Branding, expected<Branding.Branding["Service"]>({ appName: Effect.succeed("Acme Chat") })),
 		Layer.succeed(
@@ -186,7 +202,22 @@ function harness(options: FakeDbOptions) {
 				forgetSession: (sessionId: string, userId?: string) => Effect.sync(() => void forgottenSessions.push({ sessionId, userId })),
 			}),
 		),
+		unused(Accounts.Accounts),
+		unused(Invites.Invites),
+		unused(Credits.Credits),
+		unused(ExtraCredits.ExtraCredits),
+		unused(Settings.Settings),
+		unused(SignInProviders.SignInProviders),
+		unused(OpenRouterKey.OpenRouterKey),
+		unused(Models.Models),
+		unused(EmailSettings.EmailSettings),
+		unused(Mailer.Mailer),
+		unused(AdminReports.AdminReports),
+		unused(Skills.Skills),
+		unused(ToolRegistry.ToolRegistry),
+		unused(ToolPolicy.ToolPolicy),
 	);
+	const layer = AdminActions.layer.pipe(Layer.provide(deps));
 
 	return { layer, db, events, forgottenUsers, forgottenSessions };
 }
@@ -200,7 +231,7 @@ describe("actor-moderation", () => {
 	it.effect("refuses demoting the last active admin even when another admin is banned", () =>
 		Effect.gen(function* () {
 			const h = harness({ users: [ADMIN_1, BANNED_ADMIN] });
-			const exit = yield* Effect.exit(setRoleByActor(actor, "admin-1", "user").pipe(Effect.provide(h.layer)));
+			const exit = yield* Effect.exit(AdminActions.AdminActions.use((actions) => actions.setRoleByActor(actor, "admin-1", "user")).pipe(Effect.provide(h.layer)));
 			if (!Exit.isFailure(exit)) return assert.fail("expected LastAdmin failure");
 			const error = Cause.squash(exit.cause);
 			assert.instanceOf(error, AdminActions.LastAdmin);
@@ -213,7 +244,7 @@ describe("actor-moderation", () => {
 	it.effect("demotes an admin when another active admin exists, evicting cache and recording audit", () =>
 		Effect.gen(function* () {
 			const h = harness({ users: [ADMIN_1, ADMIN_2] });
-			yield* setRoleByActor(actor, "admin-2", "user").pipe(Effect.provide(h.layer));
+			yield* AdminActions.AdminActions.use((actions) => actions.setRoleByActor(actor, "admin-2", "user")).pipe(Effect.provide(h.layer));
 			assert.strictEqual(h.db.users.get("admin-2")?.role, "user");
 			assert.deepStrictEqual(h.forgottenUsers, ["admin-2"]);
 			assert.strictEqual(h.events[0]?.action, "set-role");
@@ -225,14 +256,18 @@ describe("actor-moderation", () => {
 	it.effect("refuses self-ban and refuses banning the last active admin", () =>
 		Effect.gen(function* () {
 			const h1 = harness({ users: [ADMIN_1, ADMIN_2] });
-			const selfExit = yield* Effect.exit(banByActor(actor, { userId: "admin-1", reason: "", days: null }).pipe(Effect.provide(h1.layer)));
+			const selfExit = yield* Effect.exit(
+				AdminActions.AdminActions.use((actions) => actions.banByActor(actor, { userId: "admin-1", reason: "", days: null })).pipe(Effect.provide(h1.layer)),
+			);
 			if (!Exit.isFailure(selfExit)) return assert.fail("expected AuthRefused failure");
 			const selfErr = Cause.squash(selfExit.cause);
 			assert.instanceOf(selfErr, Auth.AuthRefused);
 			assert.strictEqual(selfErr.status, 400);
 
 			const h2 = harness({ users: [{ ...ADMIN_1, banned: true }, ADMIN_2] });
-			const lastExit = yield* Effect.exit(banByActor(actor, { userId: "admin-2", reason: "policy", days: null }).pipe(Effect.provide(h2.layer)));
+			const lastExit = yield* Effect.exit(
+				AdminActions.AdminActions.use((actions) => actions.banByActor(actor, { userId: "admin-2", reason: "policy", days: null })).pipe(Effect.provide(h2.layer)),
+			);
 			if (!Exit.isFailure(lastExit)) return assert.fail("expected LastAdmin failure");
 			assert.instanceOf(Cause.squash(lastExit.cause), AdminActions.LastAdmin);
 			assert.strictEqual(h2.db.users.get("admin-2")?.banned, false);
@@ -249,7 +284,7 @@ describe("actor-moderation", () => {
 				],
 				consents: [{ id: "con-1", userId: "user-1" }],
 			});
-			yield* banByActor(actor, { userId: "user-1", reason: "  policy violation  ", days: 7 }).pipe(Effect.provide(h.layer));
+			yield* AdminActions.AdminActions.use((actions) => actions.banByActor(actor, { userId: "user-1", reason: "  policy violation  ", days: 7 })).pipe(Effect.provide(h.layer));
 			const updated = h.db.users.get("user-1");
 			assert.strictEqual(updated?.banned, true);
 			assert.strictEqual(updated?.banReason, "policy violation");
@@ -271,14 +306,16 @@ describe("actor-moderation", () => {
 				consents: [{ id: "con-1", userId: "user-1" }],
 				failOAuthTx: true,
 			});
-			const banExit = yield* Effect.exit(banByActor(actor, { userId: "user-1", reason: "", days: null }).pipe(Effect.provide(h.layer)));
+			const banExit = yield* Effect.exit(
+				AdminActions.AdminActions.use((actions) => actions.banByActor(actor, { userId: "user-1", reason: "", days: null })).pipe(Effect.provide(h.layer)),
+			);
 			assert.isTrue(Exit.isFailure(banExit));
 			// Transaction rolled back: user is NOT banned and session/consent remain intact until retry succeeds.
 			assert.strictEqual(h.db.users.get("user-1")?.banned, false);
 			assert.strictEqual(h.db.sessions.length, 1);
 			assert.strictEqual(h.events.length, 0);
 
-			const signOutExit = yield* Effect.exit(signOutByActor(actor, "user-1").pipe(Effect.provide(h.layer)));
+			const signOutExit = yield* Effect.exit(AdminActions.AdminActions.use((actions) => actions.signOutByActor(actor, "user-1")).pipe(Effect.provide(h.layer)));
 			assert.isTrue(Exit.isFailure(signOutExit));
 			assert.strictEqual(h.db.sessions.length, 1);
 		}),
@@ -293,18 +330,18 @@ describe("actor-moderation", () => {
 				consents: [{ id: "con-9", userId: "user-1" }],
 			});
 
-			yield* unbanByActor(actor, "user-1").pipe(Effect.provide(h.layer));
+			yield* AdminActions.AdminActions.use((actions) => actions.unbanByActor(actor, "user-1")).pipe(Effect.provide(h.layer));
 			assert.strictEqual(h.db.users.get("user-1")?.banned, false);
 			assert.isNull(h.db.users.get("user-1")?.banReason);
 			assert.strictEqual(h.events[0]?.action, "unban-user");
 
-			yield* signOutByActor(actor, "user-1").pipe(Effect.provide(h.layer));
+			yield* AdminActions.AdminActions.use((actions) => actions.signOutByActor(actor, "user-1")).pipe(Effect.provide(h.layer));
 			assert.deepStrictEqual(h.db.sessions, []);
 			assert.deepStrictEqual(h.db.consents, []);
 			assert.deepStrictEqual(h.forgottenSessions, [{ sessionId: "sess-9", userId: "user-1" }]);
 			assert.strictEqual(h.events[1]?.action, "revoke-user-sessions");
 
-			const missingExit = yield* Effect.exit(signOutByActor(actor, "ghost").pipe(Effect.provide(h.layer)));
+			const missingExit = yield* Effect.exit(AdminActions.AdminActions.use((actions) => actions.signOutByActor(actor, "ghost")).pipe(Effect.provide(h.layer)));
 			if (!Exit.isFailure(missingExit)) return assert.fail("expected NoOne failure");
 			assert.instanceOf(Cause.squash(missingExit.cause), AdminActions.NoOne);
 		}),

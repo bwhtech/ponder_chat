@@ -44,6 +44,17 @@ export type ActiveSkill = { name: string; description: string; automatic: boolea
 
 export type SaveResult = { ok: true; skill: SkillDetail } | { ok: false; status: 400 | 404 | 409; error: string; errors?: string[] };
 
+export type PatchSkillInput = {
+	readonly name?: string;
+	readonly description?: string;
+	readonly automatic?: boolean;
+	readonly body?: string;
+	readonly enabled?: boolean;
+	readonly expectedUpdatedAt?: string;
+};
+
+export type PatchResult = { ok: true; skill: SkillDetail; before: SkillDetail } | Extract<SaveResult, { ok: false }>;
+
 export type SkillInput = SkillFields & { id?: number; enabled: boolean; expectedUpdatedAt?: string };
 
 const CACHE_MS = 5_000;
@@ -79,6 +90,11 @@ export class Skills extends Context.Service<
 		 * their change. A refusal is the answer for the admin, not a failure.
 		 */
 		readonly save: (input: SkillInput, by: string) => Effect.Effect<SaveResult, SqlError>;
+		/**
+		 * Locks the live skill row, merges omitted fields from the saved copy, and saves inside
+		 * one transaction so concurrent partial edits cannot clobber each other.
+		 */
+		readonly patch: (id: number, changes: PatchSkillInput, by: string) => Effect.Effect<PatchResult, SqlError>;
 		/** On or off for everyone. A skill with no instructions can't be turned on. */
 		readonly setEnabled: (id: number, enabled: boolean, by: string) => Effect.Effect<"ok" | "missing" | "empty", SqlError>;
 		/** False when there is no such skill. */
@@ -187,6 +203,28 @@ const make = Effect.gen(function* () {
 		return { ok: true, skill } satisfies SaveResult;
 	});
 
+	const patch = Effect.fn("Skills.patch")(function* (id: number, changes: PatchSkillInput, by: string) {
+		return yield* sql.withTransaction(
+			Effect.gen(function* () {
+				yield* sql`select 1 from skills where id = ${id} and deleted_at is null for update`;
+				const beforeOpt = yield* get(id);
+				if (Option.isNone(beforeOpt)) return { ok: false as const, status: 404 as const, error: "This skill was deleted." };
+				const before = beforeOpt.value;
+				const merged: SkillInput = {
+					id,
+					name: changes.name ?? before.name,
+					description: changes.description ?? before.description,
+					automatic: changes.automatic ?? before.automatic,
+					body: changes.body ?? before.body,
+					enabled: changes.enabled ?? before.enabled,
+					expectedUpdatedAt: changes.expectedUpdatedAt ?? before.updatedAt,
+				};
+				const result = yield* save(merged, by);
+				return result.ok ? { ok: true as const, skill: result.skill, before } : result;
+			}),
+		);
+	});
+
 	const setEnabled = Effect.fn("Skills.setEnabled")(function* (id: number, enabled: boolean, by: string) {
 		const row = yield* findSource(id).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		if (Option.isNone(row)) return "missing" as const;
@@ -214,7 +252,7 @@ const make = Effect.gen(function* () {
 		return skills;
 	});
 
-	return Skills.of({ migrate, list, get, save, setEnabled, remove, active });
+	return Skills.of({ migrate, list, get, save, patch, setEnabled, remove, active });
 });
 
 export const layer = Layer.effect(Skills, make);

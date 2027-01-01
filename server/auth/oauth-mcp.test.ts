@@ -713,4 +713,24 @@ describe("oauth-mcp helpers & real OAuth 2.1 provider flow", () => {
 		);
 		assert.strictEqual(endedSessionRes.status, 401);
 	});
+
+	it("accepts /mcp query-narrowing parameters (?read_only=true&toolsets=...) with a valid MCP Bearer token", async () => {
+		const { auth, cookie } = await createTestOAuthProvider();
+		const mcpAuth = auth as unknown as McpAuthInstance;
+		const client = await registerClient(auth, "Narrowed Agent");
+		const tokenRes = await authorizeAndConsent({ auth, cookie, clientId: client.client_id, scope: "openid mcp:read mcp:write" });
+		assert.strictEqual(tokenRes.status, 200);
+		const jwt = tokenRes.body.access_token ?? "";
+
+		const narrowed = await verifyMcpRequest(
+			mcpAuth,
+			ORIGIN,
+			new Request(`${RESOURCE}?read_only=true&toolsets=reports,skills`, {
+				method: "POST",
+				headers: { Host: "chat.acme.test", Authorization: `Bearer ${jwt}` },
+			}),
+			[MCP_READ_SCOPE],
+		);
+		assert.isTrue(narrowed.ok);
+	});
 });
