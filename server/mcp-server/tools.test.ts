@@ -1,6 +1,6 @@
 /**
- * Behavioral coverage for all 42 MCP tools (tools-reports, tools-people, tools-teams, tools-config),
- * executeToolEffect error masking + logging, and live privacy / atomicity invariants.
+ * Behavioral coverage for all 24 refactored MCP tools (reports, people, teams, config, skills),
+ * response compaction + size capping (payload.ts), error masking, and privacy / atomicity invariants.
  */
 import * as PgClient from "@effect/sql-pg/PgClient";
 import { assert, describe, it } from "@effect/vitest";
@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as AdminActions from "../admin/AdminActions.ts";
 import * as AdminEvents from "../admin/AdminEvents.ts";
 import * as AdminReports from "../admin/AdminReports.ts";
+import type { Person } from "../admin/people.ts";
 import * as Auth from "../auth/Auth.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as Models from "../models/Models.ts";
@@ -20,9 +21,11 @@ import * as Settings from "../settings/Settings.ts";
 import * as Skills from "../skills.ts";
 import * as Teams from "../teams/Teams.ts";
 import { expected } from "../test-json.ts";
+import type { AdminToolEntry } from "../tools/ToolRegistry.ts";
 import * as AdminWorkspaces from "../workspaces/admin.ts";
 import { ALL_MCP_TOOLS, findToolByName } from "./catalog.ts";
-import { executeToolEffect, type McpCallContext } from "./tool.ts";
+import { compactValue, MAX_MCP_RESPONSE_BYTES, serializeToolOutput } from "./payload.ts";
+import { ALL_MCP_FEATURES, executeToolEffect, type McpCallContext } from "./tool.ts";
 
 const stub = <I, S>(tag: Context.Key<I, S>, impl: Partial<S>) => Layer.succeed(tag, expected<S>(impl));
 
@@ -55,12 +58,71 @@ const SKILL: Skills.SkillDetail = {
 	updatedBy: "Boss",
 };
 
+const CHAT_TOOL: AdminToolEntry = {
+	name: "web_search",
+	packId: "web",
+	label: "Web search",
+	summary: "Search the web",
+	category: "web",
+	enabled: true,
+	defaultEnabled: true,
+	source: "default",
+	config: { maxResults: 5 },
+	configValid: true,
+	fields: [{ key: "maxResults", label: "Max results", kind: "number" }],
+	requires: [],
+	settingsLink: { tab: "tools", label: "Tools" },
+	prerequisite: { met: true },
+	updatedBy: "Boss",
+	updatedAt: "2026-12-01T00:00:00.000Z",
+};
+
+const PEOPLE: Person[] = [
+	{
+		id: "u1",
+		name: "Boss",
+		email: "boss@acme.test",
+		role: "admin",
+		status: "active",
+		note: "",
+		invitedAt: null,
+		invitedBy: null,
+		joinedAt: "2026-10-01T00:00:00.000Z",
+		lastActive: "2026-12-01T00:00:00.000Z",
+		dailyCredits: null,
+		banReason: null,
+		banExpires: null,
+		today: { used: 10, limit: 100, extra: 0 },
+		week: 50,
+		microsoft: false,
+	},
+	{
+		id: "pending@acme.test",
+		name: "pending",
+		email: "pending@acme.test",
+		role: "user",
+		status: "invited",
+		note: "Finance",
+		invitedAt: "2026-11-15T00:00:00.000Z",
+		invitedBy: "Boss",
+		joinedAt: null,
+		lastActive: null,
+		dailyCredits: 250,
+		banReason: null,
+		banExpires: null,
+		today: { used: 0, limit: 250, extra: 0 },
+		week: 0,
+		microsoft: false,
+	},
+];
+
 const CTX: McpCallContext = {
 	principal: { id: "admin-1", email: "boss@acme.test", name: "Boss", role: "admin", adminScope: "org", banned: false },
 	actor: { id: "admin-1", email: "boss@acme.test" },
 	origin: "https://chat.acme.test",
 	scopes: new Set(["openid", "mcp:read", "mcp:write"]),
 	clientId: "claude-code",
+	features: ALL_MCP_FEATURES,
 };
 
 function createRunner(
@@ -68,6 +130,8 @@ function createRunner(
 		personViewerIds?: (string | undefined)[];
 		savedSkills?: Skills.SkillInput[];
 		settingMutations?: string[];
+		teamOps?: string[];
+		resentEmails?: string[];
 		events?: AdminEvents.AdminEvent[];
 		skillGet?: (id: number) => Option.Option<Skills.SkillDetail>;
 		skillSaveResult?: Skills.SaveResult;
@@ -79,6 +143,8 @@ function createRunner(
 	const personViewerIds = overrides.personViewerIds ?? [];
 	const savedSkills = overrides.savedSkills ?? [];
 	const settingMutations = overrides.settingMutations ?? [];
+	const teamOps = overrides.teamOps ?? [];
+	const resentEmails = overrides.resentEmails ?? [];
 	const events = overrides.events ?? [];
 
 	const sqlStub = Object.assign(
@@ -111,17 +177,47 @@ function createRunner(
 		}),
 		stub(AdminReports.AdminReports, {
 			summary: Effect.succeed({ pendingRequests: 1, invited: 2 }),
-			overview: (days) => Effect.succeed(expected<Effect.Success<ReturnType<AdminReports.AdminReports["Service"]["overview"]>>>({ days })),
-			people: Effect.succeed([]),
+			overview: (days) =>
+				Effect.succeed(
+					expected<Effect.Success<ReturnType<AdminReports.AdminReports["Service"]["overview"]>>>({
+						days: [],
+						people: [
+							{ id: "u1", name: "Boss", credits: 100, replies: 5, today: { used: 10, limit: 100 } },
+							{ id: "u2", name: "May", credits: 50, replies: 2, today: { used: 5, limit: 100 } },
+						],
+						pendingRequests: 1,
+						creditsPerUsd: 1000,
+						today: { active: 2, replies: 7, credits: days, outOfCredits: 0 },
+					}),
+				),
+			people: Effect.succeed(PEOPLE),
 			person: (id, viewerId) => {
 				personViewerIds.push(viewerId);
 				if (id === "missing") return Effect.succeed(Option.none());
-				return Effect.succeed(Option.some(expected<Option.Option.Value<Effect.Success<ReturnType<AdminReports.AdminReports["Service"]["person"]>>>>({ person: { id } })));
+				return Effect.succeed(
+					Option.some(
+						expected<Option.Option.Value<Effect.Success<ReturnType<AdminReports.AdminReports["Service"]["person"]>>>>({
+							person: PEOPLE[0],
+							days: [],
+							models: [],
+							sessions: [],
+							chats: 2,
+							pendingTeams: [],
+							pendingWorkspaces: [],
+						}),
+					),
+				);
 			},
-			requests: Effect.succeed({ pending: [], decided: [] }),
+			requests: Effect.succeed({
+				pending: [expected<Effect.Success<AdminReports.AdminReports["Service"]["requests"]>["pending"][number]>({ id: 1 })],
+				decided: [expected<Effect.Success<AdminReports.AdminReports["Service"]["requests"]>["decided"][number]>({ id: 2 })],
+			}),
 			activity: (query) =>
 				Effect.succeed({
-					events: [],
+					events: [
+						{ id: 10, at: "2026-12-01T00:00:00.000Z", actor: { id: "u1", name: "Boss", email: "boss@acme.test" }, action: "invite", target: null, before: null, after: null },
+						{ id: 9, at: "2026-11-30T00:00:00.000Z", actor: { id: "u1", name: "Boss", email: "boss@acme.test" }, action: "invite", target: null, before: null, after: null },
+					],
 					next: null,
 					person: query.person !== undefined && query.person !== "" ? { id: query.person, name: "May", email: "may@acme.test" } : null,
 				}),
@@ -151,8 +247,13 @@ function createRunner(
 					: Effect.succeed(Option.none()),
 		}),
 		stub(AdminActions.AdminActions, {
-			settings: Effect.succeed(expected<Effect.Success<AdminActions.AdminActions["Service"]["settings"]>>({ ...SETTINGS, admins: [] })),
-			// Include extra secret-like keys to verify answers.ts schemas strip them.
+			settings: Effect.succeed(
+				expected<Effect.Success<AdminActions.AdminActions["Service"]["settings"]>>({
+					...SETTINGS,
+					admins: [],
+					models: [{ id: "openai/gpt-5-mini", name: "GPT-5 Mini" }],
+				}),
+			),
 			microsoftSignIn: Effect.succeed(
 				expected<Effect.Success<AdminActions.AdminActions["Service"]["microsoftSignIn"]>>({
 					enabled: true,
@@ -244,10 +345,20 @@ function createRunner(
 				settingMutations.push(`appName:${v}`);
 				return Effect.succeed(v);
 			},
-			tools: Effect.succeed([]),
-			setTool: (_a, name) => Effect.succeed(expected<Effect.Success<ReturnType<AdminActions.AdminActions["Service"]["setTool"]>>>({ name })),
-			invite: () => Effect.succeed(overrides.inviteTaken ? { taken: overrides.inviteTaken } : { invited: 1, notSent: [] }),
-			sendInvite: () => Effect.void,
+			tools: Effect.succeed([CHAT_TOOL]),
+			setTool: (_a, name, change) => {
+				settingMutations.push(`tool:${name}:${String(change.enabled)}`);
+				return Effect.succeed({ ...CHAT_TOOL, name, enabled: change.enabled ?? true });
+			},
+			invite: (_a, _origin, input) => {
+				const taken = overrides.inviteTaken?.filter((email) => input.emails.includes(email)) ?? [];
+				if (taken.length > 0) return Effect.succeed({ taken });
+				return Effect.succeed({ invited: input.emails.length, notSent: [] });
+			},
+			sendInvite: (_a, _origin, email) => {
+				resentEmails.push(email);
+				return Effect.void;
+			},
 			removeInvite: () => Effect.void,
 			setDailyCredits: () => Effect.void,
 			grant: () => Effect.void,
@@ -269,16 +380,64 @@ function createRunner(
 			remove: () => Effect.succeed(overrides.skillRemove ?? true),
 		}),
 		stub(Teams.Teams, {
-			list: () => Effect.succeed([]),
-			get: (_a, id) => Effect.succeed(expected<Effect.Success<ReturnType<Teams.Teams["Service"]["get"]>>>({ id })),
-			create: (_a, input) => Effect.succeed(expected<Effect.Success<ReturnType<Teams.Teams["Service"]["create"]>>>({ id: "t-new", name: input.name })),
-			update: (_a, id) => Effect.succeed(expected<Effect.Success<ReturnType<Teams.Teams["Service"]["update"]>>>({ id })),
+			list: () => Effect.succeed([{ id: "t1", name: "Ops", description: "", memberCount: 2, adminCount: 1, inviteCount: 0, archived: false }]),
+			get: (_a, id) =>
+				Effect.succeed(
+					expected<Effect.Success<ReturnType<Teams.Teams["Service"]["get"]>>>({
+						id,
+						name: "Ops",
+						description: "",
+						archived: false,
+						createdAt: "2026-12-01T00:00:00.000Z",
+						members: [],
+						invites: [],
+						grantCount: 1,
+						canOrganise: true,
+						canChangePeople: true,
+					}),
+				),
+			create: (_a, input) => {
+				teamOps.push(`create:${input.name}`);
+				return Effect.succeed(
+					expected<Effect.Success<ReturnType<Teams.Teams["Service"]["create"]>>>({
+						id: "t-new",
+						name: input.name,
+						description: input.description,
+						archived: false,
+						canOrganise: true,
+						canChangePeople: true,
+					}),
+				);
+			},
+			update: (_a, id, changes) => {
+				teamOps.push(`update:${id}:${changes.name ?? ""}`);
+				return Effect.succeed(
+					expected<Effect.Success<ReturnType<Teams.Teams["Service"]["update"]>>>({
+						id,
+						name: changes.name ?? "Ops",
+						description: "",
+						archived: false,
+						canOrganise: true,
+						canChangePeople: true,
+					}),
+				);
+			},
+			archive: (_a, id) => {
+				teamOps.push(`archive:${id}`);
+				return Effect.succeed(
+					expected<Effect.Success<ReturnType<Teams.Teams["Service"]["archive"]>>>({ id, name: "Ops", description: "", archived: true, canOrganise: true, canChangePeople: true }),
+				);
+			},
+			restore: (_a, id) => {
+				teamOps.push(`restore:${id}`);
+				return Effect.succeed(
+					expected<Effect.Success<ReturnType<Teams.Teams["Service"]["restore"]>>>({ id, name: "Ops", description: "", archived: false, canOrganise: true, canChangePeople: true }),
+				);
+			},
 			setMember: () => Effect.succeed(null),
 			removeMember: () => Effect.succeed(null),
 			invite: (_a, _tid, email) => Effect.succeed(email.startsWith("exist") ? { added: true as const, team: null } : { invited: true as const, team: null }),
-			cancelInvite: () => Effect.succeed(expected({ ok: true })),
-			archive: () => Effect.succeed(expected({ archived: true })),
-			restore: () => Effect.succeed(expected({ archived: false })),
+			cancelInvite: () => Effect.succeed(null),
 			remove: () => Effect.void,
 		}),
 	);
@@ -289,54 +448,166 @@ function createRunner(
 		if (tool === undefined) throw new Error(`tool ${name} should exist`);
 		return executeToolEffect((effect) => rt.runPromiseExit(effect), tool.run(input, CTX), name);
 	};
-	return { call, dispose: () => rt.dispose(), personViewerIds, savedSkills, settingMutations, events };
+	return { call, dispose: () => rt.dispose(), personViewerIds, savedSkills, settingMutations, teamOps, resentEmails, events };
 }
 
-describe("MCP tool catalog invariants & full tool coverage", () => {
-	it("registers 42 tools and enforces privacy boundaries on reports", async () => {
-		assert.strictEqual(ALL_MCP_TOOLS.length, 42);
+function parseText(res: { content: { type: string; text?: string }[] }): Record<string, unknown> {
+	const first = res.content.at(0);
+	return JSON.parse(first?.type === "text" && first.text !== undefined ? first.text : "{}") as Record<string, unknown>;
+}
+
+describe("MCP refactored tool catalog & response hygiene", () => {
+	it("registers 24 tools and enforces privacy boundaries, pagination, and compaction on reports", async () => {
+		assert.strictEqual(ALL_MCP_TOOLS.length, 24);
 		const runner = createRunner();
 		try {
-			// get_person omits viewerId so private workspace invites never leak, and signals isError on missing.
-			const personOk = await runner.call("get_person", { id: "u1" });
-			assert.isNotTrue(personOk.isError);
-			assert.deepStrictEqual(runner.personViewerIds, [undefined]);
+			// get_usage_overview includes pendingInvites and caps topPeople.
+			const overview = parseText(await runner.call("get_usage_overview", { days: 7, topPeople: 1 }));
+			assert.strictEqual(overview.pendingInvites, 2);
+			assert.strictEqual(overview.totalPeople, 2);
+			assert.strictEqual((overview.people as unknown[]).length, 1);
 
-			const personMissing = await runner.call("get_person", { id: "missing" });
-			assert.isTrue(personMissing.isError);
+			// list_admin_activity paginates with limit and sets next cursor accurately.
+			const activity = parseText(await runner.call("list_admin_activity", { limit: 1, person: "u1" }));
+			assert.strictEqual((activity.events as unknown[]).length, 1);
+			assert.strictEqual(activity.next, 10);
 
-			// list_org_workspaces emits fixed errorCategories, never raw private workspace error strings.
+			// list_org_workspaces emits coarse errorCategories, never raw private workspace error strings.
 			const ws = await runner.call("list_org_workspaces");
 			const wsText = ws.content[0]?.type === "text" ? ws.content[0].text : "";
 			assert.notInclude(wsText, "Secret Deal.pdf");
 			assert.notInclude(wsText, "Q4 Board Deck.docx");
-			const wsJson = JSON.parse(wsText) as { private: { errorCategories: { category: string; documents: number }[] } };
-			assert.deepStrictEqual(wsJson.private.errorCategories, [
+			assert.deepStrictEqual((JSON.parse(wsText) as { private: { errorCategories: unknown[] } }).private.errorCategories, [
 				{ category: "provider", documents: 1 },
 				{ category: "timeout", documents: 1 },
 				{ category: "unsupported_file", documents: 1 },
 			]);
 
-			// Document log returns data for org workspace and isError for private/missing workspace.
-			assert.isNotTrue((await runner.call("get_org_workspace_document_log", { workspaceId: "org-1", documentId: "d1" })).isError);
-			assert.isTrue((await runner.call("get_org_workspace_document_log", { workspaceId: "priv-1", documentId: "d1" })).isError);
-
-			// Remaining read report tools succeed cleanly.
-			assert.isNotTrue((await runner.call("get_admin_summary")).isError);
-			assert.isNotTrue((await runner.call("get_usage_overview", { days: 7 })).isError);
-			assert.isNotTrue((await runner.call("list_people")).isError);
-			assert.isNotTrue((await runner.call("list_credit_requests")).isError);
-			assert.isNotTrue((await runner.call("list_admin_activity", { person: "u1" })).isError);
+			// get_document_log succeeds for org workspace and errors for private/missing.
+			assert.isNotTrue((await runner.call("get_document_log", { workspaceId: "org-1", documentId: "d1" })).isError);
+			assert.isTrue((await runner.call("get_document_log", { workspaceId: "priv-1", documentId: "d1" })).isError);
 		} finally {
 			await runner.dispose();
 		}
 	});
 
-	it("preserves omitted fields on update_skill and returns isError on skill failures", async () => {
+	it("handles people search/lookup, invite resendExisting, credit validation, and user moderation", async () => {
 		const runner = createRunner();
 		try {
-			const updated = await runner.call("update_skill", { id: 7, name: "renamed-tone" });
+			// list_people filters and drops redundant org settings blob.
+			const filtered = parseText(await runner.call("list_people", { status: "invited", query: "pending" }));
+			assert.strictEqual(filtered.total, 1);
+			assert.isFalse(filtered.hasMore);
+			assert.isUndefined(filtered.settings);
+
+			// get_person omits viewerId (privacy) and drops org settings blob.
+			const personOk = await runner.call("get_person", { id: "u1" });
+			assert.isNotTrue(personOk.isError);
+			assert.deepStrictEqual(runner.personViewerIds, [undefined]);
+			assert.isUndefined(parseText(personOk).settings);
+			assert.isTrue((await runner.call("get_person", { id: "missing" })).isError);
+
+			// list_credit_requests status filtering.
+			assert.isUndefined(parseText(await runner.call("list_credit_requests", { status: "pending" })).decided);
+			assert.isUndefined(parseText(await runner.call("list_credit_requests", { status: "decided" })).pending);
+
+			// adjust_credits validates extra_today rejects null/0 credits.
+			assert.isTrue((await runner.call("adjust_credits", { mode: "extra_today", entries: [{ id: "u2", credits: null }] })).isError);
+			assert.isNotTrue((await runner.call("adjust_credits", { mode: "extra_today", entries: [{ id: "u2", credits: 50 }] })).isError);
+
+			// decide_credit_requests validates credits iff approved.
+			assert.isTrue((await runner.call("decide_credit_requests", { decisions: [{ requestId: 1, status: "approved" }] })).isError);
+			assert.isTrue((await runner.call("decide_credit_requests", { decisions: [{ requestId: 1, status: "declined", credits: 10 }] })).isError);
+			assert.isNotTrue(
+				(
+					await runner.call("decide_credit_requests", {
+						decisions: [
+							{ requestId: 1, status: "approved", credits: 25 },
+							{ requestId: 2, status: "declined" },
+						],
+					})
+				).isError,
+			);
+
+			// update_user requires role or unban, and supports both.
+			assert.isTrue((await runner.call("update_user", { userId: "u2" })).isError);
+			assert.isNotTrue((await runner.call("update_user", { userId: "u2", role: "admin", unban: true })).isError);
+			assert.isNotTrue((await runner.call("ban_user", { userId: "u2", reason: "done", days: 3 })).isError);
+			assert.isNotTrue((await runner.call("revoke_user_access", { userId: "u2", target: "sessions" })).isError);
+			assert.isNotTrue((await runner.call("revoke_user_access", { userId: "u2", target: "microsoft" })).isError);
+			assert.isNotTrue((await runner.call("remove_invite", { emails: ["pending@acme.test"] })).isError);
+		} finally {
+			await runner.dispose();
+		}
+
+		// invite_people with resendExisting resends pending invites and creates fresh ones; fails on existing accounts.
+		const resendRunner = createRunner({ inviteTaken: ["pending@acme.test"] });
+		try {
+			const failedWithoutFlag = await resendRunner.call("invite_people", { emails: ["pending@acme.test"] });
+			assert.isTrue(failedWithoutFlag.isError);
+
+			const resent = parseText(await resendRunner.call("invite_people", { emails: ["pending@acme.test", "fresh@acme.test"], sendEmail: true, resendExisting: true }));
+			assert.strictEqual(resent.invited, 1);
+			assert.deepStrictEqual(resent.resent, ["pending@acme.test"]);
+			assert.deepStrictEqual(resendRunner.resentEmails, ["pending@acme.test"]);
+		} finally {
+			await resendRunner.dispose();
+		}
+
+		const accountTakenRunner = createRunner({ inviteTaken: ["boss@acme.test"] });
+		try {
+			const err = await accountTakenRunner.call("invite_people", { emails: ["boss@acme.test"], resendExisting: true });
+			assert.isTrue(err.isError);
+		} finally {
+			await accountTakenRunner.dispose();
+		}
+	});
+
+	it("handles consolidated team and skill lifecycles while stripping UI/duplicate fields", async () => {
+		const runner = createRunner();
+		try {
+			// get_teams strips UI flags on detail lookup.
+			const detail = parseText(await runner.call("get_teams", { teamId: "t1" }));
+			assert.isUndefined(detail.canOrganise);
+			assert.isUndefined(detail.canChangePeople);
+
+			// save_team create, update+archive order, restore+update order, and invalid cross-field calls.
+			assert.isTrue((await runner.call("save_team", { name: "Missing Admin" })).isError);
+			assert.isTrue((await runner.call("save_team", { teamId: "t1", adminUserId: "u2" })).isError);
+			assert.isNotTrue((await runner.call("save_team", { name: "Ops", adminUserId: "u2" })).isError);
+			assert.isNotTrue((await runner.call("save_team", { teamId: "t1", name: "Ops 2", archived: true })).isError);
+			assert.isNotTrue((await runner.call("save_team", { teamId: "t1", name: "Ops 3", archived: false })).isError);
+			assert.deepStrictEqual(runner.teamOps, ["create:Ops", "update:t1:Ops 2", "archive:t1", "restore:t1", "update:t1:Ops 3"]);
+
+			// set_team_members & remove_team_members unify user IDs and emails in one batch.
+			const added = parseText(
+				await runner.call("set_team_members", {
+					teamId: "t1",
+					members: [
+						{ id: "u2", role: "member" },
+						{ id: "exist@acme.test", role: "member" },
+						{ id: "fresh@acme.test", role: "admin" },
+						{ id: "bad@@email", role: "member" },
+					],
+				}),
+			);
+			assert.strictEqual((added.updated as unknown[]).length, 3);
+			assert.strictEqual((added.failed as unknown[]).length, 1);
+
+			const removed = parseText(await runner.call("remove_team_members", { teamId: "t1", ids: ["u2", "fresh@acme.test", "bad@@email"] }));
+			assert.strictEqual((removed.removed as unknown[]).length, 2);
+			assert.strictEqual((removed.failed as unknown[]).length, 1);
+			assert.isNotTrue((await runner.call("delete_team", { teamId: "t1" })).isError);
+
+			// get_skills & save_skill strip duplicated source field and preserve omitted fields.
+			const oneSkill = parseText(await runner.call("get_skills", { id: 7 }));
+			assert.strictEqual(oneSkill.body, SKILL.body);
+			assert.isUndefined(oneSkill.source);
+			assert.isTrue((await runner.call("get_skills", { id: 999 })).isError);
+
+			const updated = await runner.call("save_skill", { id: 7, name: "renamed-tone" });
 			assert.isNotTrue(updated.isError);
+			assert.isUndefined(parseText(updated).source);
 			assert.deepStrictEqual(runner.savedSkills[0], {
 				id: 7,
 				name: "renamed-tone",
@@ -347,12 +618,10 @@ describe("MCP tool catalog invariants & full tool coverage", () => {
 				expectedUpdatedAt: SKILL.updatedAt,
 			});
 
-			assert.isTrue((await runner.call("get_skill", { id: 999 })).isError);
-			assert.isTrue((await runner.call("update_skill", { id: 999, name: "x" })).isError);
+			// Toggle-only save_skill delegates to setEnabled.
+			assert.isNotTrue((await runner.call("save_skill", { id: 7, enabled: false })).isError);
+			assert.isTrue((await runner.call("save_skill", { name: "x", description: "y", expectedUpdatedAt: "2026-12-01T00:00:00.000Z" })).isError);
 			assert.isTrue((await runner.call("delete_skill", { id: 999 })).isError);
-			assert.isNotTrue((await runner.call("get_skill", { id: 7 })).isError);
-			assert.isNotTrue((await runner.call("list_skills")).isError);
-			assert.isNotTrue((await runner.call("set_skill_enabled", { id: 7, enabled: false })).isError);
 			assert.isNotTrue((await runner.call("delete_skill", { id: 7 })).isError);
 		} finally {
 			await runner.dispose();
@@ -363,37 +632,39 @@ describe("MCP tool catalog invariants & full tool coverage", () => {
 			skillSetEnabled: "empty",
 		});
 		try {
-			const saveErr = await failRunner.call("create_skill", { name: "x", description: "y" });
+			const saveErr = await failRunner.call("save_skill", { name: "x", description: "y" });
 			assert.isTrue(saveErr.isError);
 			assert.include(saveErr.content[0]?.type === "text" ? saveErr.content[0].text : "", "Name is invalid.");
-			const enableErr = await failRunner.call("set_skill_enabled", { id: 7, enabled: true });
-			assert.isTrue(enableErr.isError);
+			assert.isTrue((await failRunner.call("save_skill", { id: 7, enabled: true })).isError);
 		} finally {
 			await failRunner.dispose();
 		}
 	});
 
-	it("filters sign-in/email status through secret allow-lists and pre-validates models before settings writes", async () => {
+	it("strips secrets and UI metadata in get_org_settings and atomically updates settings + chatTools", async () => {
 		const runner = createRunner();
 		try {
-			const signIn = await runner.call("get_sign_in_status");
-			assert.isNotTrue(signIn.isError);
-			const signInText = signIn.content[0]?.type === "text" ? signIn.content[0].text : "";
-			assert.include(signInText, "acme.test");
-			assert.notInclude(signInText, "SHOULD_BE_STRIPPED");
+			// Default sections include settings, sign_in, email, chat_tools, and omit models.
+			const cfg = await runner.call("get_org_settings");
+			const cfgText = cfg.content[0]?.type === "text" ? cfg.content[0].text : "";
+			assert.notInclude(cfgText, "SHOULD_BE_STRIPPED");
+			const parsed = JSON.parse(cfgText) as { models?: unknown; chatTools: Record<string, unknown>[] };
+			assert.isUndefined(parsed.models);
+			assert.strictEqual(parsed.chatTools.length, 1);
+			assert.isUndefined(parsed.chatTools[0]?.fields);
+			assert.isUndefined(parsed.chatTools[0]?.settingsLink);
 
-			const email = await runner.call("get_email_status");
-			assert.isNotTrue(email.isError);
-			const emailText = email.content[0]?.type === "text" ? email.content[0].text : "";
-			assert.include(emailText, "smtp.acme.test");
-			assert.notInclude(emailText, "SHOULD_BE_STRIPPED");
+			// Requesting models returns private models explicitly.
+			const withModels = parseText(await runner.call("get_org_settings", { sections: ["models"] }));
+			assert.strictEqual((withModels.models as unknown[]).length, 1);
 
-			// Invalid model fails BEFORE any earlier setting mutation runs.
+			// Empty update is rejected; invalid model fails before any mutation runs.
+			assert.isTrue((await runner.call("update_org_settings", {})).isError);
 			const badPatch = await runner.call("update_org_settings", { defaultDailyCredits: 250, compactionModel: "invalid/model" });
 			assert.isTrue(badPatch.isError);
 			assert.deepStrictEqual(runner.settingMutations, []);
 
-			// Valid patch locks current settings row (150/2000) and preserves omitted creditsPerUsd.
+			// Valid patch locks current settings row (150/2000), preserves omitted creditsPerUsd, and updates chatTools.
 			const goodPatch = await runner.call("update_org_settings", {
 				defaultDailyCredits: 300,
 				orgDailyCredits: 5000,
@@ -409,73 +680,28 @@ describe("MCP tool catalog invariants & full tool coverage", () => {
 				maxFileMb: 20,
 				maxDocumentMb: 30,
 				appName: "Acme AI",
+				chatTools: [{ name: "web_search", enabled: false }],
 			});
 			assert.isNotTrue(goodPatch.isError);
 			assert.include(runner.settingMutations, "credits:300/2000");
-
-			assert.isNotTrue((await runner.call("get_org_settings")).isError);
-			assert.isNotTrue((await runner.call("list_tools")).isError);
-			assert.isNotTrue((await runner.call("update_tool_policy", { name: "web_search", enabled: true })).isError);
+			assert.include(runner.settingMutations, "tool:web_search:false");
 		} finally {
 			await runner.dispose();
 		}
 	});
 
-	it("exercises all people and team tools cleanly and translates taken invites to isError", async () => {
-		const runner = createRunner();
-		try {
-			assert.isNotTrue((await runner.call("invite_people", { emails: ["new@acme.test"] })).isError);
-			assert.isNotTrue((await runner.call("resend_invite", { email: "new@acme.test" })).isError);
-			assert.isNotTrue((await runner.call("remove_invite", { email: "new@acme.test" })).isError);
-			assert.isNotTrue((await runner.call("grant_extra_credits", { grants: [{ userId: "u2", credits: 50 }] })).isError);
-			assert.isNotTrue(
-				(
-					await runner.call("decide_credit_requests", {
-						decisions: [
-							{ requestId: 1, status: "approved", credits: 25 },
-							{ requestId: 2, status: "declined" },
-						],
-					})
-				).isError,
-			);
-			assert.isNotTrue((await runner.call("set_user_role", { userId: "u2", role: "admin" })).isError);
-			assert.isNotTrue((await runner.call("ban_user", { userId: "u2", reason: "done", days: 3 })).isError);
-			assert.isNotTrue((await runner.call("unban_user", { userId: "u2" })).isError);
-			assert.isNotTrue((await runner.call("sign_out_user", { userId: "u2" })).isError);
-			assert.isNotTrue((await runner.call("unlink_user_microsoft", { userId: "u2" })).isError);
+	it("compacts null boilerplate and caps oversized tool payloads cleanly as valid JSON", () => {
+		const cleaned = compactValue({ ok: true, empty: null, nested: { keep: 1, drop: null, arr: [1, null, { a: 2, b: undefined }] } });
+		assert.deepStrictEqual(cleaned, { ok: true, nested: { keep: 1, arr: [1, { a: 2 }] } });
 
-			assert.isNotTrue((await runner.call("list_teams")).isError);
-			assert.isNotTrue((await runner.call("get_team", { teamId: "t1" })).isError);
-			assert.isNotTrue((await runner.call("create_team", { name: "Ops", adminUserId: "u2" })).isError);
-			assert.isNotTrue((await runner.call("update_team", { teamId: "t1", name: "Ops 2" })).isError);
-			assert.isNotTrue((await runner.call("set_team_members", { teamId: "t1", members: [{ userId: "u2", role: "member" }] })).isError);
-			assert.isNotTrue((await runner.call("remove_team_members", { teamId: "t1", userIds: ["u2"] })).isError);
-			assert.isNotTrue(
-				(
-					await runner.call("invite_to_team", {
-						teamId: "t1",
-						invites: [
-							{ email: "exist@acme.test", role: "member" },
-							{ email: "fresh@acme.test", role: "admin" },
-						],
-					})
-				).isError,
-			);
-			assert.isNotTrue((await runner.call("cancel_team_invite", { teamId: "t1", email: "fresh@acme.test" })).isError);
-			assert.isNotTrue((await runner.call("archive_team", { teamId: "t1" })).isError);
-			assert.isNotTrue((await runner.call("restore_team", { teamId: "t1" })).isError);
-			assert.isNotTrue((await runner.call("delete_team", { teamId: "t1" })).isError);
-		} finally {
-			await runner.dispose();
-		}
-
-		const takenRunner = createRunner({ inviteTaken: ["taken@acme.test"] });
-		try {
-			const res = await takenRunner.call("invite_people", { emails: ["taken@acme.test"] });
-			assert.isTrue(res.isError);
-			assert.include(res.content[0]?.type === "text" ? res.content[0].text : "", "taken@acme.test");
-		} finally {
-			await takenRunner.dispose();
-		}
+		const huge = {
+			items: Array.from({ length: 500 }, (_, i) => ({ id: i, text: "x".repeat(200), nullable: null })),
+		};
+		const output = serializeToolOutput(huge, MAX_MCP_RESPONSE_BYTES);
+		assert.isAtMost(Buffer.byteLength(output, "utf8"), MAX_MCP_RESPONSE_BYTES);
+		const parsed = JSON.parse(output) as { truncated?: boolean; maxBytes?: number; items?: unknown[] };
+		assert.isTrue(parsed.truncated);
+		assert.strictEqual(parsed.maxBytes, MAX_MCP_RESPONSE_BYTES);
+		assert.isArray(parsed.items);
 	});
 });

@@ -8,14 +8,25 @@ import * as AdminEvents from "../admin/AdminEvents.ts";
 import * as Access from "../auth/Access.ts";
 import * as Auth from "../auth/Auth.ts";
 import { insufficientScopeResponse } from "../auth/oauth-mcp.ts";
+import * as SignInProviders from "../auth/SignInProviders.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as RateLimits from "../limits/RateLimits.ts";
 import type { Services } from "../runtime/layer.ts";
 import { route } from "../runtime/route.ts";
 import { runtime } from "../runtime/runtime.ts";
-import { canUseAnyMcpTool, findToolByName, toolsFor } from "./catalog.ts";
-import { executeToolEffect, isToolAllowed, toolAnnotations, type McpCallContext } from "./tool.ts";
+import { buildServerInstructions, canUseAnyMcpTool, findToolByName, parseMcpFilter, toolsFor } from "./catalog.ts";
+import {
+	descriptionForTool,
+	executeToolEffect,
+	isToolAllowed,
+	isToolEnabledForRequest,
+	schemaForTool,
+	toolAnnotations,
+	type McpCallContext,
+	type McpFeatures,
+	type McpToolFilter,
+} from "./tool.ts";
 
 /**
  * Stateless Streamable HTTP MCP server mounted at /mcp.
@@ -23,9 +34,9 @@ import { executeToolEffect, isToolAllowed, toolAnnotations, type McpCallContext 
  * Every request verifies:
  * 1. Trusted Host and (if present) trusted Origin header before authentication (MCP transport security)
  * 2. Valid OAuth 2.1 Bearer/DPoP access token + active grant binding (Auth.verifyMcpRequest)
- * 3. Live account role and non-banned status via the unified Access layer (Access.resolvePrincipal)
- * 4. Per-person MCP rate limit (RateLimits.take("mcp", userId))
- * 5. Step-up 403 `insufficient_scope` challenge when calling a known tool allowed by app role but missing OAuth scope
+ * 3. Live account role, non-banned status, feature flags, and per-person MCP rate limit
+ * 4. Optional query narrowing (`?read_only=true`, `?toolsets=...`)
+ * 5. Step-up 403 `insufficient_scope` challenge only for enabled, non-filtered tools allowed by role
  */
 function jsonRpcError(status: 400 | 403 | 429, message: string, headers?: Record<string, string>): Response {
 	return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }), {
@@ -34,32 +45,37 @@ function jsonRpcError(status: 400 | 403 | 429, message: string, headers?: Record
 	});
 }
 
-function serverInstructions(appName: string): string {
-	return [
-		`Administrative MCP server for ${appName}.`,
-		"Tools reflect the authenticated person's live permissions intersected with the OAuth scopes granted to this connection.",
-		"Chat messages, thread contents, private workspaces, and raw credentials are never exposed.",
-	].join(" ");
-}
-
-function buildMcpServer(appName: string, callContext: McpCallContext): McpServer {
-	const server = new McpServer({ name: appName, version: "1.0.0" }, { instructions: serverInstructions(appName) });
+function buildMcpServer(appName: string, callContext: McpCallContext, filter: McpToolFilter): McpServer {
+	const accessCheck = {
+		principal: callContext.principal,
+		scopes: callContext.scopes,
+		features: callContext.features,
+		filter,
+	};
+	const enabledTools = toolsFor(accessCheck);
+	const instructions = buildServerInstructions({
+		appName,
+		tools: enabledTools,
+		filter,
+		features: callContext.features,
+	});
+	const server = new McpServer({ name: appName, version: "1.0.0" }, { instructions });
 	const currentRuntime = runtime();
 	const source: AdminEvents.EventSource = { via: "mcp", clientId: callContext.clientId };
 	const runExit = (effect: Effect.Effect<unknown, unknown, Services>): Promise<Exit.Exit<unknown, unknown>> =>
 		currentRuntime.runPromiseExit(Effect.provideService(effect, AdminEvents.EventSourceRef, source));
 
-	for (const tool of toolsFor(callContext.principal, callContext.scopes)) {
+	for (const tool of enabledTools) {
 		server.registerTool(
 			tool.name,
 			{
 				title: tool.title,
-				description: tool.description,
-				inputSchema: tool.inputSchema,
+				description: descriptionForTool(tool, callContext.features),
+				inputSchema: schemaForTool(tool, callContext.features),
 				annotations: toolAnnotations(tool),
 			},
 			async (args) => {
-				if (!isToolAllowed(tool, callContext.principal, callContext.scopes)) {
+				if (!isToolAllowed(tool, accessCheck)) {
 					return { isError: true, content: [{ type: "text", text: "You do not have permission to call this tool." }] };
 				}
 				return executeToolEffect(runExit, tool.run(args, callContext), tool.name);
@@ -88,34 +104,50 @@ async function requestedToolCalls(request: Request): Promise<string[]> {
 	return names;
 }
 
-/** Returns required scopes if any called tool is permitted by app role but missing an OAuth scope. */
-function missingScopesForCalls(toolNames: readonly string[], principal: Access.Principal, scopes: ReadonlySet<string>): string[] {
+type ScopeCheckInput = {
+	readonly toolNames: readonly string[];
+	readonly principal: Access.Principal;
+	readonly scopes: ReadonlySet<string>;
+	readonly features: McpFeatures;
+	readonly filter: McpToolFilter;
+};
+
+/** Returns required scopes if any called tool is enabled for this request and role, but missing an OAuth scope. */
+function missingScopesForCalls({ toolNames, principal, scopes, features, filter }: ScopeCheckInput): string[] {
 	const missing = new Set<string>();
 	for (const name of toolNames) {
 		const tool = findToolByName(name);
-		if (!tool || !Access.can(principal, tool.access)) continue;
+		if (!tool || !Access.can(principal, tool.access) || !isToolEnabledForRequest(tool, features, filter)) continue;
 		const needed = scopeForMode(tool.mode);
 		if (!scopes.has(needed)) missing.add(needed);
 	}
 	if (missing.size === 0) return [];
-	const required = new Set<string>([MCP_READ_SCOPE, ...missing]);
-	return [...required];
+	return [...new Set<string>([MCP_READ_SCOPE, ...missing])];
 }
 
-/** Hono handler for ALL /mcp (mounted outside /api/* so cookie CSRF does not interfere with OAuth Bearer tokens). */
-export async function mcpServerHandler(c: Context): Promise<Response> {
+type VerifiedTransport = { readonly ok: true; readonly origin: string; readonly ragEnabled: boolean } | { readonly ok: false; readonly response: Response };
+
+async function verifyTransport(c: Context): Promise<VerifiedTransport> {
 	const transport = await route(
 		c,
 		PonderConfig.PonderConfig.useSync((config) => ({
 			origin: Auth.strictOriginFor(config.hosts, c.req.raw.headers, c.req.raw.url),
 			trustedOrigins: Auth.trustedOrigins(config.hosts),
+			ragEnabled: Option.isSome(config.rag),
 		})),
 	);
-	if (transport.origin === null) return jsonRpcError(400, "Untrusted host.");
+	if (transport.origin === null) return { ok: false, response: jsonRpcError(400, "Untrusted host.") };
 	const originHeader = c.req.raw.headers.get("origin");
 	if (originHeader !== null && !transport.trustedOrigins.includes(originHeader)) {
-		return jsonRpcError(403, "Untrusted origin.");
+		return { ok: false, response: jsonRpcError(403, "Untrusted origin.") };
 	}
+	return { ok: true, origin: transport.origin, ragEnabled: transport.ragEnabled };
+}
+
+/** Hono handler for ALL /mcp (mounted outside /api/* so cookie CSRF does not interfere with OAuth Bearer tokens). */
+export async function mcpServerHandler(c: Context): Promise<Response> {
+	const transport = await verifyTransport(c);
+	if (!transport.ok) return transport.response;
 
 	const verified = await route(
 		c,
@@ -131,6 +163,7 @@ export async function mcpServerHandler(c: Context): Promise<Response> {
 				principal: Access.resolvePrincipal(claims.userId),
 				wait: RateLimits.RateLimits.use((limits) => limits.take("mcp", claims.userId)),
 				appName: Branding.Branding.use((branding) => branding.appName),
+				signIn: SignInProviders.SignInProviders.use((providers) => providers.active),
 			},
 			{ concurrency: "unbounded" },
 		),
@@ -147,7 +180,20 @@ export async function mcpServerHandler(c: Context): Promise<Response> {
 		return jsonRpcError(429, `Too many requests. Try again in ${resolved.wait}s.`, { "Retry-After": String(resolved.wait) });
 	}
 
-	const stepUpScopes = missingScopesForCalls(await requestedToolCalls(c.req.raw), principal, claims.scopes);
+	const parsedFilter = parseMcpFilter(c.req.raw.url);
+	if (!parsedFilter.ok) return jsonRpcError(400, parsedFilter.message);
+
+	const features: McpFeatures = {
+		ragEnabled: transport.ragEnabled,
+		microsoftEnabled: Option.isSome(resolved.signIn.microsoft),
+	};
+	const stepUpScopes = missingScopesForCalls({
+		toolNames: await requestedToolCalls(c.req.raw),
+		principal,
+		scopes: claims.scopes,
+		features,
+		filter: parsedFilter.filter,
+	});
 	if (stepUpScopes.length > 0) {
 		return insufficientScopeResponse(transport.origin, c.req.raw, stepUpScopes);
 	}
@@ -158,9 +204,10 @@ export async function mcpServerHandler(c: Context): Promise<Response> {
 		origin: transport.origin,
 		scopes: claims.scopes,
 		clientId: claims.clientId,
+		features,
 	};
 
-	const handler = createMcpHandler(() => buildMcpServer(resolved.appName, callContext), { legacy: "stateless" });
+	const handler = createMcpHandler(() => buildMcpServer(resolved.appName, callContext, parsedFilter.filter), { legacy: "stateless" });
 	return handler.fetch(c.req.raw, {
 		authInfo: {
 			token: claims.token,

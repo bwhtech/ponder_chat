@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { z } from "zod";
 import * as AdminReports from "../admin/AdminReports.ts";
-import * as Settings from "../settings/Settings.ts";
 import * as AdminWorkspaces from "../workspaces/admin.ts";
 import { defineMcpTool, McpToolError, type McpToolSpec } from "./tool.ts";
 
@@ -30,111 +29,98 @@ function summarizePrivateErrors(errors: ReadonlyArray<{ error: string; documents
 		.sort((a, b) => (b.documents !== a.documents ? b.documents - a.documents : a.category.localeCompare(b.category)));
 }
 
+function compactWorkspace(workspace: AdminWorkspaces.OrgWorkspace) {
+	return {
+		id: workspace.id,
+		slug: workspace.slug,
+		name: workspace.name,
+		...(workspace.description !== "" && { description: workspace.description }),
+		owner: workspace.owner,
+		memberCount: workspace.memberCount,
+		teamCount: workspace.teamCount,
+		createdAt: workspace.createdAt,
+		updatedAt: workspace.updatedAt,
+		documents: workspace.documents,
+		costUsd: workspace.costUsd,
+		dashboardCount: workspace.dashboardCount,
+		...(workspace.dashboards.length > 0 && { dashboards: workspace.dashboards }),
+	};
+}
+
 /**
- * Org-admin read-only reporting tools.
- * Backed directly by AdminReports and AdminWorkspaces, preserving all privacy guarantees:
- * no chat contents, no thread titles, no private workspace invites, and private workspace
- * totals only (with coarse error categories instead of raw error strings).
+ * Org-admin read-only reporting tools (`reports` toolset).
+ * Preserves all privacy boundaries: no chat contents, no thread titles, and
+ * anonymized private workspace totals with coarse error categories only.
  */
 export const REPORT_TOOLS: readonly McpToolSpec[] = [
 	defineMcpTool({
-		name: "get_admin_summary",
-		title: "Get admin summary",
-		description: "Returns counts of pending extra-credit requests and pending invitations.",
-		access: "org:admin",
-		mode: "read",
-		inputSchema: z.object({}),
-		run: () => AdminReports.AdminReports.use((reports) => reports.summary),
-	}),
-
-	defineMcpTool({
 		name: "get_usage_overview",
+		toolset: "reports",
 		title: "Get usage overview",
 		description:
-			"Returns organisation-wide usage metrics over 7, 14, or 30 days: active people, replies, credits, spend by model, chats vs schedules, system spend, reply feedback, and per-person totals.",
+			"Org usage metrics, model/system spend, feedback, top spenders, and pending request/invite counts. Defaults to 14 days and top 25 people. Use list_admin_activity for audit events.",
 		access: "org:admin",
 		mode: "read",
-		inputSchema: z.object({
-			days: z
-				.union([z.literal(7), z.literal(14), z.literal(30)])
-				.default(14)
-				.describe("Number of UTC days to report: 7, 14, or 30."),
+		inputSchema: z.strictObject({
+			days: z.literal([7, 14, 30]).default(14).describe("UTC window in days."),
+			topPeople: z.number().int().min(1).max(100).default(25).describe("Maximum top spenders returned."),
 		}),
-		run: ({ days }) => AdminReports.AdminReports.use((reports) => reports.overview(days)),
-	}),
-
-	defineMcpTool({
-		name: "list_people",
-		title: "List people",
-		description: "Lists all accounts and pending invites with roles, ban status, daily credit limits, recent usage, and current organisation credit settings.",
-		access: "org:admin",
-		mode: "read",
-		inputSchema: z.object({}),
-		run: () =>
+		run: ({ days, topPeople }) =>
 			Effect.all(
 				{
-					people: AdminReports.AdminReports.use((reports) => reports.people),
-					settings: Settings.Settings.use((settings) => settings.get),
+					overview: AdminReports.AdminReports.use((reports) => reports.overview(days)),
+					summary: AdminReports.AdminReports.use((reports) => reports.summary),
 				},
 				{ concurrency: "unbounded" },
+			).pipe(
+				Effect.map(({ overview, summary }) => ({
+					...overview,
+					pendingInvites: summary.invited,
+					totalPeople: Array.isArray(overview.people) ? overview.people.length : 0,
+					people: Array.isArray(overview.people) ? overview.people.slice(0, topPeople) : [],
+				})),
 			),
 	}),
 
 	defineMcpTool({
-		name: "get_person",
-		title: "Get person details",
-		description: "Returns detailed 30-day usage, model breakdown, active sessions, chat count (no chat text), and pending org-level invites for one user ID or invited email.",
-		access: "org:admin",
-		mode: "read",
-		inputSchema: z.object({
-			id: z.string().trim().min(1).max(320).describe("User ID or invited email address."),
-		}),
-		run: ({ id }) =>
-			Effect.gen(function* () {
-				// Omit viewerId so private workspace invitations never leak through MCP, even if the admin has access.
-				const detail = yield* AdminReports.AdminReports.use((reports) => reports.person(id));
-				if (Option.isNone(detail)) return yield* new McpToolError({ message: "No one here." });
-				const settings = yield* Settings.Settings.use((service) => service.get);
-				return { ...detail.value, settings };
-			}),
-	}),
-
-	defineMcpTool({
-		name: "list_credit_requests",
-		title: "List credit requests",
-		description: "Lists pending requests for extra credits and requests decided in the last 30 days.",
-		access: "org:admin",
-		mode: "read",
-		inputSchema: z.object({}),
-		run: () => AdminReports.AdminReports.use((reports) => reports.requests),
-	}),
-
-	defineMcpTool({
 		name: "list_admin_activity",
-		title: "List admin activity log",
-		description: "Returns a page of the immutable admin audit log, newest first. Optionally filter by user ID or email, or paginate with `before`.",
+		toolset: "reports",
+		title: "List admin activity",
+		description:
+			"Paginated immutable admin audit log, newest first (default 25 events). Pass `before` from `next` to paginate, or `person` to filter. Use get_usage_overview for spend metrics.",
 		access: "org:admin",
 		mode: "read",
-		inputSchema: z.object({
-			before: z.number().int().positive().optional().describe("Event ID cursor returned in `next` from a previous page."),
-			person: z.string().trim().min(1).max(320).optional().describe("Filter to events performed by or affecting this user ID or email."),
+		inputSchema: z.strictObject({
+			before: z.number().int().positive().optional().describe("Event ID cursor from previous `next`."),
+			person: z.string().trim().min(1).max(320).optional().describe("Filter by actor or target user ID/email."),
+			limit: z.number().int().min(1).max(50).default(25).describe("Events per page."),
 		}),
-		run: ({ before, person }) => AdminReports.AdminReports.use((reports) => reports.activity({ olderThan: before, person })),
+		run: ({ before, person, limit }) =>
+			AdminReports.AdminReports.use((reports) => reports.activity({ olderThan: before, person })).pipe(
+				Effect.map((page) => {
+					const sliced = page.events.slice(0, limit);
+					const hasMoreInPage = page.events.length > limit;
+					const lastIncluded = sliced.at(-1);
+					const next = hasMoreInPage && lastIncluded !== undefined ? lastIncluded.id : page.next;
+					return { events: sliced, next, person: page.person };
+				}),
+			),
 	}),
 
 	defineMcpTool({
 		name: "list_org_workspaces",
+		toolset: "reports",
 		title: "List organisation workspaces",
 		description:
-			"Lists workspaces open to the organisation in full (owner, documents, statuses, indexing cost, dashboard titles) plus anonymized aggregate totals for private workspaces.",
+			"Lists org-open workspaces (owner, documents, indexing cost, dashboards) plus anonymized private workspace totals. Never exposes private workspace names or errors.",
 		access: "org:admin",
 		mode: "read",
-		inputSchema: z.object({}),
+		inputSchema: z.strictObject({}),
 		run: () =>
 			Effect.map(
 				AdminWorkspaces.AdminWorkspaces.use((workspaces) => workspaces.report),
 				(report) => ({
-					org: report.org,
+					org: report.org.map(compactWorkspace),
 					private: {
 						workspaces: report.private.workspaces,
 						documents: report.private.documents,
@@ -147,13 +133,15 @@ export const REPORT_TOOLS: readonly McpToolSpec[] = [
 	}),
 
 	defineMcpTool({
-		name: "get_org_workspace_document_log",
-		title: "Get org workspace document indexing log",
-		description: "Returns the indexing log for a document inside an organisation-wide workspace. Private or deleted workspaces return an error.",
+		name: "get_document_log",
+		toolset: "reports",
+		title: "Get document indexing log",
+		description: "Returns indexing steps and cost for one document in an org-open workspace (from list_org_workspaces). Errors for private or deleted workspaces.",
 		access: "org:admin",
 		mode: "read",
-		inputSchema: z.object({
-			workspaceId: z.string().trim().min(1).max(120).describe("Organisation workspace ID."),
+		enabled: (features) => features.ragEnabled,
+		inputSchema: z.strictObject({
+			workspaceId: z.string().trim().min(1).max(120).describe("Org-open workspace ID."),
 			documentId: z.string().trim().min(1).max(120).describe("Document ID."),
 		}),
 		run: ({ workspaceId, documentId }) =>

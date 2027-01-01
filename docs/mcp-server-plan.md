@@ -38,7 +38,7 @@ MCP never introduces a second RBAC system. Every authorization decision resolves
   - Both the UI and fail-closed `guardOAuthConsent` (`POST /api/auth/oauth2/consent`, using an authoritative DB session check) refuse unauthenticated requests (`401`), non-qualifying principals (`403`), missing/mismatched MCP resources (`400`), and `mcp:write` without `mcp:read` (`400`).
 - **Instant durable revocation (`Settings → Account → Connected apps`, `web/settings/AccountPanel.vue`):**
   - Disconnecting an app deletes its `oauthConsent` row and marks all `oauthRefreshToken` and `oauthAccessToken` rows for `(userId, clientId)` as revoked.
-  - Because every JWT is bound to `grant_id = oauthConsent.id` (checked on every `/mcp` request) and tokens without `offline_access` also bind to the browser session ID (`sid`), disconnecting, banning, or forcing sign-out (`sign_out_user` / `/admin/revoke-user-sessions` / `/revoke-sessions`) invalidates existing JWTs immediately and prevents replay even after unbanning or reconnecting the same client.
+  - Because every JWT is bound to `grant_id = oauthConsent.id` (checked on every `/mcp` request) and tokens without `offline_access` also bind to the browser session ID (`sid`), disconnecting, banning, or forcing sign-out (`revoke_user_access` / `/admin/revoke-user-sessions` / `/revoke-sessions`) invalidates existing JWTs immediately and prevents replay even after unbanning or reconnecting the same client.
   - Both `authorization_code` exchange and `refresh_token` rotation re-check active consent and non-banned status via `grantBindingExtension`.
 
 ### 3. Stateless MCP Server (`/mcp`, `server/mcp-server/`)
@@ -46,13 +46,17 @@ MCP never introduces a second RBAC system. Every authorization decision resolves
 - Mounted outside `/api/*` so browser cookie CSRF never interferes with Bearer/DPoP clients, and OAuth tokens are never accepted on `/api/chat`, `/api/threads`, `/api/memory`, `/api/files`, or `/api/schedules`.
 - Rate-limited per user via `RateLimits.take("mcp", userId)` (`120` requests/minute, `3,000` requests/hour).
 - Uses `@modelcontextprotocol/server` (`createMcpHandler` + per-request `McpServer`), serving both modern `2026-07-28` and `2025`-era Streamable HTTP clients statelessly.
+- Supports per-caller narrowing via `?read_only=true` and `?toolsets=reports,people,teams,config,skills`, runtime feature gating (`get_document_log` hidden when RAG is unconfigured; `revoke_user_access` narrowed to `sessions` only when Microsoft SSO is off), and dynamic `initialize.instructions` matching only enabled tools.
+- Every `inputSchema` is a flat strict object (`additionalProperties: false` at root and nested objects, no root `anyOf`/`oneOf`) so unknown arguments fail before touching any backend.
+- Tool outputs strip null/UI boilerplate (`server/mcp-server/payload.ts`), serialize compact JSON, and enforce a 32 KB response cap (`MAX_MCP_RESPONSE_BYTES`).
 - All MCP write actions stamp `via: "mcp"` and `clientId` into `admin_events.after` via `AdminEvents.EventSourceRef`.
 - Non-cookie user moderation runs through transactional advisory-locked helpers (`server/auth/admin-users.ts` + `server/admin/actor-moderation.ts`), preserving active-admin `LastAdmin`, no self-ban, session back-channel invalidation, OAuth revocation, and audit logging.
-- **42 org-admin tools included (16 read, 26 write):**
-  - **Reports (`mcp:read`):** `get_admin_summary`, `get_usage_overview`, `list_people`, `get_person`, `list_credit_requests`, `list_admin_activity`, `list_org_workspaces`, `get_org_workspace_document_log`
-  - **People, invites, credits & moderation (`mcp:write`):** `invite_people` (batch up to 100), `resend_invite`, `remove_invite`, `set_daily_credits` (batch), `grant_extra_credits` (batch), `decide_credit_requests` (batch), `set_user_role`, `ban_user`, `unban_user`, `sign_out_user`, `unlink_user_microsoft`
-  - **Teams (`mcp:read` / `mcp:write`):** `list_teams`, `get_team`, `create_team`, `update_team`, `set_team_members` (batch), `remove_team_members` (batch), `invite_to_team` (batch), `cancel_team_invite`, `archive_team`, `restore_team`, `delete_team`
-  - **Settings, tools & skills (`mcp:read` / `mcp:write`):** `get_org_settings`, `get_sign_in_status`, `get_email_status`, `update_org_settings`, `list_tools`, `update_tool_policy`, `list_skills`, `get_skill`, `create_skill`, `update_skill`, `set_skill_enabled`, `delete_skill`
+- **24 org-admin tools across 5 toolsets (10 read, 14 write; 23 when RAG is off):**
+  - **`reports` (`mcp:read`):** `get_usage_overview`, `list_admin_activity`, `list_org_workspaces`, `get_document_log` _(RAG-gated)_
+  - **`people` (`mcp:read` / `mcp:write`):** `list_people`, `get_person`, `list_credit_requests`, `invite_people` (batch up to 100, supports `resendExisting`), `remove_invite` (batch), `adjust_credits` (`daily_limit` / `extra_today` batch), `decide_credit_requests` (batch), `update_user` (role / unban), `ban_user`, `revoke_user_access` (`sessions` / `microsoft` when Microsoft SSO is enabled)
+  - **`teams` (`mcp:read` / `mcp:write`):** `get_teams`, `save_team` (create / update / archive / restore), `set_team_members` (batch user IDs or emails), `remove_team_members` (batch user IDs or emails), `delete_team`
+  - **`config` (`mcp:read` / `mcp:write`):** `get_org_settings` (settings, sign-in/email status, built-in chat tools, optional `models`), `update_org_settings` (atomic org settings + `chatTools` policies)
+  - **`skills` (`mcp:read` / `mcp:write`):** `get_skills`, `save_skill` (create / update / toggle `enabled`), `delete_skill`
 - **Intentionally excluded from MCP:**
   - All chat/thread/message/memory/file/schedule actions
   - Private workspace details and private workspace invitations (anonymized totals and coarse error categories only)
