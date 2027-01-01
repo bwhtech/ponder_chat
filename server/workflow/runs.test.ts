@@ -100,7 +100,9 @@ vi.mock("./steps.ts", () => ({
 		record("saveReplyStep", ...args);
 		if (fakes.saveFails) throw fakes.saveFails;
 	},
-	finishRunStep: async (...args: unknown[]) => void record("finishRunStep", ...args),
+	finishRunStep: async (...args: unknown[]) => {
+		record("finishRunStep", ...args);
+	},
 }));
 vi.mock("./loop.ts", () => ({
 	runReply: async (reply: { call: unknown; messages: unknown; maxSteps: number; tools: { tokens: number } }) => {
@@ -160,7 +162,7 @@ describe("chatTurn", () => {
 		const continued = { messageId: "m5", baseParts: 3 };
 		await chatTurn({ ...turn, continued, answeredBy: "anthropic/claude" });
 		assert.deepStrictEqual(asked("turnContextStep"), [["t1", { modelId: "test/model", keepReasoningOf: "m5" }]]);
-		assert.strictEqual((asked("runReply")[0]?.[0] as { modelId: string }).modelId, "anthropic/claude");
+		assert.strictEqual((asked("runReply")[0]?.[0] as { modelId: string } | undefined)?.modelId, "anthropic/claude");
 		assert.deepStrictEqual(asked("saveReplyStep"), [["t1", "p1", "wrun_CHAT", "test/model", false, continued]]);
 	});
 

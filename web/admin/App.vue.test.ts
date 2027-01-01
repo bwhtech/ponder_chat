@@ -229,7 +229,7 @@ describe("App", () => {
 	it("does not refresh counts every minute for a team admin, and stops once unmounted", () => {
 		vi.useFakeTimers();
 		viewer.value = viewerOf("team");
-		const wrapper = mountApp();
+		mountApp();
 		vi.advanceTimersByTime(60_000);
 		expect(mocks.refreshCounts).not.toHaveBeenCalled();
 

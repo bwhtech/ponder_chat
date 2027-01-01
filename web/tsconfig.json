@@ -2,6 +2,8 @@
 	"extends": "frappe-ui/tsconfig.base.json",
 	"compilerOptions": {
 		"types": ["vite/client"],
+		"noFallthroughCasesInSwitch": true,
+		"noImplicitOverride": true,
 		// The server's API types, for the typed client (web/api.ts). Imported as types only.
 		"paths": { "#server/app": ["../server/app.ts"] }
 	},

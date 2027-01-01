@@ -5,7 +5,6 @@ import { nextTick } from "vue";
 import type { Me } from "../account";
 import type { WorkspaceDocument } from "./documents";
 import type { FirstMessage } from "./first-message";
-import type { SetupStep } from "./onboarding";
 import type { WorkspaceDetail, WorkspaceSummary } from "./store";
 
 // frappe-ui and its AI elements ship TypeScript sources, which the test runner cannot load: stand-ins render their slots.
@@ -259,7 +258,6 @@ vi.mock("./store", async (importOriginal) => ({
 import { me } from "../account";
 import { Markdown } from "../markdown";
 import { openWorkspaceDialog, workspaceDialog } from "./dialogs";
-import { setupStep } from "./onboarding";
 import { foldedWorkspaces, readFolded } from "./tree";
 import { openDashboardKey, openWorkspaceKey, workspaces, workspacesLoaded } from "./store";
 import type { ThreadSummary } from "../threads";

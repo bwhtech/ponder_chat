@@ -1,8 +1,7 @@
 import type { UIMessage } from "ai";
-import { pageKey } from "../../server/search/trusted-pages";
 import { ASK_USER } from "../../shared/ask-user";
 import { CONNECTOR_CALL, CONNECTOR_SEARCH, CONNECTOR_SKILL } from "../../shared/connectors";
-import { OFFER_WEB_SEARCH, WEB_FETCH, WEB_SEARCH } from "../../shared/web-tools";
+import { OFFER_WEB_SEARCH, pageKey, WEB_FETCH, WEB_SEARCH } from "../../shared/web-tools";
 import { sendEmailTool } from "../email/card";
 import { fetchApprovalQuestion } from "../fetch-approval";
 import { scheduleTools } from "../schedules/card";

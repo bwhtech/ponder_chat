@@ -186,7 +186,7 @@ export function sanitizeAttachmentFilename(raw: string): string {
 		.replace(/\s+/g, " ")
 		.trim();
 	const extension = /\.[a-z0-9]{1,10}$/i.exec(clean)?.[0] ?? "";
-	const stem = [...clean.slice(0, clean.length - extension.length)].slice(0, MAX_ENCODED_FILENAME);
+	const stem = Array.from(clean.slice(0, clean.length - extension.length)).slice(0, MAX_ENCODED_FILENAME);
 	while (encodeRfc5987(stem.join("") + extension).length > MAX_ENCODED_FILENAME) stem.pop();
 	return stem.join("").trim() + extension || "attachment";
 }

@@ -395,7 +395,9 @@ class SandboxProcess {
 		try {
 			// The whole process group, so nothing it started is left.
 			process.kill(-this.child.pid!, "SIGKILL");
-		} catch {}
+		} catch {
+			// Process group already exited.
+		}
 	}
 }
 

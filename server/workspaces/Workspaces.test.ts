@@ -71,7 +71,7 @@ async function create(person: Who, name: string) {
 }
 
 /** Adds a person, or gives them another role: PUT /api/workspaces/:id/members/:userId. */
-const setMember = (by: Who, workspaceId: string, person: Who | string, access: "ask" | "edit") =>
+const setMember = (by: Who, workspaceId: string, person: string, access: "ask" | "edit") =>
 	call<One>(by, "PUT", `/api/workspaces/${workspaceId}/members/${person in who ? who[person as Who] : person}`, { access });
 const removeMember = (by: Who, workspaceId: string, person: Who) => call<One>(by, "DELETE", `/api/workspaces/${workspaceId}/members/${who[person]}`);
 const setOrgAccess = (by: Who, workspaceId: string, orgAccess: string) => call<One & Refusal>(by, "PUT", `/api/workspaces/${workspaceId}/access`, { orgAccess });
@@ -368,7 +368,10 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 
 	it("checks who may change or delete a workspace only once it holds its row: a change that was on its way comes first", async () => {
 		// Held in a transaction of the test's own, as a change half-way: it has the row, and has not committed.
-		const whileHeld = <A, E>(change: (sql: PgClient.PgClient) => Statement.Statement<unknown>, attempt: (service: (typeof Workspaces.Workspaces)["Service"]) => Effect.Effect<A, E>) =>
+		const whileHeld = <A, E>(
+			change: (sql: PgClient.PgClient) => Statement.Statement<unknown>,
+			attempt: (service: (typeof Workspaces.Workspaces)["Service"]) => Effect.Effect<A, E>,
+		) =>
 			runPromise(
 				Effect.gen(function* () {
 					const sql = yield* PgClient.PgClient;
@@ -396,7 +399,8 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 		const notes = await create("ana", "Removing");
 		await setMember("ana", notes, "cy", "edit");
 		const edited = await whileHeld(
-			(sql) => sql`with held as (select id from workspaces where id = ${notes} for no key update) delete from workspace_members where workspace_id in (select id from held) and user_id = ${who.cy}`,
+			(sql) =>
+				sql`with held as (select id from workspaces where id = ${notes} for no key update) delete from workspace_members where workspace_id in (select id from held) and user_id = ${who.cy}`,
 			(workspaces) => workspaces.update({ id: who.cy, email: "cy@example.invalid" }, notes, { instructions: "Cy was here." }),
 		);
 		assert.strictEqual(tagOf(edited), "WorkspaceNotFound");
@@ -405,7 +409,8 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 		// An editor demoted to Can ask meanwhile can't share any more.
 		await setMember("ana", notes, "cy", "edit");
 		const shared = await whileHeld(
-			(sql) => sql`with held as (select id from workspaces where id = ${notes} for no key update) update workspace_members set access = 'ask' where workspace_id in (select id from held) and user_id = ${who.cy}`,
+			(sql) =>
+				sql`with held as (select id from workspaces where id = ${notes} for no key update) update workspace_members set access = 'ask' where workspace_id in (select id from held) and user_id = ${who.cy}`,
 			(workspaces) => workspaces.setMember({ id: who.cy, email: "cy@example.invalid" }, notes, who.dan, "edit"),
 		);
 		assert.strictEqual(tagOf(shared), "WorkspaceRefused");
@@ -459,9 +464,19 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 				call("admin2", "PATCH", `/api/workspaces/${org}`, { description: `Read me ${round}` }),
 			]);
 			assert.deepStrictEqual([named.status, described.status], [200, 200]);
-			assert.deepInclude((await call<One>("dan", "GET", `/api/workspaces/${org}`)).body.workspace, { name: `Handbook ${round}`, description: `Read me ${round}` }, `round ${round}`);
+			assert.deepInclude(
+				(await call<One>("dan", "GET", `/api/workspaces/${org}`)).body.workspace,
+				{ name: `Handbook ${round}`, description: `Read me ${round}` },
+				`round ${round}`,
+			);
 		}
-		const logged = await database((sql) => sql<{ before: Record<string, unknown>; after: Record<string, unknown> }>`select before, after from admin_events where action = 'update-workspace' and after->>'workspace' = ${org} order by id desc limit 6`);
+		const logged = await database(
+			(sql) =>
+				sql<{
+					before: Record<string, unknown>;
+					after: Record<string, unknown>;
+				}>`select before, after from admin_events where action = 'update-workspace' and after->>'workspace' = ${org} order by id desc limit 6`,
+		);
 		for (const { before, after } of logged) {
 			const changed = Object.keys(after).filter((key) => after[key] !== before[key]);
 			assert.oneOf(changed.join(), ["name", "description"]);
@@ -519,7 +534,13 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 
 		// A change of its people while it is private is not logged.
 		await setMember("admin", policies, "bob", "ask");
-		const logged = await database((sql) => sql<{ before: Record<string, unknown>; after: Record<string, unknown> }>`select before, after from admin_events where action = 'share-workspace' and coalesce(after, before)->>'workspace' = ${policies} order by id`);
+		const logged = await database(
+			(sql) =>
+				sql<{
+					before: Record<string, unknown>;
+					after: Record<string, unknown>;
+				}>`select before, after from admin_events where action = 'share-workspace' and coalesce(after, before)->>'workspace' = ${policies} order by id`,
+		);
 		assert.deepStrictEqual(
 			logged.map(({ before, after }) => [before.orgAccess, after.orgAccess, after.members]),
 			[
@@ -578,7 +599,10 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 		assert.strictEqual((await call("ana", "GET", `/api/workspaces/${priv}`)).status, 404);
 		assert.strictEqual((await call("ana", "DELETE", `/api/workspaces/${priv}`)).status, 404);
 		const thread = await runPromise(Threads.Threads.use((threads) => Effect.all([threads.owner(threadId), threads.workspaceOf(threadId)])));
-		assert.deepStrictEqual(thread.map((found) => found._tag), ["Some", "None"]);
+		assert.deepStrictEqual(
+			thread.map((found) => found._tag),
+			["Some", "None"],
+		);
 	});
 
 	it("gives each workspace a slug from its name, unique, and keeps it on a rename", async () => {
@@ -626,7 +650,10 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 		const slugOf = (id: string) => slugs.find((row) => row.id === id)?.slug;
 		assert.strictEqual(slugOf(older), "ward-rota");
 		assert.match(slugOf(newer) ?? "", /^ward-rota-[a-z2-9]{4}$/);
-		const [column] = await database((sql) => sql<{ is_nullable: string }>`select is_nullable from information_schema.columns where table_schema = ${schema} and table_name = 'workspaces' and column_name = 'slug'`);
+		const [column] = await database(
+			(sql) =>
+				sql<{ is_nullable: string }>`select is_nullable from information_schema.columns where table_schema = ${schema} and table_name = 'workspaces' and column_name = 'slug'`,
+		);
 		assert.strictEqual(column?.is_nullable, "NO");
 	});
 
@@ -684,7 +711,12 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 			Effect.gen(function* () {
 				const sql = yield* PgClient.PgClient;
 				const hold = yield* holdRows(sql, sql`lock table workspaces in access exclusive mode`);
-				const migrations = yield* Effect.forkChild(Effect.all([1, 2, 3, 4].map(() => Effect.result(Workspaces.Workspaces.use((workspaces) => workspaces.migrate))), { concurrency: "unbounded" }));
+				const migrations = yield* Effect.forkChild(
+					Effect.all(
+						[1, 2, 3, 4].map(() => Effect.result(Workspaces.Workspaces.use((workspaces) => workspaces.migrate))),
+						{ concurrency: "unbounded" },
+					),
+				);
 				yield* sql<{ waiting: number }>`
 					select count(*)::int as waiting from pg_stat_activity
 					where wait_event_type = 'Lock' and (query ilike '%workspaces%' or query ilike '%advisory%')`.pipe(
@@ -715,13 +747,17 @@ describe.skipIf(!base)("workspaces through their routes", () => {
 	it("finds people by name or email, without case, at most 20", async () => {
 		await database((sql) =>
 			Effect.gen(function* () {
-				for (let n = 0; n < 22; n++) yield* sql`insert into users (id, name, email, role) values (${`many-${n}-${tag}`}, ${`Many ${n}`}, ${`many-${n}-${tag}@example.invalid`}, 'user')`;
+				for (let n = 0; n < 22; n++)
+					yield* sql`insert into users (id, name, email, role) values (${`many-${n}-${tag}`}, ${`Many ${n}`}, ${`many-${n}-${tag}@example.invalid`}, 'user')`;
 				yield* sql`insert into users (id, name, email, role, banned) values (${`blocked-${tag}`}, 'Blocked Ana', ${`blocked-${tag}@example.invalid`}, 'user', true)`;
 			}),
 		);
 		const search = async (q: string) => (await call<{ people: Person[] }>("dan", "GET", `/api/people?q=${encodeURIComponent(q)}`)).body.people;
 		assert.deepStrictEqual(await search("ANA"), [{ id: who.ana, name: "ana", email: `ana-${tag}@example.invalid` }]);
-		assert.deepStrictEqual((await search(`bob-${tag}@EXAMPLE`)).map((person) => person.id), [who.bob]);
+		assert.deepStrictEqual(
+			(await search(`bob-${tag}@EXAMPLE`)).map((person) => person.id),
+			[who.bob],
+		);
 		assert.lengthOf(await search("many "), 20);
 		assert.deepStrictEqual(await search("%"), [], "a % is matched as itself");
 	});

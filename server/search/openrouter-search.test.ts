@@ -118,8 +118,8 @@ describe("the OpenRouter search backend", () => {
 			const reply = yield* search("test query");
 			assert.strictEqual(reply.results.length, 1);
 			assert.strictEqual(requests.length, 2);
-			assert.deepStrictEqual((requests[0]?.body as { reasoning?: unknown }).reasoning, { effort: "none" });
-			assert.isUndefined((requests[1]?.body as { reasoning?: unknown }).reasoning);
+			assert.deepStrictEqual((requests[0]?.body as { reasoning?: unknown } | undefined)?.reasoning, { effort: "none" });
+			assert.isUndefined((requests[1]?.body as { reasoning?: unknown } | undefined)?.reasoning);
 		}).pipe(Effect.provide(layer));
 	});
 

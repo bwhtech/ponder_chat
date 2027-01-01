@@ -8,7 +8,7 @@ import { mount } from "@vue/test-utils";
 import type { UIMessage } from "ai";
 import type { ToolMessagePart } from "frappe-ui-ai-elements";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computed, defineComponent, h, ref } from "vue";
+import { computed } from "vue";
 import { webToolRegistry } from "../tools/builtins";
 import { drawWith } from "../tools/drawings";
 import * as renderers from "../tools/renderers";

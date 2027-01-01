@@ -426,7 +426,7 @@ describe.skipIf(!base)("workspace documents, read by RAG Max", () => {
 		const sourceId = await sourceOf(ids.manual);
 		const path = `/api/workspaces/${ids.workspace}/sources/${sourceId}/pages/2`;
 		const image = await call("bob", "GET", `${path}/image`);
-		assert.deepStrictEqual([image.status, [...image.bytes!.slice(0, 2)], image.bytes![4]], [200, [0xff, 0xd8], 2]);
+		assert.deepStrictEqual([image.status, Array.from(image.bytes!.slice(0, 2)), image.bytes![4]], [200, [0xff, 0xd8], 2]);
 		const imageEtag = image.headers.get("etag");
 		assert.isString(imageEtag);
 		// Conditional revalidation returns 304 for authorized users and 404 for outsiders.

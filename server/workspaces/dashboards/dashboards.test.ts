@@ -395,7 +395,7 @@ async function session(person: Who, workspaceId: string, dashboardId: string, ho
 	return opened.cookie;
 }
 
-const embed = (path: string, cookie: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
+const embed = (path: string, cookie: string, init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {}) =>
 	ponder.request(`${EMBED}${path}`, { ...init, headers: { cookie, ...init.headers } });
 
 describe.skipIf(!base)("workspace Dashboards", () => {
@@ -891,7 +891,7 @@ describe.skipIf(!base)("workspace Dashboards", () => {
 			await signIn("ana", workspaceId, connectorId, "refresh-ana");
 			const cookie = await session("ana", workspaceId, dashboard.id);
 			const before = site.refreshes.length;
-			const answers = await Promise.all(Array.from({ length: 6 }, () => embed("/api/method/whoami", cookie)));
+			const answers = await Promise.all(Array.from({ length: 6 }, async () => await embed("/api/method/whoami", cookie)));
 			assert.deepStrictEqual(
 				answers.map((each) => each.status),
 				[200, 200, 200, 200, 200, 200],

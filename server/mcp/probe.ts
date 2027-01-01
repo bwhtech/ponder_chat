@@ -74,7 +74,9 @@ export const probe = Effect.fn("Connectors.probe")(function* (address: string) {
 	/** Ends the session the probe opened, as the spec asks of clients that are done. */
 	const endSession = (target: URL, sessionId: string | null) =>
 		sessionId
-			? request(target, { method: "DELETE", headers: { "mcp-session-id": sessionId } }, async (response) => void (await response.body?.cancel())).pipe(Effect.ignore)
+			? request(target, { method: "DELETE", headers: { "mcp-session-id": sessionId } }, async (response) => {
+					await response.body?.cancel();
+				}).pipe(Effect.ignore)
 			: Effect.void;
 
 	const authKind = Effect.fnUntraced(function* (target: URL, headers: Headers) {

@@ -39,7 +39,10 @@ async function saved(parts: object[], join: boolean): Promise<UIMessage | undefi
 	return join ? replayReply(chunks, base()) : read(chunks);
 }
 
-const filler = (chars: number) => Array.from({ length: Math.ceil(chars / 5) }, (_, i) => `note${i % 97}`).join(" ").slice(0, chars);
+const filler = (chars: number) =>
+	Array.from({ length: Math.ceil(chars / 5) }, (_, i) => `note${i % 97}`)
+		.join(" ")
+		.slice(0, chars);
 const artifactInput = (chars: number) => ({ id: "notes", kind: "document", title: "Notes", content: filler(chars) });
 /** A tool call's input as the model streams it: its start, then its JSON in pieces of `size` characters. */
 const streamed = (id: string, input: object, size = 40) => {
@@ -67,7 +70,13 @@ async function same(name: string, parts: object[]) {
 // --- A finished input, with text before it and its result after.
 {
 	const a = streamed("call-a", artifactInput(6_000));
-	await same("a finished input", [...text("t1", ["Writing", "it", "now."]), a.start, ...a.deltas, a.call, { type: "tool-result", toolCallId: "call-a", toolName: "write_artifact", output: "Saved." }]);
+	await same("a finished input", [
+		...text("t1", ["Writing", "it", "now."]),
+		a.start,
+		...a.deltas,
+		a.call,
+		{ type: "tool-result", toolCallId: "call-a", toolName: "write_artifact", output: "Saved." },
+	]);
 }
 
 // --- An input cut off in the middle, as Stop saves it: the JSON so far, half a string.
@@ -123,7 +132,9 @@ async function same(name: string, parts: object[]) {
 {
 	const a = streamed("call-a", artifactInput(3_000));
 	const b = streamed("call-b", { ...artifactInput(2_500), id: "other" });
-	const alternating = Array.from({ length: Math.max(a.deltas.length, b.deltas.length) }, (_, i) => [a.deltas[i], b.deltas[i]]).flat().filter(Boolean) as object[];
+	const alternating = Array.from({ length: Math.max(a.deltas.length, b.deltas.length) }, (_, i) => [a.deltas[i], b.deltas[i]])
+		.flat()
+		.filter(Boolean) as object[];
 	await same("two inputs, one by one", [a.start, b.start, ...alternating, a.call, b.call]);
 	await same("two inputs, one by one, stopped", [a.start, b.start, ...alternating.slice(0, 101)]);
 }
@@ -154,7 +165,10 @@ async function same(name: string, parts: object[]) {
 		},
 	});
 	for await (const chunk of textSource.pipeThrough(joinDeltas())) textOut.push(chunk);
-	assert.deepEqual(textOut, [{ type: "text-start", id: "t1" }, { type: "text-delta", id: "t1", delta: "One two", providerMetadata: { fake: { n: 1 } } }]);
+	assert.deepEqual(textOut, [
+		{ type: "text-start", id: "t1" },
+		{ type: "text-delta", id: "t1", delta: "One two", providerMetadata: { fake: { n: 1 } } },
+	]);
 }
 
 // --- A stream that fails to read. The save must not store the cut reply as if it were whole,
@@ -162,13 +176,21 @@ async function same(name: string, parts: object[]) {
 {
 	const signed = { anthropic: { signature: "sig-1" } };
 	const cases = {
-		"text": [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", text: "hel" }, { type: "text-delta", id: "t", text: "lo" }],
+		text: [
+			{ type: "text-start", id: "t" },
+			{ type: "text-delta", id: "t", text: "hel" },
+			{ type: "text-delta", id: "t", text: "lo" },
+		],
 		"reasoning with its signature": [
 			{ type: "reasoning-start", id: "r" },
 			{ type: "reasoning-delta", id: "r", text: "Think" },
 			{ type: "reasoning-delta", id: "r", text: "ing.", providerMetadata: signed },
 		],
-		"a tool input": [{ type: "tool-input-start", id: "c1", toolName: "write_artifact" }, { type: "tool-input-delta", id: "c1", delta: '{"title":' }, { type: "tool-input-delta", id: "c1", delta: '"Half' }],
+		"a tool input": [
+			{ type: "tool-input-start", id: "c1", toolName: "write_artifact" },
+			{ type: "tool-input-delta", id: "c1", delta: '{"title":' },
+			{ type: "tool-input-delta", id: "c1", delta: '"Half' },
+		],
 	};
 	for (const [name, parts] of Object.entries(cases)) {
 		const failure = new Error("the durable stream could not be read");
@@ -182,15 +204,27 @@ async function same(name: string, parts: object[]) {
 		// The step tries again and reads the stream from the start: read whole, the same parts save.
 		assert.ok((await replayReply(rawStream(parts).pipeThrough(toUIChunks()), base()))?.parts.length, `${name}: a retry saves`);
 	}
-	const text = (await read(new ReadUntilError(rawStream(cases.text, new Error("x")).pipeThrough(toUIChunks())).stream.pipeThrough(joinDeltas())))?.parts.find((part) => part.type === "text");
+	const text = (await read(new ReadUntilError(rawStream(cases.text, new Error("x")).pipeThrough(toUIChunks())).stream.pipeThrough(joinDeltas())))?.parts.find(
+		(part) => part.type === "text",
+	);
 	assert.equal((text as { text?: string } | undefined)?.text, "hello", "the buffered text is kept");
-	const reasoning = (await read(new ReadUntilError(rawStream(cases["reasoning with its signature"], new Error("x")).pipeThrough(toUIChunks())).stream.pipeThrough(joinDeltas())))?.parts.find((part) => part.type === "reasoning");
-	assert.deepEqual(reasoning && { text: reasoning.text, providerMetadata: reasoning.providerMetadata }, { text: "Thinking.", providerMetadata: signed }, "the buffered reasoning and its signature are kept");
+	const reasoning = (
+		await read(new ReadUntilError(rawStream(cases["reasoning with its signature"], new Error("x")).pipeThrough(toUIChunks())).stream.pipeThrough(joinDeltas()))
+	)?.parts.find((part) => part.type === "reasoning");
+	assert.deepEqual(
+		reasoning && { text: reasoning.text, providerMetadata: reasoning.providerMetadata },
+		{ text: "Thinking.", providerMetadata: signed },
+		"the buffered reasoning and its signature are kept",
+	);
 }
 
 // --- An error chunk is not a read error: a failed reply ends its stream with one, and is saved.
 {
-	const parts = [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", text: "So far" }, { type: "text-end", id: "t" }];
+	const parts = [
+		{ type: "text-start", id: "t" },
+		{ type: "text-delta", id: "t", text: "So far" },
+		{ type: "text-end", id: "t" },
+	];
 	const chunks = rawStream(parts).pipeThrough(toUIChunks());
 	const withError = chunks.pipeThrough(
 		new TransformStream<UIMessageChunk, UIMessageChunk>({
@@ -209,7 +243,7 @@ async function same(name: string, parts: object[]) {
 	const started = performance.now();
 	const message = await saved([a.start, ...a.deltas, a.call], true);
 	const took = performance.now() - started;
-	assert.equal((message?.parts.find((part) => part.type === "tool-write_artifact") as { input?: { content?: string } }).input?.content?.length, 400_000);
+	assert.equal((message?.parts.find((part) => part.type === "tool-write_artifact") as { input?: { content?: string } } | undefined)?.input?.content?.length, 400_000);
 	assert.ok(took < 1_000, `10,000 pieces saved in ${Math.round(took)} ms`);
 	console.log(`10,000 pieces saved in ${Math.round(took)} ms`);
 }
@@ -231,7 +265,9 @@ async function same(name: string, parts: object[]) {
 {
 	const a = streamed("call-a", artifactInput(100_000));
 	const b = streamed("call-b", { ...artifactInput(100_000), id: "other" });
-	const alternating = Array.from({ length: Math.max(a.deltas.length, b.deltas.length) }, (_, i) => [a.deltas[i], b.deltas[i]]).flat().filter(Boolean) as object[];
+	const alternating = Array.from({ length: Math.max(a.deltas.length, b.deltas.length) }, (_, i) => [a.deltas[i], b.deltas[i]])
+		.flat()
+		.filter(Boolean) as object[];
 	const started = performance.now();
 	await saved([a.start, b.start, ...alternating, a.call, b.call], true);
 	const took = performance.now() - started;

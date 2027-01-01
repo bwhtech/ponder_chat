@@ -58,15 +58,19 @@ export class Poller {
 			return;
 		}
 		const current = () => chain === this.chain;
-		this.timer = setTimeout(async () => {
-			this.timer = undefined;
-			if (!current()) return;
-			if (typeof document !== "undefined" && document.hidden) {
-				this.paused = true;
-				return;
-			}
-			const next = await this.poll(current);
-			if (current() && next !== null) this.schedule(chain, next);
+		this.timer = setTimeout(() => {
+			void this.tick(chain, current);
 		}, delay);
+	}
+
+	private async tick(chain: number, current: () => boolean) {
+		this.timer = undefined;
+		if (!current()) return;
+		if (typeof document !== "undefined" && document.hidden) {
+			this.paused = true;
+			return;
+		}
+		const next = await this.poll(current);
+		if (current() && next !== null) this.schedule(chain, next);
 	}
 }

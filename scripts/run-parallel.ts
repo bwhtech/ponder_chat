@@ -30,7 +30,7 @@ if (tasks.length === 0) {
 
 const maxWorkers = Math.max(1, Number(process.env.PARALLEL_WORKERS ?? availableParallelism()));
 const startedAll = performance.now();
-const results: Result[] = new Array<Result>(tasks.length);
+const results: Result[] = Array.from<Result>({ length: tasks.length });
 let nextIndex = 0;
 
 async function worker() {

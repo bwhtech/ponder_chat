@@ -37,7 +37,7 @@ type QueueOptions = {
 	/** No credits: the queue waits until they come back. */
 	outOfCredits: Ref<boolean>;
 	/** Sends one message now. */
-	send: (item: Queued) => Promise<unknown> | unknown;
+	send: (item: Queued) => unknown;
 	/** Stops the reply on its way. */
 	stopReply: () => Promise<unknown>;
 };

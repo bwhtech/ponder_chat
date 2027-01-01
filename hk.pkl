@@ -17,7 +17,7 @@ hooks {
       }
       ["no-suppressions"] {
         glob = List("**/*.{ts,tsx,mts,cts,js,mjs,cjs,vue}")
-        check = "bun scripts/no-suppressions.ts"
+        check = "bun scripts/no-suppressions.ts && bun scripts/check-architecture.ts"
       }
       ["lint-staged"] {
         glob = List("**/*.{ts,tsx,mts,cts,js,mjs,cjs}")
@@ -29,7 +29,7 @@ hooks {
   ["pre-push"] {
     steps {
       ["ci-fast-checks"] {
-        check = "bun scripts/run-parallel.ts \"no-suppressions=bun scripts/no-suppressions.ts\" \"fmt=bun run fmt:check\" \"typecheck=bun run typecheck:ts\" \"lint=bun run lint:ts\""
+        check = "bun scripts/run-parallel.ts \"no-suppressions=bun scripts/no-suppressions.ts && bun scripts/check-architecture.ts\" \"fmt=bun run fmt:check\" \"typecheck=bun run typecheck:ts\" \"lint=bun run lint:ts\""
       }
     }
   }

@@ -27,11 +27,15 @@ export function parseDelimited(text: string, delimiter: "," | "\t", limit: numbe
 		const char = source[index]!;
 		if (quoted) {
 			if (char !== '"') field += char;
-			else if (source[index + 1] === '"') (field += '"'), index++;
-			else quoted = false;
+			else if (source[index + 1] === '"') {
+				field += '"';
+				index++;
+			} else quoted = false;
 		} else if (char === '"' && field === "") quoted = true;
-		else if (char === delimiter) row.push(field), (field = "");
-		else if (char === "\n") endRow();
+		else if (char === delimiter) {
+			row.push(field);
+			field = "";
+		} else if (char === "\n") endRow();
 		else if (char !== "\r") field += char;
 	}
 	if (field !== "" || row.length) endRow();

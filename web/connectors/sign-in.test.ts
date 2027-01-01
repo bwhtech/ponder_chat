@@ -82,11 +82,7 @@ describe("web/connectors/sign-in", () => {
 
 		const win = openSignInWindow();
 		expect(win).not.toBeNull();
-		expect(openSpy).toHaveBeenCalledWith(
-			"about:blank",
-			"ponder-connector-sign-in",
-			expect.stringContaining("popup,width=520,height=720"),
-		);
+		expect(openSpy).toHaveBeenCalledWith("about:blank", "ponder-connector-sign-in", expect.stringContaining("popup,width=520,height=720"));
 	});
 
 	it("goToSignIn navigates open popup or falls back to location.assign", () => {
@@ -95,7 +91,7 @@ describe("web/connectors/sign-in", () => {
 		expect(popup.location.href).toBe("https://auth.example/start");
 
 		const assignSpy = vi.fn();
-		vi.stubGlobal("location", { ...window.location, origin: window.location.origin, href: window.location.href, assign: assignSpy });
+		vi.stubGlobal("location", { origin: window.location.origin, href: window.location.href, assign: assignSpy });
 
 		goToSignIn(null, "https://auth.example/same-tab");
 		expect(assignSpy).toHaveBeenCalledWith("https://auth.example/same-tab");

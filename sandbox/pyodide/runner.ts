@@ -310,7 +310,7 @@ function copyNeededVendor(pyodide: PyodideInterface, source: string, loadedVendo
 			}
 		}
 	}
-	for (const pkg of [...needed]) {
+	for (const pkg of Array.from(needed)) {
 		for (const dep of IMPLICIT_VENDOR_DEPS[pkg] ?? []) {
 			if (available.has(dep)) needed.add(dep);
 		}

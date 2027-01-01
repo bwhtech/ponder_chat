@@ -4,7 +4,19 @@ import entry from "../../server/entry.ts";
 import { MODELS } from "../../server/models/Models.ts";
 import { RESEARCH_MODEL } from "../../shared/web-mode.ts";
 import { jsonBody, parseJson } from "../../server/test-json.ts";
-import { SMALL_WINDOW, SMALL_WINDOW_MODEL, type ChatScript, type MemoryScript, type ReceivedCall, type ReceivedSpan, type ReceivedSummary, type SearchScript, type SentEmail, type Step, type SummaryScript } from "./script.ts";
+import {
+	SMALL_WINDOW,
+	SMALL_WINDOW_MODEL,
+	type ChatScript,
+	type MemoryScript,
+	type ReceivedCall,
+	type ReceivedSpan,
+	type ReceivedSummary,
+	type SearchScript,
+	type SentEmail,
+	type Step,
+	type SummaryScript,
+} from "./script.ts";
 
 /**
  * A fake OpenRouter, and a fake Cloudflare email API, for the end-to-end tests. Ponder
@@ -54,9 +66,7 @@ export function fakeApp() {
 	const since = (query: string | undefined) => Number(query ?? 0);
 	app.get("/__fake/emails", (c) => c.json(emails.filter((email) => email.to === c.req.query("to") && email.at >= since(c.req.query("since")))));
 	app.get("/__fake/spans", (c) => c.json({ spans, exports }));
-	app.get("/__fake/summaries", (c) =>
-		c.json(summaries.filter((call) => call.at >= since(c.req.query("since")) && call.prompt.includes(c.req.query("match") ?? ""))),
-	);
+	app.get("/__fake/summaries", (c) => c.json(summaries.filter((call) => call.at >= since(c.req.query("since")) && call.prompt.includes(c.req.query("match") ?? ""))));
 	app.get("/__fake/calls", (c) =>
 		c.json(calls.filter((call) => call.at >= since(c.req.query("since")) && latestUserText(call.messages as Message[]).includes(c.req.query("match") ?? ""))),
 	);
@@ -84,9 +94,15 @@ export function fakeApp() {
 		if (body.tools?.some((tool) => tool.type === "openrouter:web_search")) return c.json(searchReply(body.model, latestUserText(messages), searches));
 		const schema = body.response_format?.json_schema?.schema?.properties ?? {};
 		if ("title" in schema) return c.json(jsonReply(body.model, { title: titleOf(latestUserText(messages)) }));
-		if ("suggestions" in schema) return body.stream ? streamReply(body.model, { text: JSON.stringify({ suggestions: SUGGESTIONS }) }, c.req.raw.signal, promptTokens(body)) : c.json(jsonReply(body.model, { suggestions: SUGGESTIONS }));
+		if ("suggestions" in schema)
+			return body.stream
+				? streamReply(body.model, { text: JSON.stringify({ suggestions: SUGGESTIONS }) }, c.req.raw.signal, promptTokens(body))
+				: c.json(jsonReply(body.model, { suggestions: SUGGESTIONS }));
 		if ("operations" in schema) return c.json(jsonReply(body.model, writerReply(latestUserText(messages), memories)));
-		const system = messages.filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n\n");
+		const system = messages
+			.filter((m) => m.role === "system")
+			.map((m) => textOf(m.content))
+			.join("\n\n");
 		if (system.startsWith(SUMMARIZER)) {
 			const prompt = latestUserText(messages);
 			summaries.push({ model: body.model, system, prompt, at: Date.now() });
@@ -229,7 +245,10 @@ function streamReply(model: string, step: Step, signal: AbortSignal, prompt: num
 		`data: ${JSON.stringify({ id, model, provider: "Fake", object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), choices: [{ index: 0, delta, finish_reason: finish }], ...(usage && { usage }) })}\n\n`;
 	const parts: string[] = [chunk({ role: "assistant", content: "" })];
 	// Pages the model used, as Perplexity's research model sends them before its text.
-	if (step.sources?.length) parts.push(chunk({ annotations: step.sources.map((source) => ({ type: "url_citation", url_citation: { url: source.url, title: source.title, start_index: 0, end_index: 0 } })) }));
+	if (step.sources?.length)
+		parts.push(
+			chunk({ annotations: step.sources.map((source) => ({ type: "url_citation", url_citation: { url: source.url, title: source.title, start_index: 0, end_index: 0 } })) }),
+		);
 	for (const piece of pieces(step.reasoning)) parts.push(chunk({ reasoning: piece }));
 	for (const piece of pieces(step.text)) parts.push(chunk({ content: piece }));
 	for (const [index, call] of (step.toolCalls ?? []).entries()) {
@@ -277,7 +296,11 @@ function usage(step: Step, prompt = 500) {
 }
 
 function textReply(model: string, step: Step, prompt?: number) {
-	const toolCalls = step.toolCalls?.map((call, index) => ({ id: call.id ?? `call_${index}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.input) } }));
+	const toolCalls = step.toolCalls?.map((call, index) => ({
+		id: call.id ?? `call_${index}`,
+		type: "function",
+		function: { name: call.name, arguments: JSON.stringify(call.input) },
+	}));
 	return {
 		id: `gen-fake-${Date.now()}`,
 		model,
@@ -331,7 +354,7 @@ function writerReply(prompt: string, scripts: MemoryScript[]) {
  * other, as memory search (memory/pgvector-index.ts) expects.
  */
 function embedding(text: string) {
-	const vector = new Array<number>(32).fill(0);
+	const vector = Array.from({ length: 32 }, () => 0);
 	for (const word of text.toLowerCase().match(/\p{L}+/gu) ?? []) {
 		let hash = 0;
 		for (const char of word) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;

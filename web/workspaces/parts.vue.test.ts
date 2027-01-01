@@ -324,7 +324,7 @@ describe("WorkspaceTitle", () => {
 		expect(wrapper.emitted("rename")).toHaveLength(1);
 
 		// Started from the page's menu; leaving the field with an empty name keeps the old one.
-		(wrapper.vm as unknown as { start: () => Promise<void> }).start();
+		await (wrapper.vm as unknown as { start: () => Promise<void> }).start();
 		await flushPromises();
 		await wrapper.get("input").setValue("   ");
 		await wrapper.get("input").trigger("blur");

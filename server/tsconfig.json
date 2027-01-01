@@ -6,6 +6,8 @@
 		"moduleResolution": "nodenext",
 		"target": "es2022",
 		"strict": true,
+		"noFallthroughCasesInSwitch": true,
+		"noImplicitOverride": true,
 		"skipLibCheck": true,
 		"allowImportingTsExtensions": true,
 		"noEmit": true
