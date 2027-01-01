@@ -6,8 +6,8 @@ import { z } from "zod";
 import * as AdminActions from "../admin/AdminActions.ts";
 import * as AdminReports from "../admin/AdminReports.ts";
 import type { Person } from "../admin/people.ts";
-import { banByActor, setRoleByActor, signOutByActor, unbanByActor } from "../admin/actor-moderation.ts";
-import { defineMcpTool, formatToolFailure, McpToolError, type McpCallContext, type McpToolSpec } from "./tool.ts";
+import { defineMcpTool, formatToolFailure, McpToolError, type McpCallContext, type McpToolSpec, type ToolsetDef } from "./tool.ts";
+import { MODERATION_TOOLS } from "./tools-moderation.ts";
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const emailSchema = z.string().trim().toLowerCase().regex(EMAIL);
@@ -17,6 +17,23 @@ function compactPerson(person: Person) {
 	const { note, ...rest } = person;
 	return note !== "" ? person : rest;
 }
+
+const runBatch = <Item, Ok, Fail>(
+	items: Iterable<Item>,
+	op: (item: Item) => Effect.Effect<unknown, unknown>,
+	onOk: (item: Item) => Ok,
+	onFail: (item: Item, error: string) => Fail,
+) =>
+	Effect.gen(function* () {
+		const succeeded: Ok[] = [];
+		const failed: Fail[] = [];
+		for (const item of items) {
+			const outcome = yield* Effect.exit(op(item));
+			if (Exit.isSuccess(outcome)) succeeded.push(onOk(item));
+			else failed.push(onFail(item, formatToolFailure(Cause.squash(outcome.cause))));
+		}
+		return { succeeded, failed };
+	});
 
 const inviteInputSchema = z.strictObject({
 	emails: z.array(emailSchema).min(1).max(100),
@@ -78,28 +95,6 @@ const creditDecisionsSchema = z.strictObject({
 		.max(100),
 });
 
-const updateUserSchema = z
-	.strictObject({
-		userId: z.string().trim().min(1).max(120),
-		role: z.enum(["admin", "user"]).optional(),
-		unban: z.literal(true).optional(),
-	})
-	.superRefine((value, ctx) => {
-		if (value.role === undefined && value.unban !== true) {
-			ctx.addIssue({ code: "custom", message: "Provide role, unban: true, or both." });
-		}
-	});
-
-const revokeFullSchema = z.strictObject({
-	userId: z.string().trim().min(1).max(120),
-	target: z.enum(["sessions", "microsoft"]),
-});
-
-const revokeSessionsOnlySchema = z.strictObject({
-	userId: z.string().trim().min(1).max(120),
-	target: z.enum(["sessions"]),
-});
-
 const inviteWithResend = Effect.fn("McpPeople.inviteWithResend")(function* (input: z.infer<typeof inviteInputSchema>, ctx: McpCallContext) {
 	const actions = yield* AdminActions.AdminActions;
 	const uniqueEmails = [...new Set(input.emails)];
@@ -142,6 +137,7 @@ const inviteWithResend = Effect.fn("McpPeople.inviteWithResend")(function* (inpu
 
 /**
  * Org-admin people, invites, credits, credit requests, and moderation tools (`people` toolset).
+ * Crosses only the `AdminActions` and `AdminReports` seams.
  */
 export const PEOPLE_TOOLS: readonly McpToolSpec[] = [
 	defineMcpTool({
@@ -235,21 +231,16 @@ export const PEOPLE_TOOLS: readonly McpToolSpec[] = [
 		access: "org:admin",
 		mode: "write",
 		destructive: true,
-		inputSchema: z.strictObject({
-			emails: z.array(emailSchema).min(1).max(100),
-		}),
+		inputSchema: z.strictObject({ emails: z.array(emailSchema).min(1).max(100) }),
 		run: ({ emails }, ctx) =>
-			Effect.gen(function* () {
-				const actions = yield* AdminActions.AdminActions;
-				const removed: string[] = [];
-				const failed: { email: string; error: string }[] = [];
-				for (const email of new Set(emails)) {
-					const outcome = yield* Effect.exit(actions.removeInvite(ctx.actor, email));
-					if (Exit.isSuccess(outcome)) removed.push(email);
-					else failed.push({ email, error: formatToolFailure(Cause.squash(outcome.cause)) });
-				}
-				return { removed, failed };
-			}),
+			AdminActions.AdminActions.use((actions) =>
+				runBatch(
+					new Set(emails),
+					(email) => actions.removeInvite(ctx.actor, email),
+					(email) => email,
+					(email, error) => ({ email, error }),
+				).pipe(Effect.map(({ succeeded, failed }) => ({ removed: succeeded, failed }))),
+			),
 	}),
 
 	defineMcpTool({
@@ -262,18 +253,14 @@ export const PEOPLE_TOOLS: readonly McpToolSpec[] = [
 		mode: "write",
 		inputSchema: adjustCreditsSchema,
 		run: ({ mode, entries }, ctx) =>
-			Effect.gen(function* () {
-				const actions = yield* AdminActions.AdminActions;
-				const updated: { id: string; credits: number | null }[] = [];
-				const failed: { id: string; error: string }[] = [];
-				for (const item of entries) {
-					const op = mode === "daily_limit" ? actions.setDailyCredits(ctx.actor, item.id, item.credits) : actions.grant(ctx.actor, item.id, item.credits ?? 0);
-					const outcome = yield* Effect.exit(op);
-					if (Exit.isSuccess(outcome)) updated.push(item);
-					else failed.push({ id: item.id, error: formatToolFailure(Cause.squash(outcome.cause)) });
-				}
-				return { mode, updated, failed };
-			}),
+			AdminActions.AdminActions.use((actions) =>
+				runBatch(
+					entries,
+					(item) => (mode === "daily_limit" ? actions.setDailyCredits(ctx.actor, item.id, item.credits) : actions.grant(ctx.actor, item.id, item.credits ?? 0)),
+					(item) => item,
+					(item, error) => ({ id: item.id, error }),
+				).pipe(Effect.map(({ succeeded, failed }) => ({ mode, updated: succeeded, failed }))),
+			),
 	}),
 
 	defineMcpTool({
@@ -286,72 +273,57 @@ export const PEOPLE_TOOLS: readonly McpToolSpec[] = [
 		openWorld: true,
 		inputSchema: creditDecisionsSchema,
 		run: ({ decisions }, ctx) =>
-			Effect.gen(function* () {
-				const actions = yield* AdminActions.AdminActions;
-				const decided: number[] = [];
-				const failed: { requestId: number; error: string }[] = [];
-				for (const item of decisions) {
-					const decision = item.status === "approved" && item.credits !== undefined ? { status: "approved" as const, credits: item.credits } : { status: "declined" as const };
-					const outcome = yield* Effect.exit(actions.answer(ctx.actor, ctx.origin, item.requestId, decision));
-					if (Exit.isSuccess(outcome)) decided.push(item.requestId);
-					else failed.push({ requestId: item.requestId, error: formatToolFailure(Cause.squash(outcome.cause)) });
-				}
-				return { decided, failed };
-			}),
+			AdminActions.AdminActions.use((actions) =>
+				runBatch(
+					decisions,
+					(item) =>
+						actions.answer(
+							ctx.actor,
+							ctx.origin,
+							item.requestId,
+							item.status === "approved" && item.credits !== undefined ? { status: "approved" as const, credits: item.credits } : { status: "declined" as const },
+						),
+					(item) => item.requestId,
+					(item, error) => ({ requestId: item.requestId, error }),
+				).pipe(Effect.map(({ succeeded, failed }) => ({ decided: succeeded, failed }))),
+			),
 	}),
 
-	defineMcpTool({
-		name: "update_user",
-		toolset: "people",
-		title: "Update user role or unban",
-		description: "Changes a user's org role and/or removes an active ban (refuses demoting the last admin). Use ban_user or revoke_user_access to block or sign out a user.",
-		access: "org:admin",
-		mode: "write",
-		idempotent: true,
-		inputSchema: updateUserSchema,
-		run: ({ userId, role, unban }, ctx) =>
-			Effect.gen(function* () {
-				if (unban === true) yield* unbanByActor(ctx.actor, userId);
-				if (role !== undefined) yield* setRoleByActor(ctx.actor, userId, role);
-				return { ok: true, userId, ...(role !== undefined && { role }), ...(unban === true && { unbanned: true }) };
-			}),
-	}),
-
-	defineMcpTool({
-		name: "ban_user",
-		toolset: "people",
-		title: "Ban user",
-		description:
-			"Blocks a user account and immediately revokes all sessions and OAuth tokens (`days` null = indefinite). Refuses self-ban or banning the last admin. Use revoke_user_access to sign out only.",
-		access: "org:admin",
-		mode: "write",
-		destructive: true,
-		inputSchema: z.strictObject({
-			userId: z.string().trim().min(1).max(120),
-			reason: z.string().trim().max(500).default(""),
-			days: z.number().int().min(1).max(3650).nullable().default(null),
-		}),
-		run: (input, ctx) => banByActor(ctx.actor, input).pipe(Effect.as({ ok: true, userId: input.userId })),
-	}),
-
-	defineMcpTool({
-		name: "revoke_user_access",
-		toolset: "people",
-		title: "Revoke user access",
-		description:
-			"Revokes all active browser sessions and OAuth tokens (`sessions`) or unlinks Microsoft SSO (`microsoft`) without banning the user. Use ban_user to block sign-in.",
-		access: "org:admin",
-		mode: "write",
-		destructive: true,
-		inputSchema: revokeFullSchema,
-		resolveSchema: (features) => (features.microsoftEnabled ? revokeFullSchema : revokeSessionsOnlySchema),
-		resolveDescription: (features) =>
-			features.microsoftEnabled
-				? "Revokes all active browser sessions and OAuth tokens (`sessions`) or unlinks Microsoft SSO (`microsoft`) without banning the user. Use ban_user to block sign-in."
-				: "Revokes all active browser sessions and OAuth tokens (`sessions`) without banning the user. Use ban_user to block sign-in.",
-		run: ({ userId, target }, ctx) =>
-			target === "microsoft"
-				? AdminActions.AdminActions.use((actions) => actions.unlinkMicrosoft(ctx.actor, userId)).pipe(Effect.as({ ok: true, userId, target }))
-				: signOutByActor(ctx.actor, userId).pipe(Effect.as({ ok: true, userId, target })),
-	}),
+	...MODERATION_TOOLS,
 ];
+
+export const PEOPLE_TOOLSET: ToolsetDef = {
+	id: "people",
+	tools: PEOPLE_TOOLS,
+	summarize: ({ hasWrites, features }) => {
+		if (!hasWrites) return "people (directory, person detail, credit requests)";
+		return features.microsoftEnabled
+			? "people (directory, invites, credits, roles, bans, session/Microsoft access revocation)"
+			: "people (directory, invites, credits, roles, bans, session revocation)";
+	},
+	quickMapLines: ({ hasWrites }) =>
+		hasWrites
+			? [
+					"- People & credit requests: `list_people`, `get_person`, `list_credit_requests`",
+					"- Invites & credits: `invite_people`, `remove_invite`, `adjust_credits`, `decide_credit_requests`",
+					"- Roles & moderation: `update_user`, `ban_user`, `revoke_user_access`",
+				]
+			: ["- People & credit requests (read-only): `list_people`, `get_person`, `list_credit_requests`"],
+	workflowSection: ({ hasWrites, features }) => {
+		const lines = [
+			"## 2. People, Credits & Moderation",
+			"- Start with `list_people` (filter by `status`, `role`, or `query`) and `get_person` for 30-day usage, active sessions, and pending org invites.",
+		];
+		if (hasWrites) {
+			lines.push(
+				"- Onboarding: call `invite_people` (`sendEmail: false` by default; pass `resendExisting: true` to resend pending invite emails). Cancel unused invites with `remove_invite`.",
+				'- Credits: review `list_credit_requests` (`status: "pending"`) and answer via `decide_credit_requests`. Use `adjust_credits` (`daily_limit` or `extra_today`) for proactive changes.',
+				features.microsoftEnabled
+					? "- Moderation: use `update_user` for role changes or unbans; use `revoke_user_access` (`sessions` or `microsoft`) without banning; use `ban_user` to block sign-in and revoke all tokens."
+					: "- Moderation: use `update_user` for role changes or unbans; use `revoke_user_access` (`sessions`) without banning; use `ban_user` to block sign-in and revoke all tokens.",
+			);
+		}
+		lines.push("");
+		return lines;
+	},
+};

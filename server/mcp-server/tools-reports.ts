@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import { z } from "zod";
 import * as AdminReports from "../admin/AdminReports.ts";
 import * as AdminWorkspaces from "../workspaces/admin.ts";
-import { defineMcpTool, McpToolError, type McpToolSpec } from "./tool.ts";
+import { defineMcpTool, McpToolError, type McpToolSpec, type ToolsetDef } from "./tool.ts";
 
 type PrivateErrorCategory = "timeout" | "unsupported_file" | "provider" | "other";
 
@@ -13,7 +13,7 @@ const PRIVATE_ERROR_RULES: readonly { readonly category: PrivateErrorCategory; r
 	{ category: "provider", pattern: /openrouter|rag|rate limit|upstream|network/i },
 ];
 
-/** Maps private workspace indexing error text into fixed coarse buckets so no free-form text leaves MCP. */
+/** Maps private Workspace indexing error text into fixed coarse buckets so no free-form text leaves MCP. */
 function classifyPrivateError(message: string): PrivateErrorCategory {
 	return PRIVATE_ERROR_RULES.find((rule) => rule.pattern.test(message))?.category ?? "other";
 }
@@ -50,7 +50,7 @@ function compactWorkspace(workspace: AdminWorkspaces.OrgWorkspace) {
 /**
  * Org-admin read-only reporting tools (`reports` toolset).
  * Preserves all privacy boundaries: no chat contents, no thread titles, and
- * anonymized private workspace totals with coarse error categories only.
+ * anonymized private Workspace totals with coarse error categories only.
  */
 export const REPORT_TOOLS: readonly McpToolSpec[] = [
 	defineMcpTool({
@@ -152,3 +152,24 @@ export const REPORT_TOOLS: readonly McpToolSpec[] = [
 			}),
 	}),
 ];
+
+export const REPORTS_TOOLSET: ToolsetDef = {
+	id: "reports",
+	tools: REPORT_TOOLS,
+	summarize: ({ names }) =>
+		names.has("get_document_log") ? "reports (usage overview, audit activity, org workspaces, document logs)" : "reports (usage overview, audit activity, org workspaces)",
+	quickMapLines: ({ names }) => [
+		"- Health, spend, and pending counts: `get_usage_overview`",
+		"- Audit trail: `list_admin_activity`",
+		names.has("get_document_log") ? "- Org-open Workspaces & Source logs: `list_org_workspaces`, `get_document_log`" : "- Org-open Workspaces: `list_org_workspaces`",
+	],
+	workflowSection: ({ names }) => [
+		"## 1. Daily Health & Audit Triage",
+		"- Call `get_usage_overview` (defaults to 14 days, top 25 people) to review spend, model breakdown, feedback, `pendingRequests`, and `pendingInvites`.",
+		'- Call `list_admin_activity` with `person` or cursor `before` to inspect recent admin changes (MCP actions carry `via: "mcp"` and `clientId`).',
+		names.has("get_document_log")
+			? "- Call `list_org_workspaces` for org-open Workspaces and anonymized private totals, then `get_document_log` for any failed org-open Source."
+			: "- Call `list_org_workspaces` for org-open Workspaces and anonymized private totals.",
+		"",
+	],
+};

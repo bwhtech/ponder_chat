@@ -1,16 +1,10 @@
-import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { z } from "zod";
 import { MAX_BODY } from "../../shared/skill-file.ts";
-import * as AdminEvents from "../admin/AdminEvents.ts";
+import * as AdminActions from "../admin/AdminActions.ts";
 import * as Skills from "../skills.ts";
-import { defineMcpTool, McpToolError, type McpCallContext, type McpToolSpec } from "./tool.ts";
-
-function skillFields(skill: Skills.SkillDetail, before?: Skills.SkillDetail) {
-	const { id, name, description, automatic, enabled } = skill;
-	return { id, name, description, automatic, enabled, ...(before !== undefined && { instructionsChanged: before.body !== skill.body }) };
-}
+import { defineMcpTool, McpToolError, type McpCallContext, type McpToolSpec, type ToolsetDef } from "./tool.ts";
 
 /** Strips `source` (which duplicates `body` with YAML frontmatter for file downloads). */
 function compactSkillDetail(skill: Skills.SkillDetail) {
@@ -21,9 +15,6 @@ function compactSkillDetail(skill: Skills.SkillDetail) {
 function formatSkillSaveError(result: Extract<Skills.SaveResult, { ok: false }>): string {
 	return result.errors !== undefined && result.errors.length > 0 ? `${result.error} ${result.errors.join(" ")}` : result.error;
 }
-
-const recordSkillEvent = (ctx: McpCallContext, action: string, details: Pick<AdminEvents.AdminEvent, "before" | "after">) =>
-	AdminEvents.AdminEvents.use((events) => events.record({ actor: ctx.actor, action, ...details }));
 
 const saveSkillSchema = z
 	.strictObject({
@@ -51,72 +42,48 @@ const saveSkillSchema = z
 		if (!hasChange) ctx.addIssue({ code: "custom", message: "Provide at least one field to update." });
 	});
 
-const createSkill = Effect.fn("McpSkills.create")(function* (input: z.infer<typeof saveSkillSchema>, ctx: McpCallContext) {
-	const result = yield* Skills.Skills.use((skills) =>
-		skills.save(
-			{
-				name: input.name ?? "",
-				description: input.description ?? "",
-				automatic: input.automatic ?? true,
-				body: input.body ?? "",
-				enabled: input.enabled ?? false,
-			},
-			ctx.principal.id,
-		),
-	);
-	if (!result.ok) return yield* new McpToolError({ message: formatSkillSaveError(result) });
-	yield* recordSkillEvent(ctx, "create-skill", { after: skillFields(result.skill) });
-	return compactSkillDetail(result.skill);
-});
-
-const toggleSkillEnabled = Effect.fn("McpSkills.toggleEnabled")(function* (id: number, enabled: boolean, ctx: McpCallContext) {
-	const skill = Option.getOrUndefined(yield* Skills.Skills.use((skills) => skills.get(id)));
-	const outcome = yield* Skills.Skills.use((skills) => skills.setEnabled(id, enabled, ctx.principal.id));
-	if (outcome === "empty") return yield* new McpToolError({ message: "Write the instructions before you turn the skill on." });
-	if (outcome !== "ok" || skill === undefined) return yield* new McpToolError({ message: "This skill was deleted." });
-	yield* recordSkillEvent(ctx, enabled ? "enable-skill" : "disable-skill", { after: { id: skill.id, name: skill.name, enabled } });
-	return { ok: true, id, enabled };
-});
-
-const updateSkill = Effect.fn("McpSkills.update")(function* (input: z.infer<typeof saveSkillSchema>, ctx: McpCallContext) {
-	const id = input.id ?? 0;
-	const onlyEnabledToggle =
+function isEnabledOnlyToggle(input: z.infer<typeof saveSkillSchema>): boolean {
+	return (
 		input.enabled !== undefined &&
 		input.name === undefined &&
 		input.description === undefined &&
 		input.automatic === undefined &&
 		input.body === undefined &&
-		input.expectedUpdatedAt === undefined;
-	if (onlyEnabledToggle) return yield* toggleSkillEnabled(id, input.enabled === true, ctx);
-
-	const sql = yield* PgClient.PgClient;
-	const outcome = yield* sql.withTransaction(
-		Effect.gen(function* () {
-			yield* sql`select 1 from skills where id = ${id} and deleted_at is null for update`;
-			const beforeOpt = yield* Skills.Skills.use((skills) => skills.get(id));
-			if (Option.isNone(beforeOpt)) return null;
-			const existing = beforeOpt.value;
-			const merged = {
-				id,
-				name: input.name ?? existing.name,
-				description: input.description ?? existing.description,
-				automatic: input.automatic ?? existing.automatic,
-				body: input.body ?? existing.body,
-				enabled: input.enabled ?? existing.enabled,
-				expectedUpdatedAt: input.expectedUpdatedAt ?? existing.updatedAt,
-			};
-			const saved = yield* Skills.Skills.use((skills) => skills.save(merged, ctx.principal.id));
-			return { before: existing, result: saved };
-		}),
+		input.expectedUpdatedAt === undefined
 	);
-	if (outcome === null) return yield* new McpToolError({ message: "This skill was deleted." });
-	if (!outcome.result.ok) return yield* new McpToolError({ message: formatSkillSaveError(outcome.result) });
-	yield* recordSkillEvent(ctx, "update-skill", { before: skillFields(outcome.before), after: skillFields(outcome.result.skill, outcome.before) });
-	return compactSkillDetail(outcome.result.skill);
+}
+
+const createNewSkill = Effect.fnUntraced(function* (actions: AdminActions.AdminActions["Service"], input: z.infer<typeof saveSkillSchema>, ctx: McpCallContext) {
+	const created = yield* actions.createSkill(ctx.actor, {
+		name: input.name ?? "",
+		description: input.description ?? "",
+		automatic: input.automatic ?? true,
+		body: input.body ?? "",
+		enabled: input.enabled ?? false,
+	});
+	if (!created.ok) return yield* new McpToolError({ message: formatSkillSaveError(created) });
+	return compactSkillDetail(created.skill);
+});
+
+const toggleSkillEnabled = Effect.fnUntraced(function* (actions: AdminActions.AdminActions["Service"], id: number, enabled: boolean, ctx: McpCallContext) {
+	const outcome = yield* actions.setSkillEnabled(ctx.actor, id, enabled);
+	if (outcome === "empty") return yield* new McpToolError({ message: "Write the instructions before you turn the skill on." });
+	if (outcome !== "ok") return yield* new McpToolError({ message: "This skill was deleted." });
+	return { ok: true, id, enabled };
+});
+
+const savePlatformSkill = Effect.fn("McpSkills.save")(function* (input: z.infer<typeof saveSkillSchema>, ctx: McpCallContext) {
+	const actions = yield* AdminActions.AdminActions;
+	if (input.id === undefined) return yield* createNewSkill(actions, input, ctx);
+	if (isEnabledOnlyToggle(input)) return yield* toggleSkillEnabled(actions, input.id, input.enabled === true, ctx);
+	const { id, ...changes } = input;
+	const updated = yield* actions.updateSkill(ctx.actor, id, changes);
+	if (!updated.ok) return yield* new McpToolError({ message: formatSkillSaveError(updated) });
+	return compactSkillDetail(updated.skill);
 });
 
 /**
- * Org-admin skills tools (`skills` toolset).
+ * Org-admin Platform Skills tools (`skills` toolset). Crosses only `Skills` (reads) & `AdminActions` (writes).
  */
 export const SKILL_TOOLS: readonly McpToolSpec[] = [
 	defineMcpTool({
@@ -149,7 +116,7 @@ export const SKILL_TOOLS: readonly McpToolSpec[] = [
 		access: "org:admin",
 		mode: "write",
 		inputSchema: saveSkillSchema,
-		run: (input, ctx) => (input.id === undefined ? createSkill(input, ctx) : updateSkill(input, ctx)),
+		run: (input, ctx) => savePlatformSkill(input, ctx),
 	}),
 
 	defineMcpTool({
@@ -165,12 +132,29 @@ export const SKILL_TOOLS: readonly McpToolSpec[] = [
 		}),
 		run: ({ id }, ctx) =>
 			Effect.gen(function* () {
-				const skill = Option.getOrUndefined(yield* Skills.Skills.use((skills) => skills.get(id)));
-				if (skill === undefined) return yield* new McpToolError({ message: "This skill was deleted." });
-				const removed = yield* Skills.Skills.use((skills) => skills.remove(id, ctx.principal.id));
+				const removed = yield* AdminActions.AdminActions.use((actions) => actions.deleteSkill(ctx.actor, id));
 				if (!removed) return yield* new McpToolError({ message: "This skill was deleted." });
-				yield* recordSkillEvent(ctx, "delete-skill", { before: skillFields(skill) });
 				return { ok: true, id };
 			}),
 	}),
 ];
+
+export const SKILLS_TOOLSET: ToolsetDef = {
+	id: "skills",
+	tools: SKILL_TOOLS,
+	summarize: ({ hasWrites }) => (hasWrites ? "skills (inspect, create/update, delete platform skills)" : "skills (read-only platform skills inspection)"),
+	quickMapLines: ({ hasWrites }) => [
+		hasWrites ? "- Platform skills: `get_platform_skills`, `save_platform_skill`, `delete_platform_skill`" : "- Platform skills (read-only): `get_platform_skills`",
+	],
+	workflowSection: ({ hasWrites }) => {
+		const lines = ["## 5. Platform Skills", "- Call `get_platform_skills` (omit `id` for summaries; pass `id` for full Markdown instructions)."];
+		if (hasWrites) {
+			lines.push(
+				"- Create or update via `save_platform_skill` (pass `expectedUpdatedAt` from `get_platform_skills` to avoid clobbering concurrent edits; omit unchanged fields).",
+				"- Prefer disabling (`save_platform_skill({ id, enabled: false })`) over `delete_platform_skill` when reversible.",
+			);
+		}
+		lines.push("");
+		return lines;
+	},
+};

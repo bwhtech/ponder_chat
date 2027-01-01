@@ -1,4 +1,3 @@
-import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
 import { z } from "zod";
 import { MAX_DOCUMENT_MB, MAX_FILE_MB, MIN_FILE_MB } from "../../shared/file-size.ts";
@@ -6,10 +5,9 @@ import { isTimeZone } from "../../shared/schedules.ts";
 import * as AdminActions from "../admin/AdminActions.ts";
 import { emailStatus, signInSettings } from "../admin/answers.ts";
 import * as Branding from "../branding/Branding.ts";
-import * as Models from "../models/Models.ts";
-import * as Settings from "../settings/Settings.ts";
+import { AUTO_COST_TIERS, MAX_SCHEDULES_RANGE } from "../settings/Settings.ts";
 import type { AdminToolEntry } from "../tools/ToolRegistry.ts";
-import { defineMcpTool, type McpCallContext, type McpToolSpec } from "./tool.ts";
+import { defineMcpTool, type McpCallContext, type McpToolSpec, type ToolsetDef } from "./tool.ts";
 
 const credits = z.number().int().min(0).max(1_000_000);
 const SETTINGS_SECTIONS = ["settings", "sign_in", "email", "chat_tools", "models"] as const;
@@ -37,9 +35,9 @@ const orgSettingsInput = z
 		titleModel: z.string().min(1).optional(),
 		suggestionsModel: z.string().min(1).optional(),
 		suggestionsUseChatModel: z.boolean().optional(),
-		autoCostTier: z.enum(Settings.AUTO_COST_TIERS).optional(),
+		autoCostTier: z.enum(AUTO_COST_TIERS).optional(),
 		schedulesEnabled: z.boolean().optional(),
-		maxSchedulesPerUser: z.number().int().min(Settings.MAX_SCHEDULES_RANGE.min).max(Settings.MAX_SCHEDULES_RANGE.max).optional(),
+		maxSchedulesPerUser: z.number().int().min(MAX_SCHEDULES_RANGE.min).max(MAX_SCHEDULES_RANGE.max).optional(),
 		timezone: z.string().max(100).refine(isTimeZone, "Invalid IANA time zone.").optional(),
 		maxFileMb: z.number().int().min(MIN_FILE_MB).max(MAX_FILE_MB).optional(),
 		maxDocumentMb: z.number().int().min(MIN_FILE_MB).max(MAX_DOCUMENT_MB).optional(),
@@ -51,8 +49,6 @@ const orgSettingsInput = z
 			ctx.addIssue({ code: "custom", message: "Provide at least one setting or chatTools entry to update." });
 		}
 	});
-
-type OrgSettingsUpdate = z.infer<typeof orgSettingsInput>;
 
 const signInStatusSchema = signInSettings.pick({ email: true, microsoft: true });
 
@@ -68,65 +64,6 @@ function compactChatTool(tool: AdminToolEntry) {
 		prerequisite: tool.prerequisite,
 	};
 }
-
-/** Validates all requested model overrides upfront before writing any setting. */
-const validateModelPatch = Effect.fn("McpConfig.validateModelPatch")(function* (input: OrgSettingsUpdate) {
-	const requested = [input.compactionModel, input.titleModel, input.suggestionsModel].filter((value): value is string => value !== undefined);
-	if (requested.length === 0) return;
-	const available = yield* Models.Models.use((models) => models.privateModels);
-	const allowedIds = new Set(available.map((model) => model.id));
-	for (const model of requested) {
-		if (!allowedIds.has(model)) return yield* new AdminActions.NoPrivateEndpoint();
-	}
-});
-
-const applyCreditUpdate = Effect.fn("McpConfig.applyCreditUpdate")(function* (
-	sql: PgClient.PgClient,
-	actions: AdminActions.AdminActions["Service"],
-	actor: AdminActions.Actor,
-	input: OrgSettingsUpdate,
-) {
-	if (input.defaultDailyCredits === undefined && input.creditsPerUsd === undefined) return;
-	// Lock the single settings row inside the transaction so omitted credit fields never overwrite concurrent edits.
-	const rows = yield* sql<{ default_daily_credits: number; credits_per_usd: number }>`
-		select default_daily_credits, credits_per_usd from settings where id = 1 for update`;
-	const locked = rows.at(0);
-	const base =
-		locked !== undefined ? { defaultDailyCredits: locked.default_daily_credits, creditsPerUsd: locked.credits_per_usd } : yield* Settings.Settings.use((settings) => settings.get);
-	yield* actions.updateSettings(actor, {
-		defaultDailyCredits: input.defaultDailyCredits ?? base.defaultDailyCredits,
-		creditsPerUsd: input.creditsPerUsd ?? base.creditsPerUsd,
-	});
-});
-
-const applyCreditAndModelSettings = Effect.fn("McpConfig.applyCreditAndModelSettings")(function* (
-	sql: PgClient.PgClient,
-	actions: AdminActions.AdminActions["Service"],
-	actor: AdminActions.Actor,
-	input: OrgSettingsUpdate,
-) {
-	yield* applyCreditUpdate(sql, actions, actor, input);
-	if (input.orgDailyCredits !== undefined) yield* actions.setOrgDailyCredits(actor, input.orgDailyCredits);
-	if (input.pdfTextOnServer !== undefined) yield* actions.setPdfReading(actor, input.pdfTextOnServer);
-	if (input.compactionModel !== undefined) yield* actions.setCompactionModel(actor, input.compactionModel);
-	if (input.titleModel !== undefined) yield* actions.setTitleModel(actor, input.titleModel);
-	if (input.suggestionsModel !== undefined) yield* actions.setSuggestionsModel(actor, input.suggestionsModel);
-	if (input.suggestionsUseChatModel !== undefined) yield* actions.setSuggestionsUseChatModel(actor, input.suggestionsUseChatModel);
-	if (input.autoCostTier !== undefined) yield* actions.setAutoCostTier(actor, input.autoCostTier);
-});
-
-const applyScheduleAndLimitSettings = Effect.fn("McpConfig.applyScheduleAndLimitSettings")(function* (
-	actions: AdminActions.AdminActions["Service"],
-	actor: AdminActions.Actor,
-	input: OrgSettingsUpdate,
-) {
-	if (input.schedulesEnabled !== undefined) yield* actions.setSchedulesEnabled(actor, input.schedulesEnabled);
-	if (input.maxSchedulesPerUser !== undefined) yield* actions.setMaxSchedulesPerUser(actor, input.maxSchedulesPerUser);
-	if (input.timezone !== undefined) yield* actions.setTimezone(actor, input.timezone);
-	if (input.maxFileMb !== undefined) yield* actions.setMaxFileMb(actor, input.maxFileMb);
-	if (input.maxDocumentMb !== undefined) yield* actions.setMaxDocumentMb(actor, input.maxDocumentMb);
-	if (input.appName !== undefined) yield* actions.setAppName(actor, input.appName);
-});
 
 const readSignInStatus = (actor: AdminActions.Actor) =>
 	Effect.all(
@@ -175,7 +112,7 @@ const readOrgSettings = Effect.fn("McpConfig.readOrgSettings")(function* (sectio
 
 /**
  * Org-admin configuration tools (`config` toolset): settings, branding, sign-in/email status,
- * private ZDR models, and built-in chat tool policies. Raw credentials stay UI-only.
+ * private ZDR models, and built-in chat Tool policies. Crosses only `AdminActions` & `Branding`.
  */
 export const CONFIG_TOOLS: readonly McpToolSpec[] = [
 	defineMcpTool({
@@ -207,31 +144,35 @@ export const CONFIG_TOOLS: readonly McpToolSpec[] = [
 		idempotent: true,
 		inputSchema: orgSettingsInput,
 		run: (input, ctx) =>
-			Effect.gen(function* () {
-				yield* validateModelPatch(input);
-				const sql = yield* PgClient.PgClient;
-				const actions = yield* AdminActions.AdminActions;
-				const updatedChatTools: AdminToolEntry[] = [];
-				yield* sql.withTransaction(
-					Effect.gen(function* () {
-						yield* applyCreditAndModelSettings(sql, actions, ctx.actor, input);
-						yield* applyScheduleAndLimitSettings(actions, ctx.actor, input);
-						for (const tool of input.chatTools ?? []) {
-							const updated = yield* actions.setTool(ctx.actor, tool.name, {
-								...(tool.enabled !== undefined && { enabled: tool.enabled }),
-								...(tool.config !== undefined && { config: tool.config }),
-							});
-							updatedChatTools.push(updated);
-						}
-					}),
-				);
-				const [settingsPage, appName] = yield* Effect.all([actions.settings, Branding.Branding.use((branding) => branding.appName)], { concurrency: "unbounded" });
-				const { models: _models, ...settingsWithoutModels } = settingsPage;
-				return {
-					settings: settingsWithoutModels,
-					appName,
-					...(updatedChatTools.length > 0 && { chatTools: updatedChatTools.map(compactChatTool) }),
-				};
-			}),
+			AdminActions.AdminActions.use((actions) => actions.patchOrgSettings(ctx.actor, input)).pipe(
+				Effect.map(({ settings, appName, chatTools }) => {
+					const { models: _models, ...settingsWithoutModels } = settings;
+					return {
+						settings: settingsWithoutModels,
+						appName,
+						...(chatTools.length > 0 && { chatTools: chatTools.map(compactChatTool) }),
+					};
+				}),
+			),
 	}),
 ];
+
+export const CONFIG_TOOLSET: ToolsetDef = {
+	id: "config",
+	tools: CONFIG_TOOLS,
+	summarize: ({ hasWrites }) => (hasWrites ? "config (read and update org settings and built-in chat tool policies)" : "config (org settings, sign-in/email status, chat tools)"),
+	quickMapLines: ({ hasWrites }) => [
+		hasWrites ? "- Org settings & built-in Tools: `get_org_settings`, `update_org_settings`" : "- Org settings & built-in Tools (read-only): `get_org_settings`",
+	],
+	workflowSection: ({ hasWrites }) => {
+		const lines = [
+			"## 4. Org Settings & Built-in Chat Tools",
+			'- Call `get_org_settings` for settings, sign-in/email status, and built-in chat Tool policies. Include `"models"` in `sections` only when choosing a private ZDR model override.',
+		];
+		if (hasWrites) {
+			lines.push("- Apply settings and `chatTools` policy changes atomically via `update_org_settings` after checking valid model IDs and Tool names.");
+		}
+		lines.push("");
+		return lines;
+	},
+};

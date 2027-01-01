@@ -4,7 +4,7 @@ import * as Exit from "effect/Exit";
 import { z } from "zod";
 import { normalize } from "../people/Invites.ts";
 import * as Teams from "../teams/Teams.ts";
-import { defineMcpTool, formatToolFailure, McpToolError, type McpCallContext, type McpToolSpec } from "./tool.ts";
+import { defineMcpTool, formatToolFailure, McpToolError, type McpCallContext, type McpToolSpec, type ToolsetDef } from "./tool.ts";
 
 const teamName = z.string().trim().min(1).max(80);
 const teamDescription = z.string().trim().max(500);
@@ -202,3 +202,27 @@ export const TEAM_TOOLS: readonly McpToolSpec[] = [
 		run: ({ teamId }, ctx) => Teams.Teams.use((teams) => teams.remove(teamActor(ctx), teamId)).pipe(Effect.as({ deleted: true, teamId })),
 	}),
 ];
+
+export const TEAMS_TOOLSET: ToolsetDef = {
+	id: "teams",
+	tools: TEAM_TOOLS,
+	summarize: ({ hasWrites }) => (hasWrites ? "teams (inspect, create/update/archive, members, delete)" : "teams (read-only inspection)"),
+	quickMapLines: ({ hasWrites }) => [
+		hasWrites ? "- Teams: `get_teams`, `save_team`, `set_team_members`, `remove_team_members`, `delete_team`" : "- Teams (read-only): `get_teams`",
+	],
+	workflowSection: ({ hasWrites }) => {
+		const lines = [
+			"## 3. Team Maintenance",
+			"- Call `get_teams` without `teamId` to list teams, then `get_teams({ teamId })` for members, pending invites, and Workspace grant counts.",
+		];
+		if (hasWrites) {
+			lines.push(
+				"- Create, rename, archive (`archived: true`), or restore (`archived: false`) via `save_team`.",
+				"- Manage members and pending team invites in batches via `set_team_members` and `remove_team_members` (both accept user IDs and emails).",
+				"- Permanently delete only already-archived teams via `delete_team`.",
+			);
+		}
+		lines.push("");
+		return lines;
+	},
+};

@@ -27,6 +27,7 @@ import * as Accounts from "../people/Accounts.ts";
 import * as Invites from "../people/Invites.ts";
 import * as Database from "../runtime/Database.ts";
 import * as Settings from "../settings/Settings.ts";
+import * as Skills from "../skills.ts";
 import { expected } from "../test-json.ts";
 import * as ToolPolicy from "../tools/ToolPolicy.ts";
 import * as ToolRegistry from "../tools/ToolRegistry.ts";
@@ -68,6 +69,7 @@ function server() {
 		unused(EmailSettings.EmailSettings),
 		unused(Mailer.Mailer),
 		unused(AdminReports.AdminReports),
+		unused(Skills.Skills),
 		RateLimits.layer,
 	);
 	const registered = Layer.effectDiscard(ToolRegistry.ToolRegistry.use((registry) => Effect.forEach(SCHEDULE_TOOLS.map(toolOf), registry.register)).pipe(Effect.orDie));

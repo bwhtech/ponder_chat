@@ -5,9 +5,17 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import type { z } from "zod";
 import { scopeForMode, type McpToolset, type PermissionRequirement, type ToolAccessMode } from "../../shared/mcp-auth.ts";
+import type * as AdminActions from "../admin/AdminActions.ts";
+import type * as AdminReports from "../admin/AdminReports.ts";
 import * as Access from "../auth/Access.ts";
-import type { Services } from "../runtime/layer.ts";
+import type * as Branding from "../branding/Branding.ts";
+import type * as Skills from "../skills.ts";
+import type * as Teams from "../teams/Teams.ts";
+import type * as AdminWorkspaces from "../workspaces/admin.ts";
 import { serializeToolOutput } from "./payload.ts";
+
+/** Narrow domain module union required by MCP tool implementations (zero PgClient, Settings, Models, or Services). */
+export type McpToolDeps = AdminActions.AdminActions | AdminReports.AdminReports | AdminWorkspaces.AdminWorkspaces | Teams.Teams | Skills.Skills | Branding.Branding;
 
 /** Runtime feature availability used to hide or narrow tools for disabled capabilities. */
 export type McpFeatures = {
@@ -48,7 +56,7 @@ export class McpToolError extends Schema.TaggedError<McpToolError>()("McpToolErr
 	message: Schema.String,
 }) {}
 
-/** Declarative definition of one MCP tool backed directly by existing server services. */
+/** Declarative definition of one MCP tool backed directly by narrow domain modules. */
 export type McpToolSpec<SchemaObj extends z.ZodObject<z.ZodRawShape> = z.ZodObject<z.ZodRawShape>> = {
 	readonly name: string;
 	readonly toolset: McpToolset;
@@ -67,7 +75,23 @@ export type McpToolSpec<SchemaObj extends z.ZodObject<z.ZodRawShape> = z.ZodObje
 	readonly resolveSchema?: (features: McpFeatures) => z.ZodObject<z.ZodRawShape>;
 	readonly resolveDescription?: (features: McpFeatures) => string;
 	readonly inputSchema: SchemaObj;
-	readonly run: (input: z.infer<SchemaObj>, ctx: McpCallContext) => Effect.Effect<unknown, unknown, Services>;
+	readonly run: (input: z.infer<SchemaObj>, ctx: McpCallContext) => Effect.Effect<unknown, unknown, McpToolDeps>;
+};
+
+/** Context passed to each toolset's co-located instruction and SEP-2640 skill metadata builders. */
+export type ToolsetRenderContext = {
+	readonly names: ReadonlySet<string>;
+	readonly hasWrites: boolean;
+	readonly features: McpFeatures;
+};
+
+/** Co-located toolset definition owning its tools, instruction summary, and SEP-2640 skill guidance. */
+export type ToolsetDef = {
+	readonly id: McpToolset;
+	readonly tools: readonly McpToolSpec[];
+	readonly summarize: (ctx: ToolsetRenderContext) => string;
+	readonly quickMapLines: (ctx: ToolsetRenderContext) => readonly string[];
+	readonly workflowSection: (ctx: ToolsetRenderContext) => readonly string[];
 };
 
 /** Type-safe helper preserving exact Zod schema inference on each tool entry. */
@@ -164,7 +188,6 @@ const SAFE_ERROR_TAGS = new Set([
 	"LastAdmin",
 	"SignedInAlready",
 	"NoPrivateEndpoint",
-	"KeyRefused",
 	"AnsweredAlready",
 	"NoTool",
 	"InvalidToolPolicy",
@@ -173,11 +196,7 @@ const SAFE_ERROR_TAGS = new Set([
 	"TeamRefused",
 	"TeamNameTaken",
 	"EmailNotSent",
-	"EmailNeeded",
-	"InvalidSettings",
-	"InvalidEmailSettings",
 	"AuthRefused",
-	"LogoRefused",
 ]);
 
 function isSafeDomainError(error: unknown): boolean {
@@ -195,8 +214,8 @@ export function formatToolFailure(error: unknown): string {
 
 /** Runs an Effect tool implementation and turns its Exit into a clean MCP CallToolResult, logging unexpected failures. */
 export async function executeToolEffect(
-	runExit: (effect: Effect.Effect<unknown, unknown, Services>) => Promise<Exit.Exit<unknown, unknown>>,
-	effect: Effect.Effect<unknown, unknown, Services>,
+	runExit: (effect: Effect.Effect<unknown, unknown, McpToolDeps>) => Promise<Exit.Exit<unknown, unknown>>,
+	effect: Effect.Effect<unknown, unknown, McpToolDeps>,
 	toolName?: string,
 ): Promise<CallToolResult> {
 	const exit = await runExit(effect);

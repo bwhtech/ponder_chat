@@ -18,7 +18,7 @@ import { z } from "zod";
 import { ARTIFACT_CDNS } from "../shared/cdns.ts";
 import { adminApi } from "./admin/routes.ts";
 import { connectorsApi, oauthCallback } from "./mcp/routes.ts";
-import { mcpServerHandler } from "./mcp-server/handler.ts";
+import * as McpServer from "./mcp-server/McpServer.ts";
 import { guardOAuthConsent, oauthApi } from "./oauth/routes.ts";
 import type { SignedInEnv } from "./auth.ts";
 import * as Auth from "./auth/Auth.ts";
@@ -180,7 +180,12 @@ app.on(["GET", "HEAD"], "/.well-known/oauth-authorization-server", oauthDiscover
 app.on(["GET", "HEAD"], "/.well-known/oauth-authorization-server/api/auth", oauthDiscovery);
 app.on(["GET", "HEAD"], "/.well-known/openid-configuration", oauthDiscovery);
 
-// Stateless Streamable HTTP MCP server (server/mcp-server/). Authenticates via OAuth 2.1 Bearer/DPoP tokens.
+// Stateless Streamable HTTP MCP server (server/mcp-server/McpServer.ts). Authenticates via OAuth 2.1 Bearer/DPoP tokens.
+const mcpServerHandler = (c: Context) =>
+	route(
+		c,
+		McpServer.McpServer.use((mcp) => mcp.handle(c.req.raw)),
+	);
 app.all("/mcp", mcpServerHandler);
 
 // The organisation's branding (branding/Branding.ts). Before the session check: the sign-in page shows it.
