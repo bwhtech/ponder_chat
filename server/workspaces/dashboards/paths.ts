@@ -8,7 +8,22 @@ import { MAX_DASHBOARD_CURRENT_PATH, MAX_DASHBOARD_PATH } from "../../../shared/
 
 export type PathProblem = "path-invalid" | "path-off-origin" | "path-too-long";
 
-const CONTROL = /[\u0000-\u001f\u007f]/;
+function hasControl(text: string) {
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
+function stripControl(text: string) {
+	let out = "";
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code >= 0x20 && code !== 0x7f) out += text[i];
+	}
+	return out;
+}
 
 /**
  * What the person typed, as the path the Dashboard keeps: a path that starts with one `/`,
@@ -17,7 +32,7 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
  */
 export function dashboardPath(input: string, connectorOrigin: string): { path: string } | { problem: PathProblem } {
 	const text = input.trim();
-	if (!text || CONTROL.test(text)) return { problem: "path-invalid" };
+	if (!text || hasControl(text)) return { problem: "path-invalid" };
 	let url: URL;
 	if (text.startsWith("/")) {
 		// "//host/x" and "/\host/x" are addresses of another host, written short.
@@ -45,7 +60,7 @@ export function dashboardPath(input: string, connectorOrigin: string): { path: s
  */
 export function currentPath(input: string | undefined): string | undefined {
 	if (input === undefined) return undefined;
-	const text = input.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+	const text = stripControl(input).trim();
 	if (!text.startsWith("/") || /^\/[/\\]/.test(text)) return undefined;
 	return text.slice(0, MAX_DASHBOARD_CURRENT_PATH);
 }

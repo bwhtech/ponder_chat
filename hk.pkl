@@ -12,6 +12,13 @@ hooks {
     steps {
       ["fmt-staged"] {
         glob = List("**/*.{ts,tsx,mts,cts,js,mjs,cjs,json,css,md,vue}")
+        exclude = List("ops/web/**")
+        check = "bun fmt --no-script --check {{files}}"
+        fix = "bun fmt --no-script {{files}}"
+      }
+      ["fmt-ops-web"] {
+        dir = "ops/web"
+        glob = List("src/**/*.{ts,tsx,js,jsx,css}")
         check = "bun fmt --no-script --check {{files}}"
         fix = "bun fmt --no-script {{files}}"
       }

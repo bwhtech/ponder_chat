@@ -535,7 +535,6 @@
 	},
 	"server/email/layout.ts": {
 		"eslint(complexity)": 2,
-		"eslint(max-lines)": 1,
 		"eslint(max-lines-per-function)": 1,
 		"eslint(no-nested-ternary)": 2,
 		"typescript(strict-boolean-expressions)": 7
@@ -1453,7 +1452,6 @@
 		"typescript(strict-boolean-expressions)": 9
 	},
 	"server/workspaces/dashboards/paths.ts": {
-		"eslint(no-control-regex)": 2,
 		"typescript(strict-boolean-expressions)": 3
 	},
 	"server/workspaces/documents/Documents.ts": {
@@ -1917,7 +1915,6 @@
 		"typescript(strict-boolean-expressions)": 1
 	},
 	"web/export-markdown.ts": {
-		"eslint(no-control-regex)": 1,
 		"typescript(strict-boolean-expressions)": 5
 	},
 	"web/features.ts": {
@@ -2182,7 +2179,6 @@
 		"typescript(strict-boolean-expressions)": 1
 	},
 	"web/workspaces/dashboards.ts": {
-		"eslint(no-control-regex)": 1,
 		"typescript(no-unnecessary-type-assertion)": 1,
 		"typescript(strict-boolean-expressions)": 4
 	},

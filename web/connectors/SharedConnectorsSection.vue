@@ -61,7 +61,10 @@ const detailDialogOpen = computed({
 		if (!open && modal.value.kind === "detail") modal.value = { kind: "closed" };
 	},
 });
-const detailConnector = computed(() => (modal.value.kind === "detail" ? (props.connectors.find((each) => each.id === modal.value.id) ?? null) : null));
+const detailConnector = computed(() => {
+	const current = modal.value;
+	return current.kind === "detail" ? (props.connectors.find((each) => each.id === current.id) ?? null) : null;
+});
 
 function replaceOne(connector: SharedConnector) {
 	const exists = props.connectors.some((each) => each.id === connector.id);
