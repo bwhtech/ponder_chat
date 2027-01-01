@@ -159,7 +159,9 @@ exec node ${JSON.stringify(warmRunner)}
 				for (let i = 0; i < 40; i++) {
 					try {
 						if (readPids().length >= count) return readPids();
-					} catch {}
+					} catch {
+						// Log file not created yet.
+					}
 					yield* Effect.sleep("25 millis");
 				}
 				return readPids();

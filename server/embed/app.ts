@@ -1,4 +1,4 @@
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { type Context, Hono } from "hono";
 import * as Cause from "effect/Cause";
@@ -170,7 +170,7 @@ export const embedApp = new Hono()
 
 				// Revoked, or not allowed for pages (scope "mcp"): evict cache immediately so the person acts in Ponder first.
 				if (upstream.status === 401) {
-					yield* Dashboards.Dashboards.use((dashboards) => dashboards.invalidateAuthz({ userId: session.userId, sharedConnectorId: session.sharedConnectorId }));
+					yield* Dashboards.Dashboards.use((dashboards) => dashboards.invalidateAuthz({ kind: "connector", userId: session.userId, sharedConnectorId: session.sharedConnectorId }));
 					yield* drain();
 					if (isDocumentRequest(c.req.raw.headers, requested.pathname)) return c.html(authRequiredPage("needs_sign_in", parent, brand), 401, policy(parent));
 					const headers = downstreamHeaders(upstream.headers);
@@ -236,33 +236,7 @@ export const embedApp = new Hono()
 
 /** Wraps a Node Readable (undici body or decompressor) as a Web ReadableStream with backpressure and cancel propagation. */
 function nodeToWebStream(stream: Readable): ReadableStream<Uint8Array> {
-	let settled = false;
-	return new ReadableStream<Uint8Array>({
-		start(controller) {
-			stream.on("data", (chunk: Uint8Array | string) => {
-				if (settled) return;
-				controller.enqueue(chunk instanceof Uint8Array ? chunk : Buffer.from(chunk));
-				if ((controller.desiredSize ?? 0) <= 0) stream.pause();
-			});
-			stream.once("end", () => {
-				if (settled) return;
-				settled = true;
-				controller.close();
-			});
-			stream.once("error", (error) => {
-				if (settled) return;
-				settled = true;
-				controller.error(error);
-			});
-		},
-		pull() {
-			if (!settled) stream.resume();
-		},
-		cancel() {
-			settled = true;
-			stream.destroy();
-		},
-	});
+	return Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
 }
 
 /** Decompresses an HTML upstream body when the server sent a supported encoding, or returns null for unknown encodings. */

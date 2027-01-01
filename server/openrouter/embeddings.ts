@@ -1,18 +1,43 @@
 import { randomUUID } from "node:crypto";
 import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
-import { embedMany } from "ai";
+import { APICallError, embedMany } from "ai";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import * as PonderConfig from "../config.ts";
 import type { UnreadableSecret } from "../secrets/Secrets.ts";
-import { EmbeddingFailed, EmbeddingTimedOut, statusOf } from "../memory/errors.ts";
 import * as Runs from "../telemetry/Runs.ts";
 import { privateRouting } from "./OpenRouter.ts";
 import * as OpenRouterKey from "./OpenRouterKey.ts";
+
+/** OpenRouter failed to generate embeddings. */
+export class EmbeddingFailed extends Schema.TaggedError<EmbeddingFailed>()("EmbeddingFailed", {
+	model: Schema.String,
+	status: Schema.optional(Schema.Number),
+	cause: Schema.optional(Schema.Defect()),
+}) {
+	override get message() {
+		return `Embeddings (${this.model}) failed${this.status === undefined ? "" : ` (HTTP ${this.status})`}`;
+	}
+}
+
+/** An embedding call that did not end in time: the request was aborted. */
+export class EmbeddingTimedOut extends Schema.TaggedError<EmbeddingTimedOut>()("EmbeddingTimedOut", {
+	model: Schema.String,
+}) {
+	override get message() {
+		return `Embeddings (${this.model}) timed out`;
+	}
+}
+
+/** The HTTP status of a failed AI SDK call, when the provider answered. */
+export function statusOf(error: unknown): number | undefined {
+	return APICallError.isInstance(error) ? error.statusCode : undefined;
+}
 
 /**
  * Embeddings with PONDER_EMBEDDING_MODEL through OpenRouter, for memory and for workspace

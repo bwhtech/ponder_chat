@@ -1,9 +1,11 @@
 {
 	"$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
-	// Read natively by `bun lint` (Bun 1.4.6-canary). Runs all correctness rules we can
-	// enforce cleanly today plus the project's strict "no any" and "no ts-comments" rules
-	// (README.md, "No `any`"). Type-aware rules use each folder's tsconfig.json.
-	// bun lint cannot yet parse .vue <script> blocks: ESLint runs the same rules on web/**/*.vue (eslint.config.js).
+	// Read natively by `bun lint` (Bun 1.5+).
+	// - "error" rules ALWAYS fail `bun run lint:ts` with zero exceptions.
+	// - "warn" rules are AI simplicity & strictness guardrails enforced as a zero-regression
+	//   ratchet by `scripts/lint-ts.ts` against `.ai-lint-baseline.json`: new files must have
+	//   0 violations, and existing files can never increase their violation count.
+	// bun lint cannot yet parse .vue <script> blocks: ESLint runs matching rules on web/**/*.vue (eslint.config.js).
 	"categories": { "correctness": "error" },
 	"options": { "typeAware": true },
 	"ignorePatterns": [
@@ -18,6 +20,7 @@
 		"sandbox/pyodide/.deno/**"
 	],
 	"rules": {
+		// Strict type safety & zero-escape rules (hard errors)
 		"typescript/no-explicit-any": "error",
 		"typescript/no-unsafe-assignment": "error",
 		"typescript/no-unsafe-member-access": "error",
@@ -25,27 +28,45 @@
 		"typescript/no-unsafe-return": "error",
 		"typescript/no-unsafe-argument": "error",
 		"typescript/ban-ts-comment": ["error", { "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true, "ts-check": true }],
-		// Pre-existing correctness diagnostics tracked for incremental cleanup:
-		"no-unused-vars": "off",
-		"no-empty-pattern": "off",
-		"no-unsafe-optional-chaining": "off",
-		"no-useless-escape": "off",
-		"no-unused-expressions": "off",
-		"no-control-regex": "off",
-		"typescript/no-base-to-string": "off",
-		"typescript/restrict-template-expressions": "off",
+		"typescript/switch-exhaustiveness-check": "error",
+		"typescript/no-floating-promises": "error",
+		"typescript/no-misused-promises": "error",
+		"typescript/await-thenable": "error",
+		"typescript/no-redundant-type-constituents": "error",
+		"typescript/no-meaningless-void-operator": "error",
+		"typescript/no-misused-spread": "error",
+		"typescript/require-array-sort-compare": "error",
+		"typescript/no-this-alias": "error",
+		"no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+		"no-empty": "error",
+		"no-empty-pattern": "error",
+		"no-unsafe-optional-chaining": "error",
+		"no-useless-escape": "error",
+		"no-unused-expressions": "error",
+		"no-control-regex": "error",
+		"oxc/branches-sharing-code": "error",
+		"unicorn/no-new-array": "error",
+		"unicorn/no-invalid-fetch-options": "error",
+		"unicorn/no-useless-spread": "error",
+		"bun/no-cast-to-brand": "error",
+
+		// Still disabled for specific legacy files / Effect idioms
 		"typescript/unbound-method": "off",
-		"typescript/no-meaningless-void-operator": "off",
-		"typescript/no-redundant-type-constituents": "off",
-		"typescript/no-misused-spread": "off",
-		"typescript/await-thenable": "off",
-		"typescript/require-array-sort-compare": "off",
-		"typescript/no-floating-promises": "off",
 		"typescript/triple-slash-reference": "off",
-		"typescript/no-this-alias": "off",
-		"unicorn/no-new-array": "off",
-		"unicorn/no-invalid-fetch-options": "off",
-		"unicorn/no-useless-spread": "off"
+
+		// AI simplicity & strict-typing guardrails (ratcheted to 0-regression via .ai-lint-baseline.json)
+		"eslint/complexity": ["warn", { "max": 12 }],
+		"eslint/max-depth": ["warn", { "max": 3 }],
+		"eslint/max-lines": ["warn", { "max": 350, "skipBlankLines": true, "skipComments": true }],
+		"eslint/max-lines-per-function": ["warn", { "max": 75, "skipBlankLines": true, "skipComments": true }],
+		"eslint/max-params": ["warn", { "max": 4 }],
+		"eslint/no-nested-ternary": "warn",
+		"typescript/no-non-null-assertion": "warn",
+		"typescript/no-unnecessary-condition": "warn",
+		"typescript/no-unnecessary-type-assertion": "warn",
+		"typescript/strict-boolean-expressions": ["warn", { "allowString": false, "allowNumber": false, "allowNullableObject": true, "allowNullableBoolean": false }],
+		"typescript/no-base-to-string": "warn",
+		"typescript/restrict-template-expressions": ["warn", { "allowNumber": true, "allowBoolean": false }]
 	},
 	"overrides": [
 		{
@@ -58,7 +79,41 @@
 				"typescript/no-unsafe-member-access": "off",
 				"typescript/no-unsafe-call": "off",
 				"typescript/no-unsafe-return": "off",
-				"typescript/no-unsafe-argument": "off"
+				"typescript/no-unsafe-argument": "off",
+				"typescript/strict-boolean-expressions": "off",
+				"typescript/no-unnecessary-condition": "off",
+				"typescript/no-unnecessary-type-assertion": "off",
+				"typescript/no-base-to-string": "off",
+				"typescript/restrict-template-expressions": "off",
+				"typescript/no-floating-promises": "off",
+				"typescript/no-misused-promises": "off",
+				"typescript/await-thenable": "off",
+				"typescript/require-array-sort-compare": "off",
+				"typescript/switch-exhaustiveness-check": "off"
+			}
+		},
+		{
+			// Test suites naturally group many cases inside long describe() callbacks.
+			"files": ["**/*.test.ts", "**/*.check.ts", "e2e/**"],
+			"rules": {
+				"eslint/max-lines": "off",
+				"eslint/max-lines-per-function": "off"
+			}
+		},
+		{
+			// Playwright fixture callbacks require `{}` as the first destructured parameter.
+			"files": ["e2e/fixtures.ts"],
+			"rules": {
+				"no-empty-pattern": "off"
+			}
+		},
+		{
+			// Demo screenshot seeder contains helper functions invoked interactively.
+			"files": ["scripts/demo/**"],
+			"rules": {
+				"no-unused-vars": "off",
+				"eslint/max-lines": "off",
+				"eslint/max-lines-per-function": "off"
 			}
 		}
 	]

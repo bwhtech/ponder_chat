@@ -31,6 +31,7 @@ export function useTestSchema(schema: string) {
 /** Better Auth's users, with only the columns Ponder reads. */
 export const USERS_TABLE = `create table users (
 	id text primary key, name text, email text not null, role text, banned boolean,
+	"banReason" text, "banExpires" timestamptz,
 	"createdAt" timestamptz not null default now(), "updatedAt" timestamptz not null default now()
 )`;
 
@@ -56,14 +57,16 @@ export const holdRows = Effect.fnUntraced(function* (sql: PgClient.PgClient, loc
 	const pid = yield* Deferred.make<number>();
 	const release = yield* Deferred.make<void>();
 	const fiber = yield* Effect.forkChild(
-		sql.withTransaction(
-			Effect.gen(function* () {
-				const [session] = yield* sql<{ pid: number }>`select pg_backend_pid() as pid`;
-				yield* lock;
-				yield* Deferred.succeed(pid, session.pid);
-				yield* Deferred.await(release);
-			}),
-		).pipe(Effect.orDie),
+		sql
+			.withTransaction(
+				Effect.gen(function* () {
+					const [session] = yield* sql<{ pid: number }>`select pg_backend_pid() as pid`;
+					yield* lock;
+					yield* Deferred.succeed(pid, session.pid);
+					yield* Deferred.await(release);
+				}),
+			)
+			.pipe(Effect.orDie),
 	);
 	return { pid: yield* Deferred.await(pid), release: Effect.andThen(Deferred.succeed(release, undefined), Fiber.join(fiber)) };
 });

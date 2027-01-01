@@ -9,18 +9,20 @@ const { sendSignInLink, signInWithCode, signInWithMicrosoft, loadSignInProviders
 		name: "Button",
 		props: { type: { type: String, default: "button" }, variant: String, size: String, loading: Boolean, disabled: Boolean },
 		emits: ["click"],
-		setup: (props, { slots, emit, attrs }) => () =>
-			vue.h(
-				"button",
-				{
-					...attrs,
-					type: props.type,
-					disabled: props.disabled,
-					"data-loading": String(Boolean(props.loading)),
-					onClick: (event: MouseEvent) => emit("click", event),
-				},
-				[slots.prefix?.(), slots.default?.()],
-			),
+		setup:
+			(props, { slots, emit, attrs }) =>
+			() =>
+				vue.h(
+					"button",
+					{
+						...attrs,
+						type: props.type,
+						disabled: props.disabled,
+						"data-loading": String(Boolean(props.loading)),
+						onClick: (event: MouseEvent) => emit("click", event),
+					},
+					[slots.prefix?.(), slots.default?.()],
+				),
 	});
 	const Alert = vue.defineComponent({
 		name: "Alert",
@@ -240,6 +242,13 @@ describe("SignIn", () => {
 		rejectCode(new Error("late failure"));
 		await flushPromises();
 
+		wrapper.unmount();
+	});
+
+	it("shows contextual copy when signing in to complete an OAuth authorization", () => {
+		setUrl("/?client_id=c1&sig=s1&exp=999");
+		const wrapper = mount(SignIn);
+		expect(wrapper.text()).toContain("Sign in to review and approve your app connection.");
 		wrapper.unmount();
 	});
 });

@@ -4,7 +4,7 @@ import { phone } from "../phone";
 import type { WorkspaceConnector } from "./connectors";
 import type { WorkspaceDocument } from "./documents";
 import { useFileDrop } from "./file-drop";
-import type { AboutHandle, ConnectorsHandle, DocumentsHandle } from "./handles";
+import type { AboutHandle, DocumentsHandle } from "./handles";
 import { canEdit, type WorkspaceDetail } from "./store";
 import WorkspaceConnectors from "./WorkspaceConnectors.vue";
 import WorkspaceDocuments from "./WorkspaceDocuments.vue";
@@ -37,7 +37,6 @@ const showConnectors = computed(() => connectors.value.length > 0 || editable.va
 const folded = computed(() => phone.value && editable.value && !instructions.value && props.workspace.documents.length === 0);
 
 const documents = ref<DocumentsHandle>();
-const connectorsSection = ref<ConnectorsHandle>();
 const drop = useFileDrop(
 	() => editable.value && showDocuments.value,
 	(files) => documents.value?.upload(files),
@@ -45,7 +44,6 @@ const drop = useFileDrop(
 
 defineExpose<AboutHandle>({
 	upload: async (files) => documents.value?.upload(files),
-	authenticateConnector: (connector) => connectorsSection.value?.authenticate(connector),
 });
 </script>
 
@@ -77,15 +75,7 @@ defineExpose<AboutHandle>({
 			/>
 		</div>
 		<div v-if="showConnectors" class="sm:p-4">
-			<WorkspaceConnectors
-				ref="connectorsSection"
-				class="min-w-0"
-				:workspace-id="workspace.id"
-				:connectors="connectors"
-				:editable="editable"
-				compact
-				@changed="emit('connectors', $event)"
-			/>
+			<WorkspaceConnectors class="min-w-0" :workspace-id="workspace.id" :connectors="connectors" :editable="editable" compact @changed="emit('connectors', $event)" />
 		</div>
 	</section>
 </template>

@@ -129,6 +129,7 @@ function install(stubs: Stubs = {}) {
 			onboarding: { seen: () => Effect.succeed(["chat", "org", "team"]), dismiss: () => Effect.void },
 			roleOf: () => Effect.succeed("user" as const),
 			isAdmin: () => Effect.succeed(true),
+			statusOf: (id) => Effect.succeed(Option.some({ id, email: `${id}@example.invalid`, name: id, role: "admin" as const, banned: false })),
 		}),
 		stub(AdminActions.AdminActions, { ...stubs.adminActions }),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.none()) }),
@@ -214,7 +215,7 @@ async function call<Body = unknown>(method: string, path: string, json?: unknown
 	return { status: response.status, headers: response.headers, body: await jsonBody<Body>(response) };
 }
 
-async function text(method: string, path: string, init: RequestInit = {}) {
+async function text(method: string, path: string, init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {}) {
 	const response = await app.request(path, { method, ...init, headers: { Origin: ORIGIN, ...init.headers } });
 	return { status: response.status, headers: response.headers, body: await response.text() };
 }

@@ -1,60 +1,66 @@
+import { CancelledError } from "@tanstack/vue-query";
 import { ref } from "vue";
 import type { MemoryOperation, MemorySave } from "./memory";
+import { queryClient } from "./query-client";
 
 export type Remembered = { save: MemorySave; operations: MemoryOperation[] };
 
 export const MEMORY_LABELS = { add: "Remembered", update: "Updated memory", forget: "Forgot" } as const;
 
-const MAX_CACHED_THREADS = 50;
-const savesCache = new Map<string, MemorySave[]>();
-const inflightSaves = new Map<string, Promise<MemorySave[]>>();
+/** Counts the clears, so a read that started before one does not fill the cache again. */
+let cacheGeneration = 0;
 
-function rememberSaves(threadId: string, saves: MemorySave[]) {
-	savesCache.delete(threadId);
-	savesCache.set(threadId, saves);
-	if (savesCache.size > MAX_CACHED_THREADS) {
-		const oldest = savesCache.keys().next().value;
-		if (oldest !== undefined) savesCache.delete(oldest);
+const savesKey = (threadId: string) => ["thread-saves", threadId] as const;
+
+async function fetchSaves(threadId: string, wait: boolean): Promise<MemorySave[]> {
+	const { fetchThreadSaves } = await import("./memory");
+	return fetchThreadSaves(threadId, { wait });
+}
+
+async function readThreadSaves(threadId: string): Promise<MemorySave[]> {
+	const generation = cacheGeneration;
+	try {
+		return await queryClient.fetchQuery({ queryKey: savesKey(threadId), queryFn: () => fetchSaves(threadId, false) });
+	} catch (error) {
+		// Dropped for a newer answer while it ran (invalidateRememberedNotes): read that one.
+		if (error instanceof CancelledError && generation === cacheGeneration) return readThreadSaves(threadId);
+		throw error;
 	}
 }
 
-function readThreadSaves(threadId: string, wait: boolean): Promise<MemorySave[]> {
-	if (!wait) {
-		const cached = savesCache.get(threadId);
-		if (cached) return Promise.resolve(cached);
-		const pending = inflightSaves.get(threadId);
-		if (pending) return pending;
-	} else {
-		savesCache.delete(threadId);
+/**
+ * Reads the saves once the server has finished the one still running. Not a `fetchQuery`: that
+ * would join a prefetch already on its way, which does not wait, and the chat's `remember`
+ * (threads.ts), which runs as the reply ends, would cancel it.
+ */
+async function awaitThreadSaves(threadId: string): Promise<MemorySave[]> {
+	const generation = cacheGeneration;
+	void queryClient.invalidateQueries({ queryKey: savesKey(threadId), exact: true, refetchType: "none" });
+	const saves = await fetchSaves(threadId, true);
+	if (generation === cacheGeneration) {
+		// A read still on its way is older than this answer, and must not replace it.
+		invalidateRememberedNotes(threadId);
+		queryClient.setQueryData(savesKey(threadId), saves);
 	}
-	let request: Promise<MemorySave[]> | undefined = undefined;
-	request = (async () => {
-		try {
-			const { fetchThreadSaves } = await import("./memory");
-			const saves = await fetchThreadSaves(threadId, { wait });
-			rememberSaves(threadId, saves);
-			return saves;
-		} finally {
-			if (!wait && request && inflightSaves.get(threadId) === request) inflightSaves.delete(threadId);
-		}
-	})();
-	if (!wait) inflightSaves.set(threadId, request);
-	return request;
+	return saves;
 }
 
 /** Prefetches a thread's memory decisions in parallel with opening an uncached thread. */
 export function prefetchRememberedNotes(threadId: string) {
-	if (savesCache.has(threadId) || inflightSaves.has(threadId)) return;
-	void readThreadSaves(threadId, false).catch(() => undefined);
+	void queryClient.prefetchQuery({ queryKey: savesKey(threadId), queryFn: () => fetchSaves(threadId, false) });
 }
 
+/**
+ * Removes the saves rather than marking them stale: a read on its way would still land as
+ * fresh, and the next one would join it, so an undone save would come back.
+ */
 export function invalidateRememberedNotes(threadId: string) {
-	savesCache.delete(threadId);
+	queryClient.removeQueries({ queryKey: savesKey(threadId), exact: true });
 }
 
 export function clearRememberedNotesCache() {
-	savesCache.clear();
-	inflightSaves.clear();
+	cacheGeneration++;
+	queryClient.removeQueries({ queryKey: ["thread-saves"] });
 }
 
 /**
@@ -71,7 +77,7 @@ export function useRememberedNotes(threadId: string) {
 
 	// The calls to the server (memory.ts) load with the first: a new chat makes none.
 	async function load({ wait = false } = {}) {
-		const notes = notesByMessage(await readThreadSaves(threadId, wait));
+		const notes = notesByMessage(await (wait ? awaitThreadSaves(threadId) : readThreadSaves(threadId)));
 		const ids = [...notes.values()].flat().map(({ save }) => save.id);
 		fresh.value = new Set(loaded ? ids.filter((id) => !shown.has(id)) : []);
 		for (const id of ids) shown.add(id);
@@ -93,16 +99,16 @@ export function useRememberedNotes(threadId: string) {
 
 /** Whether a save changed anything that can still be undone. */
 export function canUndo(save: MemorySave) {
-	return !save.undoneAt && !save.undoOf && save.operations.some((op) => op.status === "applied");
+	return save.undoneAt === null && save.undoOf === null && save.operations.some((op) => op.status === "applied");
 }
 
 /** The saves that changed something, by the message they came from, oldest first. */
 function notesByMessage(saves: MemorySave[]) {
 	const notes = new Map<string, Remembered[]>();
 	for (const save of [...saves].reverse()) {
-		if (!save.messageId) continue;
+		if (save.messageId === null || save.messageId === "") continue;
 		const operations = save.operations.filter((op) => op.status === "applied");
-		if (operations.length) notes.set(save.messageId, [...(notes.get(save.messageId) ?? []), { save, operations }]);
+		if (operations.length > 0) notes.set(save.messageId, [...(notes.get(save.messageId) ?? []), { save, operations }]);
 	}
 	return notes;
 }

@@ -12,7 +12,6 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { Rect, Source, Usage } from "@ragmax/client";
 import * as ObjectStore from "../../files/ObjectStore.ts";
 import * as Rag from "../../rag/Rag.ts";
-import { sqlMessage } from "../../runtime/Database.ts";
 import * as Settings from "../../settings/Settings.ts";
 import { fileBytes } from "../../../shared/file-size.ts";
 import * as Runs from "../../telemetry/Runs.ts";

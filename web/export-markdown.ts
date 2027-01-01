@@ -60,8 +60,9 @@ function replyModel(message: UIMessage) {
 
 function fileName(title: string) {
 	return (
-		title
-			.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
+		Array.from(title, (ch) => (ch.charCodeAt(0) < 0x20 ? " " : ch))
+			.join("")
+			.replace(/[\\/:*?"<>|]+/g, " ")
 			.replace(/\s+/g, " ")
 			.trim()
 			.slice(0, 80) || "Chat"

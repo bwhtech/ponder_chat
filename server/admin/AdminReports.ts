@@ -405,7 +405,9 @@ const make = Effect.gen(function* () {
 		Request: Schema.Void,
 		Result: NamedRow,
 		execute: () => sql`
-			select id, name, email from users where 'admin' = any(string_to_array(replace(coalesce(role, ''), ' ', ''), ','))
+			select id, name, email from users
+			where exists (select 1 from unnest(string_to_array(coalesce(role, ''), ',')) as r where btrim(r, chr(32) || chr(9) || chr(10) || chr(13) || chr(12) || chr(11)) = 'admin')
+				and (banned is not true or ("banExpires" is not null and "banExpires" <= now()))
 			order by "createdAt"`,
 	});
 	const findPerson = SqlSchema.findOneOption({
@@ -430,9 +432,7 @@ const make = Effect.gen(function* () {
 				)
 			: Effect.succeed(new Map<string, string>());
 
-	const summary = Effect.all({ pendingRequests: extraCredits.pendingCount, invited: invites.waiting }, { concurrency: "unbounded" }).pipe(
-		Effect.withSpan("AdminReports.summary"),
-	);
+	const summary = Effect.all({ pendingRequests: extraCredits.pendingCount, invited: invites.waiting }, { concurrency: "unbounded" }).pipe(Effect.withSpan("AdminReports.summary"));
 
 	const people = Effect.gen(function* () {
 		// Its own const: inside Effect.all's array, catchTags's types are lost and the error type is `any`.

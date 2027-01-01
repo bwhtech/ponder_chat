@@ -2,7 +2,7 @@ import type { UIMessage } from "ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Files from "./files.ts";
-import { SPREADSHEET_TYPES, TEXT_TYPES, URL_PREFIX, type FileMeta, type LoadedFile } from "./files.ts";
+import { SPREADSHEET_TYPES, TEXT_TYPES, URL_PREFIX, type FileMeta } from "./files.ts";
 import * as Tracing from "./tracing/Tracing.ts";
 import { deferredFileUrl } from "./workflow/deferred-files.ts";
 
@@ -40,17 +40,17 @@ type Parts = UIMessage["parts"];
 /** The messages with their file links swapped for content. No span and no work when there are no files. */
 export const resolveFileParts = (messages: UIMessage[], owner: string, options: Options) => {
 	const files = messages.reduce((count, message) => count + message.parts.filter(isFileLink).length, 0);
-	return files ? resolveFiles(messages, owner, options, files) : Effect.succeed(messages);
+	return files > 0 ? resolveFiles(messages, owner, options, files) : Effect.succeed(messages);
 };
 
 const resolveFiles = Effect.fn("file_context.resolve")(function* (messages: UIMessage[], owner: string, options: Options, files: number) {
 	yield* Tracing.annotate({ "ponder.files": files, "ponder.pdf_as_text": options.pdfAsText });
 	const service = yield* Files.Files;
-	const preloaded = service.loadMetaMany && service.loadBytes ? yield* preloadNeeded(service, messages, owner, options) : undefined;
-	const context = new FileContext(service, owner, options, preloaded);
+	const preloaded = yield* preloadNeeded(service, messages, owner, options);
+	const context = new FileContext(options, preloaded);
 	// Newest message first, so the budget goes to the files the person attached last.
 	const resolved: UIMessage[] = [];
-	for (const message of [...messages].reverse()) resolved.unshift(yield* context.resolveMessage(message));
+	for (const message of [...messages].reverse()) resolved.unshift(context.resolveMessage(message));
 	return resolved;
 });
 
@@ -66,72 +66,77 @@ type Preloaded = {
  */
 const preloadNeeded = Effect.fnUntraced(function* (files: Files.Files["Service"], messages: UIMessage[], owner: string, options: Options) {
 	const eligibleIds = collectEligibleIds(messages);
-	const meta = yield* files.loadMetaMany!(eligibleIds, owner);
+	const meta = yield* files.loadMetaMany(eligibleIds, owner);
+	const pdfTexts = yield* awaitPendingPdfs(files, meta, options.pdfAsText);
+	const needBytes = selectFilesNeedingBytes(eligibleIds, meta, pdfTexts, options);
+	const bytes = yield* fetchFileBytes(files, needBytes, owner);
+	const preloaded: Preloaded = { meta, bytes, pdfTexts };
+	if (options.pdfAsText) yield* extractUncachedPdfs(files, needBytes, preloaded);
+	return preloaded;
+});
+
+const awaitPendingPdfs = Effect.fnUntraced(function* (files: Files.Files["Service"], meta: Map<string, FileMeta>, pdfAsText: boolean) {
 	const pdfTexts = new Map<string, string>();
+	if (!pdfAsText) return pdfTexts;
+	const pendingIds = [...meta.entries()].filter(([, item]) => item.media_type === "application/pdf" && item.text === null).map(([id]) => id);
+	if (pendingIds.length === 0) return pdfTexts;
+	const pending = yield* Effect.forEach(pendingIds, (id) => Effect.map(files.pendingPdfText(id), (text) => [id, text] as const), { concurrency: FETCH_CONCURRENCY });
+	for (const [id, text] of pending) {
+		if (Option.isSome(text)) pdfTexts.set(id, text.value);
+	}
+	return pdfTexts;
+});
+
+function selectFilesNeedingBytes(eligibleIds: readonly string[], meta: Map<string, FileMeta>, pdfTexts: Map<string, string>, options: Options): Set<string> {
 	const needBytes = new Set<string>();
-
-	// Check any in-flight PDF extractions first so we avoid downloading R2 bytes unnecessarily.
-	const pendingIds: string[] = [];
-	for (const [id, item] of meta) {
-		if (item.media_type === "application/pdf" && options.pdfAsText && item.text === null && files.pendingPdfText) {
-			pendingIds.push(id);
-		}
-	}
-	if (pendingIds.length) {
-		const pending = yield* Effect.forEach(pendingIds, (id) => Effect.map(files.pendingPdfText!(id), (text) => [id, text] as const), { concurrency: FETCH_CONCURRENCY });
-		for (const [id, text] of pending) {
-			if (Option.isSome(text)) pdfTexts.set(id, text.value);
-		}
-	}
-
-	// Decide which unique files actually need binary bytes fetched from R2/bytea.
 	let binaryRoom = MAX_CALL_BYTES;
 	for (const id of eligibleIds) {
 		const item = meta.get(id);
-		if (!item) continue;
-		if (SPREADSHEET_MIME_SET.has(item.media_type)) continue;
+		if (!item || SPREADSHEET_MIME_SET.has(item.media_type)) continue;
 		if (TEXT_TYPES.has(item.media_type)) {
 			needBytes.add(id);
 			continue;
 		}
 		if (item.media_type === "application/pdf" && options.pdfAsText) {
-			const cached = pdfTexts.has(id) ? pdfTexts.get(id)! : item.text;
-			if (cached !== null) {
-				if (cached.length > 0) continue;
-				// Scan with empty text falls through to binary PDF handling.
-			} else {
+			const cached = pdfTexts.get(id) ?? item.text;
+			if (cached === null) {
 				needBytes.add(id);
 				continue;
 			}
+			// Non-empty cached text needs no blob; a scan with empty text falls through to binary PDF handling.
+			if (cached.length > 0) continue;
 		}
-		if (options.deferBinary) continue;
-		if (item.size <= binaryRoom) {
-			binaryRoom -= item.size;
-			needBytes.add(id);
-		}
+		if (options.deferBinary === true || item.size > binaryRoom) continue;
+		binaryRoom -= item.size;
+		needBytes.add(id);
 	}
+	return needBytes;
+}
 
+const fetchFileBytes = Effect.fnUntraced(function* (files: Files.Files["Service"], ids: Set<string>, owner: string) {
 	const bytes = new Map<string, Buffer>();
-	if (needBytes.size) {
-		const fetched = yield* Effect.forEach([...needBytes], (id) => Effect.map(files.loadBytes!(id, owner), (data) => [id, data] as const), { concurrency: FETCH_CONCURRENCY });
-		for (const [id, data] of fetched) {
-			if (Option.isSome(data)) bytes.set(id, data.value);
+	if (ids.size === 0) return bytes;
+	const fetched = yield* Effect.forEach([...ids], (id) => Effect.map(files.loadBytes(id, owner), (data) => [id, data] as const), { concurrency: FETCH_CONCURRENCY });
+	for (const [id, data] of fetched) {
+		if (Option.isSome(data)) bytes.set(id, data.value);
+	}
+	return bytes;
+});
+
+const extractUncachedPdfs = Effect.fnUntraced(function* (files: Files.Files["Service"], needBytes: Set<string>, preloaded: Preloaded) {
+	const unextracted: Array<{ id: string; data: Buffer }> = [];
+	for (const id of needBytes) {
+		const item = preloaded.meta.get(id);
+		const data = preloaded.bytes.get(id);
+		if (item?.media_type === "application/pdf" && item.text === null && !preloaded.pdfTexts.has(id) && data !== undefined) {
+			unextracted.push({ id, data });
 		}
 	}
-
-	// Extract any PDFs whose text was not yet cached, now that their bytes are loaded.
-	const unextractedPdfs = [...needBytes].filter((id) => {
-		const item = meta.get(id);
-		return item?.media_type === "application/pdf" && options.pdfAsText && item.text === null && !pdfTexts.has(id) && bytes.has(id);
+	if (unextracted.length === 0) return;
+	const extracted = yield* Effect.forEach(unextracted, ({ id, data }) => Effect.map(files.pdfText(id, { data, text: null }), (text) => [id, text] as const), {
+		concurrency: FETCH_CONCURRENCY,
 	});
-	if (unextractedPdfs.length) {
-		const extracted = yield* Effect.forEach(unextractedPdfs, (id) => Effect.map(files.pdfText(id, { data: bytes.get(id)!, text: null }), (text) => [id, text] as const), {
-			concurrency: FETCH_CONCURRENCY,
-		});
-		for (const [id, text] of extracted) pdfTexts.set(id, text);
-	}
-
-	return { meta, bytes, pdfTexts } satisfies Preloaded;
+	for (const [id, text] of extracted) preloaded.pdfTexts.set(id, text);
 });
 
 /** File IDs in newest-first traversal order, capped at MAX_CALL_FILES link occurrences. */
@@ -153,38 +158,28 @@ class FileContext {
 	private reads = MAX_CALL_FILES;
 
 	constructor(
-		private files: Files.Files["Service"],
-		private owner: string,
 		private options: Options,
-		private preloaded?: Preloaded,
+		private preloaded: Preloaded,
 	) {}
 
-	resolveMessage(message: UIMessage) {
-		return Effect.gen({ self: this }, function* () {
-			if (!message.parts.some(isFileLink)) return message;
-			const parts: Parts = [];
-			for (const part of message.parts) {
-				if (!isFileLink(part)) parts.push(part);
-				else if (part.url.startsWith(URL_PREFIX)) parts.push(...(yield* this.resolvePart(part)));
-				else parts.push(text(`[A file linked from outside Ponder, "${part.filename ?? "file"}", is not read.]`));
-			}
-			return { ...message, parts };
-		});
+	resolveMessage(message: UIMessage): UIMessage {
+		if (!message.parts.some(isFileLink)) return message;
+		const parts: Parts = [];
+		for (const part of message.parts) {
+			if (!isFileLink(part)) parts.push(part);
+			else if (part.url.startsWith(URL_PREFIX)) parts.push(...this.resolvePart(part));
+			else parts.push(text(`[A file linked from outside Ponder, "${part.filename ?? "file"}", is not read.]`));
+		}
+		return { ...message, parts };
 	}
 
-	private resolvePart(part: FilePart) {
-		return Effect.gen({ self: this }, function* () {
-			const id = part.url.slice(URL_PREFIX.length);
-			if (this.reads <= 0)
-				return [text(`The person attached "${part.filename ?? "file"}" (file id ${id}). It is not included here: this chat has too many files to send together.`)] as Parts;
-			this.reads--;
-			if (this.preloaded) return this.resolvePreloaded(part, id, this.preloaded);
-			return yield* this.resolveLegacy(part, id);
-		});
-	}
-
-	private resolvePreloaded(part: FilePart, id: string, preloaded: Preloaded): Parts {
-		const meta = preloaded.meta.get(id);
+	private resolvePart(part: FilePart): Parts {
+		const id = part.url.slice(URL_PREFIX.length);
+		if (this.reads <= 0) {
+			return [text(`The person attached "${part.filename ?? "file"}" (file id ${id}). It is not included here: this chat has too many files to send together.`)];
+		}
+		this.reads--;
+		const meta = this.preloaded.meta.get(id);
 		if (!meta) return [text(`[The attached file "${part.filename ?? "file"}" is no longer available.]`)];
 		const attached = `The person attached "${meta.name}" (${meta.media_type}, file id ${id}).`;
 
@@ -192,55 +187,30 @@ class FileContext {
 			return [text(`${attached} It is a spreadsheet: read it with run_python, passing this file id as an input.`)];
 		}
 		if (TEXT_TYPES.has(meta.media_type)) {
-			const data = preloaded.bytes.get(id);
+			const data = this.preloaded.bytes.get(id);
 			if (!data) return [text(`[The attached file "${part.filename ?? "file"}" is no longer available.]`)];
 			return [this.textOf(attached, "Its contents", data.toString("utf8"))];
 		}
 		if (meta.media_type === "application/pdf" && this.options.pdfAsText) {
-			const pdf = preloaded.pdfTexts.has(id) ? preloaded.pdfTexts.get(id)! : meta.text;
+			const pdf = this.preloaded.pdfTexts.get(id) ?? meta.text;
 			// A scan has no text: the model gets the PDF, and OpenRouter's parser reads it.
-			if (pdf) return [this.textOf(attached, "Its text, read from the PDF", pdf)];
+			if (pdf !== null && pdf.length > 0) return [this.textOf(attached, "Its text, read from the PDF", pdf)];
 		}
+		return this.resolveBinaryPart(part, id, meta, attached);
+	}
+
+	private resolveBinaryPart(part: FilePart, id: string, meta: FileMeta, attached: string): Parts {
 		if (meta.size > this.bytes) {
 			return [text(`${attached} It is not included here: the files in this chat are too large to send together. If you need it, ask the person to attach it again in a new chat.`)];
 		}
-		if (this.options.deferBinary) {
+		if (this.options.deferBinary === true) {
 			this.bytes -= meta.size;
 			return [text(attached), { ...part, mediaType: meta.media_type, filename: meta.name, url: deferredFileUrl(id, meta.size) }];
 		}
-		const data = preloaded.bytes.get(id);
+		const data = this.preloaded.bytes.get(id);
 		if (!data) return [text(`[The attached file "${part.filename ?? "file"}" is no longer available.]`)];
 		this.bytes -= data.length;
 		return [text(attached), { ...part, url: dataUrlOf(meta.media_type, data) }];
-	}
-
-	private resolveLegacy(part: FilePart, id: string) {
-		return Effect.gen({ self: this }, function* () {
-			const found = yield* this.files.load(id, this.owner);
-			if (Option.isNone(found)) return [text(`[The attached file "${part.filename ?? "file"}" is no longer available.]`)] as Parts;
-			const file = found.value;
-			const attached = `The person attached "${file.name}" (${file.media_type}, file id ${id}).`;
-
-			if (SPREADSHEET_MIME_SET.has(file.media_type)) {
-				return [text(`${attached} It is a spreadsheet: read it with run_python, passing this file id as an input.`)] as Parts;
-			}
-			if (TEXT_TYPES.has(file.media_type)) return [this.textOf(attached, "Its contents", file.data.toString("utf8"))] as Parts;
-			if (file.media_type === "application/pdf" && this.options.pdfAsText) {
-				const pdf = yield* this.files.pdfText(id, file);
-				// A scan has no text: the model gets the PDF, and OpenRouter's parser reads it.
-				if (pdf) return [this.textOf(attached, "Its text, read from the PDF", pdf)] as Parts;
-			}
-			if (file.data.length > this.bytes) {
-				return [
-					text(`${attached} It is not included here: the files in this chat are too large to send together. If you need it, ask the person to attach it again in a new chat.`),
-				] as Parts;
-			}
-			this.bytes -= file.data.length;
-			if (this.options.deferBinary) {
-				return [text(attached), { ...part, mediaType: file.media_type, filename: file.name, url: deferredFileUrl(id, file.data.length) }] as Parts;
-			}
-			return [text(attached), { ...part, url: dataUrl(file) }] as Parts;
-		});
 	}
 
 	/** The text in a fence, cut to the room left. */
@@ -258,10 +228,6 @@ class FileContext {
 
 function text(value: string) {
 	return { type: "text" as const, text: value };
-}
-
-function dataUrl(file: LoadedFile) {
-	return dataUrlOf(file.media_type, file.data);
 }
 
 function dataUrlOf(mediaType: string, data: Buffer) {

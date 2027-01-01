@@ -511,7 +511,7 @@ describe("the connector catalog", () => {
 		const withOff = connectorTools({ ...data, off: [{ name: "shop__old_tool" }] }, "ana", stub);
 		const offCall = { tool: "shop__old_tool", input: { anything: 1 } };
 		assert.equal((await asSchema(withOff[CONNECTOR_CALL]!.inputSchema).validate!(offCall)).success, true);
-		assert.equal(await (withOff[CONNECTOR_CALL]!.needsApproval as (input: unknown, options: unknown) => boolean)(offCall, options), false);
+		assert.equal((withOff[CONNECTOR_CALL]!.needsApproval as (input: unknown, options: unknown) => boolean)(offCall, options), false);
 		asked.length = 0;
 		// It fails, so the page shows a call that did not run, not a change. The sentence names the tool by its name only: a title is the server's text.
 		await assert.rejects(

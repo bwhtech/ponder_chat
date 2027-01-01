@@ -80,16 +80,7 @@ watch(
 				@click="emit('edit')"
 			/>
 		</div>
-		<WorkspaceSetupCard
-			v-if="!instructions"
-			class="flex-1"
-			:step="ADD"
-			untitled
-			:compact="compact"
-			:art-size="compact ? 'sm' : undefined"
-			data-slot="workspace-add-instructions"
-			@act="emit('edit')"
-		/>
+		<WorkspaceSetupCard v-if="!instructions" class="flex-1" :step="ADD" :art-size="compact ? 'sm' : 'md'" data-slot="workspace-add-instructions" @act="emit('edit')" />
 		<!-- Owners and members share the same readable preview (past LONG, behind Show all). Clicking the surface
 		     opens the editor for owners; links and buttons inside remain interactive for both mouse and keyboard users. -->
 		<div

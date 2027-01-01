@@ -7,12 +7,12 @@ import * as Option from "effect/Option";
 import { z } from "zod";
 import type { SignedInEnv } from "../auth.ts";
 import * as Auth from "../auth/Auth.ts";
+import * as Access from "../auth/Access.ts";
 import { CALLBACK_PATH, SIGN_UPS } from "../auth/microsoft.ts";
 import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as ExtraCredits from "../credits/ExtraCredits.ts";
 import { EMAIL_PROVIDERS, SMTP_SECURITIES } from "../email/smtp.ts";
-import * as Accounts from "../people/Accounts.ts";
 import { route } from "../runtime/route.ts";
 import * as Settings from "../settings/Settings.ts";
 import { MAX_DOCUMENT_MB, MAX_FILE_MB, MIN_FILE_MB } from "../../shared/file-size.ts";
@@ -27,7 +27,6 @@ import { checked, jsonOnly, refusal, validate } from "../validate.ts";
 import { emailStatus, savedMicrosoftSignIn, signInSettings } from "./answers.ts";
 import * as AdminWorkspaces from "../workspaces/admin.ts";
 import { teamsAdminApi } from "../teams/routes.ts";
-import * as Teams from "../teams/Teams.ts";
 
 /**
  * The API behind /admin, mounted at /api/admin. Every route needs an org admin, but /me
@@ -154,27 +153,22 @@ const refused = (error: Auth.AuthRefused, c: Context) => c.json({ error: error.r
 const ok = (c: Context) => () => c.json({ ok: true });
 
 const forbidden = (c: Context) => c.json({ error: "Only admins can do this." }, 403);
-const adminScope = (c: Context<Env>) => Teams.Teams.use((teams) => teams.adminScope(c.get("user").id));
+const principalOf = (c: Context<Env>) => Access.resolvePrincipal(c.get("user").id);
 
 /**
- * Guards every route but /me and /teams*: 403 unless the signed-in person is an org admin.
- * It reads the role from the database (people/Accounts.ts), because the session in the
- * cookie can be five minutes old.
+ * Guards every route but /me and /teams*: 403 unless the signed-in person is an active org admin.
+ * Uses the unified Access layer (auth/Access.ts), checking live role and ban state in Postgres.
  */
 const requireOrgAdmin: MiddlewareHandler<Env> = async (c, next) => {
-	if (
-		!(await route(
-			c,
-			Accounts.Accounts.use((accounts) => accounts.isAdmin(c.get("user").id)),
-		))
-	)
-		return forbidden(c);
+	const principal = await route(c, principalOf(c));
+	if (Option.isNone(principal) || !Access.can(principal.value, "org:admin")) return forbidden(c);
 	await next();
 };
 
-/** Guards /me and /teams*: org admins, and the admins of an active team (docs/teams-plan.md). */
+/** Guards /me and /teams*: active org admins, and active admins of an active team (docs/teams-plan.md). */
 const requireAnyAdmin: MiddlewareHandler<Env> = async (c, next) => {
-	if (Option.isNone(await route(c, adminScope(c)))) return forbidden(c);
+	const principal = await route(c, principalOf(c));
+	if (Option.isNone(principal) || !Access.can(principal.value, "teams:admin")) return forbidden(c);
 	await next();
 };
 
@@ -191,7 +185,10 @@ export const adminApi = new Hono<Env>()
 	.get("/me", (c) =>
 		route(
 			c,
-			Effect.map(adminScope(c), (scope) => c.json({ scope: Option.getOrThrow(scope) })),
+			Effect.map(principalOf(c), (principal) => {
+				const scope = Option.isSome(principal) ? principal.value.adminScope : null;
+				return scope !== null ? c.json({ scope }) : forbidden(c);
+			}),
 		),
 	)
 

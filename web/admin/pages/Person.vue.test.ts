@@ -307,7 +307,7 @@ describe("Person page", () => {
 
 	it("draws the per-day chart's axis labels on every fourth day on desktop, every seventh on a phone", async () => {
 		api.get.mockResolvedValue(detailOf());
-		const w = open();
+		open();
 		await flushPromises();
 		const interval = labelInterval(attr("BarChart", "xAxis"));
 		expect(interval(9)).toBe(true);

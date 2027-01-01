@@ -1,15 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ThreadSummary } from "../threads";
-import {
-	firstGreeting,
-	forgetChat,
-	forgetWorkspace,
-	keepOnlyWorkspaces,
-	peekWorkspace,
-	peekWorkspaceChats,
-	writeWorkspace,
-	writeWorkspaceChats,
-} from "./cache";
+import { forgetChat, forgetWorkspace, keepOnlyWorkspaces, peekWorkspace, peekWorkspaceChats, writeWorkspace, writeWorkspaceChats } from "./cache";
 import type { WorkspaceDetail } from "./store";
 
 function makeWorkspace(id: string): WorkspaceDetail {
@@ -86,11 +77,5 @@ describe("web/workspaces/cache", () => {
 		expect(peekWorkspace("ws-1")).toBeDefined();
 		expect(peekWorkspace("ws-2")).toBeUndefined();
 		expect(peekWorkspace("ws-21")).toBeDefined();
-	});
-
-	it("tracks firstGreeting per workspace id", () => {
-		expect(firstGreeting("greet-1")).toBe(true);
-		expect(firstGreeting("greet-1")).toBe(false);
-		expect(firstGreeting("greet-2")).toBe(true);
 	});
 });

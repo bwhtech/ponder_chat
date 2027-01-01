@@ -23,7 +23,7 @@ export const migrateOnboarding = (sql: PgClient.PgClient) =>
 					);
 					insert into user_onboarding (user_id, area)
 						select id, 'chat' from users
-						union all select id, 'org' from users where 'admin' = any(string_to_array(replace(role, ' ', ''), ','))
+						union all select id, 'org' from users where exists (select 1 from unnest(string_to_array(coalesce(role, ''), ',')) as r where btrim(r, chr(32) || chr(9) || chr(10) || chr(13) || chr(12) || chr(11)) = 'admin')
 						union all select distinct m.user_id, 'team' from team_members m join teams t on t.id = m.team_id
 							where m.role = 'admin' and t.archived_at is null;
 				end if;

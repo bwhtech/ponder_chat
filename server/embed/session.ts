@@ -79,15 +79,14 @@ export function cookieValue(header: string | undefined, name: string) {
 	return undefined;
 }
 
-export type EmbedAuthzInvalidation = {
-	readonly all?: boolean;
-	readonly sessionId?: string;
-	readonly userId?: string;
-	readonly workspaceId?: string;
-	readonly dashboardId?: string;
-	readonly sharedConnectorId?: string;
-	readonly connectionId?: string;
-};
+export type EmbedAuthzInvalidation =
+	| { readonly kind: "all" }
+	| { readonly kind: "session"; readonly sessionId: string; readonly userId?: string }
+	| { readonly kind: "user"; readonly userId: string }
+	| { readonly kind: "workspace"; readonly workspaceId: string; readonly userId?: string }
+	| { readonly kind: "dashboard"; readonly dashboardId: string }
+	| { readonly kind: "connector"; readonly sharedConnectorId: string; readonly workspaceId?: string; readonly userId?: string }
+	| { readonly kind: "connection"; readonly connectionId: string };
 
 export type CachedEmbedAuthz = {
 	readonly sessionId: string;
@@ -108,28 +107,32 @@ export function embedAuthzKey(session: Omit<EmbedSession, "parentOrigin">): stri
 	return `${session.sessionId}\0${session.dashboardId}\0${session.userId}\0${session.workspaceId}\0${session.sharedConnectorId}\0${session.frappeOrigin}`;
 }
 
-/** Whether a cached or in-flight embed session matches an invalidation filter (AND across provided fields). */
+/** Whether a cached or in-flight embed session matches an invalidation filter. */
 export function matchesAuthzInvalidation(
 	target: Pick<EmbedSession, "sessionId" | "dashboardId" | "userId" | "workspaceId" | "sharedConnectorId"> & { readonly connectionId?: string },
 	filter: EmbedAuthzInvalidation,
 ): boolean {
-	if (filter.all) return true;
-	const hasField =
-		filter.sessionId !== undefined ||
-		filter.userId !== undefined ||
-		filter.workspaceId !== undefined ||
-		filter.dashboardId !== undefined ||
-		filter.sharedConnectorId !== undefined ||
-		filter.connectionId !== undefined;
-	if (!hasField) return false;
-	if (filter.sessionId !== undefined && target.sessionId !== filter.sessionId) return false;
-	if (filter.userId !== undefined && target.userId !== filter.userId) return false;
-	if (filter.workspaceId !== undefined && target.workspaceId !== filter.workspaceId) return false;
-	if (filter.dashboardId !== undefined && target.dashboardId !== filter.dashboardId) return false;
-	if (filter.sharedConnectorId !== undefined && target.sharedConnectorId !== filter.sharedConnectorId) return false;
-	// In-flight lookups do not know connectionId yet: evict conservatively when a connectionId is invalidated.
-	if (filter.connectionId !== undefined && target.connectionId !== undefined && target.connectionId !== filter.connectionId) return false;
-	return true;
+	switch (filter.kind) {
+		case "all":
+			return true;
+		case "session":
+			return target.sessionId === filter.sessionId && (filter.userId === undefined || target.userId === filter.userId);
+		case "user":
+			return target.userId === filter.userId;
+		case "workspace":
+			return target.workspaceId === filter.workspaceId && (filter.userId === undefined || target.userId === filter.userId);
+		case "dashboard":
+			return target.dashboardId === filter.dashboardId;
+		case "connector":
+			return (
+				target.sharedConnectorId === filter.sharedConnectorId &&
+				(filter.workspaceId === undefined || target.workspaceId === filter.workspaceId) &&
+				(filter.userId === undefined || target.userId === filter.userId)
+			);
+		case "connection":
+			// In-flight lookups do not know connectionId yet: evict conservatively when a connectionId is invalidated.
+			return target.connectionId === undefined || target.connectionId === filter.connectionId;
+	}
 }
 
 /** Short-lived, invalidating in-process cache of verified Dashboard embed authorizations. */
@@ -161,7 +164,7 @@ export class EmbedAuthzCache {
 
 	invalidate(filter: EmbedAuthzInvalidation) {
 		this.epoch++;
-		if (filter.all) {
+		if (filter.kind === "all") {
 			this.entries.clear();
 			return;
 		}

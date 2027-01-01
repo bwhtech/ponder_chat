@@ -78,7 +78,7 @@ function devServer() {
 		host: "127.0.0.1",
 		allowedHosts: hosts.filter(Boolean),
 		// Patterns, not prefixes: the prefix "/api" also took web/api.ts (/api.ts), and the page stayed blank.
-		proxy: Object.fromEntries(["^/api/", "^/health$", "^/oauth/"].map((path) => [path, { target: api, changeOrigin: false }])),
+		proxy: Object.fromEntries(["^/api/", "^/health$", "^/oauth/", "^/\\.well-known/", "^/mcp$"].map((path) => [path, { target: api, changeOrigin: false }])),
 	};
 }
 

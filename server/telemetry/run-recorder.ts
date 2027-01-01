@@ -27,8 +27,11 @@ const TEXT_OPERATIONS = new Set(["ai.streamText", "ai.generateText"]);
  */
 export class RunRecorder implements Telemetry {
 	private runs = new Map<string, RunState>();
+	private readonly save: (run: RunRow) => Promise<void>;
 
-	constructor(private readonly save: (run: RunRow) => Promise<void>) {}
+	constructor(save: (run: RunRow) => Promise<void>) {
+		this.save = save;
+	}
 
 	// The run whose tool is executing, so a subagent call inside a tool links to its parent.
 	private parentRun = new AsyncLocalStorage<string>();
@@ -54,12 +57,7 @@ export class RunRecorder implements Telemetry {
 		this.runs.get(event.callId)?.steps.push(event);
 	}
 
-	onToolExecutionEnd(event: {
-		callId: string;
-		toolExecutionMs: number;
-		toolCall: { toolCallId: string; toolName: string };
-		toolOutput: { type: string };
-	}) {
+	onToolExecutionEnd(event: { callId: string; toolExecutionMs: number; toolCall: { toolCallId: string; toolName: string }; toolOutput: { type: string } }) {
 		const { toolCallId, toolName } = event.toolCall;
 		const ok = event.toolOutput.type === "tool-result";
 		this.runs.get(event.callId)?.toolRuns.set(toolCallId, { name: toolName, ok, ms: Math.round(event.toolExecutionMs) });

@@ -80,10 +80,15 @@ export function addFrappe(app: Express, verify: Verify) {
 		res.json({ ok: true, user: grant.user, site: req.headers.host ?? "", path });
 	});
 
-	app.get("/login", (_req, res) => void res.type("html").send(`<!doctype html><html><head><title>Login</title></head><body><h1>Login to Frappe</h1></body></html>`));
+	app.get("/login", (_req, res) => {
+		res.type("html").send(`<!doctype html><html><head><title>Login</title></head><body><h1>Login to Frappe</h1></body></html>`);
+	});
 
 	app.get(["/insights{/*rest}", "/desk{/*rest}"], (req, res) => {
-		if (!grantOf(req)) return void res.redirect(302, `/login?redirect-to=${encodeURIComponent(req.originalUrl)}`);
+		if (!grantOf(req)) {
+			res.redirect(302, `/login?redirect-to=${encodeURIComponent(req.originalUrl)}`);
+			return;
+		}
 		res.set("X-Frame-Options", "SAMEORIGIN");
 		res.append("Set-Cookie", GUEST_COOKIES);
 		res.type("html").send(page(req.path));

@@ -29,7 +29,7 @@ function storeMarks(key: string, value: Mark[]) {
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
 import type { CitedPage } from "../side-panel/panel";
-import { fetchQuoteMarks, sourcePageImage } from "./documents";
+import { fetchQuoteMarks, sourcePageError, sourcePageImage } from "./documents";
 
 /**
  * A page that an answer from the workspace's Sources cites, in the side panel: the page as a
@@ -45,7 +45,7 @@ import { fetchQuoteMarks, sourcePageImage } from "./documents";
 const props = defineProps<{ page: CitedPage }>();
 
 const marks = ref<Mark[]>([]);
-const failed = ref(false);
+const error = ref<string | null>(null);
 const loaded = ref(false);
 const sheet = ref<HTMLElement | null>(null);
 
@@ -66,7 +66,7 @@ watch(
 	() => props.page,
 	async (page) => {
 		marks.value = [];
-		failed.value = false;
+		error.value = null;
 		loaded.value = false;
 		const found = await Promise.all(page.quotes.map((quote) => loadQuoteMarks(page, quote)));
 		// Another citation opened meanwhile.
@@ -82,6 +82,13 @@ function onLoad() {
 	revealFirstMark();
 }
 
+async function onError() {
+	const page = props.page;
+	error.value = "This page can't be shown.";
+	const reason = await sourcePageError(page.workspaceId, page.sourceId, page.page);
+	if (page === props.page) error.value = reason;
+}
+
 /** Once both the picture (its height) and the marks are in. */
 async function revealFirstMark() {
 	if (!loaded.value || !marks.value.length) return;
@@ -94,14 +101,14 @@ async function revealFirstMark() {
 
 <template>
 	<div class="flex min-h-full flex-col items-center gap-3 p-4 sm:p-6" data-slot="source-page">
-		<p v-if="failed" class="py-10 text-p-sm text-ink-gray-6">This page can't be shown. The document may have been removed.</p>
+		<p v-if="error" class="py-10 text-p-sm text-ink-gray-6">{{ error }}</p>
 		<div v-else ref="sheet" class="relative w-full max-w-3xl overflow-hidden rounded-4 bg-surface-white shadow-sm">
 			<img
 				:src="sourcePageImage(page.workspaceId, page.sourceId, page.page)"
 				:alt="`Page ${page.page} of ${page.sourceName}`"
 				class="block w-full"
 				@load="onLoad"
-				@error="failed = true"
+				@error="onError"
 			/>
 			<span
 				v-for="(mark, index) in marks"

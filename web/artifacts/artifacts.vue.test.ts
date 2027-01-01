@@ -83,8 +83,11 @@ describe("PresentMode", () => {
 			return Promise.resolve();
 		});
 		Object.defineProperty(document, "exitFullscreen", { configurable: true, value: exitFullscreen });
+		const setFullscreen = (el: Element) => {
+			fullscreen = el;
+		};
 		requestFullscreen = vi.fn(function (this: Element) {
-			fullscreen = this;
+			setFullscreen(this);
 			return Promise.resolve();
 		});
 		Object.defineProperty(HTMLElement.prototype, "requestFullscreen", { configurable: true, value: requestFullscreen });

@@ -1,4 +1,4 @@
-import type { SignedIn } from "./auth/Auth.ts";
+import type { SignedIn } from "./auth/oauth-types.ts";
 
 /**
  * Sign-in is Better Auth, in auth/Auth.ts. This is the type of the Hono apps behind the

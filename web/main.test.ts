@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-	mount: vi.fn((_selector: string) => undefined),
-	createApp: vi.fn((_root: unknown) => ({ mount: mocks.mount })),
-	loadLogos: vi.fn(() => Promise.resolve()),
-	App: { name: "App" },
-}));
+const mocks = vi.hoisted(() => {
+	const app = { use: () => app, mount: vi.fn((_selector: string) => undefined) };
+	return {
+		app,
+		createApp: vi.fn((_root: unknown) => app),
+		loadLogos: vi.fn(() => Promise.resolve()),
+		App: { name: "App" },
+	};
+});
 vi.mock("vue", async (importOriginal) => ({ ...(await importOriginal<typeof import("vue")>()), createApp: mocks.createApp }));
 vi.mock("./App.vue", () => ({ default: mocks.App }));
 vi.mock("./brand", () => ({ loadLogos: mocks.loadLogos }));
@@ -22,6 +25,6 @@ describe("main", () => {
 		expect(document.body.childElementCount).toBe(before);
 		expect(mocks.loadLogos).toHaveBeenCalled();
 		expect(mocks.createApp).toHaveBeenCalledWith(mocks.App);
-		expect(mocks.mount).toHaveBeenCalledWith("#app");
+		expect(mocks.app.mount).toHaveBeenCalledWith("#app");
 	});
 });

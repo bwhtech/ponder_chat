@@ -195,6 +195,8 @@ export type FinishSignIn = {
 
 type SignInError = ConnectorProblem | ConnectorFailed | NeedsSignIn | SqlError | UnreadableSecret;
 
+export type RefreshConnection = Pick<Connection, "id" | "url" | "auth" | "sharedConnectorId">;
+
 export class ConnectorOAuth extends Context.Service<
 	ConnectorOAuth,
 	{
@@ -218,7 +220,7 @@ export class ConnectorOAuth extends Context.Service<
 		 * connection one time at a time: two tool calls at once must not both use a refresh token
 		 * that the server rotates. (One process runs Ponder, so a lock in memory is enough.)
 		 */
-		readonly freshCredentials: (connection: Connection, credentials: Credentials) => Effect.Effect<Credentials, NeedsSignIn | ConnectorProblem | ConnectorFailed>;
+		readonly freshCredentials: (connection: RefreshConnection, credentials: Credentials) => Effect.Effect<Credentials, NeedsSignIn | ConnectorProblem | ConnectorFailed>;
 	}
 >()("ponder/mcp/ConnectorOAuth") {}
 
@@ -323,14 +325,14 @@ const make = Effect.gen(function* () {
 	// call that stops waiting does not stop the refresh that another call waits for too.
 	const refreshing = yield* FiberMap.make<string, Credentials, NeedsSignIn | ConnectorProblem | ConnectorFailed>();
 
-	const refresh = Effect.fn("ConnectorOAuth.refresh")(function* (connection: Connection, credentials: Credentials) {
+	const refresh = Effect.fn("ConnectorOAuth.refresh")(function* (connection: RefreshConnection, credentials: Credentials) {
 		const provider = background(connection, credentials);
 		const result = yield* authorize("refresh", provider, { serverUrl: connection.url });
 		if (result !== "AUTHORIZED" || !provider.credentials.tokens?.access_token) return yield* new NeedsSignIn();
 		return provider.credentials;
 	});
 
-	const freshCredentials = Effect.fn("ConnectorOAuth.freshCredentials")(function* (connection: Connection, credentials: Credentials) {
+	const freshCredentials = Effect.fn("ConnectorOAuth.freshCredentials")(function* (connection: RefreshConnection, credentials: Credentials) {
 		if (connection.auth !== "oauth") return credentials;
 		if (!credentials.tokens?.access_token) return yield* new NeedsSignIn();
 		const expiresAt = tokenExpiry(credentials);

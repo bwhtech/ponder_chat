@@ -26,8 +26,7 @@ const layer = Files.layer.pipe(
 );
 
 const owner = () => `files-test-${randomUUID()}`;
-const refusal = (effect: Effect.Effect<unknown, Files.FileRefused | unknown>) =>
-	Effect.flip(effect).pipe(Effect.map((error) => (error instanceof Files.FileRefused ? error.reason : "other")));
+const refusal = (effect: Effect.Effect<unknown, unknown>) => Effect.flip(effect).pipe(Effect.map((error) => (error instanceof Files.FileRefused ? error.reason : "other")));
 
 describe.skipIf(!url)("Files", () => {
 	it.layer(layer, { excludeTestServices: true })((it) => {

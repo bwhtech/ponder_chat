@@ -2,10 +2,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Semaphore from "effect/Semaphore";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Files from "../files.ts";
 import type { ObjectStoreError } from "../files/ObjectStore.ts";
+import { makeKeyedLock } from "../runtime/keyed-lock.ts";
 import * as Tracing from "../tracing/Tracing.ts";
 import * as Sandbox from "./pyodide.ts";
 import type { SandboxFile } from "./pyodide.ts";
@@ -51,7 +51,7 @@ const make = Effect.gen(function* () {
 	const files = yield* Files.Files;
 	const sandbox = yield* Sandbox.Sandbox;
 	const states = yield* PythonState.PythonState;
-	const turns = yield* threadTurns;
+	const turns = makeKeyedLock();
 
 	// The run's time, its wait for a slot (pyodide.ts) and how it ended, never the code or what it printed.
 	const runInSandbox = Effect.fn("python.run")(function* (code: string, inputs: SandboxFile[], { threadId, owner }: Context_) {
@@ -113,31 +113,6 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(RunPython, make);
-
-/**
- * One turn at a time for each thread, in the order asked. A thread's lock is dropped
- * when nobody holds it or waits for it, so the map holds only threads with a run.
- */
-const threadTurns = Effect.sync(() => {
-	const locks = new Map<string, { lock: Semaphore.Semaphore; users: number }>();
-	const acquire = (threadId: string) =>
-		Effect.sync(() => {
-			const entry = locks.get(threadId) ?? { lock: Semaphore.makeUnsafe(1), users: 0 };
-			entry.users++;
-			locks.set(threadId, entry);
-			return entry;
-		});
-	const release = (threadId: string, entry: { users: number }) =>
-		Effect.sync(() => {
-			if (--entry.users === 0) locks.delete(threadId);
-		});
-	return <A, E, R>(threadId: string, turn: Effect.Effect<A, E, R>) =>
-		Effect.acquireUseRelease(
-			acquire(threadId),
-			(entry) => entry.lock.withPermit(turn),
-			(entry) => release(threadId, entry),
-		);
-});
 
 function cut(text: string) {
 	return text.length > MAX_MODEL_CHARS ? `${text.slice(0, MAX_MODEL_CHARS)}\n[cut: ${text.length - MAX_MODEL_CHARS} more characters]` : text;

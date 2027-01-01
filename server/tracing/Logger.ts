@@ -27,7 +27,9 @@ export const logger = Logger.make(({ logLevel, message, cause }) => {
 		case "Debug":
 		case "Trace":
 			return console.debug(...parts);
-		default:
+		case "All":
+		case "Info":
+		case "None":
 			return console.log(...parts);
 	}
 });

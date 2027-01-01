@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import { e2e } from "../env.ts";
 import { chat, expect, jsonOf, test } from "../fixtures.ts";
 import { addChats, createWorkspace, newPerson, share, pdfFile, uploadReady, workspacePage as ws } from "../workspaces.ts";

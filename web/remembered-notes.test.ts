@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("./memory", () => mocks);
 
-const { MEMORY_LABELS, canUndo, clearRememberedNotesCache, useRememberedNotes } = await import("./remembered-notes");
+const { MEMORY_LABELS, canUndo, clearRememberedNotesCache, invalidateRememberedNotes, prefetchRememberedNotes, useRememberedNotes } = await import("./remembered-notes");
 
 const op = (status: MemoryOperation["status"], op: MemoryOperation["op"] = "add"): MemoryOperation => ({ op, memoryId: "m", reason: "r", status });
 function save(id: number, messageId: string | null, operations: MemoryOperation[], fields: Partial<MemorySave> = {}): MemorySave {
@@ -74,6 +74,89 @@ describe("useRememberedNotes", () => {
 		await second.load();
 		expect(mocks.fetchThreadSaves).toHaveBeenCalledTimes(1);
 		expect(second.byMessage.value.get("a")?.map(({ save }) => save.id)).toEqual([1]);
+	});
+
+	describe("with other reads on their way", () => {
+		const old = [save(1, "a", [op("applied")])];
+		const newest = [save(2, "b", [op("applied")]), ...old];
+
+		/** Holds each request until the test answers it, by whether it waits for the running save. */
+		function holdRequests() {
+			const waiting = Promise.withResolvers<MemorySave[]>();
+			const plain = Promise.withResolvers<MemorySave[]>();
+			mocks.fetchThreadSaves.mockImplementation((_threadId, { wait }) => (wait === true ? waiting.promise : plain.promise));
+			return { waiting, plain };
+		}
+		const requested = (wait: boolean) => vi.waitFor(() => expect(mocks.fetchThreadSaves).toHaveBeenCalledWith("t1", { wait }));
+		/** What a chat opened now shows. */
+		async function reopened() {
+			const notes = useRememberedNotes("t1");
+			await notes.load();
+			return [...notes.byMessage.value.keys()].sort();
+		}
+
+		afterEach(() => {
+			mocks.fetchThreadSaves.mockImplementation(() => Promise.resolve([]));
+		});
+
+		it("shows and keeps the finished reply's save when the thread is invalidated meanwhile", async () => {
+			const { waiting, plain } = holdRequests();
+			plain.resolve([]);
+			const notes = useRememberedNotes("t1");
+			const loading = notes.load({ wait: true });
+			invalidateRememberedNotes("t1");
+			await requested(true);
+			invalidateRememberedNotes("t1");
+			waiting.resolve(newest);
+			await loading;
+			expect([...notes.byMessage.value.keys()].sort()).toEqual(["a", "b"]);
+			expect(await reopened()).toEqual(["a", "b"]);
+		});
+
+		it("waits for the save even when a prefetch that does not is on its way, and keeps the newer answer", async () => {
+			const { waiting, plain } = holdRequests();
+			prefetchRememberedNotes("t1");
+			await requested(false);
+			const notes = useRememberedNotes("t1");
+			const loading = notes.load({ wait: true });
+			await requested(true);
+			waiting.resolve(newest);
+			await loading;
+			plain.resolve(old);
+			await plain.promise;
+			expect([...notes.byMessage.value.keys()].sort()).toEqual(["a", "b"]);
+			expect(await reopened()).toEqual(["a", "b"]);
+		});
+
+		it("gives a first load the newer answer when its own read is dropped", async () => {
+			const { waiting } = holdRequests();
+			const notes = useRememberedNotes("t1");
+			const first = notes.load();
+			await requested(false);
+			const loading = notes.load({ wait: true });
+			waiting.resolve(newest);
+			await Promise.all([first, loading]);
+			expect([...notes.byMessage.value.keys()].sort()).toEqual(["a", "b"]);
+		});
+
+		it("does not fill a cleared cache from a request that started before", async () => {
+			const { waiting, plain } = holdRequests();
+			plain.resolve([]);
+			const loading = useRememberedNotes("t1").load({ wait: true });
+			await requested(true);
+			clearRememberedNotesCache();
+			waiting.resolve(newest);
+			await loading;
+			expect(await reopened()).toEqual([]);
+		});
+
+		it("does not read again for a load that a clear cancelled", async () => {
+			holdRequests();
+			const loading = useRememberedNotes("t1").load();
+			await requested(false);
+			clearRememberedNotesCache();
+			await expect(loading).rejects.toThrow("CancelledError");
+		});
 	});
 
 	it("labels each operation", () => {

@@ -77,6 +77,21 @@ export function sourcePageImage(workspaceId: string, sourceId: string, page: num
 	return `/api/workspaces/${encodeURIComponent(workspaceId)}/sources/${encodeURIComponent(sourceId)}/pages/${page}/image`;
 }
 
+/** Why that picture did not load, in words. An `<img>` error has no status, so this asks the route again. */
+export async function sourcePageError(workspaceId: string, sourceId: string, page: number) {
+	try {
+		await unwrap(
+			client.api.workspaces[":id"].sources[":source"].pages[":page"].image.$get({
+				param: { id: encodeURIComponent(workspaceId), source: encodeURIComponent(sourceId), page: String(page) },
+			}),
+			"This page can't be shown.",
+		);
+	} catch (error) {
+		if (error instanceof ApiError) return error.status === 404 ? "This page can't be shown. The document may have been removed." : error.message;
+	}
+	return "This page can't be shown.";
+}
+
 /** Where a quote stands on that page: rectangles, as shares of the page's width and height. None when it is not found there. */
 export async function fetchQuoteMarks(workspaceId: string, sourceId: string, page: number, quote: string): Promise<{ x: number; y: number; w: number; h: number }[]> {
 	if (!quote.trim()) return [];

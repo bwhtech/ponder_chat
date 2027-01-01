@@ -1,10 +1,13 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
-import { betterAuth } from "better-auth";
-import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
+import { betterAuth, type BetterAuthPlugin } from "better-auth";
+import { APIError, createAuthEndpoint, createAuthMiddleware, isAPIError, sensitiveSessionMiddleware } from "better-auth/api";
+import { deleteSessionCookie } from "better-auth/cookies";
 import { getMigrations } from "better-auth/db/migration";
 import { admin } from "better-auth/plugins/admin";
+import { defaultRoles } from "better-auth/plugins/admin/access";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink } from "better-auth/plugins/magic-link";
+import { z } from "zod";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -19,16 +22,34 @@ import * as Scope from "effect/Scope";
 import type { SqlError } from "effect/sql/SqlError";
 import { Pool } from "pg";
 import * as AdminEvents from "../admin/AdminEvents.ts";
+import * as Branding from "../branding/Branding.ts";
 import * as PonderConfig from "../config.ts";
 import * as Mailer from "../email/Mailer.ts";
 import { isLocalHost } from "../hosts.ts";
+import { roleFrom } from "../people/Accounts.ts";
 import * as Invites from "../people/Invites.ts";
 import { joinInvitedTeams } from "../teams/joins.ts";
 import { joinInvitedWorkspaces } from "../workspaces/invites.ts";
 import * as AdminAuthEvents from "./AdminAuthEvents.ts";
+import { installAdminModerationTriggers, revokeUserSessionsInDb } from "./admin-users.ts";
 import { emailOf, MICROSOFT, refusal, type MicrosoftProvider } from "./microsoft.ts";
+import {
+	DISABLED_OAUTH_PATHS,
+	inspectOAuthQuery,
+	isOAuthPath,
+	listUserConsents,
+	mcpAuthPlugins,
+	protectedResourceMetadataResponse,
+	revokeAllUserOAuthTokens,
+	revokeUserConsent,
+	rewriteWellKnownRequest,
+	verifyMcpRequest,
+} from "./oauth-mcp.ts";
+import type { InspectedOAuthQuery, OAuthConsentSummary, VerifyMcpResult } from "./oauth-types.ts";
 import { SessionCache, sessionKey } from "./session-cache.ts";
 import * as SignInProviders from "./SignInProviders.ts";
+
+export type { InspectedOAuthQuery, OAuthConsentSummary, SignedIn, VerifiedMcpToken, VerifyMcpResult } from "./oauth-types.ts";
 
 /**
  * Sign-in: Better Auth with no passwords. One email holds a link and a 6-digit code, and
@@ -72,8 +93,6 @@ export class AuthRefused extends Schema.TaggedError<AuthRefused>()("AuthRefused"
 }
 
 const SIGN_IN_EXPIRES_IN = 15 * 60;
-const NOT_INVITED = "This email is not invited to Ponder Chat.";
-const LINKED_TO_ANOTHER = "This Ponder account is linked to another Microsoft account.";
 /**
  * Where a sign-in with Microsoft that failed before Better Auth read its state goes: the sign-in
  * page, which shows a fixed sentence for the error's code (web/SignIn.vue). The same address
@@ -82,7 +101,8 @@ const LINKED_TO_ANOTHER = "This Ponder account is linked to another Microsoft ac
 const MICROSOFT_FAILED = "/?sign-in=failed&with=microsoft";
 
 /** What an auth invalidation listener receives when a session or user changes. */
-export type AuthInvalidation = { readonly all?: boolean; readonly userId?: string; readonly sessionId?: string };
+export type AuthInvalidation =
+	{ readonly kind: "all" } | { readonly kind: "user"; readonly userId: string } | { readonly kind: "session"; readonly sessionId: string; readonly userId?: string };
 
 /** What Better Auth calls back, run on the runtime's services. */
 type Callbacks = {
@@ -90,6 +110,10 @@ type Callbacks = {
 	readonly applyInvite: (user: { id: string; email: string }) => Promise<void>;
 	/** Whether the person has an account of this provider linked already. */
 	readonly hasProviderAccount: (userId: string, providerId: string) => Promise<boolean>;
+	/** Atomically deletes all sessions and revokes all OAuth grants for a user in one Postgres transaction. */
+	readonly revokeUserSessionsAtomic: (userId: string) => Promise<readonly string[]>;
+	/** Live white-label app name for auth error messages. */
+	readonly getAppName: () => Promise<string>;
 	/** Whether Microsoft's settings of `revision` are the ones saved now (SignInProviders.isSaved). */
 	readonly isSavedMicrosoft: (revision: number) => Promise<boolean>;
 	/** Notes that the person signed in with Microsoft, on the settings of `revision` (SignInProviders.signedIn). */
@@ -126,11 +150,15 @@ const ADMIN_USER_PATHS = new Set(["/admin/ban-user", "/admin/unban-user", "/admi
 /** Self-service mutations affecting the currently signed-in user. */
 const SELF_USER_PATHS = new Set(["/revoke-sessions", "/revoke-other-sessions", "/revoke-session", "/update-user", "/delete-user"]);
 
-function build(pool: Pool, hosts: ReadonlyArray<string>, secret: string | undefined, providers: Providers, run: Callbacks) {
+/** Null-prototype role map so inherited Object.prototype keys (e.g. "toString") never pass Better Auth's role check. */
+const ADMIN_ROLES = { ...defaultRoles };
+Object.setPrototypeOf(ADMIN_ROLES, null);
+
+function build(pool: Pool, hosts: ReadonlyArray<string>, secret: string | undefined, appName: string, providers: Providers, run: Callbacks) {
 	const microsoft = Option.getOrUndefined(providers.microsoft);
 	const revokedTargets = new WeakMap<object, { id: string; userId: string } | null>();
 	const auth = betterAuth({
-		appName: "Ponder Chat",
+		appName,
 		secret,
 		database: pool,
 		baseURL: { allowedHosts: [...hosts] },
@@ -210,7 +238,9 @@ function build(pool: Pool, hosts: ReadonlyArray<string>, secret: string | undefi
 					before: async (user, ctx) => {
 						// Set to "everyone", Microsoft sign-in needs no invite: the tenant and the domains are checked (validateUserInfo).
 						if (microsoft?.signUps === "everyone" && callbackProvider(ctx) === MICROSOFT) return;
-						if (!(await run.isAllowed(user.email))) throw new APIError("FORBIDDEN", { code: "NOT_INVITED", message: NOT_INVITED });
+						if (!(await run.isAllowed(user.email))) {
+							throw new APIError("FORBIDDEN", { code: "NOT_INVITED", message: `This email is not invited to ${await run.getAppName()}.` });
+						}
 					},
 					after: async (user) => run.applyInvite(user),
 				},
@@ -243,8 +273,12 @@ function build(pool: Pool, hosts: ReadonlyArray<string>, secret: string | undefi
 							throw new APIError("CONFLICT", { code: "SETTINGS_CHANGED", message: "The sign-in settings changed. Try again." });
 						// One Microsoft account for a Ponder account. A second one that shows the same email is not
 						// the person who signed in first, however the email checks out (frappe/frappe#42500).
-						if (await run.hasProviderAccount(account.userId, account.providerId))
-							throw new APIError("FORBIDDEN", { code: "LINKED_TO_ANOTHER_ACCOUNT", message: LINKED_TO_ANOTHER });
+						if (await run.hasProviderAccount(account.userId, account.providerId)) {
+							throw new APIError("FORBIDDEN", {
+								code: "LINKED_TO_ANOTHER_ACCOUNT",
+								message: `This ${await run.getAppName()} account is linked to another Microsoft account.`,
+							});
+						}
 						return { data: { ...account, accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null, scope: null } };
 					},
 				},
@@ -263,6 +297,12 @@ function build(pool: Pool, hosts: ReadonlyArray<string>, secret: string | undefi
 				if (ctx.path === "/admin/revoke-user-session") {
 					const token = bodyString(ctx.body, "sessionToken");
 					revokedTargets.set(ctx.context, token ? await run.lookupSessionByToken(token) : null);
+				}
+				if (ctx.path === "/admin/update-user" && hasDisallowedUserUpdateField(ctx.body)) {
+					throw new APIError("BAD_REQUEST", {
+						code: "FORBIDDEN_FIELD",
+						message: "Only profile fields may be updated here; use dedicated endpoints for role and ban changes.",
+					});
 				}
 				await run.beforeCall(ctx);
 			}),
@@ -301,6 +341,10 @@ function build(pool: Pool, hosts: ReadonlyArray<string>, secret: string | undefi
 			"/refresh-token",
 			"/get-access-token",
 			"/account-info",
+			// Disabled when pairing jwt() + oauthProvider() so standalone session->JWT minting stays off.
+			"/token",
+			// Unused Better Auth OAuth CRUD/mutation endpoints stay off; /api/oauth/* owns consent review & revocation.
+			...DISABLED_OAUTH_PATHS,
 			...(providers.email ? [] : EMAIL_SIGN_IN_PATHS),
 		],
 		plugins: [
@@ -321,7 +365,9 @@ function build(pool: Pool, hosts: ReadonlyArray<string>, secret: string | undefi
 					await run.send(Mailer.signInEmail(email, otp));
 				},
 			}),
-			admin({ bannedUserMessage: "This account is blocked. Ask the person who invited you." }),
+			admin({ roles: ADMIN_ROLES, bannedUserMessage: "This account is blocked. Ask the person who invited you." }),
+			atomicRevokeSessionsPlugin(run),
+			...mcpAuthPlugins(hosts),
 		],
 	});
 
@@ -341,7 +387,6 @@ type BetterAuth = ReturnType<typeof build>;
 export type AuthApi = BetterAuth["api"];
 /** A signed-in person's session and user, as Better Auth's getSession gives them. */
 export type Session = NonNullable<Awaited<ReturnType<AuthApi["getSession"]>>>;
-export type SignedIn = BetterAuth["$Infer"]["Session"]["user"];
 
 export class Auth extends Context.Service<
 	Auth,
@@ -359,6 +404,22 @@ export class Auth extends Context.Service<
 		readonly getSession: (headers: Headers) => Effect.Effect<Option.Option<Session>>;
 		/** Calls one of Better Auth's endpoints. A refusal (its APIError) is AuthRefused; anything else is a defect. */
 		readonly call: <A>(endpoint: (api: AuthApi) => Promise<A>) => Effect.Effect<A, AuthRefused>;
+		/** Serves /.well-known/oauth-protected-resource*, /.well-known/oauth-authorization-server*, and openid-configuration. */
+		readonly oauthMetadata: (request: Request) => Effect.Effect<Response>;
+		/** Verifies an incoming MCP OAuth 2.1 Bearer/DPoP access token and confirms active consent. */
+		readonly verifyMcpRequest: (request: Request, requiredScopes?: readonly string[]) => Effect.Effect<VerifyMcpResult>;
+		/** Validates a signed OAuth query from /consent and loads its client metadata. */
+		readonly inspectOAuthQuery: (oauthQuery: string) => Effect.Effect<Option.Option<InspectedOAuthQuery>>;
+		/** Lists the user's connected OAuth apps. */
+		readonly listOAuthConsents: (userId: string) => Effect.Effect<OAuthConsentSummary[]>;
+		/** Revokes a connected OAuth app consent and all its issued tokens. */
+		readonly revokeOAuthConsent: (userId: string, consentId: string) => Effect.Effect<boolean>;
+		/** Revokes all OAuth tokens and consents for a user (used on ban and forced sign-out). */
+		readonly revokeUserOAuthTokens: (userId: string) => Effect.Effect<void>;
+		/** Evicts one cached session and notifies invalidation listeners (back-channel logout). */
+		readonly forgetSession: (sessionId: string, userId?: string) => Effect.Effect<void>;
+		/** Evicts cached sessions for a user and notifies invalidation listeners. */
+		readonly forgetUser: (userId: string) => Effect.Effect<void>;
 		/** Subscribes to targeted session/user invalidations (sign-out, revoke, ban, user change, provider reload). */
 		readonly onInvalidate?: (listener: (event: AuthInvalidation) => void) => () => void;
 	}
@@ -367,6 +428,7 @@ export class Auth extends Context.Service<
 const make = Effect.gen(function* () {
 	const config = yield* PonderConfig.PonderConfig;
 	const sql = yield* PgClient.PgClient;
+	const branding = yield* Branding.Branding;
 	const invites = yield* Invites.Invites;
 	const signInProviders = yield* SignInProviders.SignInProviders;
 	const mailer = yield* Mailer.Mailer;
@@ -385,7 +447,7 @@ const make = Effect.gen(function* () {
 
 	const forgetAllSessions = () => {
 		sessions.clear();
-		emitInvalidation({ all: true });
+		emitInvalidation({ kind: "all" });
 	};
 
 	const callbacks: Callbacks = {
@@ -395,6 +457,8 @@ const make = Effect.gen(function* () {
 			run(invites.applyInvite(user).pipe(Effect.andThen(joinInvitedTeams(sql, adminEvents, user)), Effect.andThen(joinInvitedWorkspaces(sql, adminEvents, user)))),
 		hasProviderAccount: (userId, providerId) =>
 			run(Effect.map(sql`select 1 from accounts where "userId" = ${userId} and "providerId" = ${providerId} limit 1`, (rows) => rows.length > 0)),
+		revokeUserSessionsAtomic: (userId) => run(revokeUserSessionsInDb(sql, userId).pipe(Effect.map((found) => Option.getOrElse(found, (): readonly string[] => [])))),
+		getAppName: () => run(branding.appName),
 		isSavedMicrosoft: (revision) => run(signInProviders.isSaved(revision)),
 		signedInWithMicrosoft: (userId, revision) => run(signInProviders.signedIn(userId, revision)),
 		lookupSessionByToken: (token) =>
@@ -404,15 +468,15 @@ const make = Effect.gen(function* () {
 		forgetCookie: (key, notify = false) => {
 			const identity = notify ? sessions.identityOf(key) : undefined;
 			sessions.evictKey(key);
-			if (identity?.sessionId) emitInvalidation({ sessionId: identity.sessionId, userId: identity.userId });
+			if (identity?.sessionId) emitInvalidation({ kind: "session", sessionId: identity.sessionId, userId: identity.userId });
 		},
 		forgetSession: (sessionId, userId) => {
 			sessions.evictSession(sessionId);
-			emitInvalidation({ sessionId, ...(userId !== undefined && { userId }) });
+			emitInvalidation({ kind: "session", sessionId, ...(userId !== undefined && { userId }) });
 		},
 		forgetUser: (userId) => {
 			sessions.evictUser(userId);
-			emitInvalidation({ userId });
+			emitInvalidation({ kind: "user", userId });
 		},
 		forgetAllSessions,
 		send: (email) => run(mailer.send(email)),
@@ -435,9 +499,10 @@ const make = Effect.gen(function* () {
 		// Without the database, Better Auth answers nothing either: a defect, as its own failed query is.
 		const active = yield* Effect.orDie(signInProviders.active);
 		const connections = yield* pool;
+		const appName = yield* Effect.orDie(branding.appName);
 		const { auth, reloaded } = yield* Ref.modify(made, (now) => {
 			if (Option.isSome(now) && now.value.version === active.version) return [{ auth: now.value.auth, reloaded: false }, now];
-			const next = build(connections, config.hosts, secret, { microsoft: active.microsoft, authority, email: active.email }, callbacks);
+			const next = build(connections, config.hosts, secret, appName, { microsoft: active.microsoft, authority, email: active.email }, callbacks);
 			return [{ auth: next, reloaded: Option.isSome(now) }, Option.some({ version: active.version, auth: next })];
 		});
 		if (reloaded) forgetAllSessions();
@@ -458,6 +523,7 @@ const make = Effect.gen(function* () {
 		// sign-ins at the same moment both pass that check, and these stop the second.
 		yield* sql`create unique index if not exists accounts_provider_account on accounts ("providerId", "accountId")`;
 		yield* sql`create unique index if not exists accounts_user_provider on accounts ("userId", "providerId")`;
+		yield* installAdminModerationTriggers(sql);
 	});
 
 	const handler = (request: Request) => Effect.flatMap(instance, (auth) => Effect.promise(() => auth.handler(request)));
@@ -480,9 +546,59 @@ const make = Effect.gen(function* () {
 	const call = <A>(endpoint: (api: AuthApi) => Promise<A>) =>
 		Effect.flatMap(instance, (auth) =>
 			Effect.tryPromise({ try: () => endpoint(auth.api), catch: (error) => error }).pipe(
-				Effect.catch((error) => (isAPIError(error) ? Effect.fail(new AuthRefused({ status: error.statusCode, reason: error.message })) : Effect.die(error))),
+				Effect.catch((error) => {
+					if (isAPIError(error)) return Effect.fail(new AuthRefused({ status: error.statusCode, reason: error.message }));
+					if (isLastAdminTriggerError(error)) {
+						return Effect.flatMap(Effect.orDie(branding.appName), (name) => Effect.fail(new AuthRefused({ status: 400, reason: `${name} needs at least one admin.` })));
+					}
+					return Effect.die(error);
+				}),
 			),
 		);
+
+	const oauthMetadata = (request: Request) =>
+		Effect.flatMap(instance, (auth) => {
+			const origin = strictOriginFor(config.hosts, request.headers, request.url);
+			if (origin === null) {
+				return Effect.succeed(
+					new Response(JSON.stringify({ error: "invalid_request", error_description: "Untrusted host." }), { status: 400, headers: { "Content-Type": "application/json" } }),
+				);
+			}
+			const pathname = new URL(request.url).pathname;
+			if (pathname === "/.well-known/oauth-protected-resource" || pathname === "/.well-known/oauth-protected-resource/mcp") {
+				return Effect.succeed(protectedResourceMetadataResponse(origin, request.method));
+			}
+			if (pathname === "/.well-known/oauth-authorization-server") {
+				return Effect.promise(() => auth.handler(rewriteWellKnownRequest(request, "/api/auth/.well-known/oauth-authorization-server")));
+			}
+			if (pathname === "/.well-known/openid-configuration") {
+				return Effect.promise(() => auth.handler(rewriteWellKnownRequest(request, "/api/auth/.well-known/openid-configuration")));
+			}
+			return Effect.promise(() => auth.handler(request));
+		});
+
+	const verifyMcp = (request: Request, requiredScopes?: readonly string[]) => {
+		const origin = strictOriginFor(config.hosts, request.headers, request.url);
+		if (origin === null) {
+			return Effect.succeed({
+				ok: false as const,
+				response: new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Untrusted host." }, id: null }), {
+					status: 400,
+					headers: { "Content-Type": "application/json" },
+				}),
+			});
+		}
+		return Effect.flatMap(instance, (auth) => Effect.promise(() => verifyMcpRequest(auth, origin, request, requiredScopes)));
+	};
+
+	const inspectQuery = (oauthQuery: string) =>
+		Effect.flatMap(instance, (auth) => Effect.promise(() => inspectOAuthQuery(auth, secret ?? "", oauthQuery))).pipe(Effect.map(Option.fromNullishOr));
+
+	const listConsents = (userId: string) => Effect.flatMap(instance, (auth) => Effect.promise(() => listUserConsents(auth, userId)));
+	const revokeConsent = (userId: string, consentId: string) => Effect.flatMap(instance, (auth) => Effect.promise(() => revokeUserConsent(auth, userId, consentId)));
+	const revokeUserTokens = (userId: string) => Effect.flatMap(instance, (auth) => Effect.promise(() => revokeAllUserOAuthTokens(auth, userId)));
+	const forgetSessionEffect = (sessionId: string, userId?: string) => Effect.sync(() => callbacks.forgetSession(sessionId, userId));
+	const forgetUserEffect = (userId: string) => Effect.sync(() => callbacks.forgetUser(userId));
 
 	const onInvalidate = (listener: (event: AuthInvalidation) => void) => {
 		invalidationListeners.add(listener);
@@ -491,10 +607,49 @@ const make = Effect.gen(function* () {
 		};
 	};
 
-	return Auth.of({ migrate, handler, session, getSession, call, onInvalidate });
+	return Auth.of({
+		migrate,
+		handler,
+		session,
+		getSession,
+		call,
+		oauthMetadata,
+		verifyMcpRequest: verifyMcp,
+		inspectOAuthQuery: inspectQuery,
+		listOAuthConsents: listConsents,
+		revokeOAuthConsent: revokeConsent,
+		revokeUserOAuthTokens: revokeUserTokens,
+		forgetSession: forgetSessionEffect,
+		forgetUser: forgetUserEffect,
+		onInvalidate,
+	});
 });
 
 export const layer = Layer.effect(Auth, make);
+
+function protoFor(host: string, headers: Headers): "http" | "https" {
+	const forwarded = headers.get("x-forwarded-proto")?.split(",")[0].trim();
+	if (forwarded === "http" || forwarded === "https") return forwarded;
+	return isLocalHost(host) ? "http" : "https";
+}
+
+/**
+ * Resolves the external origin ONLY when the request's Host / X-Forwarded-Host is listed
+ * in PONDER_HOSTS; returns null for unknown hosts (no silent fallback to hosts[0]).
+ */
+export function strictOriginFor(hosts: ReadonlyArray<string>, headers: Headers, requestUrl?: string): string | null {
+	const headerHost = (headers.get("x-forwarded-host") ?? headers.get("host") ?? "").split(",")[0].trim();
+	let asked = headerHost;
+	if (asked.length === 0 && requestUrl !== undefined) {
+		try {
+			asked = new URL(requestUrl).host;
+		} catch {
+			asked = "";
+		}
+	}
+	if (!hosts.includes(asked)) return null;
+	return `${protoFor(asked, headers)}://${asked}`;
+}
 
 /**
  * The address people open Ponder at, for links in emails and alerts: the host of this
@@ -503,10 +658,7 @@ export const layer = Layer.effect(Auth, make);
 export function originFor(hosts: ReadonlyArray<string>, headers: Headers) {
 	const asked = (headers.get("x-forwarded-host") ?? headers.get("host") ?? "").split(",")[0].trim();
 	const host = hosts.includes(asked) ? asked : hosts[0];
-	const local = isLocalHost(host);
-	const forwarded = headers.get("x-forwarded-proto")?.split(",")[0].trim();
-	const proto = forwarded === "http" || forwarded === "https" ? forwarded : local ? "http" : "https";
-	return `${proto}://${host}`;
+	return `${protoFor(host, headers)}://${host}`;
 }
 
 /** The origins a request to Ponder may come from: its pages on PONDER_HOSTS. */
@@ -514,6 +666,10 @@ export const trustedOrigins = (hosts: ReadonlyArray<string>) => hosts.flatMap((h
 
 /** originFor with the hosts of PonderConfig. */
 export const appOrigin = (headers: Headers) => PonderConfig.PonderConfig.useSync((config) => originFor(config.hosts, headers));
+
+/** strictOriginFor with the hosts of PonderConfig. */
+export const strictOrigin = (headers: Headers, requestUrl?: string) =>
+	PonderConfig.PonderConfig.useSync((config) => Option.fromNullishOr(strictOriginFor(config.hosts, headers, requestUrl)));
 
 /** The type of code a request to send one asks for. Better Auth types a hook's body as `any`. */
 function codeType(body: unknown) {
@@ -532,6 +688,75 @@ function bodyString(body: unknown, field: string): string | undefined {
 	return value === undefined || value === null ? undefined : String(value);
 }
 
+const ALLOWED_ADMIN_USER_UPDATE_FIELDS = new Set(["email", "name", "image", "emailVerified"]);
+
+function hasDisallowedUserUpdateField(body: unknown): boolean {
+	if (!Predicate.hasProperty(body, "data") || typeof body.data !== "object" || body.data === null) return false;
+	return Object.keys(body.data).some((field) => !ALLOWED_ADMIN_USER_UPDATE_FIELDS.has(field));
+}
+
+function isLastAdminTriggerError(error: unknown): boolean {
+	if (typeof error !== "object" || error === null) return false;
+	const code = "code" in error ? error.code : undefined;
+	const message = "message" in error ? String(error.message) : "";
+	if (code === "P0001" && message.includes("LAST_ADMIN")) return true;
+	if ("cause" in error) return isLastAdminTriggerError(error.cause);
+	return false;
+}
+
+function isUserActivelyBanned(user: { banned?: boolean | null; banExpires?: Date | string | null }): boolean {
+	if (user.banned !== true) return false;
+	if (user.banExpires === null || user.banExpires === undefined) return true;
+	const ms = user.banExpires instanceof Date ? user.banExpires.getTime() : Date.parse(user.banExpires);
+	return Number.isNaN(ms) || ms > Date.now();
+}
+
+/**
+ * Overrides Better Auth's `/admin/revoke-user-sessions` and `/revoke-sessions` so forced sign-out
+ * commits session deletion and OAuth grant invalidation atomically in one Postgres transaction.
+ */
+function atomicRevokeSessionsPlugin(run: Pick<Callbacks, "revokeUserSessionsAtomic" | "forgetSession" | "forgetUser">) {
+	return {
+		id: "ponder-atomic-revoke-sessions",
+		endpoints: {
+			revokeUserSessions: createAuthEndpoint(
+				"/admin/revoke-user-sessions",
+				{
+					method: "POST",
+					body: z.object({ userId: z.string().min(1) }),
+					use: [sensitiveSessionMiddleware],
+				},
+				async (ctx) => {
+					const user = ctx.context.session.user as { role?: string | null; banned?: boolean | null; banExpires?: Date | string | null };
+					if (roleFrom(user.role ?? null) !== "admin" || isUserActivelyBanned(user)) {
+						throw new APIError("FORBIDDEN", { message: "You are not allowed to revoke user sessions." });
+					}
+					const revokedSessions = await run.revokeUserSessionsAtomic(ctx.body.userId);
+					for (const sid of revokedSessions) run.forgetSession(sid, ctx.body.userId);
+					run.forgetUser(ctx.body.userId);
+					return ctx.json({ success: true });
+				},
+			),
+			revokeSessions: createAuthEndpoint(
+				"/revoke-sessions",
+				{
+					method: "POST",
+					use: [sensitiveSessionMiddleware],
+					requireHeaders: true,
+				},
+				async (ctx) => {
+					const userId = ctx.context.session.user.id;
+					const revokedSessions = await run.revokeUserSessionsAtomic(userId);
+					for (const sid of revokedSessions) run.forgetSession(sid, userId);
+					run.forgetUser(userId);
+					deleteSessionCookie(ctx);
+					return ctx.json({ status: true });
+				},
+			),
+		},
+	} satisfies BetterAuthPlugin;
+}
+
 /** Evicts only the sessions affected by a Better Auth call; sign-in never wipes other users' caches. */
 function evictAfterAuth(
 	ctx: { path?: string; headers?: Headers; body?: unknown; context: { session?: { user?: { id?: string } } | null } },
@@ -539,7 +764,7 @@ function evictAfterAuth(
 	run: Pick<Callbacks, "forgetCookie" | "forgetSession" | "forgetUser" | "forgetAllSessions">,
 ) {
 	const path = ctx.path ?? "";
-	if (READ_ONLY_PATHS.has(path)) return;
+	if (READ_ONLY_PATHS.has(path) || isOAuthPath(path)) return;
 	const cookieKey = ctx.headers ? sessionKey(ctx.headers) : undefined;
 	if (SIGN_IN_PATHS.has(path)) {
 		if (cookieKey) run.forgetCookie(cookieKey, false);

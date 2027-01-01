@@ -1,0 +1,2256 @@
+{
+	"e2e/dashboards.ts": {
+		"eslint(max-params)": 1
+	},
+	"e2e/durability.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"e2e/fake/server.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-params)": 1,
+		"typescript(no-base-to-string)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 11
+	},
+	"e2e/fixtures.ts": {
+		"eslint(max-params)": 2,
+		"typescript(no-non-null-assertion)": 2
+	},
+	"e2e/mcp/frappe.ts": {
+		"typescript(no-base-to-string)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"e2e/mcp/server.ts": {
+		"typescript(no-base-to-string)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"e2e/microsoft/server.ts": {
+		"eslint(complexity)": 1,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"e2e/ponder.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"e2e/shard.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-depth)": 2,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"e2e/tests/admin-first-screen.spec.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"e2e/tests/admin-workspaces.spec.ts": {
+		"eslint(max-params)": 1
+	},
+	"e2e/tests/admin.spec.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"e2e/tests/attachments.spec.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"e2e/tests/branding.spec.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"e2e/tests/chat.spec.ts": {
+		"typescript(no-non-null-assertion)": 2
+	},
+	"e2e/tests/compaction.spec.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"e2e/tests/connectors.spec.ts": {
+		"typescript(no-non-null-assertion)": 4
+	},
+	"e2e/tests/exfiltration.spec.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"e2e/tests/onboarding.spec.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"e2e/tests/phone.spec.ts": {
+		"typescript(no-non-null-assertion)": 10
+	},
+	"e2e/tests/prompt-rail.spec.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"e2e/tests/reply-feedback.spec.ts": {
+		"typescript(no-non-null-assertion)": 14,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"e2e/tests/reply-save.spec.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"e2e/tests/schedules.spec.ts": {
+		"eslint(max-params)": 1
+	},
+	"e2e/tests/send-email.spec.ts": {
+		"typescript(no-non-null-assertion)": 13,
+		"typescript(no-unnecessary-type-assertion)": 3
+	},
+	"e2e/tests/sidebar.spec.ts": {
+		"typescript(no-non-null-assertion)": 3
+	},
+	"e2e/tests/sign-in.spec.ts": {
+		"typescript(no-non-null-assertion)": 2
+	},
+	"e2e/tests/team-admins.spec.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"e2e/tests/tracing.spec.ts": {
+		"typescript(no-non-null-assertion)": 2
+	},
+	"e2e/tests/workspace-dashboards-chat.spec.ts": {
+		"typescript(no-non-null-assertion)": 7
+	},
+	"e2e/tests/workspace-dashboards-frame.spec.ts": {
+		"typescript(no-non-null-assertion)": 12
+	},
+	"e2e/tests/workspace-dashboards.spec.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"e2e/tests/workspace-layout-phone.spec.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"e2e/tests/workspace-layout.spec.ts": {
+		"typescript(no-non-null-assertion)": 4,
+		"typescript(no-unnecessary-type-assertion)": 3
+	},
+	"e2e/tests/workspaces-documents.spec.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"e2e/tests/workspaces.spec.ts": {
+		"typescript(no-non-null-assertion)": 5,
+		"typescript(no-unnecessary-type-assertion)": 3
+	},
+	"ops/web/src/App.tsx": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"ops/web/src/components/console/app-sidebar.tsx": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"ops/web/src/components/console/deploy-dialog.tsx": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 3,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"ops/web/src/components/console/deploy-progress.tsx": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 10
+	},
+	"ops/web/src/components/console/page.tsx": {
+		"eslint(max-lines)": 1,
+		"typescript(strict-boolean-expressions)": 14
+	},
+	"ops/web/src/components/console/release-notes.tsx": {
+		"eslint(complexity)": 1
+	},
+	"ops/web/src/components/console/status-bar.tsx": {
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"ops/web/src/components/theme-provider.tsx": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 2
+	},
+	"ops/web/src/components/ui/field.tsx": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"ops/web/src/components/ui/sidebar.tsx": {
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 2,
+		"typescript(restrict-template-expressions)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"ops/web/src/components/ui/toggle-group.tsx": {
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"ops/web/src/hooks/use-mobile.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"ops/web/src/hooks/use-resource.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"ops/web/src/lib/api.ts": {
+		"eslint(max-lines)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"ops/web/src/lib/format.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 9
+	},
+	"ops/web/src/lib/health.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"ops/web/src/lib/router.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"ops/web/src/pages/backups.tsx": {
+		"eslint(complexity)": 3,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 9,
+		"eslint(no-nested-ternary)": 12,
+		"typescript(strict-boolean-expressions)": 27
+	},
+	"ops/web/src/pages/instance.tsx": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 4,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 16
+	},
+	"ops/web/src/pages/logs.tsx": {
+		"eslint(complexity)": 2,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 2,
+		"eslint(no-nested-ternary)": 6,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"ops/web/src/pages/overview.tsx": {
+		"eslint(complexity)": 5,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 5,
+		"eslint(no-nested-ternary)": 8,
+		"typescript(strict-boolean-expressions)": 27
+	},
+	"ops/web/src/pages/releases.tsx": {
+		"eslint(complexity)": 4,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 7,
+		"eslint(no-nested-ternary)": 10,
+		"typescript(strict-boolean-expressions)": 22
+	},
+	"playwright.config.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"sandbox/pyodide/runner.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-depth)": 1,
+		"eslint(max-params)": 1
+	},
+	"scripts/admin.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"scripts/build-cli.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"scripts/check-architecture.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 2
+	},
+	"scripts/coverage-merge.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-lines)": 1,
+		"eslint(max-params)": 1,
+		"typescript(no-non-null-assertion)": 21,
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(no-unnecessary-type-assertion)": 12,
+		"typescript(strict-boolean-expressions)": 10
+	},
+	"scripts/coverage-shards.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"scripts/coverage-shards.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-depth)": 3,
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"scripts/credits.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"scripts/demo/seed.ts": {
+		"typescript(no-non-null-assertion)": 8,
+		"typescript(no-unnecessary-type-assertion)": 7,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"scripts/dev.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"scripts/invite.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"scripts/lint-ts.ts": {
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"scripts/package-release.test.ts": {
+		"typescript(no-non-null-assertion)": 20
+	},
+	"scripts/package-release.ts": {
+		"typescript(strict-boolean-expressions)": 11
+	},
+	"scripts/run-parallel.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"scripts/select-tests.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-depth)": 3,
+		"eslint(max-lines-per-function)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/admin/AdminActions.test.ts": {
+		"eslint(complexity)": 2,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/admin/AdminActions.ts": {
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"server/admin/AdminEvents.test.ts": {
+		"typescript(no-non-null-assertion)": 10,
+		"typescript(no-unnecessary-type-assertion)": 10,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/admin/AdminEvents.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/admin/AdminReports.ts": {
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 3,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 13
+	},
+	"server/admin/activity.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/admin/people.ts": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/admin/routes.test.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/admin/routes.ts": {
+		"eslint(max-lines)": 1,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/admin/schedule-switches.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/admin/usage.ts": {
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/admin/workspaces.test.ts": {
+		"eslint(max-params)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/app.test.ts": {
+		"eslint(no-nested-ternary)": 2,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/app.ts": {
+		"eslint(max-lines)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/artifacts/schema.test.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"server/artifacts/tool.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/auth/AdminAuthEvents.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/auth/AdminAuthEvents.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-base-to-string)": 2,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/auth/Auth.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 2,
+		"eslint(max-params)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-base-to-string)": 1,
+		"typescript(strict-boolean-expressions)": 10
+	},
+	"server/auth/SignInProviders.test.ts": {
+		"typescript(no-unnecessary-condition)": 5,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/auth/SignInProviders.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/auth/microsoft-sign-in.test.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 7,
+		"typescript(strict-boolean-expressions)": 11
+	},
+	"server/auth/microsoft.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 9
+	},
+	"server/auth/session-cache.ts": {
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/boot-page.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/branding/Branding.test.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/branding/Branding.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/compaction-checks.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-condition)": 9,
+		"typescript(no-unnecessary-type-assertion)": 4,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/compaction-flow.check.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-condition)": 9,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/compaction.check.ts": {
+		"typescript(no-unnecessary-type-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/compaction/compaction.test.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/compaction/compaction.ts": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 1
+	},
+	"server/compaction/summarize.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/compaction/tokens.ts": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/compaction/transcript.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-base-to-string)": 1,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/config.test.ts": {
+		"typescript(no-base-to-string)": 1
+	},
+	"server/config.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 11
+	},
+	"server/connector-catalog.check.ts": {
+		"eslint(max-params)": 2,
+		"typescript(no-non-null-assertion)": 28,
+		"typescript(no-unnecessary-type-assertion)": 19
+	},
+	"server/connector-catalog.test.ts": {
+		"eslint(max-params)": 2,
+		"typescript(no-non-null-assertion)": 30,
+		"typescript(no-unnecessary-type-assertion)": 20
+	},
+	"server/context.check.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/credits/CreditUsage.test.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/credits/Credits.test.ts": {
+		"eslint(max-params)": 1,
+		"typescript(no-non-null-assertion)": 4,
+		"typescript(no-unnecessary-type-assertion)": 4,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/credits/Credits.ts": {
+		"eslint(max-lines-per-function)": 1
+	},
+	"server/credits/ExtraCredits.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/email/EmailSettings.test.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 11,
+		"typescript(no-unnecessary-type-assertion)": 5,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/email/EmailSettings.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 2,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"server/email/Mailer.test.ts": {
+		"typescript(no-non-null-assertion)": 6,
+		"typescript(no-unnecessary-type-assertion)": 5
+	},
+	"server/email/Mailer.ts": {
+		"eslint(max-lines)": 1,
+		"eslint(max-params)": 1,
+		"typescript(strict-boolean-expressions)": 29
+	},
+	"server/email/layout.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 2,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"server/email/smtp.test.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/email/smtp.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/email/tool.test.ts": {
+		"typescript(no-non-null-assertion)": 8,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 7,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/email/tool.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/embed/app.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-depth)": 1,
+		"eslint(max-lines-per-function)": 2,
+		"eslint(max-params)": 1,
+		"eslint(no-nested-ternary)": 2,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/embed/proxy.ts": {
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"server/embed/session.ts": {
+		"eslint(complexity)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/fetch-page.check.ts": {
+		"typescript(restrict-template-expressions)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/file-context.test.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 15,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(no-unnecessary-type-assertion)": 14
+	},
+	"server/file-context.ts": {
+		"eslint(complexity)": 1
+	},
+	"server/files.test.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/files.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/files/ObjectStore.test.ts": {
+		"typescript(no-unnecessary-condition)": 5
+	},
+	"server/genui/tool.test.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"server/genui/tool.ts": {
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/image-resize.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/internal-control.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/limits/RateLimits.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/mcp.check.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-params)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 27,
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(no-unnecessary-type-assertion)": 3,
+		"typescript(restrict-template-expressions)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/mcp/ConnectorOAuth.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 14
+	},
+	"server/mcp/ConnectorStore.test.ts": {
+		"typescript(no-non-null-assertion)": 23,
+		"typescript(no-unnecessary-type-assertion)": 23,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/mcp/ConnectorStore.ts": {
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 2,
+		"eslint(max-params)": 2,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 5,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/mcp/Connectors.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 2,
+		"eslint(no-nested-ternary)": 3,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(strict-boolean-expressions)": 29
+	},
+	"server/mcp/McpClients.test.ts": {
+		"typescript(no-non-null-assertion)": 4,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/mcp/McpClients.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/mcp/SharedConnectorStore.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 2,
+		"typescript(no-non-null-assertion)": 14,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/mcp/SharedConnectors.ts": {
+		"eslint(complexity)": 6,
+		"eslint(max-depth)": 2,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 3,
+		"eslint(max-params)": 2,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 33
+	},
+	"server/mcp/WorkspaceConnectors.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 7,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 9
+	},
+	"server/mcp/catalog-note.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 15
+	},
+	"server/mcp/catalog.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 21
+	},
+	"server/mcp/connectors-extra.test.ts": {
+		"typescript(no-base-to-string)": 4,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/mcp/connectors-integration.test.ts": {
+		"eslint(complexity)": 3,
+		"eslint(max-params)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 29,
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(no-unnecessary-type-assertion)": 4,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"server/mcp/errors.ts": {
+		"eslint(complexity)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/mcp/icon.test.ts": {
+		"eslint(no-nested-ternary)": 2,
+		"typescript(no-non-null-assertion)": 1
+	},
+	"server/mcp/icon.ts": {
+		"eslint(complexity)": 2,
+		"typescript(no-non-null-assertion)": 7,
+		"typescript(no-unnecessary-condition)": 6,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 12
+	},
+	"server/mcp/probe.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/mcp/rank.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 6,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/mcp/routes.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 15
+	},
+	"server/mcp/signature.ts": {
+		"eslint(complexity)": 2,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/mcp/skills.ts": {
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/mcp/tools.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/mcp/workspace-connectors.test.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 22,
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(no-unnecessary-type-assertion)": 4,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"server/memory.check.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/memory/decision-gate.ts": {
+		"eslint(complexity)": 1
+	},
+	"server/memory/extract.ts": {
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"server/memory/middleware.ts": {
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/memory/model-change.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/memory/pgvector-index.test.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/memory/pgvector-index.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/memory/postgres-store.test.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/memory/postgres.ts": {
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 13
+	},
+	"server/memory/save-log.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/models/AutoRouter.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/models/Models.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/net/NetGuard.ts": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 8
+	},
+	"server/notify/Notify.test.ts": {
+		"typescript(no-non-null-assertion)": 12,
+		"typescript(no-unnecessary-type-assertion)": 12
+	},
+	"server/notify/Notify.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/openrouter/OpenRouter.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/openrouter/embeddings.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/openrouter/embeddings.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 2,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/pdf-text.check.ts": {
+		"typescript(restrict-template-expressions)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/pdfjs-text.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/people/Invites.test.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/people/Invites.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 3,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 8
+	},
+	"server/plugins/tracing.ts": {
+		"typescript(restrict-template-expressions)": 1
+	},
+	"server/python/pyodide.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 2
+	},
+	"server/python/pyodide.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-depth)": 2,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/python/state.test.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/python/tool.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/rag/fake-rag-max.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 9,
+		"typescript(no-unnecessary-condition)": 9,
+		"typescript(strict-boolean-expressions)": 16
+	},
+	"server/rate-limit.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/reply-save.check.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/reply-save.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/reply-suggestions.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/reply-suggestions.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/runtime/Database.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/runtime/step.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/schedules/Schedules.test.ts": {
+		"typescript(no-non-null-assertion)": 4,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/schedules/Schedules.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-unnecessary-condition)": 13,
+		"typescript(strict-boolean-expressions)": 9
+	},
+	"server/schedules/admin.test.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/schedules/execution.test.ts": {
+		"typescript(no-non-null-assertion)": 28,
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(no-unnecessary-type-assertion)": 20,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/schedules/notify.test.ts": {
+		"typescript(no-non-null-assertion)": 27,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(no-unnecessary-type-assertion)": 28,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/schedules/notify.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/schedules/report.test.ts": {
+		"typescript(no-non-null-assertion)": 10,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(no-unnecessary-type-assertion)": 6,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/schedules/report.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/schedules/routes.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/schedules/rule.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/schedules/tool-steps.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/schedules/tools.test.ts": {
+		"typescript(no-non-null-assertion)": 5,
+		"typescript(no-unnecessary-type-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/search.check.ts": {
+		"typescript(restrict-template-expressions)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/search/backend.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/search/fetch-page.test.ts": {
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/search/fetch-page.ts": {
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 10
+	},
+	"server/search/openrouter-search.test.ts": {
+		"typescript(no-unnecessary-condition)": 3
+	},
+	"server/search/openrouter-search.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/search/tool.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/search/trusted-pages.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-depth)": 1,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/secrets/Secrets.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/secrets/Secrets.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 3
+	},
+	"server/server-misc-gaps.test.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/settings/Settings.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/settings/Settings.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"server/skills.test.ts": {
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/skills.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/standard-skills.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/startup.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/teams/Teams.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/teams/Teams.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 2,
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/teams/admin-guard.test.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/teams/invites.test.ts": {
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/teams/lifecycle.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/teams/lifecycle.ts": {
+		"typescript(no-unnecessary-condition)": 4
+	},
+	"server/teams/rows.ts": {
+		"eslint(max-lines-per-function)": 1
+	},
+	"server/teams/test-app.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/telemetry/ModelCalls.test.ts": {
+		"typescript(no-non-null-assertion)": 10,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 8,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/telemetry/ModelCalls.ts": {
+		"eslint(max-lines-per-function)": 1
+	},
+	"server/telemetry/Runs.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/telemetry/run-recorder.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"server/telemetry/run-recorder.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/test-database.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/thread-cache.ts": {
+		"eslint(complexity)": 1,
+		"typescript(restrict-template-expressions)": 2,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"server/thread-search.test.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/thread-search.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/thread-title.test.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/thread-title.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/threads/ReplyFeedback.test.ts": {
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/threads/ReplyFeedback.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/threads/Threads.test.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(no-unnecessary-type-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/threads/Threads.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/tools/ToolPolicy.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/tools/ToolPolicy.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/tools/ToolRegistry.test.ts": {
+		"typescript(no-non-null-assertion)": 5,
+		"typescript(no-unnecessary-type-assertion)": 5,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/tools/ToolRegistry.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 4,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 16
+	},
+	"server/tools/compaction-hooks.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/tracing.check.ts": {
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(restrict-template-expressions)": 2,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/tracing.test.ts": {
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(restrict-template-expressions)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/tracing/Tracing.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/tracing/flow-middleware.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/tracing/http.ts": {
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/tracing/logs.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/tracing/privacy.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"server/tracing/reply-trace.ts": {
+		"eslint(max-params)": 1
+	},
+	"server/tracing/setup.ts": {
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/trusted-pages.check.ts": {
+		"typescript(restrict-template-expressions)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/validate.ts": {
+		"typescript(no-unnecessary-condition)": 2
+	},
+	"server/web-build.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/WorkflowRuns.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workflow/answered-again.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"server/workflow/approval-uses.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workflow/approvals.ts": {
+		"eslint(complexity)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/workflow/chat.ts": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/workflow/citations.ts": {
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/workflow/coalesce.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/connector-messages.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/connectors.ts": {
+		"eslint(max-params)": 2,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workflow/context-guard.test.ts": {
+		"typescript(no-unnecessary-condition)": 9,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workflow/context-guard.ts": {
+		"eslint(max-params)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"server/workflow/context.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/deferred-files.ts": {
+		"eslint(no-nested-ternary)": 2,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"server/workflow/join-deltas.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"server/workflow/loop-checks.test.ts": {
+		"eslint(max-params)": 1,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/loop.check.ts": {
+		"eslint(max-params)": 1,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workflow/loop.test.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 34,
+		"typescript(no-unnecessary-type-assertion)": 33,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/loop.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 9
+	},
+	"server/workflow/misc-gaps.test.ts": {
+		"typescript(no-unnecessary-type-assertion)": 2
+	},
+	"server/workflow/model-attempt.test.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/model-attempt.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(strict-boolean-expressions)": 9
+	},
+	"server/workflow/model-call.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/model-errors.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/workflow/model.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workflow/prune.test.ts": {
+		"eslint(max-params)": 1,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/prune.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"server/workflow/replies.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/replies.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 2,
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 16
+	},
+	"server/workflow/reply-chunks.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workflow/reply-tools.test.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"server/workflow/reply-tools.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/workflow/reply.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-params)": 2,
+		"eslint(no-nested-ternary)": 2,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workflow/runs.test.ts": {
+		"typescript(no-unnecessary-condition)": 5,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/workflow/runs.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/skills.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/workflow/steps.test.ts": {
+		"eslint(max-params)": 2,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(restrict-template-expressions)": 1
+	},
+	"server/workflow/steps.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 3,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"server/workflow/stream-parts.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-base-to-string)": 1,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workflow/thread-merge.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workflow/tool-calls.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"server/workflow/tool-outcomes.ts": {
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(strict-boolean-expressions)": 10
+	},
+	"server/workspaces/Workspaces.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workspaces/Workspaces.ts": {
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 2,
+		"typescript(no-unnecessary-condition)": 5,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workspaces/admin.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/workspaces/chats.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workspaces/dashboards/Dashboards.ts": {
+		"eslint(complexity)": 3,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 3,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 5,
+		"typescript(no-unnecessary-condition)": 5,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 22
+	},
+	"server/workspaces/dashboards/dashboards-off.test.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workspaces/dashboards/dashboards.test.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-params)": 3,
+		"typescript(no-non-null-assertion)": 20,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 9
+	},
+	"server/workspaces/dashboards/paths.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/workspaces/documents/Documents.ts": {
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(max-params)": 2,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 11
+	},
+	"server/workspaces/documents/documents.test.ts": {
+		"eslint(max-params)": 1,
+		"typescript(no-non-null-assertion)": 23,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workspaces/documents/log.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"server/workspaces/documents/source-tools.ts": {
+		"eslint(max-params)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workspaces/documents/store.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"server/workspaces/documents/turn.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workspaces/prompt.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"server/workspaces/routes.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"server/workspaces/rows.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workspaces/slug.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workspaces/teams.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"server/workspaces/test-env.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"shared/display-name.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"shared/genui.ts": {
+		"eslint(max-lines-per-function)": 1
+	},
+	"shared/open-calls.ts": {
+		"typescript(no-unnecessary-condition)": 2
+	},
+	"shared/schedules.ts": {
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"shared/shared-coverage.test.ts": {
+		"typescript(no-unnecessary-condition)": 2
+	},
+	"shared/skill-file.ts": {
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"shared/thread-name.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"shared/web-mode.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"vite.config.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/ChatView.vue": {
+		"eslint(max-depth)": 2,
+		"eslint(max-lines)": 1,
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/ChatView.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 8,
+		"typescript(no-unnecessary-type-assertion)": 12,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/ChatsPanel.vue": {
+		"eslint(complexity)": 1
+	},
+	"web/DialogPlaceholder.vue": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 2
+	},
+	"web/PromptRail.vue": {
+		"eslint(no-nested-ternary)": 2
+	},
+	"web/PromptRail.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 8,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/RunPythonPart.vue.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/Shell.vue": {
+		"eslint(no-nested-ternary)": 2
+	},
+	"web/Shell.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/SignIn.vue.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/ThreadList.vue": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/ThreadList.vue.test.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/ToolContext.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 6,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/WebToolPart.vue.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/account.test.ts": {
+		"typescript(no-unnecessary-condition)": 2
+	},
+	"web/account.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/admin/App.vue.test.ts": {
+		"typescript(no-base-to-string)": 1
+	},
+	"web/admin/components/AddTeamPeopleDialog.vue": {
+		"eslint(complexity)": 1,
+		"eslint(max-depth)": 1,
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/admin/components/AddTeamPeopleDialog.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/admin/components/AdminGuide.vue": {
+		"eslint(no-nested-ternary)": 2
+	},
+	"web/admin/components/BrandingSettings.vue": {
+		"eslint(complexity)": 1
+	},
+	"web/admin/components/BrandingSettings.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/admin/components/CreditBar.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/admin/components/CreditsDialog.vue.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/admin/components/DocumentLogDialog.vue": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/admin/components/DocumentLogDialog.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/admin/components/EmailSettings.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 10,
+		"typescript(no-unnecessary-type-assertion)": 6,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/admin/components/ExtraCreditsDialog.vue.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/admin/components/GeneralSettings.vue.test.ts": {
+		"eslint(max-params)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/admin/components/InviteDialog.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/admin/components/MicrosoftSignInForm.vue.test.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/admin/components/NewSkillDialog.vue.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/admin/components/OpenRouterKeyDialog.vue.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/admin/components/SettingsModal.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 3
+	},
+	"web/admin/components/SignInSettings.vue.test.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/admin/components/TeamFormDialog.vue.test.ts": {
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/admin/lib/activity.ts": {
+		"eslint(max-lines)": 1,
+		"typescript(no-base-to-string)": 13,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(restrict-template-expressions)": 18,
+		"typescript(strict-boolean-expressions)": 28
+	},
+	"web/admin/lib/email-form.ts": {
+		"eslint(complexity)": 4,
+		"eslint(max-lines)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 20
+	},
+	"web/admin/lib/format.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/admin/lib/settings-form.test.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-unnecessary-condition)": 3
+	},
+	"web/admin/lib/settings-form.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/admin/lib/team-actions.test.ts": {
+		"typescript(no-unnecessary-condition)": 2
+	},
+	"web/admin/lib/team-actions.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/admin/main.test.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/admin/main.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/admin/pages/Activity.vue.test.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/admin/pages/Overview.vue": {
+		"eslint(no-nested-ternary)": 3
+	},
+	"web/admin/pages/People.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/admin/pages/People.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/admin/pages/Person.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/admin/pages/Requests.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 17
+	},
+	"web/admin/pages/SkillEdit.vue": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/admin/pages/SkillEdit.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/admin/pages/Skills.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 3,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/admin/pages/Team.vue": {
+		"typescript(no-non-null-assertion)": 2
+	},
+	"web/admin/pages/Team.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/admin/pages/Teams.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/admin/pages/Teams.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/admin/pages/Tools.vue": {
+		"typescript(no-non-null-assertion)": 2
+	},
+	"web/admin/pages/Tools.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 14
+	},
+	"web/admin/pages/Workspaces.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/admin/pages/Workspaces.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 13
+	},
+	"web/admin/router.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/api.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/artifacts/PresentMode.vue": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/artifacts/artifacts.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/artifacts/html.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/artifacts/steps.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/attention.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/boot.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/brand.test.ts": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/brand.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/cite/CitationChip.vue": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/cite/citations.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/cite/cite.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 2
+	},
+	"web/cite/selection.test.ts": {
+		"typescript(no-non-null-assertion)": 10
+	},
+	"web/cite/selection.ts": {
+		"eslint(max-lines-per-function)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/cite/text.test.ts": {
+		"typescript(no-non-null-assertion)": 37,
+		"typescript(no-unnecessary-type-assertion)": 8
+	},
+	"web/cite/text.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"web/compaction.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/connectors/AddConnectorDialog.vue": {
+		"eslint(complexity)": 1
+	},
+	"web/connectors/AddSharedConnectorDialog.vue": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/connectors/ConnectorPage.vue": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/connectors/SharedConnectorDialog.vue": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/connectors/SharedConnectorRow.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/connectors/actions.ts": {
+		"eslint(complexity)": 1
+	},
+	"web/connectors/api.test.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 12
+	},
+	"web/connectors/api.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/connectors/connectors.vue.test.ts": {
+		"typescript(no-base-to-string)": 4,
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 3
+	},
+	"web/connectors/labels.ts": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 2,
+		"typescript(strict-boolean-expressions)": 7
+	},
+	"web/connectors/probe.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/connectors/shared.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/connectors/sign-in.ts": {
+		"typescript(strict-boolean-expressions)": 6
+	},
+	"web/credit-request.test.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/dates.test.ts": {
+		"eslint(max-params)": 1
+	},
+	"web/dates.ts": {
+		"eslint(no-nested-ternary)": 2,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/drafts.test.ts": {
+		"typescript(no-unnecessary-condition)": 3
+	},
+	"web/drafts.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/email/approval.ts": {
+		"eslint(complexity)": 2,
+		"eslint(max-depth)": 5,
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 10
+	},
+	"web/email/card.ts": {
+		"typescript(no-base-to-string)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"web/email/card.vue.test.ts": {
+		"typescript(no-base-to-string)": 2,
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/export-markdown.ts": {
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"web/features.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/fetch-approval.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/genui/ShowUiPart.vue": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/genui/components.test.ts": {
+		"typescript(no-base-to-string)": 2,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/genui/components.ts": {
+		"typescript(no-base-to-string)": 4,
+		"typescript(no-unnecessary-condition)": 5,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"web/genui/labels.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/lazy-chat.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/message-queue.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/models.test.ts": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/option-highlight.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/option-highlight.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/phone.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/preload.test.ts": {
+		"typescript(no-base-to-string)": 2
+	},
+	"web/preload.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/prompt-rail.ts": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 3,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"web/reply-feedback.test.ts": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/reply-sources.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 2
+	},
+	"web/reply-sources.ts": {
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/reply-suggestions.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/schedules/SchedulePage.vue": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 2
+	},
+	"web/schedules/SchedulePage.vue.test.ts": {
+		"typescript(no-base-to-string)": 4,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/schedules/api.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/schedules/approval.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/schedules/card.ts": {
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"web/schedules/schedules.vue.test.ts": {
+		"typescript(no-base-to-string)": 4,
+		"typescript(no-non-null-assertion)": 2
+	},
+	"web/schedules/state.ts": {
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"web/settings/settings.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/settings/state.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/side-panel/PanelPlaceholder.vue": {
+		"eslint(complexity)": 1
+	},
+	"web/side-panel/PdfPages.vue": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/side-panel/ResizableSplitPanel.vue.test.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/side-panel/csv.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/side-panel/header.ts": {
+		"eslint(complexity)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"web/side-panel/panel.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/side-panel/viewers.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 6,
+		"typescript(no-unnecessary-condition)": 4,
+		"typescript(no-unnecessary-type-assertion)": 6,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"web/skills/picker.test.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 3
+	},
+	"web/skills/picker.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/skills/skills.ts": {
+		"typescript(no-unnecessary-condition)": 2,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/skills/skills.vue.test.ts": {
+		"eslint(no-nested-ternary)": 2
+	},
+	"web/theme-menu.test.ts": {
+		"typescript(no-unnecessary-condition)": 2
+	},
+	"web/thinking.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/thread-cache.test.ts": {
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/thread-cache.ts": {
+		"typescript(no-base-to-string)": 2,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/thread-search.ts": {
+		"eslint(max-lines-per-function)": 1
+	},
+	"web/threads.test.ts": {
+		"typescript(no-base-to-string)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/threads.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines)": 1,
+		"typescript(no-non-null-assertion)": 2,
+		"typescript(no-unnecessary-condition)": 1,
+		"typescript(no-unnecessary-type-assertion)": 2,
+		"typescript(strict-boolean-expressions)": 21
+	},
+	"web/tools/ApprovalCardShell.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 9,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/tools/builtins.ts": {
+		"typescript(no-base-to-string)": 3,
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/web-scope.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/web-tools.test.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 3
+	},
+	"web/web-tools.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/workspaces/AskSourcesPart.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/workspaces/DashboardFormDialog.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/workspaces/DashboardPage.vue": {
+		"eslint(complexity)": 1
+	},
+	"web/workspaces/DashboardPage.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/workspaces/SourceToolPart.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/workspaces/WorkspaceComposer.vue": {
+		"eslint(no-nested-ternary)": 3
+	},
+	"web/workspaces/WorkspaceDashboards.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/workspaces/WorkspaceInstructions.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/workspaces/WorkspaceSetupCard.vue": {
+		"eslint(no-nested-ternary)": 1
+	},
+	"web/workspaces/access.ts": {
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"web/workspaces/cache.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/workspaces/chat-workspace.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/workspaces/chat-workspace.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/workspaces/cited-places.ts": {
+		"eslint(complexity)": 1,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/workspaces/connectors.test.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/workspaces/connectors.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/workspaces/connectors.vue.test.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(no-non-null-assertion)": 22,
+		"typescript(no-unnecessary-type-assertion)": 8,
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/workspaces/dashboard-actions.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/workspaces/dashboards.ts": {
+		"typescript(no-unnecessary-type-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"web/workspaces/document-log.ts": {
+		"typescript(strict-boolean-expressions)": 2
+	},
+	"web/workspaces/documents.ts": {
+		"typescript(strict-boolean-expressions)": 3
+	},
+	"web/workspaces/documents.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 2
+	},
+	"web/workspaces/file-drop.ts": {
+		"typescript(no-non-null-assertion)": 1
+	},
+	"web/workspaces/icons/IconPickerPanel.vue": {
+		"eslint(complexity)": 1,
+		"eslint(no-nested-ternary)": 2
+	},
+	"web/workspaces/icons/IconPickerPanel.vue.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/workspaces/icons/iconSections.ts": {
+		"eslint(no-nested-ternary)": 2,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"web/workspaces/named-pages.ts": {
+		"typescript(no-non-null-assertion)": 3,
+		"typescript(no-unnecessary-type-assertion)": 3,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"web/workspaces/page.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 4
+	},
+	"web/workspaces/parts.vue.test.ts": {
+		"eslint(complexity)": 1,
+		"typescript(no-unnecessary-condition)": 10
+	},
+	"web/workspaces/sections.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 1
+	},
+	"web/workspaces/share.vue.test.ts": {
+		"typescript(no-unnecessary-condition)": 9,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/workspaces/sharing.test.ts": {
+		"typescript(no-non-null-assertion)": 2
+	},
+	"web/workspaces/sharing.ts": {
+		"eslint(complexity)": 1,
+		"eslint(max-lines-per-function)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	},
+	"web/workspaces/sign-in-return.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/workspaces/store.ts": {
+		"eslint(no-nested-ternary)": 1,
+		"typescript(strict-boolean-expressions)": 5
+	},
+	"web/workspaces/tree.ts": {
+		"typescript(strict-boolean-expressions)": 1
+	},
+	"web/workspaces/upload.test.ts": {
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(no-unnecessary-type-assertion)": 1
+	},
+	"web/workspaces/upload.ts": {
+		"eslint(max-depth)": 1,
+		"typescript(no-non-null-assertion)": 1,
+		"typescript(strict-boolean-expressions)": 4
+	}
+}

@@ -60,6 +60,11 @@ export type TestBanner =
 	  }
 	| { kind: "error"; message: string; stale: boolean };
 
+type EmailAction = "idle" | "saving" | "removing" | "testing";
+type RawTestResult =
+	| { kind: "ok"; to: string; via: "smtp" | "cloudflare"; provider: string | null; host: string | null; forDraft: boolean; fingerprint: string }
+	| { kind: "error"; message: string; fingerprint: string };
+
 export function useEmailForm() {
 	const data = ref<EmailData | null>(null);
 	const loadError = ref("");
@@ -74,20 +79,20 @@ export function useEmailForm() {
 	const password = ref("");
 	const testTo = ref(viewer.value?.user.email ?? "");
 
-	const saving = ref(false);
-	const removing = ref(false);
-	const testing = ref(false);
+	const action = ref<EmailAction>("idle");
+	const saving = computed(() => action.value === "saving");
+	const removing = computed(() => action.value === "removing");
+	const testing = computed(() => action.value === "testing");
 	const savingChatEmail = ref(false);
 	/** The switch of the send_email Tool, the same row as on the Tools page. null until it loads. */
 	const chatEmailEnabled = ref<boolean | null>(null);
 	const chatEmailError = ref("");
-	const busy = computed(() => saving.value || removing.value || testing.value);
+	const busy = computed(() => action.value !== "idle");
 
 	const errors = ref<Partial<Record<EmailField, string>>>({});
 	const portNote = ref("");
-	const testResult = ref<TestBanner | null>(null);
+	const rawTestResult = ref<RawTestResult | null>(null);
 	let requestSeq = 0;
-	let hydrating = false;
 	let updatingPortFromSecurity = false;
 
 	/** Optional hook set by EmailSettings.vue to focus and scroll the first invalid input into view. */
@@ -97,59 +102,30 @@ export function useEmailForm() {
 	}
 
 	function clearError(field: EmailField) {
-		if (!errors.value[field]) return;
+		if (errors.value[field] === undefined) return;
 		const next = { ...errors.value };
 		delete next[field];
 		errors.value = next;
 	}
 
-	function markTestStale() {
-		if (hydrating || !testResult.value) return;
-		if (testResult.value.kind === "ok") {
-			const isStale = testResult.value.fingerprint !== configFingerprint();
-			if (testResult.value.stale !== isStale) {
-				testResult.value = { ...testResult.value, stale: isStale };
-			}
-			return;
-		}
-		if (!testResult.value.stale) {
-			testResult.value = { ...testResult.value, stale: true };
-		}
-	}
-
 	// Clear only the edited field's error so unrelated validation messages stay visible.
-	watch(host, () => {
-		clearError("host");
-		markTestStale();
-	});
+	watch(host, () => clearError("host"));
 	watch(port, () => {
 		clearError("port");
-		if (!updatingPortFromSecurity && !hydrating) portNote.value = "";
-		markTestStale();
+		if (!updatingPortFromSecurity) portNote.value = "";
 	});
-	watch(fromEmail, () => {
-		clearError("fromEmail");
-		markTestStale();
-	});
-	watch(username, () => {
-		clearError("username");
-		markTestStale();
-	});
-	watch(password, () => {
-		clearError("password");
-		markTestStale();
-	});
-	watch([senderName, tls], () => markTestStale());
+	watch(fromEmail, () => clearError("fromEmail"));
+	watch(username, () => clearError("username"));
+	watch(password, () => clearError("password"));
 	watch(testTo, () => clearError("testTo"));
 	watch(
 		() => viewer.value?.user.email,
 		(viewerEmail) => {
-			if (!testTo.value && viewerEmail) testTo.value = viewerEmail;
+			if (testTo.value === "" && viewerEmail !== undefined && viewerEmail !== "") testTo.value = viewerEmail;
 		},
 	);
 
 	function hydrate(loaded: EmailData) {
-		hydrating = true;
 		data.value = loaded;
 		errors.value = {};
 		portNote.value = "";
@@ -171,9 +147,6 @@ export function useEmailForm() {
 			username.value = "";
 		}
 		password.value = "";
-		void nextTick(() => {
-			hydrating = false;
-		});
 	}
 
 	/** Apart from the sender's settings: a failure here must not hide them. */
@@ -261,7 +234,7 @@ export function useEmailForm() {
 	 * Deterministic fingerprint of the active form configuration, so a saved config only keeps a
 	 * green test banner if the exact tested settings were saved without further edits.
 	 */
-	function configFingerprint() {
+	const currentFingerprint = computed(() => {
 		const normalizedPassword = password.value
 			? provider.value === "gmail"
 				? password.value.replace(/\s+/g, "")
@@ -279,7 +252,16 @@ export function useEmailForm() {
 			senderName.value.trim(),
 			normalizedPassword,
 		]);
-	}
+	});
+
+	/** Derived banner state: staleness stays in sync automatically whenever any form field changes. */
+	const testResult = computed<TestBanner | null>(() => {
+		const raw = rawTestResult.value;
+		if (!raw) return null;
+		const stale = raw.fingerprint !== currentFingerprint.value;
+		if (raw.kind === "ok") return { ...raw, stale };
+		return { kind: "error", message: raw.message, stale };
+	});
 
 	/**
 	 * Save is enabled whenever there are unsaved changes (not blocked on missing fields), so
@@ -306,7 +288,6 @@ export function useEmailForm() {
 		password.value = "";
 		errors.value = {};
 		portNote.value = "";
-		markTestStale();
 	}
 
 	function setSecurity(next: string) {
@@ -330,7 +311,7 @@ export function useEmailForm() {
 	function discard() {
 		if (!data.value || busy.value) return;
 		hydrate(data.value);
-		testResult.value = null;
+		rawTestResult.value = null;
 	}
 
 	function validateSmtp(): EmailField | null {
@@ -374,10 +355,10 @@ export function useEmailForm() {
 			focusFieldHook?.(firstInvalid);
 			return;
 		}
-		const submittedFingerprint = configFingerprint();
+		const submittedFingerprint = currentFingerprint.value;
 		const matchesFreshTest = testResult.value?.kind === "ok" && !testResult.value.stale && testResult.value.fingerprint === submittedFingerprint;
 
-		saving.value = true;
+		action.value = "saving";
 		const mySeq = ++requestSeq;
 		errors.value = {};
 		try {
@@ -385,10 +366,10 @@ export function useEmailForm() {
 			if (mySeq !== requestSeq) return;
 			hydrate(saved);
 			// Only preserve a green test banner if the exact tested settings were saved; never make a stale test look fresh.
-			if (matchesFreshTest && testResult.value?.kind === "ok") {
-				testResult.value = { ...testResult.value, forDraft: false, stale: false, fingerprint: configFingerprint() };
+			if (matchesFreshTest && rawTestResult.value?.kind === "ok") {
+				rawTestResult.value = { ...rawTestResult.value, forDraft: false, fingerprint: currentFingerprint.value };
 			} else {
-				testResult.value = null;
+				rawTestResult.value = null;
 			}
 			toast.success("Email settings saved");
 		} catch (e) {
@@ -401,25 +382,25 @@ export function useEmailForm() {
 				toast.error((e as Error).message);
 			}
 		} finally {
-			saving.value = false;
+			action.value = "idle";
 		}
 	}
 
 	async function doRemove() {
 		if (busy.value) return;
-		removing.value = true;
+		action.value = "removing";
 		const mySeq = ++requestSeq;
 		errors.value = {};
 		try {
 			const next = await unwrap(admin.email.smtp.$delete(), "The email settings could not be removed. Try again.");
 			if (mySeq !== requestSeq) return;
 			hydrate(next);
-			testResult.value = null;
+			rawTestResult.value = null;
 			toast.success("Email account removed");
 		} catch (e) {
 			if (mySeq === requestSeq) toast.error((e as Error).message);
 		} finally {
-			removing.value = false;
+			action.value = "idle";
 		}
 	}
 
@@ -442,7 +423,7 @@ export function useEmailForm() {
 		if (!data.value || busy.value) return;
 		const target = testTarget.value;
 		if (target === "none") {
-			testResult.value = { kind: "error", message: "Add an email account above before sending a test.", stale: false };
+			rawTestResult.value = { kind: "error", message: "Add an email account above before sending a test.", fingerprint: currentFingerprint.value };
 			return;
 		}
 		if (target === "unsaved") {
@@ -459,10 +440,10 @@ export function useEmailForm() {
 			return;
 		}
 
-		const testedFingerprint = configFingerprint();
-		testing.value = true;
+		const testedFingerprint = currentFingerprint.value;
+		action.value = "testing";
 		const mySeq = ++requestSeq;
-		testResult.value = null;
+		rawTestResult.value = null;
 		try {
 			const json = {
 				to: recipient,
@@ -470,13 +451,12 @@ export function useEmailForm() {
 			};
 			const result = await unwrap(admin.email.test.$post({ json }), "The test email could not be sent. Try again.");
 			if (mySeq !== requestSeq) return;
-			testResult.value = {
+			rawTestResult.value = {
 				kind: "ok",
 				to: result.to,
 				via: result.via,
 				provider: result.provider,
 				host: result.host,
-				stale: false,
 				forDraft: target === "unsaved",
 				fingerprint: testedFingerprint,
 			};
@@ -488,9 +468,9 @@ export function useEmailForm() {
 				errors.value = { ...errors.value, [field]: message };
 				focusFieldHook?.(field);
 			}
-			testResult.value = { kind: "error", message, stale: false };
+			rawTestResult.value = { kind: "error", message, fingerprint: testedFingerprint };
 		} finally {
-			testing.value = false;
+			action.value = "idle";
 		}
 	}
 

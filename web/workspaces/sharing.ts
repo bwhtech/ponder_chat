@@ -178,7 +178,10 @@ function createSession(initial: WorkspaceDetail, firstApi: SharingApi, firstEven
 		} catch (error) {
 			if (stopped) return;
 			// Gone for the person: nothing queued can be saved, newer choices or not.
-			if (error instanceof ApiError && error.status === 404) return void end(null);
+			if (error instanceof ApiError && error.status === 404) {
+				end(null);
+				return;
+			}
 			if (error instanceof ApiError && error.status === 403 && !(await stillShares())) return;
 			// A newer choice for this row goes next, and this one is not taken back or reported.
 			if (!forget(key, choice.number)) return;

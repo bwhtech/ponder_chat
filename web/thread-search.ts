@@ -9,6 +9,8 @@ import { client, unwrap, type Answer } from "./api";
  */
 export type ThreadHit = Answer<typeof client.api.threads.search.$get>["threads"][number];
 
+type SearchPhase = { kind: "idle" } | { kind: "debouncing" } | { kind: "loading"; indicator: "none" | "skeleton" | "spinner" } | { kind: "retrying" } | { kind: "failed" };
+
 /** The server marks matched words with these (server/thread-search.ts). */
 const MATCH = /(.*?)/g;
 const DEBOUNCE_MS = 200;
@@ -17,20 +19,22 @@ const LOADING_DELAY_MS = 140;
 export function useThreadSearch(query: Ref<string>) {
 	const hits = ref<ThreadHit[]>([]);
 	const resolvedQuery = ref("");
-	const searching = ref(false);
-	const retrying = ref(false);
-	const showSkeleton = ref(false);
-	const showSpinner = ref(false);
-	const failed = ref(false);
+	const phase = ref<SearchPhase>({ kind: "idle" });
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let loadingTimer: ReturnType<typeof setTimeout> | undefined;
 	let inFlight: Promise<ThreadHit[]> | undefined;
 	let inFlightQuery = "";
 	let asked = 0;
 
+	const searching = computed(() => phase.value.kind === "debouncing" || phase.value.kind === "loading" || phase.value.kind === "retrying");
+	const retrying = computed(() => phase.value.kind === "retrying");
+	const showSkeleton = computed(() => phase.value.kind === "loading" && phase.value.indicator === "skeleton");
+	const showSpinner = computed(() => phase.value.kind === "loading" && phase.value.indicator === "spinner");
+	const failed = computed(() => phase.value.kind === "failed");
+
 	const stale = computed(() => {
 		const trimmed = query.value.trim();
-		return Boolean(trimmed) && resolvedQuery.value !== trimmed;
+		return trimmed !== "" && resolvedQuery.value !== trimmed;
 	});
 
 	function clearTimers() {
@@ -46,18 +50,14 @@ export function useThreadSearch(query: Ref<string>) {
 		asked++;
 		inFlight = undefined;
 		inFlightQuery = "";
-		failed.value = false;
-		retrying.value = false;
-		showSpinner.value = false;
 		const trimmed = text.trim();
-		if (!trimmed) {
+		if (trimmed === "") {
 			hits.value = [];
 			resolvedQuery.value = "";
-			searching.value = false;
-			showSkeleton.value = false;
+			phase.value = { kind: "idle" };
 			return;
 		}
-		searching.value = true;
+		phase.value = { kind: "debouncing" };
 		timer = setTimeout(() => {
 			inFlightQuery = trimmed;
 			inFlight = ask(text, trimmed);
@@ -67,11 +67,11 @@ export function useThreadSearch(query: Ref<string>) {
 	async function ask(raw: string, trimmed: string, { isRetry = false } = {}): Promise<ThreadHit[]> {
 		const mine = ++asked;
 		clearTimeout(loadingTimer);
+		phase.value = isRetry ? { kind: "retrying" } : { kind: "loading", indicator: "none" };
 		if (!isRetry) {
 			loadingTimer = setTimeout(() => {
-				if (mine !== asked || !searching.value) return;
-				if (!hits.value.length) showSkeleton.value = true;
-				else showSpinner.value = true;
+				if (mine !== asked || phase.value.kind !== "loading") return;
+				phase.value = { kind: "loading", indicator: hits.value.length === 0 ? "skeleton" : "spinner" };
 			}, LOADING_DELAY_MS);
 		}
 		try {
@@ -79,13 +79,13 @@ export function useThreadSearch(query: Ref<string>) {
 			if (mine !== asked) return [];
 			hits.value = threads;
 			resolvedQuery.value = trimmed;
-			failed.value = false;
+			phase.value = { kind: "idle" };
 			return threads;
 		} catch {
 			if (mine === asked) {
 				hits.value = [];
 				resolvedQuery.value = "";
-				failed.value = true;
+				phase.value = { kind: "failed" };
 			}
 			return [];
 		} finally {
@@ -93,10 +93,6 @@ export function useThreadSearch(query: Ref<string>) {
 				clearTimeout(loadingTimer);
 				inFlight = undefined;
 				inFlightQuery = "";
-				searching.value = false;
-				retrying.value = false;
-				showSkeleton.value = false;
-				showSpinner.value = false;
 			}
 		}
 	}
@@ -105,11 +101,10 @@ export function useThreadSearch(query: Ref<string>) {
 	function flush(): Promise<ThreadHit[]> {
 		const raw = query.value;
 		const trimmed = raw.trim();
-		if (!trimmed) return Promise.resolve([]);
+		if (trimmed === "") return Promise.resolve([]);
 		if (!stale.value) return Promise.resolve(hits.value);
 		if (inFlight && inFlightQuery === trimmed) return inFlight;
 		clearTimers();
-		searching.value = true;
 		inFlightQuery = trimmed;
 		inFlight = ask(raw, trimmed);
 		return inFlight;
@@ -118,15 +113,13 @@ export function useThreadSearch(query: Ref<string>) {
 	async function retry(): Promise<boolean> {
 		const raw = query.value;
 		const trimmed = raw.trim();
-		if (!trimmed || retrying.value) return false;
+		if (trimmed === "" || phase.value.kind === "retrying") return false;
 		clearTimers();
-		retrying.value = true;
-		searching.value = true;
 		inFlightQuery = trimmed;
 		const pending = ask(raw, trimmed, { isRetry: true });
 		inFlight = pending;
 		await pending;
-		return !failed.value && resolvedQuery.value === trimmed;
+		return phase.value.kind === "idle" && resolvedQuery.value === trimmed;
 	}
 
 	return { hits, searching, retrying, showSkeleton, showSpinner, stale, failed, flush, retry };

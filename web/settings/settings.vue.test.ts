@@ -11,68 +11,84 @@ import type { ThreadSummary } from "../threads";
 
 type Usage = Answer<typeof client.api.credits.usage.$get>;
 type MyTeam = Answer<typeof client.api.teams.mine.$get>["teams"][number];
-type Handler = (...args: unknown[]) => unknown;
 
 // frappe-ui ships its TypeScript sources, which the test runner cannot load: stand-ins render their slots.
 const stubs = await vi.hoisted(async () => {
 	const vue = await import("vue");
 	const slotted = (name: string, tag = "div") =>
-		vue.defineComponent({ name, setup: (_, { slots }) => () => vue.h(tag, { "data-stub": name }, slots.default?.()) });
+		vue.defineComponent({
+			name,
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h(tag, { "data-stub": name }, slots.default?.()),
+		});
 	const labelled = (name: string) =>
 		vue.defineComponent({
 			name,
 			props: { label: { type: String, default: "" }, title: { type: String, default: "" } },
-			setup: (props, { slots }) => () => vue.h("span", { "data-stub": name }, [props.label || props.title, slots.default?.()]),
+			setup:
+				(props, { slots }) =>
+				() =>
+					vue.h("span", { "data-stub": name }, [props.label || props.title, slots.default?.()]),
 		});
 	const Button = vue.defineComponent({
 		name: "Button",
 		props: { label: { type: String, default: "" }, loading: Boolean, disabled: Boolean },
 		emits: ["click"],
-		setup: (props, { slots, emit }) => () =>
-			vue.h(
-				"button",
-				{ type: "button", "data-stub": "Button", "data-loading": String(props.loading), disabled: props.disabled, onClick: () => emit("click") },
-				[props.label, slots.default?.()],
-			),
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("button", { type: "button", "data-stub": "Button", "data-loading": String(props.loading), disabled: props.disabled, onClick: () => emit("click") }, [
+					props.label,
+					slots.default?.(),
+				]),
 	});
 	type Option = { label: string; onClick: () => void };
 	const Dropdown = vue.defineComponent({
 		name: "Dropdown",
 		props: { options: { type: Array as () => Option[], default: () => [] } },
-		setup: (props, { slots }) => () =>
-			vue.h("div", { "data-stub": "Dropdown" }, [
-				slots.trigger?.(),
-				...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
-			]),
+		setup:
+			(props, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "Dropdown" }, [
+					slots.trigger?.(),
+					...props.options.map((option) => vue.h("button", { type: "button", "data-option": option.label, onClick: option.onClick }, option.label)),
+				]),
 	});
 	const TabButtons = vue.defineComponent({
 		name: "TabButtons",
 		props: { modelValue: { type: String, default: "" }, options: { type: Array as () => { value: string; label: string }[], default: () => [] } },
 		emits: ["update:modelValue"],
-		setup: (props, { emit }) => () =>
-			vue.h(
-				"div",
-				{ "data-stub": "TabButtons" },
-				props.options.map((option) =>
-					vue.h("button", { type: "button", "data-tab": option.value, onClick: () => emit("update:modelValue", option.value) }, option.label),
+		setup:
+			(props, { emit }) =>
+			() =>
+				vue.h(
+					"div",
+					{ "data-stub": "TabButtons" },
+					props.options.map((option) => vue.h("button", { type: "button", "data-tab": option.value, onClick: () => emit("update:modelValue", option.value) }, option.label)),
 				),
-			),
 	});
 	const SettingsDialog = vue.defineComponent({
 		name: "SettingsDialog",
 		props: { open: Boolean, tab: { type: String, default: "" } },
 		emits: ["update:open", "update:tab"],
-		setup: (props, { slots, emit }) => () =>
-			vue.h("div", { "data-stub": "SettingsDialog", "data-open": String(props.open), "data-tab": props.tab }, [
-				vue.h("button", { type: "button", "data-dialog-open": "", onClick: () => emit("update:open", true) }),
-				vue.h("button", { type: "button", "data-dialog-close": "", onClick: () => emit("update:open", false) }),
-				vue.h("button", { type: "button", "data-dialog-tab": "", onClick: () => emit("update:tab", "memory") }),
-				slots.default?.(),
-			]),
+		setup:
+			(props, { slots, emit }) =>
+			() =>
+				vue.h("div", { "data-stub": "SettingsDialog", "data-open": String(props.open), "data-tab": props.tab }, [
+					vue.h("button", { type: "button", "data-dialog-open": "", onClick: () => emit("update:open", true) }),
+					vue.h("button", { type: "button", "data-dialog-close": "", onClick: () => emit("update:open", false) }),
+					vue.h("button", { type: "button", "data-dialog-tab": "", onClick: () => emit("update:tab", "memory") }),
+					slots.default?.(),
+				]),
 	});
 	const SettingsNavItem = vue.defineComponent({
 		name: "SettingsNavItem",
-		setup: (_, { slots }) => () => vue.h("div", { "data-stub": "SettingsNavItem" }, [slots.prefix?.(), slots.default?.(), slots.suffix?.()]),
+		setup:
+			(_, { slots }) =>
+			() =>
+				vue.h("div", { "data-stub": "SettingsNavItem" }, [slots.prefix?.(), slots.default?.(), slots.suffix?.()]),
 	});
 	const BarChart = vue.defineComponent({
 		name: "BarChart",
@@ -82,11 +98,7 @@ const stubs = await vi.hoisted(async () => {
 			xAxis: { type: Object as () => { echartOptions: { axisLabel: { interval: (index: number) => boolean } } }, required: true },
 		},
 		setup: (props) => () =>
-			vue.h(
-				"div",
-				{ "data-stub": "BarChart" },
-				`${props.subtitle}|${props.data.map((_, index) => (props.xAxis.echartOptions.axisLabel.interval(index) ? "1" : "0")).join("")}`,
-			),
+			vue.h("div", { "data-stub": "BarChart" }, `${props.subtitle}|${props.data.map((_, index) => (props.xAxis.echartOptions.axisLabel.interval(index) ? "1" : "0")).join("")}`),
 	});
 	return {
 		Button,
@@ -120,6 +132,8 @@ const mocks = vi.hoisted(() => ({
 	signOut: vi.fn<() => Promise<void>>(),
 	usage: vi.fn<() => Promise<unknown>>(),
 	teams: vi.fn<() => Promise<unknown>>(),
+	consents: vi.fn<() => Promise<unknown>>(),
+	revokeConsent: vi.fn<(id: string) => Promise<unknown>>(),
 	loadConnectors: vi.fn<() => Promise<void>>(),
 	loadSchedules: vi.fn<() => Promise<void>>(),
 }));
@@ -176,7 +190,18 @@ vi.mock("../api", async () => {
 	return {
 		ApiError,
 		unwrap: <T>(call: Promise<T>) => call,
-		client: { api: { credits: { usage: { $get: () => mocks.usage() } }, teams: { mine: { $get: () => mocks.teams() } } } },
+		client: {
+			api: {
+				credits: { usage: { $get: () => mocks.usage() } },
+				teams: { mine: { $get: () => mocks.teams() } },
+				oauth: {
+					consents: {
+						$get: () => mocks.consents(),
+						":id": { $delete: ({ param }: { param: { id: string } }) => mocks.revokeConsent(param.id) },
+					},
+				},
+			},
+		},
 	};
 });
 vi.mock("../connectors/api", () => ({ connectors: connectorList, connectorsError, loadConnectors: () => mocks.loadConnectors() }));
@@ -259,6 +284,8 @@ beforeEach(() => {
 	mocks.refreshCredits.mockResolvedValue(undefined);
 	mocks.loadConnectors.mockResolvedValue(undefined);
 	mocks.loadSchedules.mockResolvedValue(undefined);
+	mocks.consents.mockResolvedValue({ consents: [] });
+	mocks.revokeConsent.mockResolvedValue({ ok: true });
 	threadList.value = [{ id: "t1", title: "Planning chat" } as unknown as ThreadSummary];
 	meRef.value = ME;
 	vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -271,7 +298,10 @@ afterEach(() => {
 
 describe("MemoryPanel", () => {
 	it("says why it could not load, and tries again", async () => {
-		mocks.fetchMemory.mockRejectedValueOnce(new Error("Offline")).mockRejectedValueOnce("plain failure").mockResolvedValueOnce(overview({ enabled: false }));
+		mocks.fetchMemory
+			.mockRejectedValueOnce(new Error("Offline"))
+			.mockRejectedValueOnce("plain failure")
+			.mockResolvedValueOnce(overview({ enabled: false }));
 		const wrapper = mount(MemoryPanel);
 		await flushPromises();
 		expect(wrapper.text()).toContain("Your memory could not load");
@@ -329,7 +359,10 @@ describe("MemoryPanel", () => {
 		expect(wrapper.text()).toContain("The model failed");
 		expect(wrapper.text()).toContain("small-model");
 
-		await wrapper.findAll("button").find((button) => button.text().includes("Planning chat"))?.trigger("click");
+		await wrapper
+			.findAll("button")
+			.find((button) => button.text().includes("Planning chat"))
+			?.trigger("click");
 		expect(wrapper.emitted("openThread")).toEqual([["t1"]]);
 
 		const undo = deferred<void>();
@@ -476,11 +509,67 @@ describe("TeamsPanel", () => {
 });
 
 describe("AccountPanel", () => {
-	it("says who is signed in, and signs out", async () => {
+	it("says who is signed in, signs out, and manages connected OAuth apps", async () => {
+		mocks.consents.mockResolvedValue({
+			consents: [
+				{
+					id: "con-1",
+					clientId: "claude",
+					clientName: "Claude Code",
+					clientUri: "https://claude.ai",
+					scopes: ["openid", "offline_access", "mcp:read", "mcp:write"],
+					createdAt: "2026-12-01T00:00:00.000Z",
+					updatedAt: "2026-12-02T00:00:00.000Z",
+				},
+			],
+		});
 		const wrapper = mount(AccountPanel);
+		await flushPromises();
 		expect(wrapper.text()).toContain("Signed in as");
-		await wrapper.get("[data-stub=Button]").trigger("click");
+		expect(wrapper.text()).toContain("Claude Code");
+		expect(wrapper.text()).toContain("Read");
+		expect(wrapper.text()).toContain("Write");
+
+		const buttons = wrapper.findAll("[data-stub=Button]");
+		await buttons.find((b) => b.text().includes("Sign out"))?.trigger("click");
 		expect(mocks.signOut).toHaveBeenCalled();
+
+		await buttons.find((b) => b.text().includes("Disconnect"))?.trigger("click");
+		await flushPromises();
+		expect(mocks.revokeConsent).toHaveBeenCalledWith("con-1");
+		expect(wrapper.text()).toContain("No external apps connected.");
+	});
+
+	it("keeps the connected apps list visible on disconnect failure and refreshes when already removed", async () => {
+		const consent = {
+			id: "con-1",
+			clientId: "claude",
+			clientName: "Claude Code",
+			clientUri: "https://claude.ai",
+			scopes: ["mcp:read"],
+			createdAt: "2026-12-01T00:00:00.000Z",
+			updatedAt: "2026-12-02T00:00:00.000Z",
+		};
+		mocks.consents.mockResolvedValueOnce({ consents: [consent] }).mockResolvedValueOnce({ consents: [] });
+		mocks.revokeConsent.mockRejectedValueOnce(new Error("Temporary error")).mockRejectedValueOnce(new ApiError("Not found", 404));
+
+		const wrapper = mount(AccountPanel);
+		await flushPromises();
+
+		await wrapper
+			.findAll("[data-stub=Button]")
+			.find((b) => b.text().includes("Disconnect"))
+			?.trigger("click");
+		await flushPromises();
+		expect(wrapper.text()).toContain("Could not disconnect app");
+		expect(wrapper.text()).toContain("Claude Code");
+
+		await wrapper
+			.findAll("[data-stub=Button]")
+			.find((b) => b.text().includes("Disconnect"))
+			?.trigger("click");
+		await flushPromises();
+		expect(wrapper.text()).toContain("No external apps connected.");
 	});
 });
 

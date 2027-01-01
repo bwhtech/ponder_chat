@@ -60,13 +60,19 @@ export function checked<Schema extends z.ZodType>(schema: Schema, options: Optio
 export function jsonOnly(options: Pick<Options, "plain"> = {}) {
 	return async (c: Context, next: Next): Promise<void> => {
 		if (!JSON_TYPE.test(c.req.header("Content-Type") ?? "")) throw refusal("Send the request body as JSON.", options.plain);
-		if (!(await c.req.json().then(() => true, () => false))) throw refusal("The request body is not valid JSON.", options.plain);
+		if (
+			!(await c.req.json().then(
+				() => true,
+				() => false,
+			))
+		)
+			throw refusal("The request body is not valid JSON.", options.plain);
 		await next();
 	};
 }
 
 /** What Hono's validator reads as JSON. */
-const JSON_TYPE = /^application\/([a-z-\.]+\+)?json(;\s*[a-zA-Z0-9\-]+=([^;]+))*$/i;
+const JSON_TYPE = /^application\/([a-z.-]+\+)?json(;\s*[a-zA-Z0-9-]+=(?:[^;]+))*$/i;
 
 /** A 400 to throw: Hono answers an HTTPException with its response. */
 export function refusal(error: string, plain = false, more: Record<string, unknown> = {}) {

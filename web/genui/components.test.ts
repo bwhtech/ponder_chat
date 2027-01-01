@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, type Component } from "vue";
+import { h, type Component } from "vue";
 
 const { triggerActionMock, streamingRef, listeners, storeState, openuiMock, makeStub } = vi.hoisted(() => {
 	const trigger = vi.fn();

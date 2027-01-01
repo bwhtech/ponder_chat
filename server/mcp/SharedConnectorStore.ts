@@ -88,7 +88,8 @@ export type SharedConnectorEntry = {
 };
 
 /** Event emitted when a shared connector template changes or is removed. */
-export type SharedConnectorChange = { readonly sharedConnectorId?: string; readonly workspaceId?: string };
+export type SharedConnectorChange =
+	{ readonly kind: "connector"; readonly sharedConnectorId: string; readonly workspaceId?: string } | { readonly kind: "workspace"; readonly workspaceId: string };
 
 const SharedConnectorRow = Schema.Struct({
 	id: Schema.String,
@@ -460,7 +461,7 @@ const make = Effect.gen(function* () {
 				where shared_connector_id = ${id}`;
 		}
 		const connectionIds = (yield* findConnectionIds(id).pipe(Effect.catchTags({ SchemaError: Effect.die }))).map((row) => row.id);
-		notifyChange({ sharedConnectorId: id, ...(updated.value.workspaceId !== null && { workspaceId: updated.value.workspaceId }) });
+		notifyChange({ kind: "connector", sharedConnectorId: id, ...(updated.value.workspaceId !== null && { workspaceId: updated.value.workspaceId }) });
 		return Option.some({ connector: updated.value, connectionIds });
 	});
 
@@ -498,14 +499,14 @@ const make = Effect.gen(function* () {
 		} else {
 			yield* sql`delete from shared_connectors where workspace_id is null and id = ${id}`;
 		}
-		notifyChange({ sharedConnectorId: id, ...(found.value.workspaceId !== null && { workspaceId: found.value.workspaceId }) });
+		notifyChange({ kind: "connector", sharedConnectorId: id, ...(found.value.workspaceId !== null && { workspaceId: found.value.workspaceId }) });
 		return Option.some({ connector: found.value, connectionIds });
 	});
 
 	const removeAllForWorkspace = Effect.fn("SharedConnectorStore.removeAllForWorkspace")(function* (workspaceId: string) {
 		const connectionIds = (yield* findWorkspaceConnectionIds(workspaceId).pipe(Effect.catchTags({ SchemaError: Effect.die }))).map((row) => row.id);
 		yield* sql`delete from shared_connectors where workspace_id = ${workspaceId}`;
-		notifyChange({ workspaceId });
+		notifyChange({ kind: "workspace", workspaceId });
 		return connectionIds;
 	});
 

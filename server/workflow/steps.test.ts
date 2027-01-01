@@ -106,7 +106,6 @@ const { withCacheMarks, needsCacheMarks } = await import("./cache.ts");
 
 /** The thread's messages; the first `failReads` reads fail. */
 const thread = { messages: [] as UIMessage[], failReads: 0, skillsFail: false };
-const unused = Effect.die("unused");
 const services = Layer.mergeAll(
 	Layer.succeed(
 		Threads.Threads,

@@ -141,9 +141,18 @@ export function blockedCopy(reason: DashboardLaunchBlockReason, connectorName: s
  * A path from the frame, as the page keeps it: the path, query and hash on the Frappe site,
  * starting with one /. Anything else (another site's address, `//host`, not text) is null.
  */
+function stripControl(text: string) {
+	let out = "";
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code >= 0x20 && code !== 0x7f) out += text[i];
+	}
+	return out;
+}
+
 export function framePath(value: unknown): string | null {
 	if (typeof value !== "string") return null;
-	const text = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+	const text = stripControl(value).trim();
 	if (!text.startsWith("/") || /^\/[/\\]/.test(text)) return null;
 	return text.slice(0, MAX_DASHBOARD_PATH);
 }

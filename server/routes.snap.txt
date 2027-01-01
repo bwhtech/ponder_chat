@@ -9,12 +9,24 @@ use POST    /_internal/drain  checkJson
     POST    /_internal/drain  [handler]
     GET     /health/deep  [handler]
     GET     /oauth/mcp/callback  oauthCallback
+    GET     /.well-known/oauth-protected-resource  oauthDiscovery
+    HEAD    /.well-known/oauth-protected-resource  oauthDiscovery
+    GET     /.well-known/oauth-protected-resource/mcp  oauthDiscovery
+    HEAD    /.well-known/oauth-protected-resource/mcp  oauthDiscovery
+    GET     /.well-known/oauth-authorization-server  oauthDiscovery
+    HEAD    /.well-known/oauth-authorization-server  oauthDiscovery
+    GET     /.well-known/oauth-authorization-server/api/auth  oauthDiscovery
+    HEAD    /.well-known/oauth-authorization-server/api/auth  oauthDiscovery
+    GET     /.well-known/openid-configuration  oauthDiscovery
+    HEAD    /.well-known/openid-configuration  oauthDiscovery
+    ALL     /mcp  mcpServerHandler
     GET     /api/brand  [handler]
     GET     /api/brand/logo/:theme  [handler]
     GET     /api/sign-in  [handler]
 use ALL     /  timing
 use ALL     /api/threads  timing
 use ALL     /api/threads/:id  timing
+use POST    /api/auth/oauth2/consent  guardOAuthConsent
     GET     /api/auth/*  [handler]
     POST    /api/auth/*  [handler]
 use ALL     /api/*  csrf
@@ -127,6 +139,10 @@ use PUT     /api/admin/skills/:id/enabled  checkJson
 use POST    /api/admin/requests/:id/approve  checkJson
     POST    /api/admin/requests/:id/approve  [handler]
     POST    /api/admin/requests/:id/decline  [handler]
+use GET     /api/oauth/consent-info  [middleware]
+    GET     /api/oauth/consent-info  [handler]
+    GET     /api/oauth/consents  [handler]
+    DELETE  /api/oauth/consents/:id  [handler]
     GET     /api/connectors  [handler]
 use POST    /api/connectors/probe  [middleware]
 use POST    /api/connectors/probe  checkJson
@@ -264,5 +280,6 @@ use GET     /api/usage  [middleware]
 use GET     /admin  [middleware]
 use GET     /admin/*  [middleware]
 use GET     /  bootPage
+use GET     /consent  bootPage
 use ALL     /assets/*  [middleware]
 use ALL     /*  [middleware]
