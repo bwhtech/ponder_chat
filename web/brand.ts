@@ -43,16 +43,8 @@ export function faviconUrl() {
 	return logos.light === null ? "/favicon.png" : logoUrl("light");
 }
 
-function isAdminPage() {
-	return typeof location !== "undefined" && location.pathname.startsWith("/admin");
-}
-
 function syncDocumentTitle() {
 	if (typeof document === "undefined") return;
-	if (isAdminPage()) {
-		document.title = adminTitle.value;
-		return;
-	}
 	// Preserve any unread count prefix set by attention.ts, e.g. "(2) Acme AI".
 	const badge = /^(\(\d+\+?\)\s+)/.exec(document.title)?.[1] ?? "";
 	document.title = `${badge}${appName.value}`;

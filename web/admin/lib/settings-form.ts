@@ -123,7 +123,7 @@ export function useSettingsForm() {
 	const orgChanged = computed(() => orgCredits.value.trim() !== String(saved.value?.orgDailyCredits ?? ""));
 	const maxFileMbChanged = computed(() => maxFileMb.value !== String(saved.value?.maxFileMb));
 	const maxDocumentMbChanged = computed(() => maxDocumentMb.value !== String(saved.value?.maxDocumentMb));
-	const changed = computed(() => creditsChanged.value || orgChanged.value || maxFileMbChanged.value || maxDocumentMbChanged.value);
+	const changed = computed(() => saved.value !== null && (creditsChanged.value || orgChanged.value || maxFileMbChanged.value || maxDocumentMbChanged.value));
 	const canSave = computed(
 		() =>
 			saved.value !== null &&

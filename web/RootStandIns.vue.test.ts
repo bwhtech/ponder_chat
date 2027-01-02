@@ -48,7 +48,6 @@ import ChatsPanel from "./ChatsPanel.vue";
 import CreditMeter from "./CreditMeter.vue";
 import CreditRequestWatch from "./CreditRequestWatch.vue";
 import ModelMenuPlaceholder from "./ModelMenuPlaceholder.vue";
-import PageOpening from "./PageOpening.vue";
 import ReplyFeedback from "./ReplyFeedback.vue";
 import ToastsHost from "./ToastsHost.vue";
 import { me, type Me } from "./account";
@@ -268,13 +267,6 @@ describe("ModelMenuPlaceholder", () => {
 		const empty = mount(ModelMenuPlaceholder, { props: { models: [] } });
 		expect(empty.text()).toContain("Model");
 		expect(empty.get("button").attributes("aria-label")).toBe("Model: none, opening");
-	});
-});
-
-describe("PageOpening", () => {
-	it("renders the loading status label", () => {
-		const wrapper = mount(PageOpening, { props: { label: "Opening admin…" } });
-		expect(wrapper.get("[role='status']").text()).toContain("Opening admin…");
 	});
 });
 

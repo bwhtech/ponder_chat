@@ -182,7 +182,7 @@ provideFileViewer(viewInPanel);
 // tab, or closed. It keeps no history of its own.
 addEventListener("popstate", () => {
 	const tab = settingsTabInUrl();
-	if (tab) openSettings(tab, scheduleInUrl());
+	if (tab) openSettings(tab, settingsItemInUrl(tab));
 	else settings.open = false;
 	openWorkspaceKey.value = workspaceInUrl();
 	openDashboardKey.value = dashboardsFeature.value.enabled ? dashboardInUrl() : "";
@@ -190,19 +190,36 @@ addEventListener("popstate", () => {
 });
 // A Dashboard's address on a server without Dashboards opens its workspace's page.
 if (!dashboardsFeature.value.enabled && openDashboardKey.value) dropDashboardKey();
-// Open Settings puts its tab in the URL (?settings=usage), so a reload opens it there again.
-// A schedule's page too (?settings=schedules&schedule=<id>), so a link from an email opens it.
-watch(
-	() => [settings.open && settings.tab, settings.open && settings.tab === "schedules" && settings.schedule] as const,
-	([tab, schedule]) => {
-		const url = new URL(location.href);
-		if (tab) url.searchParams.set("settings", tab);
-		else url.searchParams.delete("settings");
-		if (schedule) url.searchParams.set("schedule", schedule);
-		else url.searchParams.delete("schedule");
-		history.replaceState(history.state, "", url);
-	},
-);
+function activeSettingsPerson(tab: SettingsTab): string | null {
+	if (tab === "people") return settings.person;
+	if (tab === "activity") return settings.activityPerson;
+	return null;
+}
+
+function activeSettingsUrl(): readonly [string | false, string | null, string | null, string | null, string | null] {
+	if (!settings.open) return [false, null, null, null, null];
+	const { tab } = settings;
+	return [
+		tab,
+		tab === "schedules" ? settings.schedule : null,
+		activeSettingsPerson(tab),
+		tab === "org-teams" || tab === "teams" ? settings.team : null,
+		tab === "skills" ? settings.skill : null,
+	];
+}
+
+// Open Settings puts its tab and active detail item in the URL (?settings=people&person=<id>),
+// so reloads and redirected /admin/* links open the exact view.
+watch(activeSettingsUrl, ([tab, schedule, person, team, skill]) => {
+	const url = new URL(location.href);
+	const sync = (key: string, value: string | false | null) => (value ? url.searchParams.set(key, value) : url.searchParams.delete(key));
+	sync("settings", tab);
+	sync("schedule", schedule);
+	sync("person", person);
+	sync("team", team);
+	sync("skill", skill);
+	history.replaceState(history.state, "", url);
+});
 const page = computed(() => (!openWorkspaceKey.value ? "chat" : dashboardsFeature.value.enabled && openDashboardKey.value ? "dashboard" : "workspace"));
 // The side panel shows a file or an artifact of the open chat or workspace, so it closes when that changes.
 watch([current, page, openWorkspaceKey, openDashboardKey], closePanel);
@@ -245,18 +262,34 @@ function openOldMemoryLink() {
 }
 openOldMemoryLink();
 
-function settingsTabInUrl() {
-	const value = new URL(location.href).searchParams.get("settings");
-	const found = ALL_SETTINGS_TABS.find((tab) => tab.value === value)?.value;
-	if (!found) return undefined;
-	if (isOrgAdminTab(found) && me.value?.user.adminScope !== "org") return "account";
-	if (found === "mcp-server" && me.value?.mcp?.enabled !== true) return "account";
+const TEAM_REDIRECT_TABS = new Set<SettingsTab>(["overview", "org-teams"]);
+
+function allowedSettingsTab(found: SettingsTab): SettingsTab {
+	const account = me.value;
+	if (isOrgAdminTab(found)) {
+		const scope = account?.user.adminScope;
+		if (scope === "org") return found;
+		if (scope === "team" && TEAM_REDIRECT_TABS.has(found)) return "teams";
+		return "account";
+	}
+	if (found === "mcp-server" && account?.mcp?.enabled !== true) return "account";
 	return found;
 }
 
-/** The schedule whose page Settings shows (?settings=schedules&schedule=<id>), or none. */
-function scheduleInUrl() {
-	return new URL(location.href).searchParams.get("schedule");
+function settingsTabInUrl(): SettingsTab | undefined {
+	const value = new URL(location.href).searchParams.get("settings");
+	const found = ALL_SETTINGS_TABS.find((tab) => tab.value === value)?.value;
+	return found ? allowedSettingsTab(found) : undefined;
+}
+
+/** Detail item for the settings tab in the URL (schedule, person, team, skill, or activity filter). */
+function settingsItemInUrl(tab: SettingsTab): string | null {
+	const params = new URL(location.href).searchParams;
+	if (tab === "schedules") return params.get("schedule");
+	if (tab === "people" || tab === "activity") return params.get("person");
+	if (tab === "org-teams" || tab === "teams") return params.get("team");
+	if (tab === "skills") return params.get("skill");
+	return null;
 }
 
 function pickWorkspace(slug: string) {
@@ -317,7 +350,7 @@ if (back.searchParams.get("settings") === "connectors") {
 	if (dashboard) showDashboard(dashboard.workspace, dashboard.dashboard);
 } else {
 	const tab = settingsTabInUrl();
-	if (tab) openSettings(tab, scheduleInUrl());
+	if (tab) openSettings(tab, settingsItemInUrl(tab));
 }
 
 // Settings (unified dialog with Organization & System tabs for org admins, inline team management for team admins), Theme and Sign out.

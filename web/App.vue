@@ -44,7 +44,9 @@ watch(
 </script>
 
 <template>
-	<ToastsHost v-if="toastsWanted" />
+	<Teleport to="body">
+		<ToastsHost v-if="toastsWanted" />
+	</Teleport>
 	<EmptyState v-if="me === undefined && meError" icon="lucide-wifi-off" :title="`Can't reach ${brandName}`" :body="meError" alert class="h-dvh bg-surface-base">
 		<Button label="Try again" @click="retry" />
 	</EmptyState>

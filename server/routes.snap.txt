@@ -277,8 +277,8 @@ use POST    /api/files  uploadLimit
     GET     /api/files/:id  [handler]
 use GET     /api/usage  [middleware]
     GET     /api/usage  [handler]
-use GET     /admin  [middleware]
-use GET     /admin/*  [middleware]
+    GET     /admin  adminRedirect
+    GET     /admin/*  adminRedirect
 use GET     /  bootPage
 use GET     /consent  bootPage
 use ALL     /assets/*  [middleware]

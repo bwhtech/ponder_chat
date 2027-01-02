@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -15,6 +14,7 @@ import { createUIMessageStreamResponse, type UIMessage } from "ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { z } from "zod";
+import { adminRedirectUrl } from "../shared/admin-redirect.ts";
 import { ARTIFACT_CDNS } from "../shared/cdns.ts";
 import { adminApi } from "./admin/routes.ts";
 import { connectorsApi, oauthCallback } from "./mcp/routes.ts";
@@ -756,10 +756,13 @@ export type AppType = typeof api;
 /** The typed client itself. web/api.ts declares its client with it: the real one loads at the first request. */
 export type ApiClient = ReturnType<typeof hc<AppType>>;
 
-// The admin pages are their own app (web/admin.html) with its own routes under /admin/.
-const adminPage = serveStatic({ path: join(WEB_BUILD, "admin.html"), precompressed: true });
-app.get("/admin", adminPage);
-app.get("/admin/*", adminPage);
+// Legacy standalone /admin/* deep links redirect into the unified Settings dialog (/?settings=<tab>).
+function adminRedirect(c: Context) {
+	const url = new URL(c.req.url);
+	return c.redirect(adminRedirectUrl(`${url.pathname}${url.search}`), 302);
+}
+app.get("/admin", adminRedirect);
+app.get("/admin/*", adminRedirect);
 
 // The chat page and OAuth consent page, with the data their first screen needs (boot-page.ts).
 app.get("/", bootPage);

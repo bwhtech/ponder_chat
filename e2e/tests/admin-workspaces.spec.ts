@@ -37,10 +37,13 @@ async function addDocument(request: APIRequestContext, workspaceId: string, name
 	expect(uploaded.status(), await uploaded.text()).toBe(201);
 	const id = (await jsonOf<{ document: { id: string } }>(uploaded)).document.id;
 	await expect
-		.poll(async () => {
-			const { workspace } = await jsonOf<{ workspace: { documents: { id: string; status: string }[] } }>(await request.get(`/api/workspaces/${workspaceId}`));
-			return workspace.documents.find((document) => document.id === id)?.status;
-		}, { timeout: 30_000 })
+		.poll(
+			async () => {
+				const { workspace } = await jsonOf<{ workspace: { documents: { id: string; status: string }[] } }>(await request.get(`/api/workspaces/${workspaceId}`));
+				return workspace.documents.find((document) => document.id === id)?.status;
+			},
+			{ timeout: 30_000 },
+		)
 		.toBe(status);
 	return id;
 }
@@ -79,7 +82,7 @@ test("an admin sees workspaces open to everyone with each document's log, and pr
 	await expect(row).toContainText("Ready");
 
 	await row.click();
-	const log = page.getByRole("dialog");
+	const log = page.getByRole("dialog", { name: orgDocument });
 	await expect(log.getByText(orgDocument).first()).toBeVisible();
 	await expect(log.locator('[data-step="uploaded"]')).toContainText("Uploaded");
 	await expect(log.locator('[data-step="uploaded"]')).toContainText("PDF · 3 pages");
@@ -162,7 +165,13 @@ test("an admin's log shows a reading that failed with the reader's own words, th
 	expect(retried.ok(), await retried.text()).toBe(true);
 	// Reading the workspace copies RAG Max's status, as an editor's page does while it waits.
 	await expect
-		.poll(async () => (await jsonOf<{ workspace: { documents: { id: string; status: string }[] } }>(await page.request.get(`/api/workspaces/${orgId}`))).workspace.documents.find((document) => document.id === documentId)?.status, { timeout: 15_000 })
+		.poll(
+			async () =>
+				(await jsonOf<{ workspace: { documents: { id: string; status: string }[] } }>(await page.request.get(`/api/workspaces/${orgId}`))).workspace.documents.find(
+					(document) => document.id === documentId,
+				)?.status,
+			{ timeout: 15_000 },
+		)
 		.toBe("ready");
 	await page.reload();
 	await expect(row).toContainText("Ready");

@@ -66,7 +66,10 @@ test("an admin sets the largest chat file and workspace PDF, and each refuses a 
 
 		const { id, slug } = await createWorkspace(page, `Ward manuals ${admin.id.slice(0, 6)}`);
 		await page.goto(`/?w=${slug}`);
-		await page.locator('[data-slot="document-picker"]').first().setInputFiles(pdf("dialysis-manual.pdf", 2 * megabyte + 1));
+		await page
+			.locator('[data-slot="document-picker"]')
+			.first()
+			.setInputFiles(pdf("dialysis-manual.pdf", 2 * megabyte + 1));
 		await expect(page.getByText("“dialysis-manual.pdf” is larger than 2 MB.")).toBeVisible();
 		const refused = await page.request.post(`/api/workspaces/${id}/documents`, { multipart: { file: pdf("dialysis-manual.pdf", 2 * megabyte + 1) }, headers });
 		expect(await jsonOf(refused)).toEqual({ error: "“dialysis-manual.pdf” is larger than 2 MB.", reason: "too-large" });
@@ -87,7 +90,9 @@ test("with the chat's model on, the model that wrote the reply suggests what to 
 		await chat.idle(page);
 		await expect(chat.reply(page).getByRole("button", { name: "What are the trade-offs?" })).toBeVisible();
 		// Auto answered as Claude Haiku 5.5 (e2e/fake/server.ts).
-		await expect.poll(async () => (await db<{ model: string }[]>`select model from runs where "user" = ${admin.id} and function_id = 'reply-suggestions'`).map((row) => row.model)).toEqual(["anthropic/claude-haiku-5.5"]);
+		await expect
+			.poll(async () => (await db<{ model: string }[]>`select model from runs where "user" = ${admin.id} and function_id = 'reply-suggestions'`).map((row) => row.model))
+			.toEqual(["anthropic/claude-haiku-5.5"]);
 	} finally {
 		await page.request.put("/api/admin/settings/suggestions-chat-model", { data: { on: false }, headers: { Origin: e2e.baseUrl } });
 	}
@@ -101,8 +106,11 @@ test("the settings tell an admin where the OpenRouter key comes from, and no par
 
 test("a person without the admin role can't open the admin pages", async ({ page, person }) => {
 	await page.goto("/admin");
-	await expect(page.getByRole("heading", { name: "This page is for admins" })).toBeVisible();
-	await expect(page.getByText(person.email)).toBeVisible();
+	const settings = page.getByRole("dialog", { name: "Settings" });
+	await expect(settings).toBeVisible();
+	await expect(page).toHaveURL(/\/\?settings=account$/);
+	await expect(settings.getByText(person.email)).toBeVisible();
+	for (const tab of ["Overview", "Users", "Tools", "General"]) await expect(settings.getByRole("tab", { name: tab, exact: true })).toHaveCount(0);
 
 	const response = await page.request.get("/api/admin/people");
 	expect(response.status()).toBe(403);

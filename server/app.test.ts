@@ -601,12 +601,19 @@ describe("the app", () => {
 	});
 
 	describe("pages", () => {
-		it("serves the admin pages from the build", async () => {
+		it("redirects legacy /admin routes into the unified settings dialog", async () => {
 			install();
-			const built = existsSync(join(WEB_BUILD, "admin.html"));
-			for (const path of ["/admin", "/admin/people"]) {
-				const answer = await text("GET", path);
-				assert.strictEqual(answer.status, built ? 200 : 404, path);
+			const cases = [
+				["/admin", "/?settings=overview"],
+				["/admin/people", "/?settings=people"],
+				["/admin/people/u1", "/?settings=people&person=u1"],
+				["/admin/teams/t1", "/?settings=org-teams&team=t1"],
+				["/admin/activity?person=u1", "/?settings=activity&person=u1"],
+			] as const;
+			for (const [path, location] of cases) {
+				const answer = await app.request(path);
+				assert.strictEqual(answer.status, 302, path);
+				assert.strictEqual(answer.headers.get("location"), location, path);
 				assert.include(answer.headers.get("Content-Security-Policy"), "object-src 'none'");
 			}
 		});

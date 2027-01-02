@@ -18,7 +18,22 @@ type Saved = {
 	maxDocumentMb: number;
 };
 
-const SAVED: Saved = { defaultDailyCredits: 100, creditsPerUsd: 1000, orgDailyCredits: null, pdfTextOnServer: true, compactionModel: "m1", titleModel: "m1", suggestionsModel: "m1", suggestionsUseChatModel: false, autoCostTier: "medium", schedulesEnabled: true, maxSchedulesPerUser: 10, timezone: "Asia/Kolkata", maxFileMb: 10, maxDocumentMb: 10 };
+const SAVED: Saved = {
+	defaultDailyCredits: 100,
+	creditsPerUsd: 1000,
+	orgDailyCredits: null,
+	pdfTextOnServer: true,
+	compactionModel: "m1",
+	titleModel: "m1",
+	suggestionsModel: "m1",
+	suggestionsUseChatModel: false,
+	autoCostTier: "medium",
+	schedulesEnabled: true,
+	maxSchedulesPerUser: 10,
+	timezone: "Asia/Kolkata",
+	maxFileMb: 10,
+	maxDocumentMb: 10,
+};
 
 const mocks = vi.hoisted(() => {
 	const put = () => vi.fn((_input: { json: Record<string, unknown> }) => Promise.resolve({}));
@@ -85,7 +100,8 @@ async function loadedForm(overrides: Partial<Saved> = {}) {
 }
 
 beforeEach(() => {
-	for (const fn of [mocks.put, mocks.pdf, mocks.model, mocks.tier, mocks.schedules, mocks.max, mocks.timezone, mocks.org]) fn.mockImplementation(({ json }) => Promise.resolve({ ...SAVED, ...echo(json) }));
+	for (const fn of [mocks.put, mocks.pdf, mocks.model, mocks.tier, mocks.schedules, mocks.max, mocks.timezone, mocks.org])
+		fn.mockImplementation(({ json }) => Promise.resolve({ ...SAVED, ...echo(json) }));
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -119,8 +135,10 @@ describe("useSettingsForm loading", () => {
 		mocks.get.mockRejectedValueOnce(new Error("Offline"));
 		const form = useSettingsForm();
 		expect(form.loading).toBe(true);
+		expect(form.isDirty).toBe(false);
 		await flush();
 		expect(form.loading).toBe(true);
+		expect(form.isDirty).toBe(false);
 		expect(form.loadError).toBe("Offline");
 	});
 });

@@ -106,8 +106,11 @@ export class Skills extends Context.Service<
 
 const make = Effect.gen(function* () {
 	const sql = yield* PgClient.PgClient;
-	const cached = yield* Ref.make(Option.none<{ skills: ActiveSkill[]; at: number }>());
-	const forget = Ref.set(cached, Option.none());
+	const cache = yield* Ref.make<{ generation: number; entry: Option.Option<{ skills: ActiveSkill[]; at: number }> }>({
+		generation: 0,
+		entry: Option.none(),
+	});
+	const forget = Ref.update(cache, (state) => ({ generation: state.generation + 1, entry: Option.none() }));
 
 	const migrate = Effect.gen(function* () {
 		yield* sql`
@@ -244,11 +247,12 @@ const make = Effect.gen(function* () {
 
 	// No span of its own: every reply and every $ menu reads it, nearly always from the cache.
 	const active = Effect.gen(function* () {
-		const known = yield* Ref.get(cached);
-		if (Option.isSome(known) && (yield* Clock.currentTimeMillis) - known.value.at < CACHE_MS) return known.value.skills;
+		const before = yield* Ref.get(cache);
+		if (Option.isSome(before.entry) && (yield* Clock.currentTimeMillis) - before.entry.value.at < CACHE_MS) return before.entry.value.skills;
 		const rows = yield* findActive(undefined).pipe(Effect.catchTags({ SchemaError: Effect.die }));
 		const skills = rows.map((row): ActiveSkill => ({ name: row.name, description: row.description, automatic: row.automatic, body: bodyOf(row.source) }));
-		yield* Ref.set(cached, Option.some({ skills, at: yield* Clock.currentTimeMillis }));
+		const at = yield* Clock.currentTimeMillis;
+		yield* Ref.update(cache, (current) => (current.generation === before.generation ? { generation: current.generation, entry: Option.some({ skills, at }) } : current));
 		return skills;
 	});
 

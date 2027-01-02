@@ -39,7 +39,7 @@ test("an org admin makes a team, adds people with a role, changes roles, removes
 	await expect(dialog.getByText(lead.person.email)).toBeVisible();
 	await dialog.getByRole("button", { name: "Create" }).click();
 
-	await expect(page).toHaveURL(/\/admin\/teams\/[^/]+$/);
+	await expect(page).toHaveURL(/\/\?settings=org-teams&team=[^&]+$/);
 	await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
 	await expect(page.getByText("People and pay")).toBeVisible();
 	await expect(memberRow(page, lead.person.email).getByText("Team admin")).toBeVisible();
@@ -113,12 +113,15 @@ test("a team name is unique, in any case", async ({ page, admin, browser, db, fa
 test("a person who is not an org admin can't open the teams pages or their API", async ({ page, person }) => {
 	void person;
 	await page.goto("/admin/teams");
-	await expect(page.getByRole("heading", { name: "This page is for admins" })).toBeVisible();
+	const settings = page.getByRole("dialog", { name: "Settings" });
+	await expect(settings).toBeVisible();
+	await expect(page).toHaveURL(/\/\?settings=account$/);
+	await expect(settings.getByRole("button", { name: "New team" })).toHaveCount(0);
 	expect((await page.request.get("/api/admin/teams")).status()).toBe(403);
 	expect((await page.request.post("/api/admin/teams", { data: { name: "Mine", adminUserId: person.id }, headers })).status()).toBe(403);
 });
 
-test("on a phone, Teams is under More, and a team's page works", async ({ page, admin, browser, db, fake }) => {
+test("on a phone, an org admin reaches Teams from Settings and a team's page works", async ({ page, admin, browser, db, fake }) => {
 	void admin;
 	const lead = await newPerson(browser, db, fake, "phone lead");
 	const name = `Support ${randomBytes(3).toString("hex")}`;
@@ -127,12 +130,12 @@ test("on a phone, Teams is under More, and a team's page works", async ({ page, 
 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/admin");
-	await page.getByRole("button", { name: "More" }).click();
-	await page.getByRole("menuitem", { name: "Teams" }).click();
-	await expect(page).toHaveURL(/\/admin\/teams$/);
-	await page.getByText(name, { exact: true }).click();
-	// The phone header has the name too.
-	await expect(page.getByRole("heading", { name, exact: true }).last()).toBeVisible();
+	const settings = page.getByRole("dialog", { name: "Settings" });
+	await settings.locator('[data-slot="settings-mobile-nav-toggle"]').click();
+	await settings.getByRole("tab", { name: "Teams", exact: true }).nth(1).click();
+	await expect(page).toHaveURL(/\/\?settings=org-teams$/);
+	await settings.getByText(name, { exact: true }).click();
+	await expect(settings.getByRole("heading", { name, exact: true }).last()).toBeVisible();
 	await expect(memberRow(page, lead.person.email).getByText("Team admin")).toBeVisible();
 	const width = await page.evaluate(() => document.documentElement.scrollWidth);
 	expect(width, "no sideways scroll").toBeLessThanOrEqual(390);
@@ -180,7 +183,7 @@ test("an org admin archives a team, restores it, then archives and deletes it, a
 		await page.getByRole("menuitem", { name: "Delete team" }).click();
 		await expect(dialog.getByText("This deletes the team with its 2 members, 1 workspace grant and 0 invites. You can't undo this.")).toBeVisible();
 		await dialog.getByRole("button", { name: "Delete team" }).click();
-		await expect(page).toHaveURL(/\/admin\/teams$/);
+		await expect(page).toHaveURL(/\/\?settings=org-teams$/);
 		await expect(page.locator(`[data-team="${name}"]`)).toHaveCount(0);
 	});
 
