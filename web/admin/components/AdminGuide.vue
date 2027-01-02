@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { toast } from "frappe-ui";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { me } from "../../account";
 import { client, unwrap } from "../../api";
 import { adminTitle } from "../../brand";
 import WelcomeArt from "../../onboarding/WelcomeArt.vue";
+import { openSettings, settings, type SettingsTab } from "../../settings/state";
+import { toast } from "../../toasts";
 import { isMobile } from "../lib/viewport";
-import { counts, guideTeams, settingsOpen, viewer } from "../store";
+import { counts, guideTeams, viewer } from "../store";
 
 const props = defineProps<{ area: "org" | "team" }>();
 const team = props.area === "team";
-const route = useRoute();
-const router = useRouter();
-const home = team ? "/teams" : "/";
+const homeKey = team ? "teams" : "overview";
 const dismissed = ref(false);
 const expanded = defineModel<boolean>("expanded", { required: true });
 const visited = ref(new Set<string>());
@@ -26,20 +25,29 @@ watch(
 );
 const toggle = ref<HTMLButtonElement>();
 const currentTeam = computed(() => guideTeams.value.find((t) => t.id === selected.value) ?? guideTeams.value[0]);
-const tasks = computed(() =>
+
+interface GuideTask {
+	key: string;
+	label: string;
+	tab: SettingsTab;
+	item?: string | null;
+}
+
+const tasks = computed<GuideTask[]>(() =>
 	team
 		? [
-				{ label: "Open Teams", path: "/teams" },
-				{ label: "View team members", path: currentTeam.value ? "/teams/" + encodeURIComponent(currentTeam.value.id) : "" },
+				{ key: "teams", label: "Open Teams", tab: "teams", item: null },
+				{ key: "team-detail", label: "View team members", tab: "teams", item: currentTeam.value?.id ?? null },
 			]
 		: [
-				{ label: "Open the overview", path: "/" },
-				{ label: "Configure your system", path: "/settings" },
-				{ label: counts.pendingRequests ? "Review credit requests" : "Find credit requests", path: "/requests" },
+				{ key: "overview", label: "Open the overview", tab: "overview" },
+				{ key: "general", label: "Configure your system", tab: "general" },
+				{ key: "requests", label: counts.pendingRequests ? "Review credit requests" : "Find credit requests", tab: "requests" },
 			],
 );
-const complete = (path: string) => visited.value.has(path);
-const done = computed(() => tasks.value.filter((task) => complete(task.path)).length);
+
+const complete = (key: string) => visited.value.has(key);
+const done = computed(() => tasks.value.filter((task) => complete(task.key)).length);
 const finished = computed(() => done.value === tasks.value.length);
 const visible = computed(() => !dismissed.value && (!team || guideTeams.value.length > 0));
 const title = computed(() => (finished.value ? "You’re all set" : team ? "You’re a team admin" : `Welcome to ${adminTitle.value}`));
@@ -48,22 +56,23 @@ const description = computed(() =>
 		? "Your team’s chats stay private."
 		: team
 			? "Open a team to see members, manage invitations and add people."
-			: "Open Settings from your account menu to manage daily credits, branding and sign-in. Chats stay private.",
+			: "Manage daily credits, branding and sign-in right inside Settings. Chats stay private.",
 );
 
-// Desktop opens a dialog without changing the route. Phones navigate to /settings.
-watch(settingsOpen, (open) => {
-	if (open && !team) visited.value.add("/settings");
-});
 watch(
-	() => route.path,
-	(path) => {
-		visited.value.add(path);
-		if (team && path.startsWith("/teams/")) selected.value = String(route.params.id);
-		if (path !== home && (isMobile.value || !tasks.value.some((task) => task.path === path))) expanded.value = false;
+	[() => settings.tab, () => settings.team],
+	([currentTab, activeTeam]) => {
+		const stepKey = team && currentTab === "teams" && activeTeam ? "team-detail" : currentTab;
+		visited.value.add(stepKey);
+		if (team && activeTeam) selected.value = activeTeam;
+		if (stepKey !== homeKey && (isMobile.value || !tasks.value.some((task) => task.key === stepKey))) expanded.value = false;
 	},
 	{ immediate: true },
 );
+
+function go(task: GuideTask) {
+	openSettings(task.tab, task.item ?? null);
+}
 
 function dismiss() {
 	if (!visible.value) return;
@@ -73,17 +82,20 @@ function dismiss() {
 	);
 }
 function afterLeave() {
-	// Keep the rail in place through the exit.
-	if (dismissed.value && viewer.value?.guide === props.area) delete viewer.value.guide;
+	if (dismissed.value) {
+		if (me.value?.guide === props.area) delete me.value.guide;
+		if (viewer.value?.guide === props.area) delete viewer.value.guide;
+	}
 }
 function escape(event: KeyboardEvent) {
-	if (event.key !== "Escape" || event.defaultPrevented || settingsOpen.value || !visible.value || !expanded.value || document.querySelector('[role="dialog"], [role="menu"]'))
-		return;
+	if (event.key !== "Escape" || event.defaultPrevented || !visible.value || !expanded.value || document.querySelector('[role="menu"]')) return;
+	event.preventDefault();
+	event.stopPropagation();
 	expanded.value = false;
 	toggle.value?.focus();
 }
-onMounted(() => document.addEventListener("keydown", escape));
-onUnmounted(() => document.removeEventListener("keydown", escape));
+onMounted(() => document.addEventListener("keydown", escape, true));
+onUnmounted(() => document.removeEventListener("keydown", escape, true));
 </script>
 
 <template>
@@ -91,7 +103,7 @@ onUnmounted(() => document.removeEventListener("keydown", escape));
 		<aside
 			v-if="visible"
 			aria-label="Getting started"
-			class="guide fixed z-30 overflow-auto rounded-6 border border-outline-gray-1 bg-surface-elevation-1 text-ink-gray-9 shadow-xl"
+			class="guide fixed z-40 overflow-auto rounded-6 border border-outline-gray-1 bg-surface-elevation-1 text-ink-gray-9 shadow-xl"
 			:class="expanded ? 'guide-expanded w-[310px]' : 'w-60'"
 		>
 			<button ref="toggle" type="button" class="flex min-h-12 w-full items-center gap-2 px-4 text-base-medium" :aria-expanded="expanded" @click="expanded = !expanded">
@@ -119,16 +131,15 @@ onUnmounted(() => document.removeEventListener("keydown", escape));
 				<div class="my-3">
 					<button
 						v-for="task in tasks"
-						:key="task.path"
+						:key="task.key"
 						class="flex min-h-11 w-full items-center gap-2.5 rounded-4 px-2 text-start text-base-medium enabled:can-hover:hover:bg-surface-gray-1 disabled:text-ink-gray-6"
-						:aria-haspopup="task.path === '/settings' && !isMobile ? 'dialog' : undefined"
-						:disabled="complete(task.path) && task.path !== '/settings'"
-						@click="router.push(task.path)"
+						:disabled="complete(task.key) && task.key !== 'general'"
+						@click="go(task)"
 					>
-						<span v-if="complete(task.path)" class="lucide-circle-check size-[18px] text-ink-green-6" aria-hidden="true" />
+						<span v-if="complete(task.key)" class="lucide-circle-check size-[18px] text-ink-green-6" aria-hidden="true" />
 						<span v-else class="size-4 rounded-full border border-outline-gray-3" aria-hidden="true" />
 						{{ task.label }}
-						<span v-if="complete(task.path)" class="sr-only">Completed</span>
+						<span v-if="complete(task.key)" class="sr-only">Completed</span>
 						<span v-else class="lucide-chevron-right ms-auto size-4 text-ink-gray-5" aria-hidden="true" />
 					</button>
 				</div>
@@ -148,20 +159,10 @@ onUnmounted(() => document.removeEventListener("keydown", escape));
 	max-height: calc(100dvh - 32px);
 	transform-origin: bottom right;
 }
-/* Reserve space beside the page on wide screens, including while following steps. */
-@media (min-width: 1280px) {
-	.guide-expanded {
-		inset: 0 0 0 auto;
-		max-height: 100dvh;
-		border-width: 0 0 0 1px;
-		border-radius: 0;
-		box-shadow: none;
-	}
-}
 @media (max-width: 767px) {
 	.guide {
-		bottom: calc(76px + env(safe-area-inset-bottom));
-		max-height: calc(100dvh - 96px - env(safe-area-inset-bottom) - env(safe-area-inset-top));
+		bottom: calc(16px + env(safe-area-inset-bottom));
+		max-height: calc(100dvh - 32px - env(safe-area-inset-bottom) - env(safe-area-inset-top));
 	}
 }
 .guide-enter-active,

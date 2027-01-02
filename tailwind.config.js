@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import preset, { content } from "frappe-ui/tailwind";
+import preset from "frappe-ui/tailwind";
 import { content as aiElements } from "frappe-ui-ai-elements/tailwind";
 import plugin from "tailwindcss/plugin";
 
@@ -7,18 +7,12 @@ const here = new URL(".", import.meta.url).pathname;
 const frappeUI = fileURLToPath(new URL("node_modules/frappe-ui/", import.meta.url));
 
 /**
- * The classes Tailwind writes come from the files it reads. /admin, and `npm run dev`, which
- * serves both pages, read everything. The chat's build (vite.config.ts) reads only what the
- * chat can draw: frappe-ui's main entry (its components, composables and utils, not the
- * experimental components or its docs theme, which only /admin uses), its charts and lists
- * (a reply's cards, web/genui/), the AI elements, and web/ without web/admin/. Its
- * stylesheet is render-blocking on every first visit.
+ * The classes Tailwind writes come from the files it reads: frappe-ui's main entry, charts,
+ * and list molecules (excluding stories and docs), the AI elements, and the single SPA under web/.
  */
-const chatOnly = process.env.PONDER_PAGE === "chat";
-const chatContent = [
+const appContent = [
 	...["components", "composables", "utils", "data-fetching", "resources", "directives"].map((dir) => `${frappeUI}src/${dir}/**/*.{vue,js,ts}`),
 	`${frappeUI}icons/**/*.{vue,js,ts}`,
-	// A reply's cards (web/genui/components.ts) draw with frappe-ui's charts and lists.
 	`${frappeUI}src/charts/**/*.{vue,ts}`,
 	`${frappeUI}src/molecules/list/**/*.{vue,ts}`,
 	`!${frappeUI}**/stories/**`,
@@ -26,8 +20,6 @@ const chatContent = [
 	...aiElements,
 	`${here}web/**/*.{html,vue,ts}`,
 	`!${here}web/**/*.test.ts`,
-	// admin.html draws /admin's first screen with the admin's classes, which the chat never uses.
-	`!${here}web/admin.html`,
 ];
 
 /**
@@ -53,6 +45,6 @@ const keyboardFocus = plugin(({ addVariant }) => addVariant("keyboard-focus", ":
 /** @type {import('tailwindcss').Config} */
 export default {
 	presets: [preset],
-	content: chatOnly ? chatContent : [...content, ...aiElements, `${here}web/**/*.{html,vue,ts}`, `!${here}web/**/*.test.ts`],
+	content: appContent,
 	plugins: [pose, canHover, keyboardFocus],
 };

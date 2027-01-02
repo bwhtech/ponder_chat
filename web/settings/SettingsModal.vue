@@ -26,9 +26,21 @@ import UsagePanel from "./UsagePanel.vue";
 const emit = defineEmits<{ openThread: [id: string] }>();
 
 const AdminPanelHost = defineAsyncComponent(() => import("./AdminPanelHost.vue"));
+const AdminGuide = defineAsyncComponent(() => import("../admin/components/AdminGuide.vue"));
 const adminScope = computed(() => me.value?.user.adminScope ?? null);
 const isOrgAdmin = computed(() => adminScope.value === "org");
 const mcpEnabled = computed(() => me.value?.mcp?.enabled === true);
+const guideArea = ref<"org" | "team">();
+const guideExpanded = ref(true);
+
+watch(
+	[() => settings.open, () => me.value?.guide, adminScope, () => settings.tab],
+	([open, area, scope, currentTab]) => {
+		if (!open || !area || area !== scope) guideArea.value = undefined;
+		else if (currentTab === (area === "team" ? "teams" : "overview")) guideArea.value = area;
+	},
+	{ immediate: true },
+);
 
 // Sidebar counts for org admins (lazy-fetched from /api/admin/summary only for org admins).
 const pendingRequests = ref(0);
@@ -194,5 +206,6 @@ onBeforeUnmount(() => clearTimeout(poll));
 			aria-label="Close settings"
 			@click="setOpen(false)"
 		/>
+		<AdminGuide v-if="guideArea" :key="guideArea" v-model:expanded="guideExpanded" :area="guideArea" />
 	</SettingsDialog>
 </template>

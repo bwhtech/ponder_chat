@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin, type UserConfig } from "vite";
 import * as compiler from "vue/compiler-sfc";
+import { adminRedirectUrl } from "./shared/admin-redirect.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -19,21 +20,17 @@ compiler.registerTS(() => {
 });
 
 /**
- * Two pages, built one at a time (npm run build): the chat (index.html, PONDER_PAGE=chat),
- * then the admin pages (admin.html, served at /admin by server/app.ts, PONDER_PAGE=admin).
- * Built apart, each page's first chunks hold only its own code; the chat, which has no
- * router, gets a stand-in for vue-router (web/no-router.ts) while /admin keeps the real one;
- * and the chat's stylesheet has only the chat's classes (tailwind.config.js).
+ * Single SPA build (web/index.html) with admin panels lazy-loaded inside the unified
+ * Settings dialog (web/settings/AdminPanelHost.vue). `vue-router` resolves to the lightweight
+ * in-memory adapter in web/no-router.ts so frappe-ui components work without the full router.
  */
-const adminBuild = process.env.PONDER_PAGE === "admin";
-
 export default defineConfig(({ command }): UserConfig => ({
 	root: "web",
 	plugins: [
 		frappeui({ frappeProxy: false, jinjaBootData: false, buildConfig: false }),
-		// Nothing the chat draws uses Vue's Options API (data, methods, mixins): its build leaves that part of Vue out.
-		vue({ compiler, features: { optionsAPI: command !== "build" || adminBuild } }),
-		adminPage(),
+		// Nothing the app draws uses Vue's Options API (data, methods, mixins): the production build leaves it out.
+		vue({ compiler, features: { optionsAPI: command !== "build" } }),
+		adminRedirect(),
 		lazyTooltipBubble(),
 	],
 	css: { postcss: here },
@@ -43,20 +40,18 @@ export default defineConfig(({ command }): UserConfig => ({
 	optimizeDeps: {
 		include: ["@codemirror/state", "@codemirror/view", "@codemirror/language", "@codemirror/commands", "@codemirror/search", "@codemirror/autocomplete", "@lezer/highlight"],
 	},
-	resolve: { alias: command === "build" && !adminBuild ? { "vue-router": `${here}web/no-router.ts` } : {} },
+	resolve: { alias: { "vue-router": `${here}web/no-router.ts` } },
 	build: {
 		outDir: "../dist",
-		// The admin build goes second, beside the chat's files.
-		emptyOutDir: !adminBuild,
+		emptyOutDir: true,
 		target: "es2022",
 		// frappe-ui's colours are lab(). For an older target the CSS carried each one twice, as a hex
 		// fallback and again under @supports (lab): 85 KB of the chat's first stylesheet. These are
 		// the first versions with lab(); the JS target (es2022 with class static blocks) already needs Safari 16.4.
 		cssTarget: ["chrome111", "edge111", "firefox113", "safari16.4"],
-		rollupOptions: { input: adminBuild ? { admin: `${here}web/admin.html` } : { main: `${here}web/index.html` } },
-		// Each build's chunks by source file: the server reads which files to prefetch (server/web-build.ts).
-		// The admin build writes its own, beside the chat's, so an admin's chat page can prefetch /admin.
-		manifest: adminBuild ? ".vite/admin-manifest.json" : true,
+		rollupOptions: { input: { main: `${here}web/index.html` } },
+		// Chunk manifest read by server/web-build.ts to prefetch later and admin chunks.
+		manifest: true,
 		// A coverage build (npm run build:coverage) writes a .map beside each chunk, with no link to it in
 		// the chunk: scripts/coverage-merge.ts reads them to map the e2e browser's coverage back to web/.
 		sourcemap: process.env.PONDER_COVERAGE === "1" ? "hidden" : false,
@@ -93,24 +88,29 @@ function lazyTooltipBubble(): Plugin {
 		apply: "build",
 		enforce: "pre",
 		resolveId(source, importer) {
-			if (adminBuild || !importer?.includes("/node_modules/frappe-ui/src/components/") || !source.endsWith("/TooltipBubble.vue")) return null;
+			if (!importer?.includes("/node_modules/frappe-ui/src/components/") || !source.endsWith("/TooltipBubble.vue")) return null;
 			return `${here}web/LazyTooltipBubble.vue`;
 		},
 	};
 }
 
 /**
- * The server sends admin.html for /admin and /admin/* (server/app.ts); this does the same
- * in development. Only for a page load: the admin's own modules are under /admin/ too.
- * admin.html loads its script by an absolute address, so it works at any depth.
+ * Redirects legacy `/admin` and `/admin/*` page loads to the unified Settings dialog in dev
+ * (matching server/app.ts). Only for HTML navigations: Vite serves web/admin/* source modules
+ * under `/admin/...` too.
  */
-function adminPage(): Plugin {
+function adminRedirect(): Plugin {
 	return {
-		name: "ponder:admin-page",
+		name: "ponder:admin-redirect",
 		apply: "serve",
 		configureServer(server) {
-			server.middlewares.use((req, _res, next) => {
-				if (/^\/admin(?:[/?]|$)/.test(req.url ?? "") && req.headers.accept?.includes("text/html")) req.url = "/admin.html";
+			server.middlewares.use((req, res, next) => {
+				if (/^\/admin(?:[/?]|$)/.test(req.url ?? "") && req.headers.accept?.includes("text/html") === true) {
+					res.statusCode = 302;
+					res.setHeader("Location", adminRedirectUrl(req.url ?? "/admin"));
+					res.end();
+					return;
+				}
 				next();
 			});
 		},

@@ -182,7 +182,7 @@ provideFileViewer(viewInPanel);
 // tab, or closed. It keeps no history of its own.
 addEventListener("popstate", () => {
 	const tab = settingsTabInUrl();
-	if (tab) openSettings(tab, scheduleInUrl());
+	if (tab) openSettings(tab, settingsItemInUrl(tab));
 	else settings.open = false;
 	openWorkspaceKey.value = workspaceInUrl();
 	openDashboardKey.value = dashboardsFeature.value.enabled ? dashboardInUrl() : "";
@@ -190,16 +190,26 @@ addEventListener("popstate", () => {
 });
 // A Dashboard's address on a server without Dashboards opens its workspace's page.
 if (!dashboardsFeature.value.enabled && openDashboardKey.value) dropDashboardKey();
-// Open Settings puts its tab in the URL (?settings=usage), so a reload opens it there again.
-// A schedule's page too (?settings=schedules&schedule=<id>), so a link from an email opens it.
+// Open Settings puts its tab and active detail item in the URL (?settings=people&person=<id>),
+// so reloads and redirected /admin/* links open the exact view.
 watch(
-	() => [settings.open && settings.tab, settings.open && settings.tab === "schedules" && settings.schedule] as const,
-	([tab, schedule]) => {
+	() =>
+		[
+			settings.open && settings.tab,
+			settings.open && settings.tab === "schedules" && settings.schedule,
+			settings.open && settings.tab === "people" && settings.person,
+			settings.open && (settings.tab === "org-teams" || settings.tab === "teams") && settings.team,
+			settings.open && settings.tab === "skills" && settings.skill,
+			settings.open && settings.tab === "activity" && settings.activityPerson,
+		] as const,
+	([tab, schedule, person, team, skill, activityPerson]) => {
 		const url = new URL(location.href);
-		if (tab) url.searchParams.set("settings", tab);
-		else url.searchParams.delete("settings");
-		if (schedule) url.searchParams.set("schedule", schedule);
-		else url.searchParams.delete("schedule");
+		const sync = (key: string, value: string | false | null) => (value ? url.searchParams.set(key, value) : url.searchParams.delete(key));
+		sync("settings", tab);
+		sync("schedule", schedule);
+		sync("person", person || activityPerson);
+		sync("team", team);
+		sync("skill", skill);
 		history.replaceState(history.state, "", url);
 	},
 );
@@ -245,18 +255,27 @@ function openOldMemoryLink() {
 }
 openOldMemoryLink();
 
-function settingsTabInUrl() {
+function settingsTabInUrl(): SettingsTab | undefined {
 	const value = new URL(location.href).searchParams.get("settings");
 	const found = ALL_SETTINGS_TABS.find((tab) => tab.value === value)?.value;
 	if (!found) return undefined;
-	if (isOrgAdminTab(found) && me.value?.user.adminScope !== "org") return "account";
+	const scope = me.value?.user.adminScope ?? null;
+	if (isOrgAdminTab(found) && scope !== "org") {
+		if (scope === "team" && (found === "overview" || found === "org-teams")) return "teams";
+		return "account";
+	}
 	if (found === "mcp-server" && me.value?.mcp?.enabled !== true) return "account";
 	return found;
 }
 
-/** The schedule whose page Settings shows (?settings=schedules&schedule=<id>), or none. */
-function scheduleInUrl() {
-	return new URL(location.href).searchParams.get("schedule");
+/** Detail item for the settings tab in the URL (schedule, person, team, skill, or activity filter). */
+function settingsItemInUrl(tab: SettingsTab): string | null {
+	const params = new URL(location.href).searchParams;
+	if (tab === "schedules") return params.get("schedule");
+	if (tab === "people" || tab === "activity") return params.get("person");
+	if (tab === "org-teams" || tab === "teams") return params.get("team");
+	if (tab === "skills") return params.get("skill");
+	return null;
 }
 
 function pickWorkspace(slug: string) {
@@ -317,7 +336,7 @@ if (back.searchParams.get("settings") === "connectors") {
 	if (dashboard) showDashboard(dashboard.workspace, dashboard.dashboard);
 } else {
 	const tab = settingsTabInUrl();
-	if (tab) openSettings(tab, scheduleInUrl());
+	if (tab) openSettings(tab, settingsItemInUrl(tab));
 }
 
 // Settings (unified dialog with Organization & System tabs for org admins, inline team management for team admins), Theme and Sign out.

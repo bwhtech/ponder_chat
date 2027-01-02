@@ -31,7 +31,7 @@
 		"e2e": "bun run build && playwright test",
 		"e2e:server": "tsx e2e/start.ts",
 		"sandbox:setup": "sandbox/pyodide/setup.sh",
-		"build:web": "PONDER_PAGE=chat vite build && PONDER_PAGE=admin vite build && bun scripts/compress-web.ts",
+		"build:web": "vite build && bun scripts/compress-web.ts",
 		"build:site": "vite build --config site/vite.config.ts",
 		"dev:site": "vite --config site/vite.config.ts",
 		"typecheck:site": "node scripts/vue-tsc.cjs --noEmit -p site/tsconfig.vue.json",

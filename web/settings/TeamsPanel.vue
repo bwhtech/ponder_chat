@@ -24,7 +24,10 @@ onMounted(load);
 async function load() {
 	loadError.value = "";
 	try {
-		teams.value = (await unwrap(client.api.teams.mine.$get(), "Your teams could not load.")).teams;
+		const loaded = (await unwrap(client.api.teams.mine.$get(), "Your teams could not load.")).teams;
+		teams.value = loaded;
+		const managed = loaded.filter((team) => team.role === "admin").map((team) => ({ id: team.id, name: team.name }));
+		if (managed.length > 0) void import("../admin/store").then(({ guideTeams }) => (guideTeams.value = managed));
 	} catch (error) {
 		loadError.value = error instanceof Error ? error.message : String(error);
 	}

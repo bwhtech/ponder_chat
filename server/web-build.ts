@@ -64,7 +64,7 @@ const make = Effect.gen(function* () {
 
 	const read = Effect.gen(function* () {
 		const html = yield* Effect.tryPromise({ try: () => readFile(join(WEB_BUILD, "index.html"), "utf8"), catch: (cause) => new NoWebBuild({ cause }) });
-		const { later, panel, admin } = chunksOf(yield* manifest(".vite/manifest.json"), yield* manifest(".vite/admin-manifest.json"));
+		const { later, panel, admin } = chunksOf(yield* manifest(".vite/manifest.json"));
 		const page = panel.length ? html.replace(/(\s*)<script type="module"/, `$1${widePreload(panel)}$1<script type="module"`) : html;
 		const at = page.indexOf("<body>");
 		const prefetch = { everyone: later, admins: admin };
@@ -118,8 +118,8 @@ const ON_TAP = [
 ];
 /** The chats panel, which only a wide screen draws on its first screen (web/Shell.vue). */
 const PANEL = ["ChatsPanel.vue"];
-/** The admin shell's entry code and styles (leaving Overview's ECharts bundle for when /admin opens). */
-const ADMIN = ["admin.html"];
+/** The lazy admin panel host inside SettingsModal (leaving Overview's ECharts and SkillEdit's CodeMirror for when opened). */
+const ADMIN = ["settings/AdminPanelHost.vue"];
 
 /**
  * A build's manifest (vite.config.ts), empty when there is none. One that does not parse fails
@@ -132,21 +132,18 @@ const manifest = Effect.fn("WebBuild.manifest")(function* (path: string) {
 });
 
 /**
- * From the manifests of the chat (`chat`) and of the admin pages (`admin`), the files of these
- * modules that the first page does not load already: `later`, the chat's later code and what a
- * first tap waits for, which the page prefetches once it has loaded, so it downloads then and
- * runs only when needed; `panel`, the chats panel's; and `admin`, the admin pages', which only an
- * admin prefetches. Each file is listed once. The admin pages are a build of their own, so their
- * files are only the chat's when the two builds made the same file.
+ * From the build manifest, the files of these modules that the first page does not load already:
+ * `later`, the chat's later code and what a first tap waits for, which the page prefetches once
+ * it has loaded; `panel`, the chats panel's; and `admin`, the unified Settings admin host,
+ * which only an admin prefetches. Each file is listed once.
  */
-export function chunksOf(chat: Manifest, admin: Manifest): { later: string[]; panel: string[]; admin: string[] } {
+export function chunksOf(chat: Manifest): { later: string[]; panel: string[]; admin: string[] } {
 	const first = closure(chat, ["index.html"]);
 	const panel = files(chat, PANEL, first);
-	// What the panel brings is not fetched again with the later code.
-	const later = files(chat, [...LATER, ...ON_TAP], new Set([...first, ...closure(chat, PANEL)]));
-	// Split by page, /admin has Vue's chunks under the same names as the chat's.
-	const chats = new Set([...filesOf(chat, first), ...panel, ...later]);
-	return { later, panel, admin: files(admin, ADMIN, new Set()).filter((file) => !chats.has(file)) };
+	const loadedBeforeLater = new Set([...first, ...closure(chat, PANEL)]);
+	const later = files(chat, [...LATER, ...ON_TAP], loadedBeforeLater);
+	const loadedBeforeAdmin = new Set([...loadedBeforeLater, ...closure(chat, [...LATER, ...ON_TAP])]);
+	return { later, panel, admin: files(chat, ADMIN, loadedBeforeAdmin) };
 }
 
 /** The files of `keys` and of what they import, without those of the modules in `loaded`. */
