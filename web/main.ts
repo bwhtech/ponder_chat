@@ -1,5 +1,6 @@
 import { VueQueryPlugin } from "@tanstack/vue-query";
 import { createApp } from "vue";
+import { RouterLink } from "vue-router";
 import App from "./App.vue";
 import { loadLogos } from "./brand";
 import "./last-input";
@@ -19,4 +20,5 @@ probe.remove();
 void loadLogos();
 
 // The open thread lives in the URL (?t=<id>); App loads it.
-createApp(App).use(VueQueryPlugin, { queryClient }).mount("#app");
+// Admin panels embedded in SettingsDialog use <RouterLink> without importing it.
+createApp(App).use(VueQueryPlugin, { queryClient }).component("RouterLink", RouterLink).mount("#app");

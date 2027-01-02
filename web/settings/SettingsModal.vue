@@ -12,7 +12,7 @@ import AccountPanel from "./AccountPanel.vue";
 import McpServerPanel from "./McpServerPanel.vue";
 import MemoryPanel from "./MemoryPanel.vue";
 import SettingsSearchSidebar from "./SettingsSearchSidebar.vue";
-import { ADMIN_ORG_TABS, ADMIN_SYSTEM_TABS, isOrgAdminTab, leaving, settings, type SettingsTab } from "./state";
+import { ALL_SETTINGS_TABS, ADMIN_ORG_TABS, ADMIN_SYSTEM_TABS, isOrgAdminTab, leaving, settings, type SettingsTab } from "./state";
 import TeamsPanel from "./TeamsPanel.vue";
 import TrashPanel from "./TrashPanel.vue";
 import UsagePanel from "./UsagePanel.vue";
@@ -69,6 +69,17 @@ const connector = computed(() => connectors.value?.find((each) => each.id === se
 const attention = computed(() => connectors.value?.filter((each) => each.status !== "connected").length ?? 0);
 const scheduleAttention = computed(() => schedules.value?.filter(needsAttention).length ?? 0);
 const adminTabs = computed(() => (isOrgAdmin.value ? [...ADMIN_ORG_TABS, ...ADMIN_SYSTEM_TABS] : []));
+const mobileNavOpen = ref(false);
+const activeTabLabel = computed(() => ALL_SETTINGS_TABS.find((item) => item.value === settings.tab)?.label ?? "Settings");
+
+function selectFromSidebar(next: SettingsTab) {
+	if (next === settings.tab) {
+		mobileNavOpen.value = false;
+		return;
+	}
+	tab.value = next;
+	mobileNavOpen.value = false;
+}
 
 function openThread(id: string) {
 	leaving(() => {
@@ -82,6 +93,13 @@ function setOpen(open: boolean) {
 	if (open) settings.open = true;
 	else leaving(() => (settings.open = false));
 }
+
+watch(
+	() => settings.open,
+	(open) => {
+		if (!open) mobileNavOpen.value = false;
+	},
+);
 
 // Guard against a caller landing on an org or MCP tab they cannot access (e.g., via stale URL param).
 watch(
@@ -119,6 +137,20 @@ onBeforeUnmount(() => clearTimeout(poll));
 
 <template>
 	<SettingsDialog :open="settings.open" v-model:tab="tab" @update:open="setOpen">
+		<!-- Compact mobile top bar (< 768px): full-height panel switcher + close button, zero overlap with search or headers. -->
+		<div data-slot="settings-mobile-bar" class="flex h-12 shrink-0 items-center justify-between border-b border-outline-gray-1 bg-surface-base px-2 md:hidden">
+			<Button
+				data-slot="settings-mobile-nav-toggle"
+				variant="ghost"
+				class="touch-target"
+				:icon-left="mobileNavOpen ? 'lucide-chevron-left' : 'lucide-panel-left'"
+				:label="mobileNavOpen ? activeTabLabel : 'All settings'"
+				:aria-expanded="mobileNavOpen"
+				@click="mobileNavOpen = !mobileNavOpen"
+			/>
+			<Button data-slot="settings-close-mobile" class="touch-target" variant="ghost" icon="lucide-x" aria-label="Close settings" @click="setOpen(false)" />
+		</div>
+
 		<SettingsSearchSidebar
 			:open="settings.open"
 			:admin-scope="adminScope"
@@ -127,9 +159,10 @@ onBeforeUnmount(() => clearTimeout(poll));
 			:schedule-attention="scheduleAttention"
 			:pending-requests="pendingRequests"
 			:invited-count="invitedCount"
-			@select="tab = $event"
+			:class="mobileNavOpen ? 'flex min-h-0 flex-1 md:flex-none' : 'hidden md:flex'"
+			@select="selectFromSidebar"
 		/>
-		<SettingsContent>
+		<SettingsContent :class="mobileNavOpen ? 'hidden md:flex' : 'flex'">
 			<SettingsPanel value="account"><AccountPanel /></SettingsPanel>
 			<SettingsPanel value="usage"><UsagePanel /></SettingsPanel>
 			<SettingsPanel value="memory"><MemoryPanel @open-thread="openThread" /></SettingsPanel>
@@ -152,10 +185,10 @@ onBeforeUnmount(() => clearTimeout(poll));
 				<AdminPanelHost :tab="adminTab.value" />
 			</SettingsPanel>
 		</SettingsContent>
-		<!-- Close. A phone has no backdrop to tap, since the dialog fills the screen (style.css). After the content, so the dialog does not open with focus on it. -->
+		<!-- Desktop close (>= 768px). Placed after content so the dialog does not open with focus on it. -->
 		<Button
 			data-slot="settings-close"
-			class="absolute right-2 top-2 z-10 after:absolute after:inset-0 after:content-[''] sm:right-5 sm:top-3 [@media(pointer:coarse)]:after:-inset-2"
+			class="absolute right-5 top-3 z-20 hidden md:inline-flex"
 			variant="ghost"
 			icon="lucide-x"
 			aria-label="Close settings"

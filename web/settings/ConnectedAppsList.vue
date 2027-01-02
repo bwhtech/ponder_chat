@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Alert, Badge, Button } from "frappe-ui";
+import { Alert, Badge, Button, Skeleton } from "frappe-ui";
 import { onMounted, ref } from "vue";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE, visibleScopes } from "../../shared/mcp-auth";
 import { me } from "../account";
 import { ApiError } from "../api";
+import { fullDate } from "../dates";
 import { disconnectApp, listConnectedApps, type ConnectedApp } from "../oauth";
 
 /** External OAuth clients authorized to act with the signed-in user's permissions. */
@@ -22,7 +23,7 @@ function scopeLabel(scope: string): string {
 function formatDate(iso: string): string {
 	const date = new Date(iso);
 	if (Number.isNaN(date.getTime())) return "";
-	return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+	return fullDate(iso);
 }
 
 async function loadApps() {
@@ -62,7 +63,7 @@ onMounted(() => {
 	<div class="space-y-3">
 		<div>
 			<h3 class="text-base-semibold text-ink-gray-9">Connected apps</h3>
-			<p class="mt-0.5 text-p-sm text-ink-gray-5">External apps authorized to act with your permissions. Disconnecting revokes access immediately.</p>
+			<p class="mt-0.5 text-p-sm text-ink-gray-6">External apps authorized to act with your permissions. Disconnecting revokes access immediately.</p>
 		</div>
 
 		<Alert v-if="actionError" theme="red" title="Could not disconnect app" :description="actionError" />
@@ -72,9 +73,17 @@ onMounted(() => {
 			<Button variant="outline" size="sm" label="Try again" @click="loadApps" />
 		</div>
 
-		<div v-else-if="apps === null" class="py-3 text-sm text-ink-gray-5">Loading connected apps…</div>
+		<div v-else-if="apps === null" class="rounded-5 border border-outline-gray-1 px-4 py-3" aria-busy="true" aria-label="Loading connected apps">
+			<div class="flex items-center justify-between gap-3">
+				<div class="space-y-1.5">
+					<div class="flex h-[1lh] items-center text-sm-medium"><Skeleton class="h-3.5 w-32 rounded-4" /></div>
+					<div class="flex h-[1lh] items-center text-xs"><Skeleton class="h-3 w-28 rounded-4" /></div>
+				</div>
+				<Skeleton class="h-7 w-20 rounded-4" />
+			</div>
+		</div>
 
-		<div v-else-if="apps.length === 0" class="rounded-5 border border-outline-gray-1 bg-surface-gray-1 px-4 py-3 text-p-sm text-ink-gray-5">No external apps connected.</div>
+		<div v-else-if="apps.length === 0" class="rounded-5 border border-outline-gray-1 bg-surface-gray-1 px-4 py-3 text-p-sm text-ink-gray-6">No external apps connected.</div>
 
 		<div v-else class="divide-y divide-outline-gray-1 rounded-5 border border-outline-gray-1">
 			<div v-for="app in apps" :key="app.id" class="flex items-center justify-between gap-3 px-4 py-3">

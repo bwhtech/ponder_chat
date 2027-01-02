@@ -99,10 +99,9 @@ html {
 	}
 }
 
-/* frappe-ui's SettingsDialog fills a phone's screen (w-screen, 100dvh), but the Dialog around it keeps
-   its padding and margin, so its right side runs off the screen. On a phone it drops them, clear of
-   the notch and the home indicator. */
-@media (max-width: 639px) {
+/* frappe-ui's SettingsDialog fills the viewport below md (768px), matching Shell.vue and
+   admin's isMobile breakpoint, clear of the notch and home indicator. */
+@media (max-width: 767px) {
 	.dialog-scroll-container > div:has(> [data-slot="content"] > [data-orientation="vertical"]) {
 		padding: 0;
 	}
@@ -110,25 +109,27 @@ html {
 		margin: 0;
 		border-radius: 0;
 		max-width: none;
+		width: 100vw;
 	}
 	[data-slot="content"] > [data-orientation="vertical"] {
+		flex-direction: column !important;
+		height: 100dvh !important;
+		min-height: 0 !important;
+		width: 100vw !important;
 		padding-top: env(safe-area-inset-top);
 		padding-bottom: env(safe-area-inset-bottom);
 	}
-	[data-slot="settings-close"] {
-		top: calc(env(safe-area-inset-top) + 0.5rem);
-	}
 }
 
-/* On a desktop, the unified Settings dialog opens wide enough for admin dashboards, tables,
-   and the skill editor while keeping the floating dialog feel over the chat canvas. */
-@media (min-width: 640px) {
+/* On desktop (>= 768px), the unified Settings dialog opens wide enough for admin dashboards,
+   5-card KPI grids, tables, and the skill editor while keeping the floating dialog feel. */
+@media (min-width: 768px) {
 	[data-slot="content"]:has(> [data-orientation="vertical"]) {
-		max-width: min(1140px, calc(100vw - 4rem));
-		width: min(1140px, calc(100vw - 4rem));
+		max-width: min(1200px, calc(100vw - 4rem));
+		width: min(1200px, calc(100vw - 4rem));
 	}
 	[data-slot="content"] > [data-orientation="vertical"] {
-		height: min(740px, calc(100dvh - 5rem));
+		height: min(760px, calc(100dvh - 5rem));
 		min-height: 0;
 	}
 }
@@ -144,16 +145,98 @@ html {
 	outline: none !important;
 }
 
-/* Admin pages embedded inside the unified Settings dialog: keep header actions clear of the
-   dialog's close button and omit the nested mobile AccountMenu trigger inside the dialog. */
-@media (min-width: 640px) {
+/* Admin pages embedded inside the unified Settings dialog: pin PageHeader at the top of the
+   scroller, omit the nested AccountMenu trigger at every width, and keep header actions clear
+   of the desktop close button. */
+[data-slot="admin-dialog-panel"] header {
+	position: sticky;
+	top: 0;
+	z-index: 10;
+	background-color: var(--surface-base);
+}
+[data-slot="admin-dialog-panel"] header [aria-label^="Account menu"] {
+	display: none;
+}
+@media (min-width: 768px) {
 	[data-slot="admin-dialog-panel"] header {
 		padding-right: 3.75rem;
 	}
 }
-@media (max-width: 639px) {
-	[data-slot="admin-dialog-panel"] header [aria-label^="Account menu"] {
-		display: none;
+@supports (animation-timeline: scroll()) {
+	[data-slot="admin-dialog-panel"] {
+		timeline-scope: --admin-dialog-page;
+	}
+	[data-slot="admin-dialog-panel"] [data-slot="scroll-area-viewport"] {
+		scroll-timeline: --admin-dialog-page block;
+	}
+	[data-slot="admin-dialog-panel"] header {
+		border-bottom-color: transparent;
+		animation: header-edge linear both;
+		animation-timeline: --admin-dialog-page;
+		animation-range: 0px 24px;
+	}
+}
+
+/* The suggestions model's row opens as reply suggestions arrive (GeneralSettings.vue):
+   a critically damped spring as linear(), 600ms; it closes in 200ms. Reduced motion: a fade. */
+.settings-reveal-enter-active {
+	transition:
+		grid-template-rows 600ms,
+		opacity 600ms,
+		translate 600ms;
+	transition-timing-function: var(--ease-out-strong);
+	transition-timing-function: linear(
+		0,
+		0.053,
+		0.169,
+		0.304,
+		0.434,
+		0.551,
+		0.649,
+		0.73,
+		0.794,
+		0.844,
+		0.883,
+		0.913,
+		0.935,
+		0.952,
+		0.965,
+		0.974,
+		0.981,
+		0.986,
+		0.99,
+		0.993,
+		0.995,
+		0.996,
+		0.997,
+		0.998,
+		0.999,
+		1
+	);
+}
+.settings-reveal-leave-active {
+	transition:
+		grid-template-rows 200ms var(--ease-out-strong),
+		opacity 200ms var(--ease-out-strong);
+}
+:is(.settings-reveal-enter-active, .settings-reveal-leave-active) > div {
+	overflow: hidden;
+}
+.settings-reveal-enter-from,
+.settings-reveal-leave-to {
+	grid-template-rows: 0fr;
+	opacity: 0;
+}
+.settings-reveal-enter-from {
+	translate: 0 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+	.settings-reveal-enter-active,
+	.settings-reveal-leave-active {
+		transition: opacity 200ms var(--ease-out-strong);
+	}
+	.settings-reveal-enter-from {
+		translate: none;
 	}
 }
 

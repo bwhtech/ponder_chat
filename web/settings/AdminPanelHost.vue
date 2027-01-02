@@ -5,6 +5,8 @@ import { createMemoryHistory, createRouter, routeLocationKey, routerKey } from "
 import { me } from "../account";
 import { confirmDiscardSettings, SETTINGS_DIRTY_KEY, SETTINGS_TAB_KEY } from "../admin/lib/settings-guard";
 import { refreshCounts, viewer } from "../admin/store";
+import { dialogsWanted, loadDialogs } from "../dialogs";
+import { loadToasts, toastsWanted } from "../toasts";
 import { leaveGuard, openAdminPath, openSettings, settings, type AdminOrgSettingsTab, type AdminSystemSettingsTab } from "./state";
 
 type HostedAdminTab = "teams" | AdminOrgSettingsTab | AdminSystemSettingsTab;
@@ -15,12 +17,18 @@ type HostedAdminTab = "teams" | AdminOrgSettingsTab | AdminSystemSettingsTab;
  * so regular members never download admin charts or CodeMirror.
  *
  * Bridges vue-router navigation (RouterLink / useRouter / useRoute) from the existing
- * web/admin/pages/* components onto `settings` state, and wires admin unsaved-changes guards
- * into `leaveGuard`.
+ * web/admin/pages/* components onto `settings` state, mounts the lazy frappe-ui Dialogs and
+ * ToastsHost needed by admin actions, and wires admin unsaved-changes guards into `leaveGuard`.
  */
 const props = defineProps<{
 	tab: HostedAdminTab;
 }>();
+
+// Admin pages import frappe-ui's dialog and toast directly; mount both hosts lazily once an admin view opens.
+dialogsWanted.value = true;
+toastsWanted.value = true;
+void loadDialogs().catch(() => undefined);
+void loadToasts().catch(() => undefined);
 
 const Overview = defineAsyncComponent(() => import("../admin/pages/Overview.vue"));
 const Requests = defineAsyncComponent(() => import("../admin/pages/Requests.vue"));
@@ -30,6 +38,7 @@ const Teams = defineAsyncComponent(() => import("../admin/pages/Teams.vue"));
 const Team = defineAsyncComponent(() => import("../admin/pages/Team.vue"));
 const Skills = defineAsyncComponent(() => import("../admin/pages/Skills.vue"));
 const SkillEdit = defineAsyncComponent(() => import("../admin/pages/SkillEdit.vue"));
+const Tools = defineAsyncComponent(() => import("../admin/pages/Tools.vue"));
 const Workspaces = defineAsyncComponent(() => import("../admin/pages/Workspaces.vue"));
 const Activity = defineAsyncComponent(() => import("../admin/pages/Activity.vue"));
 const GeneralPanel = defineAsyncComponent(() => import("../admin/components/GeneralPanel.vue"));
@@ -48,6 +57,68 @@ watch(
 	{ immediate: true },
 );
 
+// When a team admin demotes or removes themselves, Team.vue refreshes `viewer` via askViewer().
+// Mirror the refreshed viewer back to `me` and exit the team detail view when adminScope is lost.
+watch(viewer, (nextViewer) => {
+	if (!nextViewer || !me.value || nextViewer === me.value) return;
+	if (nextViewer.user.adminScope === me.value.user.adminScope) return;
+	me.value = nextViewer;
+	if (!nextViewer.user.adminScope && settings.team) {
+		settings.team = null;
+		settings.tab = "teams";
+	}
+});
+
+// Wire admin system panels' and SkillEdit's unsaved-changes guard into SettingsDialog's shared leaveGuard.
+const dirtyPanels = ref<Record<string, boolean>>({});
+let pendingConfirm: Promise<boolean> | null = null;
+
+provide(SETTINGS_DIRTY_KEY, (name, dirty) => {
+	dirtyPanels.value = { ...dirtyPanels.value, [name]: dirty };
+});
+
+provide(SETTINGS_TAB_KEY, (next) => {
+	if (next === "general" || next === "branding" || next === "sign-in" || next === "email") {
+		if (next === props.tab) return;
+		adminLeaveGuard(() => openSettings(next));
+	}
+});
+
+const hasUnsavedChanges = computed(() => Object.values(dirtyPanels.value).some(Boolean));
+
+async function askDiscard(): Promise<boolean> {
+	if (!pendingConfirm) {
+		pendingConfirm = (async () => {
+			await loadDialogs().catch(() => undefined);
+			return confirmDiscardSettings();
+		})().finally(() => {
+			pendingConfirm = null;
+		});
+	}
+	return pendingConfirm;
+}
+
+const adminLeaveGuard = (leave: () => void) => {
+	if (!hasUnsavedChanges.value) {
+		leave();
+		return;
+	}
+	void askDiscard().then((discard) => {
+		if (!discard) return;
+		dirtyPanels.value = {};
+		leave();
+	});
+};
+
+watch(
+	hasUnsavedChanges,
+	(dirty) => {
+		if (dirty) leaveGuard.value = adminLeaveGuard;
+		else if (leaveGuard.value === adminLeaveGuard) leaveGuard.value = null;
+	},
+	{ immediate: true },
+);
+
 // Embedded in-memory router so existing web/admin pages' RouterLink / useRouter / useRoute
 // calls navigate directly between unified Settings tabs and detail views.
 const Stub = defineComponent({ name: "EmbeddedRouteStub", setup: () => () => h("div") });
@@ -62,6 +133,7 @@ const embeddedRouter = createRouter({
 		{ path: "/teams/:id", component: Stub },
 		{ path: "/skills", component: Stub },
 		{ path: "/skills/:id", component: Stub },
+		{ path: "/tools", component: Stub },
 		{ path: "/workspaces", component: Stub },
 		{ path: "/activity", component: Stub },
 		{ path: "/settings", component: Stub },
@@ -70,8 +142,13 @@ const embeddedRouter = createRouter({
 });
 
 let syncingFromSettings = false;
-const stopBeforeEach = embeddedRouter.beforeEach((to) => {
+const stopBeforeEach = embeddedRouter.beforeEach(async (to) => {
 	if (syncingFromSettings) return true;
+	if (hasUnsavedChanges.value) {
+		const discard = await askDiscard();
+		if (!discard) return false;
+		dirtyPanels.value = {};
+	}
 	const query: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(to.query)) {
 		if (typeof value === "string") query[key] = value;
@@ -87,6 +164,7 @@ const ROUTE_RESOLVERS: Record<HostedAdminTab, () => string> = {
 	teams: () => (settings.team ? `/teams/${encodeURIComponent(settings.team)}` : "/teams"),
 	"org-teams": () => (settings.team ? `/teams/${encodeURIComponent(settings.team)}` : "/teams"),
 	skills: () => (settings.skill ? `/skills/${encodeURIComponent(settings.skill)}` : "/skills"),
+	tools: () => "/tools",
 	workspaces: () => "/workspaces",
 	activity: () => (settings.activityPerson ? `/activity?person=${encodeURIComponent(settings.activityPerson)}` : "/activity"),
 	general: () => "/settings",
@@ -129,52 +207,6 @@ const reactiveRoute = reactive({
 provide(routerKey, embeddedRouter);
 provide(routeLocationKey, reactiveRoute);
 
-// Wire admin system panels' unsaved-changes guard into SettingsDialog's shared leaveGuard.
-const dirtyPanels = ref<Record<string, boolean>>({});
-let pendingConfirm: Promise<boolean> | null = null;
-
-provide(SETTINGS_DIRTY_KEY, (name, dirty) => {
-	dirtyPanels.value = { ...dirtyPanels.value, [name]: dirty };
-});
-
-provide(SETTINGS_TAB_KEY, (next) => {
-	if (next === "general" || next === "branding" || next === "sign-in" || next === "email") {
-		openSettings(next);
-	}
-});
-
-const hasUnsavedChanges = computed(() => Object.values(dirtyPanels.value).some(Boolean));
-
-function askDiscard(): Promise<boolean> {
-	if (!pendingConfirm) {
-		pendingConfirm = confirmDiscardSettings().finally(() => {
-			pendingConfirm = null;
-		});
-	}
-	return pendingConfirm;
-}
-
-const adminLeaveGuard = (leave: () => void) => {
-	if (!hasUnsavedChanges.value) {
-		leave();
-		return;
-	}
-	void askDiscard().then((discard) => {
-		if (!discard) return;
-		dirtyPanels.value = {};
-		leave();
-	});
-};
-
-watch(
-	hasUnsavedChanges,
-	(dirty) => {
-		if (dirty) leaveGuard.value = adminLeaveGuard;
-		else if (leaveGuard.value === adminLeaveGuard) leaveGuard.value = null;
-	},
-	{ immediate: true },
-);
-
 // Refresh sidebar counts when navigating across admin ops views.
 watch(
 	() => props.tab,
@@ -209,6 +241,7 @@ const isSystemPanel = computed(() => props.tab === "general" || props.tab === "b
 		<Teams v-else-if="tab === 'org-teams'" />
 		<SkillEdit v-else-if="tab === 'skills' && settings.skill" :key="settings.skill" :id="settings.skill" />
 		<Skills v-else-if="tab === 'skills'" />
+		<Tools v-else-if="tab === 'tools'" />
 		<Workspaces v-else-if="tab === 'workspaces'" />
 		<Activity v-else-if="tab === 'activity'" />
 	</ScrollArea>

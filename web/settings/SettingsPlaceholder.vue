@@ -11,7 +11,9 @@ import PanelHeader from "./PanelHeader.vue";
 import {
 	ADMIN_ORG_TABS,
 	ADMIN_SYSTEM_TABS,
+	ALL_SETTINGS_TABS,
 	CONNECTORS_INTRO,
+	isOrgAdminTab,
 	MCP_SERVER_INTRO,
 	MEMORY_INTRO,
 	MEMORY_TABS,
@@ -34,6 +36,7 @@ import UsageToday from "./UsageToday.vue";
  * and Memory's tabs copy frappe-ui's TabButtons, with Memories chosen.
  */
 const personalTabs = computed(() => (me.value?.mcp?.enabled ? SETTINGS_TABS : SETTINGS_TABS.filter((tab) => tab.value !== "mcp-server")));
+const currentTabLabel = computed(() => ALL_SETTINGS_TABS.find((tab) => tab.value === settings.tab)?.label ?? "Settings");
 
 function pick(tab: SettingsTab) {
 	settings.tab = tab;
@@ -43,14 +46,16 @@ function pick(tab: SettingsTab) {
 </script>
 
 <template>
-	<DialogFrame v-if="settings.open" label="Settings" size="max-w-[min(1140px,calc(100vw-4rem))]" @close="settings.open = false">
+	<DialogFrame v-if="settings.open" label="Settings" size="max-w-[min(1200px,calc(100vw-4rem))]" @close="settings.open = false">
 		<div
 			data-orientation="vertical"
-			class="relative flex h-[100dvh] min-h-0 w-screen flex-col overflow-hidden sm:h-[min(740px,calc(100dvh-5rem))] sm:min-h-[560px] sm:w-auto sm:flex-row"
+			class="relative flex h-[100dvh] min-h-0 w-screen flex-col overflow-hidden md:h-[min(760px,calc(100dvh-5rem))] md:min-h-[560px] md:w-auto md:flex-row"
 		>
-			<div
-				class="flex max-h-[42vh] w-full shrink-0 flex-col overflow-y-auto border-b border-outline-gray-1 bg-surface-sidebar p-2 sm:max-h-none sm:w-[232px] sm:border-b-0 sm:border-r"
-			>
+			<div class="flex h-12 shrink-0 items-center justify-between border-b border-outline-gray-1 bg-surface-base px-2 md:hidden">
+				<Button variant="ghost" icon-left="lucide-panel-left" label="All settings" disabled />
+				<Button variant="ghost" icon="lucide-x" aria-label="Close settings" @click="settings.open = false" />
+			</div>
+			<div class="hidden w-full shrink-0 flex-col overflow-y-auto border-outline-gray-1 bg-surface-sidebar p-2 md:flex md:w-[232px] md:border-r">
 				<div class="mb-2 flex h-8 shrink-0 items-center gap-1.5 rounded-4 border border-outline-gray-2 bg-surface-base px-2 text-sm text-ink-gray-5">
 					<span class="lucide-search size-3.5 shrink-0" aria-hidden="true" />
 					<span>Search settings…</span>
@@ -182,6 +187,15 @@ function pick(tab: SettingsTab) {
 						</div>
 					</div>
 				</template>
+				<template v-else-if="isOrgAdminTab(settings.tab)">
+					<PanelHeader :title="currentTabLabel" />
+					<div class="min-h-0 flex-1 overflow-hidden px-4 pb-16 sm:px-12">
+						<div class="space-y-4 pt-5" :aria-label="`Loading ${currentTabLabel}`">
+							<Skeleton class="h-24 w-full rounded-5" />
+							<Skeleton class="h-44 w-full rounded-5" />
+						</div>
+					</div>
+				</template>
 				<template v-else>
 					<PanelHeader title="Connectors" :description="CONNECTORS_INTRO" />
 					<div class="min-h-0 flex-1 overflow-hidden px-4 pb-16 sm:px-12">
@@ -200,7 +214,7 @@ function pick(tab: SettingsTab) {
 			</div>
 			<Button
 				data-slot="settings-close"
-				class="absolute right-2 top-2 z-10 after:absolute after:inset-0 after:content-[''] sm:right-8 sm:top-9 [@media(pointer:coarse)]:after:-inset-2"
+				class="absolute right-5 top-3 z-20 hidden md:inline-flex"
 				variant="ghost"
 				icon="lucide-x"
 				aria-label="Close settings"

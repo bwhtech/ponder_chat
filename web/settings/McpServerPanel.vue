@@ -3,6 +3,7 @@ import { Badge, Button, Switch, TabButtons } from "frappe-ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { MCP_PATH, type McpToolset } from "../../shared/mcp-auth";
 import { me } from "../account";
+import { SWITCH_TOUCH } from "../admin/lib/touch";
 import { brandName } from "../brand";
 import ConnectedAppsList from "./ConnectedAppsList.vue";
 import PanelBody from "./PanelBody.vue";
@@ -40,11 +41,10 @@ const isNarrowedToolsets = computed(() => selectedToolsets.value.length > 0 && s
 
 const mcpUrl = computed(() => {
 	const base = `${location.origin}${MCP_PATH}`;
-	const params = new URLSearchParams();
-	if (readOnly.value) params.set("read_only", "true");
-	if (isNarrowedToolsets.value) params.set("toolsets", selectedToolsets.value.join(","));
-	const qs = params.toString();
-	return qs ? `${base}?${qs}` : base;
+	const parts: string[] = [];
+	if (readOnly.value) parts.push("read_only=true");
+	if (isNarrowedToolsets.value) parts.push(`toolsets=${selectedToolsets.value.join(",")}`);
+	return parts.length > 0 ? `${base}?${parts.join("&")}` : base;
 });
 
 const serverSlug = computed(() => {
@@ -68,7 +68,10 @@ const setupSnippet = computed(() => {
 	].join("\n");
 });
 
-const toolCountLabel = computed(() => `${toolCount.value} ${toolCount.value === 1 ? "tool" : "tools"}`);
+const toolCountLabel = computed(() => {
+	const total = `${toolCount.value} ${toolCount.value === 1 ? "tool" : "tools"}`;
+	return readOnly.value || isNarrowedToolsets.value ? `${total} · filtered` : total;
+});
 
 function toggleToolset(toolset: McpToolset) {
 	if (selectedToolsets.value.includes(toolset)) {
@@ -147,7 +150,7 @@ onBeforeUnmount(() => {
 							</div>
 							<p class="mt-0.5 text-p-xs text-ink-gray-6">Hides write tools at the server so agents can inspect without modifying anything.</p>
 						</div>
-						<Switch v-model="readOnly" size="sm" aria-label="Read-only mode" />
+						<Switch v-model="readOnly" size="sm" aria-label="Read-only mode" :class="SWITCH_TOUCH" />
 					</div>
 
 					<div v-if="availableToolsets.length > 1" class="space-y-2 border-t border-outline-gray-1 pt-3">
@@ -188,7 +191,7 @@ onBeforeUnmount(() => {
 				<h3 class="text-base-semibold text-ink-gray-9">Quick setup</h3>
 				<TabButtons v-model="clientTab" :options="CLIENT_TABS" />
 				<div class="flex items-start gap-2 rounded-4 border border-outline-gray-1 bg-surface-gray-1 p-3">
-					<pre data-slot="mcp-snippet" class="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-ink-gray-9">{{
+					<pre data-slot="mcp-snippet" class="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-ink-gray-9">{{
 						setupSnippet
 					}}</pre>
 					<Button

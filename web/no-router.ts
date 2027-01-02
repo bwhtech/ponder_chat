@@ -153,6 +153,10 @@ export function createRouter(options?: { history?: unknown; routes?: unknown[] }
 	};
 }
 
+function isModifiedClick(event?: MouseEvent) {
+	return event !== undefined && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0);
+}
+
 /** A link to a path: routes through the embedded router when present, otherwise a plain link. */
 export function useLink(props: { to: unknown }) {
 	const router = useRouter();
@@ -167,29 +171,34 @@ export function useLink(props: { to: unknown }) {
 		isActive: computed(() => false),
 		isExactActive: computed(() => false),
 		navigate: (event?: MouseEvent) => {
-			if (!router) return Promise.resolve();
+			if (!router || isModifiedClick(event)) return Promise.resolve();
 			event?.preventDefault();
 			return router.push(props.to as RouteLocationRaw);
 		},
 	};
 }
 
-/** Renders an <a> that navigates through the embedded router when mounted inside AdminPanelHost. */
+/** Renders an <a> (or custom scoped slot) that navigates through the embedded router when mounted inside AdminPanelHost. */
 export const RouterLink = defineComponent({
 	name: "RouterLink",
-	props: { to: { type: [String, Object] as PropType<unknown>, required: true } },
+	props: {
+		to: { type: [String, Object] as PropType<unknown>, required: true },
+		custom: { type: Boolean, default: false },
+	},
 	setup(props, { slots }) {
 		const router = useRouter();
-		const href = computed(() => {
-			if (typeof props.to === "string") return props.to;
-			if (props.to !== null && typeof props.to === "object" && "path" in props.to) return parseTarget(props.to as RouteLocationRaw).fullPath;
-			return undefined;
-		});
-		function onClick(event: MouseEvent) {
-			if (!router || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-			event.preventDefault();
-			void router.push(props.to as RouteLocationRaw);
-		}
-		return () => h("a", { href: href.value, onClick: router ? onClick : undefined }, slots.default?.());
+		const link = useLink(props);
+		return () => {
+			const slotProps = {
+				href: link.href.value,
+				route: link.route.value,
+				navigate: link.navigate,
+				isActive: link.isActive.value,
+				isExactActive: link.isExactActive.value,
+			};
+			const children = slots.default?.(slotProps);
+			if (props.custom) return children;
+			return h("a", { href: link.href.value === "" ? undefined : link.href.value, onClick: router ? link.navigate : undefined }, children);
+		};
 	},
 });

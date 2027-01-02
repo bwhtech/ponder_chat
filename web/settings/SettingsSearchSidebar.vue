@@ -126,10 +126,7 @@ onBeforeUnmount(() => removeEventListener("keydown", onGlobalKeydown));
 </script>
 
 <template>
-	<div
-		data-slot="settings-sidebar-column"
-		class="flex max-h-[42vh] w-full shrink-0 flex-col border-b border-outline-gray-1 bg-surface-sidebar sm:max-h-none sm:w-[232px] sm:border-b-0 sm:border-e"
-	>
+	<div data-slot="settings-sidebar-column" class="flex w-full shrink-0 flex-col bg-surface-sidebar md:w-[232px] md:border-e md:border-outline-gray-1">
 		<!-- Compact search bar pinned above the settings sidebar -->
 		<div class="shrink-0 px-2 pb-1.5 pt-2.5">
 			<div
@@ -158,7 +155,7 @@ onBeforeUnmount(() => removeEventListener("keydown", onGlobalKeydown));
 				</button>
 				<kbd
 					v-else
-					class="hidden shrink-0 rounded-4 border border-outline-gray-2 bg-surface-gray-1 px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-gray-5 sm:inline-block"
+					class="hidden shrink-0 rounded-4 border border-outline-gray-2 bg-surface-gray-1 px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-gray-5 md:inline-block"
 					aria-hidden="true"
 				>
 					/
@@ -200,6 +197,7 @@ onBeforeUnmount(() => removeEventListener("keydown", onGlobalKeydown));
 							:value="entry.tab.value"
 							class="!text-sm [@media(pointer:coarse)]:!h-11"
 							:class="entry.hint ? '!h-auto !py-1.5' : ''"
+							@click="emit('select', entry.tab.value)"
 						>
 							<template #prefix>
 								<span :class="[entry.tab.icon, 'size-4 shrink-0 text-ink-gray-6']" aria-hidden="true" />

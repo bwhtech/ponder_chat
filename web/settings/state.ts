@@ -7,7 +7,7 @@ import { brandName } from "../brand";
  * new sign-in, a memory note under a reply, the credits meter) and the account menu can open it.
  */
 export type PersonalSettingsTab = "account" | "usage" | "memory" | "teams" | "connectors" | "mcp-server" | "schedules" | "trash";
-export type AdminOrgSettingsTab = "overview" | "requests" | "people" | "org-teams" | "skills" | "workspaces" | "activity";
+export type AdminOrgSettingsTab = "overview" | "requests" | "people" | "org-teams" | "skills" | "tools" | "workspaces" | "activity";
 export type AdminSystemSettingsTab = "general" | "branding" | "sign-in" | "email";
 export type SettingsTab = PersonalSettingsTab | AdminOrgSettingsTab | AdminSystemSettingsTab;
 
@@ -42,6 +42,7 @@ export const ADMIN_ORG_TABS: SettingsTabMeta<AdminOrgSettingsTab>[] = [
 	{ value: "people", label: "Users", icon: "lucide-user-round", keywords: ["people", "invite", "members", "admins", "banned", "roles", "credits"] },
 	{ value: "org-teams", label: "Teams", icon: "lucide-users-round", keywords: ["organization teams", "groups", "new team", "team admins", "members"] },
 	{ value: "skills", label: "Skills", icon: "lucide-sparkles", keywords: ["instructions", "markdown", "automatic", "prompts", "editor"] },
+	{ value: "tools", label: "Tools", icon: "lucide-wrench", keywords: ["built-in tools", "web search", "fetch", "artifacts", "send email", "schedules", "policy"] },
 	{ value: "workspaces", label: "Workspaces", icon: "lucide-layers", keywords: ["documents", "indexing", "dashboards", "sources", "org workspaces"] },
 	{ value: "activity", label: "Activity", icon: "lucide-history", keywords: ["audit", "log", "events", "history", "changes"] },
 ];
@@ -127,6 +128,7 @@ const EXACT_ADMIN_ROUTES = new Map<string, SettingsTab>([
 	["/requests", "requests"],
 	["/people", "people"],
 	["/skills", "skills"],
+	["/tools", "tools"],
 	["/workspaces", "workspaces"],
 	["/settings", "general"],
 ]);
