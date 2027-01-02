@@ -69,6 +69,8 @@ export class PonderConfig extends Context.Service<
 		readonly searchModel: string;
 		/** SEARCH_BACKEND, default "openrouter" (search/backend.ts refuses an unknown one when it is used). */
 		readonly searchBackend: string;
+		/** PONDER_SPEECH_MODEL, default openai/whisper-large-v3-turbo (dictation/transcribe.ts). It needs a Zero Data Retention endpoint. */
+		readonly speechModel: string;
 
 		// --- Memory
 		/** PONDER_MEMORY !== "off" (memory.ts). */
@@ -201,6 +203,7 @@ const make = Effect.gen(function* () {
 		CHAT_DEFAULT_MODEL: raw("CHAT_DEFAULT_MODEL"),
 		CHAT_MAX_STEPS: raw("CHAT_MAX_STEPS"),
 		PONDER_SEARCH_MODEL: raw("PONDER_SEARCH_MODEL"),
+		PONDER_SPEECH_MODEL: raw("PONDER_SPEECH_MODEL"),
 		SEARCH_BACKEND: raw("SEARCH_BACKEND"),
 		PONDER_MEMORY: raw("PONDER_MEMORY"),
 		PONDER_MEMORY_INDEX: raw("PONDER_MEMORY_INDEX"),
@@ -275,6 +278,7 @@ const make = Effect.gen(function* () {
 		maxSteps: Number(env.CHAT_MAX_STEPS ?? 10),
 		searchModel: env.PONDER_SEARCH_MODEL ?? "z-ai/glm-5.3-flash",
 		searchBackend: env.SEARCH_BACKEND ?? "openrouter",
+		speechModel: env.PONDER_SPEECH_MODEL ?? "openai/whisper-large-v3-turbo",
 
 		memoryEnabled: env.PONDER_MEMORY !== "off",
 		memoryIndexEnabled: env.PONDER_MEMORY_INDEX !== "off",

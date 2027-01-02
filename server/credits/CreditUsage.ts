@@ -7,7 +7,7 @@ import { RESEARCH_MODEL } from "../../shared/web-mode.ts";
 import { byModel, lastDays } from "../admin/usage.ts";
 import { WEB_SEARCH_FUNCTION_ID } from "../search/tool.ts";
 import * as Settings from "../settings/Settings.ts";
-import { COMPACTION_FUNCTION_ID } from "../telemetry/Runs.ts";
+import { COMPACTION_FUNCTION_ID, DICTATION_FUNCTION_ID } from "../telemetry/Runs.ts";
 import { toCredits, utcDay } from "./Credits.ts";
 
 const USAGE_DAYS = 30;
@@ -27,6 +27,7 @@ const sumUsd = (rows: ReadonlyArray<{ usd: number }>) => rows.reduce((sum, row) 
  */
 function lineName({ model, function_id }: { model: string; function_id: string | null }) {
 	if (function_id === WEB_SEARCH_FUNCTION_ID) return "Web search";
+	if (function_id === DICTATION_FUNCTION_ID) return "Dictation";
 	return model === RESEARCH_MODEL.id || model.startsWith(`${RESEARCH_MODEL.id}-`) ? RESEARCH_MODEL.name : model;
 }
 
