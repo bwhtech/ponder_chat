@@ -58,7 +58,7 @@ const interactive = await vi.hoisted(async () => {
 					"div",
 					{
 						"data-panel": "EmailPanel",
-						"data-route": `${route.path}|${route.fullPath}|${String(route.name ?? "")}|${route.hash}|${String(route.matched.length)}|${String(Object.keys(route.query).length)}|${String(Object.keys(route.params).length)}|${String(route.redirectedFrom ?? "")}|${String(Object.keys(route.meta).length)}`,
+						"data-route": `${route.path}|${route.fullPath}|${String(route.name ?? "")}|${route.hash}|${String(route.matched.length)}|${String(Object.keys(route.query).length)}|${String(Object.keys(route.params).length)}|${route.redirectedFrom?.fullPath ?? ""}|${String(Object.keys(route.meta).length)}`,
 					},
 					[
 						vue.h("button", { type: "button", "data-act": "dirty", onClick: () => markDirty?.("email", true) }, "dirty"),
