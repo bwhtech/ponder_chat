@@ -217,7 +217,7 @@ vi.mock("../connectors/ConnectorPage.vue", () => ({ default: stubs.named("Connec
 vi.mock("../connectors/ConnectorsPanel.vue", () => ({ default: stubs.named("ConnectorsPanel") }));
 vi.mock("../schedules/SchedulePage.vue", () => ({ default: stubs.named("SchedulePage") }));
 vi.mock("../schedules/SchedulesPanel.vue", () => ({ default: stubs.named("SchedulesPanel") }));
-vi.mock("./AdminPanelHost.vue", () => ({ default: stubs.named("AdminPanelHost") }));
+vi.mock("./AdminPanelHost.vue", () => ({ __esModule: true, default: stubs.named("AdminPanelHost") }));
 vi.mock("../admin/store", () => ({ counts: { pendingRequests: 0, invited: 0 }, refreshCounts: () => Promise.resolve() }));
 
 import { ApiError } from "../api";
@@ -589,18 +589,30 @@ describe("PanelHeader", () => {
 });
 
 describe("SettingsModal", () => {
-	const ConnectorStubs = { AccountPanel: true, McpServerPanel: true, UsagePanel: true, MemoryPanel: stubs.named("MemoryPanel"), TeamsPanel: true, AdminPanelHost: true };
+	const ConnectorStubs = { AccountPanel: true, McpServerPanel: true, UsagePanel: true, MemoryPanel: stubs.named("MemoryPanel"), TeamsPanel: true };
 
 	beforeEach(() => {
 		vi.useFakeTimers();
-		Object.assign(settings, { open: false, tab: "account", connector: null, schedule: null });
+		Object.assign(settings, {
+			open: false,
+			tab: "account",
+			connector: null,
+			schedule: null,
+			person: null,
+			team: null,
+			skill: null,
+			activityPerson: null,
+		});
 		connectorList.value = undefined;
 		scheduleList.value = undefined;
 		connectorsError.value = "";
 		schedulesError.value = "";
 		leaveGuard.value = null;
 	});
-	afterEach(() => vi.useRealTimers());
+	afterEach(() => {
+		vi.useRealTimers();
+		meRef.value = ME;
+	});
 
 	it("loads connectors and schedules when it opens, and shows what needs attention", async () => {
 		mocks.loadConnectors.mockRejectedValue(new Error("ignored"));
@@ -638,6 +650,7 @@ describe("SettingsModal", () => {
 		await nextTick();
 		await wrapper.get("[data-slot=settings-close]").trigger("click");
 		expect(settings.open).toBe(false);
+		wrapper.unmount();
 	});
 
 	it("loads the schedules again while a run goes on the Schedules tab", async () => {
@@ -655,6 +668,7 @@ describe("SettingsModal", () => {
 	});
 
 	it("filters settings via the sidebar search bar and unlocks Organization, System, and MCP server for org admins", async () => {
+		vi.useRealTimers();
 		meRef.value = {
 			user: { id: "u1", name: "Ada", email: "ada@example.com", adminScope: "org" },
 			credits: { remaining: 50, limit: 100, resetsAt: "2026-04-02T00:00:00.000Z", request: null },
@@ -682,9 +696,10 @@ describe("SettingsModal", () => {
 		expect(wrapper.text()).toContain("smtp");
 		expect(wrapper.text()).not.toContain("Overview");
 
-		// Pressing ArrowDown selects the matched tab.
+		// Pressing ArrowDown selects the matched tab and resolves the lazy admin host before teardown.
 		await search.trigger("keydown", { key: "ArrowDown" });
 		expect(settings.tab).toBe("email");
+		await vi.waitFor(() => expect(wrapper.find("[data-stub=AdminPanelHost]").exists()).toBe(true));
 
 		// Unmatched search shows empty state with Clear search.
 		await search.setValue("zzznomatch");
