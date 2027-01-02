@@ -5,16 +5,19 @@ import { createWorkspace, newPerson, share } from "../workspaces.ts";
 const saved = "/api/me/onboarding";
 
 function withBoot(page: Page, fields: Record<string, unknown>) {
-	return page.route("/", async (route) => {
-		const response = await route.fetch();
-		const html = await response.text();
-		const body = html.replace(/(id="ponder-boot">)([^<]+)/, (_, prefix: string, data: string) => {
-			const boot: unknown = JSON.parse(data);
-			if (!boot || typeof boot !== "object") throw new Error("Missing boot data");
-			return prefix + JSON.stringify({ ...boot, ...fields }).replace(/</g, "\\u003c");
-		});
-		await route.fulfill({ response, body });
-	});
+	return page.route(
+		(url) => url.pathname === "/",
+		async (route) => {
+			const response = await route.fetch();
+			const html = await response.text();
+			const body = html.replace(/(id="ponder-boot">)([^<]+)/, (_, prefix: string, data: string) => {
+				const boot: unknown = JSON.parse(data);
+				if (!boot || typeof boot !== "object") throw new Error("Missing boot data");
+				return prefix + JSON.stringify({ ...boot, ...fields }).replace(/</g, "\\u003c");
+			});
+			await route.fulfill({ response, body });
+		},
+	);
 }
 
 test("with no workspaces a branded welcome puts a draft in the composer without sending it", async ({ page, db, fake }) => {
@@ -89,7 +92,7 @@ test("dismissing the welcome leaves later team and organisation promotions indep
 	await expect(guide.getByText("You’re a team admin")).toBeVisible();
 	await expect(guide.getByRole("button", { name: "Configure your system" })).toHaveCount(0);
 	await guide.getByText("View team members").click();
-	await expect(page).toHaveURL("/admin/teams/" + team);
+	await expect(page).toHaveURL(`/?settings=teams&team=${team}`);
 	await expect(guide.getByText("2 of 2")).toBeVisible();
 	const complete = page.waitForResponse(saved);
 	await guide.getByRole("button", { name: "Done" }).click();
@@ -98,8 +101,8 @@ test("dismissing the welcome leaves later team and organisation promotions indep
 	expect(await jsonOf(await page.request.get("/api/me"))).not.toHaveProperty("guide");
 
 	await db`update users set role='admin' where id = ${person.id}`;
-	await page.route("/api/brand", (route) => route.fulfill({ json: { appName: "Willow" } }));
-	await page.goto("/admin/");
+	await withBoot(page, { appName: "Willow" });
+	await page.goto("/?settings=overview");
 	await expect(guide.getByText("Welcome to Willow Admin")).toBeVisible();
 	const toggle = guide.getByRole("button", { name: /Getting started/ });
 	await toggle.click();
@@ -109,9 +112,7 @@ test("dismissing the welcome leaves later team and organisation promotions indep
 	await configure.click();
 	const settings = page.getByRole("dialog", { name: "Settings" });
 	await expect(settings.getByLabel("Default daily credits")).toBeVisible();
-	await expect(page).toHaveURL("/admin/");
-	await settings.getByRole("button", { name: "Close settings" }).click();
-	await expect(settings).toBeHidden();
+	await expect(page).toHaveURL("/?settings=general");
 	await expect(guide.getByText("2 of 3")).toBeVisible();
 	const dismiss = page.waitForResponse(saved);
 	await guide.getByText("Dismiss guide").click();
@@ -127,11 +128,10 @@ test("on phones an organisation admin can explore Settings from the guide and re
 	await page.goto("/admin/");
 	const guide = page.getByRole("complementary", { name: "Getting started" });
 	await guide.getByRole("button", { name: "Configure your system" }).click();
-	await expect(page).toHaveURL("/admin/settings");
+	await expect(page).toHaveURL("/?settings=general");
 	await expect(page.getByLabel("Default daily credits")).toBeVisible();
 	await expect(guide.getByRole("button", { name: /Getting started/ })).toHaveAttribute("aria-expanded", "false");
-	await page.goBack();
-	await expect(page).toHaveURL("/admin/");
+	await guide.getByRole("button", { name: /Getting started/ }).click();
 	await expect(guide.getByText("2 of 3")).toBeVisible();
 });
 

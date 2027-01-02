@@ -43,19 +43,19 @@ test("a team admin opens /admin from the chat and sees only their teams", async 
 	await teamCard.getByRole("button", { name: "Manage" }).click();
 	await expect(settings.getByRole("heading", { name, exact: true })).toBeVisible();
 
-	// Direct /admin/teams fallback route still shows only their teams, and org-admin pages answer no.
+	// Direct /admin/teams redirect opens only their Teams panel, and org-admin paths fall back to Account.
 	await lead.page.goto("/admin/teams");
+	await expect(lead.page).toHaveURL(/\/\?settings=teams$/);
 	await expect(lead.page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
 	await expect(lead.page.locator(`[data-team="${name}"]`)).toBeVisible();
 	await expect(lead.page.getByRole("button", { name: "New team" })).toHaveCount(0);
-	for (const other of ["Overview", "Users", "Skills", "Activity"]) await expect(lead.page.getByRole("link", { name: other, exact: true })).toHaveCount(0);
+	for (const other of ["Overview", "Users", "Skills", "Activity"]) await expect(lead.page.getByRole("tab", { name: other, exact: true })).toHaveCount(0);
 
-	// Another page: NoAccess in the shell, and its API answers no.
+	// Org-only admin route falls back to Account and its API answers 403.
 	await lead.page.goto("/admin/people");
-	await expect(lead.page.getByRole("heading", { name: "This page is for org admins" })).toBeVisible();
+	await expect(lead.page).toHaveURL(/\/\?settings=account$/);
+	for (const other of ["Overview", "Users", "Skills", "Activity"]) await expect(lead.page.getByRole("tab", { name: other, exact: true })).toHaveCount(0);
 	expect((await lead.page.request.get("/api/admin/people")).status()).toBe(403);
-	await lead.page.getByRole("link", { name: "Your teams" }).click();
-	await expect(lead.page).toHaveURL(/\/admin\/teams$/);
 
 	// A person who admins no team sees no Admin item.
 	const plain = await newPerson(browser, db, fake, "no team");
@@ -122,7 +122,7 @@ test("a team admin adds people by email, invites a new email, and cancels the in
 	await Promise.all([lead.context.close(), colleague.context.close()]);
 });
 
-test("a team admin who makes themselves a member of their only team is asked first, then sees NoAccess", async ({ page, admin, browser, db, fake }) => {
+test("a team admin who makes themselves a member of their only team is asked first, then loses team management", async ({ page, admin, browser, db, fake }) => {
 	void admin;
 	const name = `Legal ${randomBytes(3).toString("hex")}`;
 	const [lead, colleague] = await Promise.all([newPerson(browser, db, fake, "legal lead"), newPerson(browser, db, fake, "legal colleague")]);
@@ -134,9 +134,13 @@ test("a team admin who makes themselves a member of their only team is asked fir
 		.getByRole("button", { name: /Role for / })
 		.click();
 	await lead.page.getByRole("menuitem", { name: /Member/ }).click();
-	await lead.page.getByRole("dialog").getByRole("button", { name: "Make member" }).click();
+	await lead.page
+		.getByRole("dialog", { name: new RegExp(`Make yourself a member of ${name}`) })
+		.getByRole("button", { name: "Make member" })
+		.click();
 	await expect(lead.page.getByText("You are now a member")).toBeVisible();
-	await expect(lead.page.getByRole("heading", { name: "This page is for admins" })).toBeVisible();
+	await expect(lead.page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
+	await expect(lead.page.getByRole("button", { name: "Manage" })).toHaveCount(0);
 	await lead.context.close();
 });
 
@@ -162,7 +166,7 @@ test("an invited email joins the team at its first sign-in", async ({ page, admi
 	await Promise.all([lead.context.close(), context.close()]);
 });
 
-test("on a phone, a team admin's tab bar has Teams and Chat, and the team's page fits", async ({ page, admin, browser, db, fake }) => {
+test("on a phone, a team admin opens Teams in Settings and the team's page fits", async ({ page, admin, browser, db, fake }) => {
 	void admin;
 	const name = `Support ${randomBytes(3).toString("hex")}`;
 	const lead = await newPerson(browser, db, fake, "phone team admin");
@@ -170,12 +174,11 @@ test("on a phone, a team admin's tab bar has Teams and Chat, and the team's page
 
 	await lead.page.setViewportSize({ width: 390, height: 844 });
 	await lead.page.goto("/admin");
-	await expect(lead.page).toHaveURL(/\/admin\/teams$/);
-	const nav = lead.page.locator('[data-slot="mobile-nav-item"]');
-	await expect(nav).toHaveText(["Teams", "Chat"]);
-	await lead.page.getByText(name, { exact: true }).click();
-	await expect(lead.page).toHaveURL(new RegExp(`/admin/teams/${team.id}$`));
-	await expect(lead.page.getByRole("button", { name: "Add people" })).toBeVisible();
+	await expect(lead.page).toHaveURL(/\/\?settings=teams$/);
+	const settings = lead.page.getByRole("dialog", { name: "Settings" });
+	await settings.locator(`[data-team="${name}"]`).getByRole("button", { name: "Manage" }).click();
+	await expect(lead.page).toHaveURL(new RegExp(`\\/\\?settings=teams&team=${team.id}$`));
+	await expect(settings.getByRole("button", { name: "Add people" })).toBeVisible();
 	const width = await lead.page.evaluate(() => document.documentElement.scrollWidth);
 	expect(width, "no sideways scroll").toBeLessThanOrEqual(390);
 	await lead.context.close();

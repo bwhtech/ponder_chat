@@ -88,19 +88,20 @@ test("on a phone whose keyboard covers the page, as Safari on iOS does, the work
 	await expect.poll(async () => Math.round((await page.locator('[data-slot="shell"]').boundingBox())!.height)).toBe(viewport.height);
 });
 
-test("an admin on a phone reaches Tools, Workspaces, Activity and Settings under More", async ({ page, admin }) => {
+test("an admin on a phone reaches Tools, Workspaces, Activity and General in Settings", async ({ page, admin }) => {
 	void admin;
 	await page.goto("/admin");
-	const more = page.locator('[data-slot="mobile-nav"]').getByRole("button", { name: "More" });
-	for (const [name, path] of [
-		["Tools", "/admin/tools"],
-		["Workspaces", "/admin/workspaces"],
-		["Activity", "/admin/activity"],
-		["Settings", "/admin/settings"],
+	const settings = page.getByRole("dialog", { name: "Settings" });
+	const toggle = settings.locator('[data-slot="settings-mobile-nav-toggle"]');
+	for (const [name, tab] of [
+		["Tools", "tools"],
+		["Workspaces", "workspaces"],
+		["Activity", "activity"],
+		["General", "general"],
 	]) {
-		await more.click();
-		await page.getByRole("menuitem", { name }).click();
-		await expect(page).toHaveURL(new RegExp(`${path}$`));
+		await toggle.click();
+		await settings.getByRole("tab", { name, exact: true }).click();
+		await expect(page).toHaveURL(new RegExp(`\\/\\?settings=${tab}$`));
 	}
 });
 

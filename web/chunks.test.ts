@@ -9,9 +9,19 @@ const lib = vi.hoisted(() => {
 	return {
 		frappeUi: { Alert: part("Alert"), BottomSheet: part("BottomSheet"), Breadcrumbs: part("Breadcrumbs"), dialog: part("dialog"), Dialogs: part("Dialogs"), toast: part("toast") },
 		elements: Object.fromEntries(
-			["Response", "Conversation", "ConversationContent", "ConversationItem", "ConversationScrollButton", "Loader", "Message", "MessageActions", "MessageContent", "MessageCopyAction", "MessageParts"].map(
-				(name) => [name, part(name)],
-			),
+			[
+				"Response",
+				"Conversation",
+				"ConversationContent",
+				"ConversationItem",
+				"ConversationScrollButton",
+				"Loader",
+				"Message",
+				"MessageActions",
+				"MessageContent",
+				"MessageCopyAction",
+				"MessageParts",
+			].map((name) => [name, part(name)]),
 		),
 		vue: (name: string) => ({ default: part(name) }),
 		useChat: part("useChat"),
@@ -31,7 +41,6 @@ vi.mock("./cite/highlight", () => lib.highlight);
 vi.mock("./cite/text", () => lib.text);
 vi.mock("./ToastsHost.vue", () => lib.vue("ToastsHost"));
 vi.mock("./DialogPlaceholder.vue", () => lib.vue("DialogPlaceholder"));
-vi.mock("./PageOpening.vue", () => lib.vue("PageOpening"));
 vi.mock("./settings/SettingsPlaceholder.vue", () => lib.vue("SettingsPlaceholder"));
 vi.mock("./side-panel/PanelPlaceholder.vue", () => lib.vue("PanelPlaceholder"));
 vi.mock("./workspaces/WorkspaceDialogPlaceholder.vue", () => lib.vue("WorkspaceDialogPlaceholder"));
@@ -71,7 +80,6 @@ describe("chunks", () => {
 		const standIns = await import("./stand-ins");
 		expect({ ...standIns }).toEqual({
 			DialogPlaceholder: { name: "DialogPlaceholder" },
-			PageOpening: { name: "PageOpening" },
 			SettingsPlaceholder: { name: "SettingsPlaceholder" },
 			PanelPlaceholder: { name: "PanelPlaceholder" },
 			WorkspaceDialogPlaceholder: { name: "WorkspaceDialogPlaceholder" },
@@ -80,7 +88,18 @@ describe("chunks", () => {
 
 	it("hand on the transcript's components and quote helpers", async () => {
 		const transcript = await import("./transcript");
-		for (const name of ["Conversation", "ConversationContent", "ConversationItem", "ConversationScrollButton", "Loader", "Message", "MessageActions", "MessageContent", "MessageCopyAction", "MessageParts"] as const) {
+		for (const name of [
+			"Conversation",
+			"ConversationContent",
+			"ConversationItem",
+			"ConversationScrollButton",
+			"Loader",
+			"Message",
+			"MessageActions",
+			"MessageContent",
+			"MessageCopyAction",
+			"MessageParts",
+		] as const) {
 			expect(transcript[name]).toBe(lib.elements[name]);
 		}
 		for (const name of ["CitationChip", "CiteSelection", "CompactionDivider", "NamedPages", "ReplyFeedback", "SkillChip", "ToolContext"] as const) {

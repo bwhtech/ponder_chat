@@ -255,7 +255,6 @@ const {
 			SidePanel: simple("SidePanel"),
 			WorkspaceDialogs: simple("WorkspaceDialogs"),
 			CreditRequestWatch: simple("CreditRequestWatch"),
-			PageOpening: simple("PageOpening"),
 			DialogPlaceholder: simple("DialogPlaceholder"),
 			SettingsPlaceholder: simple("SettingsPlaceholder"),
 			PanelPlaceholder: simple("PanelPlaceholder"),
@@ -315,7 +314,6 @@ vi.mock("./stand-ins", () => ({
 	SettingsPlaceholder: stubComponents.SettingsPlaceholder,
 	PanelPlaceholder: stubComponents.PanelPlaceholder,
 	DialogPlaceholder: stubComponents.DialogPlaceholder,
-	PageOpening: stubComponents.PageOpening,
 	WorkspaceDialogPlaceholder: stubComponents.WorkspaceDialogPlaceholder,
 }));
 
