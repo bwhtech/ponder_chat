@@ -217,6 +217,8 @@ vi.mock("../connectors/ConnectorPage.vue", () => ({ default: stubs.named("Connec
 vi.mock("../connectors/ConnectorsPanel.vue", () => ({ default: stubs.named("ConnectorsPanel") }));
 vi.mock("../schedules/SchedulePage.vue", () => ({ default: stubs.named("SchedulePage") }));
 vi.mock("../schedules/SchedulesPanel.vue", () => ({ default: stubs.named("SchedulesPanel") }));
+vi.mock("./AdminPanelHost.vue", () => ({ default: stubs.named("AdminPanelHost") }));
+vi.mock("../admin/store", () => ({ counts: { pendingRequests: 0, invited: 0 }, refreshCounts: () => Promise.resolve() }));
 
 import { ApiError } from "../api";
 import AccountPanel from "./AccountPanel.vue";
