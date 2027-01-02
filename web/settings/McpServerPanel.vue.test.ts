@@ -60,7 +60,11 @@ const stubs = await vi.hoisted(async () => {
 					props.options.map((option) => vue.h("button", { type: "button", "data-client-tab": option.value, onClick: () => emit("update:modelValue", option.value) }, option.label)),
 				),
 	});
-	return { Button, Alert, Badge, Switch, TabButtons };
+	const Skeleton = vue.defineComponent({
+		name: "Skeleton",
+		setup: () => () => vue.h("div", { "data-stub": "Skeleton" }),
+	});
+	return { Button, Alert, Badge, Skeleton, Switch, TabButtons };
 });
 
 vi.mock("frappe-ui", () => stubs);
@@ -136,8 +140,9 @@ describe("McpServerPanel.vue", () => {
 		await wrapper.get("[data-toolset='teams']").trigger("click");
 		await wrapper.get("[data-toolset='config']").trigger("click");
 		await wrapper.get("[data-toolset='skills']").trigger("click");
-		const narrowed = `${location.origin}/mcp?read_only=true&toolsets=reports%2Cpeople`;
+		const narrowed = `${location.origin}/mcp?read_only=true&toolsets=reports,people`;
 		expect(wrapper.get("[data-slot='mcp-url']").text()).toBe(narrowed);
+		expect(wrapper.text()).toContain("24 tools · filtered");
 
 		// Prevents deselecting the last remaining toolset.
 		await wrapper.get("[data-toolset='people']").trigger("click");

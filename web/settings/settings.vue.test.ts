@@ -662,9 +662,10 @@ describe("SettingsModal", () => {
 		const wrapper = mount(SettingsModal, { global: { stubs: ConnectorStubs } });
 		await flushPromises();
 
-		// Org admins see Personal (including MCP server), Organization, and System nav items.
+		// Org admins see Personal (including MCP server), Organization (including Tools), and System nav items.
 		expect(wrapper.text()).toContain("MCP server");
 		expect(wrapper.text()).toContain("Overview");
+		expect(wrapper.text()).toContain("Tools");
 		expect(wrapper.text()).toContain("Branding");
 
 		// Searching by inner-setting keyword ("claude") surfaces MCP server with a hint.

@@ -42,9 +42,9 @@ afterEach(() => {
 describe("web/settings/state", () => {
 	it("exposes personal, organization, and system tabs plus intro constants", () => {
 		expect(SETTINGS_TABS.map((t) => t.value)).toEqual(["account", "usage", "memory", "teams", "connectors", "mcp-server", "schedules", "trash"]);
-		expect(ADMIN_ORG_TABS.map((t) => t.value)).toEqual(["overview", "requests", "people", "org-teams", "skills", "workspaces", "activity"]);
+		expect(ADMIN_ORG_TABS.map((t) => t.value)).toEqual(["overview", "requests", "people", "org-teams", "skills", "tools", "workspaces", "activity"]);
 		expect(ADMIN_SYSTEM_TABS.map((t) => t.value)).toEqual(["general", "branding", "sign-in", "email"]);
-		expect(ALL_SETTINGS_TABS).toHaveLength(19);
+		expect(ALL_SETTINGS_TABS).toHaveLength(20);
 		expect(isOrgAdminTab("overview")).toBe(true);
 		expect(isOrgAdminTab("email")).toBe(true);
 		expect(isOrgAdminTab("account")).toBe(false);
@@ -129,6 +129,9 @@ describe("web/settings/state", () => {
 
 		openAdminPath("/settings");
 		expect(settings.tab).toBe("general");
+
+		openAdminPath("/tools");
+		expect(settings.tab).toBe("tools");
 
 		openAdminPath("/workspaces");
 		expect(settings.tab).toBe("workspaces");

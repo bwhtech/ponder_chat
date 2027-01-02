@@ -42,7 +42,11 @@ const stubs = await vi.hoisted(async () => {
 			() =>
 				vue.h("div", { "data-row": props.title }, [props.title, " ", props.description, " ", slots.default?.()]),
 	});
-	return { Button, Alert, Badge, SettingsRow };
+	const Skeleton = vue.defineComponent({
+		name: "Skeleton",
+		setup: () => () => vue.h("div", { "data-stub": "Skeleton" }),
+	});
+	return { Button, Alert, Badge, SettingsRow, Skeleton };
 });
 
 vi.mock("frappe-ui", () => stubs);
