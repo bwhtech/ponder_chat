@@ -54,14 +54,21 @@ const interactive = await vi.hoisted(async () => {
 			const embeddedRouter = router.useRouter();
 			const route = router.useRoute();
 			return () =>
-				vue.h("div", { "data-panel": "EmailPanel", "data-route": route.fullPath }, [
-					vue.h("button", { type: "button", "data-act": "dirty", onClick: () => markDirty?.("email", true) }, "dirty"),
-					vue.h("button", { type: "button", "data-act": "clean", onClick: () => markDirty?.("email", false) }, "clean"),
-					vue.h("button", { type: "button", "data-act": "tab-general", onClick: () => switchTab?.("general") }, "general"),
-					vue.h("button", { type: "button", "data-act": "tab-same", onClick: () => switchTab?.("email") }, "same"),
-					vue.h("button", { type: "button", "data-act": "push-activity", onClick: () => void embeddedRouter.push({ path: "/activity", query: { person: "u7" } }) }, "activity"),
-					vue.h("button", { type: "button", "data-act": "push-person", onClick: () => void embeddedRouter.push("/people/u2") }, "person"),
-				]);
+				vue.h(
+					"div",
+					{
+						"data-panel": "EmailPanel",
+						"data-route": `${route.path}|${route.fullPath}|${String(route.name ?? "")}|${route.hash}|${String(route.matched.length)}|${String(Object.keys(route.query).length)}|${String(Object.keys(route.params).length)}|${String(route.redirectedFrom ?? "")}|${String(Object.keys(route.meta).length)}`,
+					},
+					[
+						vue.h("button", { type: "button", "data-act": "dirty", onClick: () => markDirty?.("email", true) }, "dirty"),
+						vue.h("button", { type: "button", "data-act": "clean", onClick: () => markDirty?.("email", false) }, "clean"),
+						vue.h("button", { type: "button", "data-act": "tab-general", onClick: () => switchTab?.("general") }, "general"),
+						vue.h("button", { type: "button", "data-act": "tab-same", onClick: () => switchTab?.("email") }, "same"),
+						vue.h("button", { type: "button", "data-act": "push-activity", onClick: () => void embeddedRouter.push({ path: "/activity", query: { person: "u7" } }) }, "activity"),
+						vue.h("button", { type: "button", "data-act": "push-person", onClick: () => void embeddedRouter.push("/people/u2") }, "person"),
+					],
+				);
 		},
 	});
 });
@@ -172,6 +179,7 @@ describe("AdminPanelHost", () => {
 		// Same-tab switch is a no-op; clean switch navigates immediately.
 		await wrapper.get("[data-act='tab-same']").trigger("click");
 		expect(settings.tab).toBe("email");
+		await wrapper.get("[data-act='clean']").trigger("click");
 		await wrapper.get("[data-act='tab-general']").trigger("click");
 		expect(settings.tab).toBe("general");
 

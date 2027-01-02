@@ -224,7 +224,7 @@ vi.mock("../connectors/ConnectorsPanel.vue", () => ({ default: stubs.named("Conn
 vi.mock("../schedules/SchedulePage.vue", () => ({ default: stubs.named("SchedulePage") }));
 vi.mock("../schedules/SchedulesPanel.vue", () => ({ default: stubs.named("SchedulesPanel") }));
 vi.mock("./AdminPanelHost.vue", () => ({ __esModule: true, default: stubs.named("AdminPanelHost") }));
-vi.mock("../admin/store", () => ({ counts: { pendingRequests: 0, invited: 0 }, refreshCounts: () => Promise.resolve() }));
+vi.mock("../admin/store", () => ({ counts: { pendingRequests: 2, invited: 3 }, refreshCounts: () => Promise.resolve() }));
 
 import { ApiError } from "../api";
 import AccountPanel from "./AccountPanel.vue";
@@ -727,20 +727,40 @@ describe("SettingsModal", () => {
 		window.dispatchEvent(new KeyboardEvent("keydown", { key: "/" }));
 		search.element.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
 
-		// Collapsing Organization hides its tabs until expanded again.
+		// Collapsing Organization hides its tabs and shows its pending request badge until expanded again.
 		const orgToggle = wrapper.findAll("button").find((button) => button.text().includes("Organization"));
 		expect(orgToggle).toBeDefined();
 		await orgToggle?.trigger("click");
 		expect(wrapper.text()).not.toContain("Workspaces");
 		await orgToggle?.trigger("click");
 		expect(wrapper.text()).toContain("Workspaces");
+		expect(wrapper.text()).toContain("3 invited");
 
-		// Closing Settings clears the sidebar search query.
-		await search.setValue("smtp");
-		settings.open = false;
-		await nextTick();
+		// Mobile nav toggle opens/closes the sidebar and mobile close dismisses the dialog.
+		await wrapper.get("[data-slot='settings-mobile-nav-toggle']").trigger("click");
+		await wrapper
+			.findAll("[data-stub='SettingsNavItem']")
+			.find((item) => item.text().includes("Email"))
+			?.trigger("click");
+		await wrapper.get("[data-slot='settings-mobile-nav-toggle']").trigger("click");
+		await wrapper.get("[data-slot='settings-close-mobile']").trigger("click");
+		expect(settings.open).toBe(false);
 		expect(search.element.value).toBe("");
 
+		wrapper.unmount();
+	});
+
+	it("guards unauthorized org/mcp tabs and shows Manage badge for team admins", async () => {
+		meRef.value = {
+			user: { id: "u2", name: "Bo", email: "bo@example.com", adminScope: "team" },
+			credits: { remaining: 50, limit: 100, resetsAt: "2026-04-02T00:00:00.000Z", request: null },
+			mcp: { enabled: false, toolsets: [], toolCount: 0 },
+		} as unknown as Me;
+		Object.assign(settings, { open: true, tab: "overview" });
+		const wrapper = mount(SettingsModal, { global: { stubs: ConnectorStubs } });
+		await flushPromises();
+		expect(settings.tab).toBe("account");
+		expect(wrapper.text()).toContain("Manage");
 		wrapper.unmount();
 	});
 });
@@ -784,9 +804,20 @@ describe("SettingsPlaceholder", () => {
 		wrapper.unmount();
 	});
 
-	it("closes on Escape", async () => {
+	it("closes on Escape and shows org-admin and mcp-server placeholders", async () => {
+		meRef.value = {
+			user: { id: "u1", name: "Ada", email: "ada@example.com", adminScope: "org" },
+			credits: { remaining: 50, limit: 100, resetsAt: "2026-04-02T00:00:00.000Z", request: null },
+			mcp: { enabled: true, toolsets: ["reports"], toolCount: 4 },
+		} as unknown as Me;
+		Object.assign(settings, { open: true, tab: "mcp-server" });
 		const Host = defineComponent({ setup: () => () => h(SettingsPlaceholder) });
 		const wrapper = mount(Host, { attachTo: document.body });
+		expect(page()).toContain("MCP server");
+		expect(page()).toContain("Organization");
+		settings.tab = "overview";
+		await nextTick();
+		expect(page()).toContain("Overview");
 		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 		expect(settings.open).toBe(false);
 		await nextTick();
