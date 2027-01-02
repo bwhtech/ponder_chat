@@ -349,6 +349,7 @@ export function useSettingsForm() {
 		orgError,
 		maxFileMbError,
 		maxDocumentMbError,
+		isDirty: changed,
 		canSave,
 		save,
 		setPdfReading,

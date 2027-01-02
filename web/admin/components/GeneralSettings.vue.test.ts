@@ -108,6 +108,7 @@ function makeForm(fields: Partial<SettingsForm> = {}): SettingsForm {
 		maxDocumentMb: "10",
 		maxFileMbError: "",
 		maxDocumentMbError: "",
+		isDirty: false,
 		pdfTextOnServer: true,
 		savingPdf: false,
 		compactionModel: "m1",

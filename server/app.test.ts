@@ -31,6 +31,7 @@ import * as Files from "./files.ts";
 import { fileBytes } from "../shared/file-size.ts";
 import * as InternalControl from "./internal-control.ts";
 import * as RateLimits from "./limits/RateLimits.ts";
+import * as McpServer from "./mcp-server/McpServer.ts";
 import * as Memory from "./memory.ts";
 import * as Models from "./models/Models.ts";
 import * as Accounts from "./people/Accounts.ts";
@@ -133,6 +134,7 @@ function install(stubs: Stubs = {}) {
 		}),
 		stub(AdminActions.AdminActions, { ...stubs.adminActions }),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.none()) }),
+		stub(McpServer.McpServer, { capabilities: () => ({ enabled: false, toolsets: [], toolCount: 0 }) }),
 		stub(Credits.Credits, {
 			status: () => Effect.succeed(CREDITS),
 			request: (asker, origin) =>
@@ -306,6 +308,7 @@ describe("the app", () => {
 				user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null },
 				credits: CREDITS,
 				dashboards: { enabled: false, embedOrigin: null },
+				mcp: { enabled: false, toolsets: [], toolCount: 0 },
 			});
 		});
 

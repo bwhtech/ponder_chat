@@ -19,6 +19,7 @@ import { type BootData, bootPage, meOf, prefetchFor, skillOptions } from "./boot
 import * as Branding from "./branding/Branding.ts";
 import * as PonderConfig from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
+import * as McpServer from "./mcp-server/McpServer.ts";
 import * as Models from "./models/Models.ts";
 import * as Accounts from "./people/Accounts.ts";
 import * as Sandbox from "./python/pyodide.ts";
@@ -74,6 +75,12 @@ function install({ build = true, person = { id: "ana", role: "user" }, microsoft
 		}),
 		stub(Teams.Teams, { adminScope: () => Effect.succeed(Option.fromNullishOr(person?.scope)) }),
 		stub(Credits.Credits, { status: () => Effect.succeed(CREDITS) }),
+		stub(McpServer.McpServer, {
+			capabilities: (principal) =>
+				principal.role === "admin"
+					? { enabled: true, toolsets: ["reports", "people", "teams", "config", "skills"], toolCount: 24 }
+					: { enabled: false, toolsets: [], toolCount: 0 },
+		}),
 		stub(PonderConfig.PonderConfig, { embedHost: Option.none() }),
 		stub(Threads.Threads, {
 			list: () => (threadsFail ? Effect.die(new Error("the database is gone")) : Effect.succeed(expected<Threads.ThreadSummary[]>([{ id: "t1", title: threadTitle }]))),
@@ -136,7 +143,12 @@ describe("the chat page", () => {
 		install();
 		const { data } = await page();
 		assert.deepStrictEqual(data, {
-			me: { user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null }, credits: CREDITS, dashboards: { enabled: false, embedOrigin: null } },
+			me: {
+				user: { id: "ana", email: "ana@example.invalid", name: "Ana", role: "user", adminScope: null },
+				credits: CREDITS,
+				dashboards: { enabled: false, embedOrigin: null },
+				mcp: { enabled: false, toolsets: [], toolCount: 0 },
+			},
 			logos: LOGOS,
 			appName: "Ponder Chat",
 			threads: expected<Threads.ThreadSummary[]>([{ id: "t1", title: "Plans" }]),
@@ -153,6 +165,7 @@ describe("the chat page", () => {
 		assert.deepStrictEqual(data?.features, { python: false, maxFileMb: 10, maxDocumentMb: 10 });
 		assert.strictEqual(data?.me?.user.role, "admin");
 		assert.strictEqual(data?.me?.user.adminScope, "org");
+		assert.deepStrictEqual(data?.me?.mcp, { enabled: true, toolsets: ["reports", "people", "teams", "config", "skills"], toolCount: 24 });
 		assert.deepStrictEqual(data?.prefetch, ["/assets/later.js", "/assets/admin.js"]);
 	});
 
@@ -181,6 +194,7 @@ describe("meOf and skillOptions", () => {
 			user: { id: "lead", email: "lead@example.invalid", name: "Lead", role: "user", adminScope: "team" },
 			credits: CREDITS,
 			dashboards: { enabled: false, embedOrigin: null },
+			mcp: { enabled: false, toolsets: [], toolCount: 0 },
 		});
 	});
 

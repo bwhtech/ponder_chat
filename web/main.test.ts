@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
-	const app = { use: () => app, mount: vi.fn((_selector: string) => undefined) };
+	const app = { use: () => app, component: () => app, mount: vi.fn((_selector: string) => undefined) };
 	return {
 		app,
 		createApp: vi.fn((_root: unknown) => app),

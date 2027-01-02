@@ -195,6 +195,18 @@ const {
 				{ value: "connectors", label: "Connectors" },
 				{ value: "schedules", label: "Schedules" },
 			],
+			ALL_SETTINGS_TABS: [
+				{ value: "account", label: "Account" },
+				{ value: "usage", label: "Usage" },
+				{ value: "memory", label: "Memory" },
+				{ value: "teams", label: "Teams" },
+				{ value: "connectors", label: "Connectors" },
+				{ value: "schedules", label: "Schedules" },
+				{ value: "trash", label: "Trash" },
+				{ value: "overview", label: "Overview" },
+				{ value: "general", label: "General" },
+			],
+			isOrgAdminTab: (tab: string) => tab === "overview" || tab === "general",
 		},
 		workspaceState: {
 			openWorkspace,
@@ -321,8 +333,6 @@ class FakeMediaQueryList extends EventTarget {
 describe("Shell", () => {
 	let wideMql: FakeMediaQueryList;
 	let panelMql: FakeMediaQueryList;
-	const assignSpy = vi.fn();
-	const originalLocation = window.location;
 
 	beforeEach(() => {
 		vi.useFakeTimers();
@@ -337,6 +347,7 @@ describe("Shell", () => {
 			user: { id: "u1", email: "admin@example.com", name: "Ada", role: "admin", adminScope: "org" },
 			credits: { used: 0, limit: 100, remaining: 100, extra: 0, resetsAt: new Date().toISOString(), request: null },
 			dashboards: { enabled: false, embedOrigin: null },
+			mcp: { enabled: false, toolsets: [], toolCount: 0 },
 		};
 		accountState.refreshCredits.mockReset().mockResolvedValue(undefined);
 		accountState.signOut.mockReset().mockResolvedValue(undefined);
@@ -377,30 +388,16 @@ describe("Shell", () => {
 		pendingDialogRef.value = null;
 		panelItemRef.value = null;
 		closePanelMock.mockClear();
-		assignSpy.mockReset();
 	});
 
 	afterEach(() => {
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
-		Reflect.deleteProperty(window, "navigation");
-		Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
 		history.replaceState(null, "", "/");
 		document.body.innerHTML = "";
 	});
 
-	it("handles desktop sidebar, keyboard frame, shortcuts, breadcrumbs, schedule button, admin navigation, and workspace flow", async () => {
-		const navTarget = new EventTarget();
-		Object.defineProperty(window, "navigation", { configurable: true, value: navTarget });
-		const locationProxy = new Proxy(originalLocation, {
-			get(target, prop): unknown {
-				if (prop === "assign") return assignSpy;
-				const value: unknown = Reflect.get(target, prop);
-				return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-			},
-		});
-		Object.defineProperty(window, "location", { configurable: true, value: locationProxy });
-
+	it("handles desktop sidebar, keyboard frame, shortcuts, breadcrumbs, schedule button, unified settings menu, and workspace flow", async () => {
 		workspaceState.workspaceById.mockReturnValue({ id: "w1", slug: "eng", name: "Engineering" });
 		threadState.currentWorkspace.value = "w1";
 		threadState.currentThread.value = {
@@ -484,28 +481,8 @@ describe("Shell", () => {
 		await flushPromises();
 		expect(wrapper.find("[data-stub='WorkspaceDialogs']").exists()).toBe(true);
 
-		await sidebar.get("[data-menu='Admin']").trigger("click");
-		await flushPromises();
-		expect(assignSpy).toHaveBeenCalledWith("/admin");
-		expect(wrapper.find("[data-stub='PageOpening']").exists()).toBe(true);
-
-		navTarget.dispatchEvent(new Event("navigateerror"));
-		await nextTick();
-		expect(wrapper.find("[data-stub='PageOpening']").exists()).toBe(false);
-
-		// Re-trigger openAdmin and clear via persisted pageshow.
-		await sidebar.get("[data-menu='Admin']").trigger("click");
-		await nextTick();
-		window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
-		await nextTick();
-		expect(wrapper.find("[data-stub='PageOpening']").exists()).toBe(false);
-
-		// Re-trigger openAdmin and clear via timeout.
-		await sidebar.get("[data-menu='Admin']").trigger("click");
-		await nextTick();
-		vi.advanceTimersByTime(20_000);
-		await nextTick();
-		expect(wrapper.find("[data-stub='PageOpening']").exists()).toBe(false);
+		// Account menu unifies admin and personal settings into a single Settings entry (no separate Admin jump).
+		expect(sidebar.find("[data-menu='Admin']").exists()).toBe(false);
 
 		// Settings & Sign out menu items, new workspace, open usage.
 		await sidebar.get("[data-menu='Settings']").trigger("click");

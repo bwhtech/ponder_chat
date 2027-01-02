@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Button, Skeleton } from "frappe-ui";
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { me } from "../account";
 import { brandName } from "../brand";
 import PanelBody from "../settings/PanelBody.vue";
 import PanelHeader from "../settings/PanelHeader.vue";
-import { CONNECTORS_INTRO } from "../settings/state";
+import { CONNECTORS_INTRO, openSettings } from "../settings/state";
 import AddConnectorDialog from "./AddConnectorDialog.vue";
 import { connectors, connectorsError, loadConnectors } from "./api";
 import ConnectorRow from "./ConnectorRow.vue";
@@ -12,6 +13,7 @@ import EmptyState from "../EmptyState.vue";
 
 /** Settings, Connectors: the MCP servers the person connected, and Add connector. */
 const adding = ref(false);
+const canUseMcp = computed(() => me.value?.mcp?.enabled === true);
 const retry = () => void loadConnectors().catch(() => undefined);
 </script>
 
@@ -56,6 +58,11 @@ const retry = () => void loadConnectors().catch(() => undefined);
 		>
 			<Button variant="solid" theme="gray" icon-left="lucide-plus" label="Add connector" @click="adding = true" />
 		</EmptyState>
+
+		<div v-if="canUseMcp" class="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-5 border border-outline-gray-1 bg-surface-gray-1 px-4 py-3">
+			<p class="text-p-sm text-ink-gray-6">Want to connect Claude Code, Cursor, or Codex <em>to</em> {{ brandName }} instead?</p>
+			<Button variant="subtle" size="sm" icon-right="lucide-arrow-right" label="Open MCP server" @click="openSettings('mcp-server')" />
+		</div>
 	</PanelBody>
 	<AddConnectorDialog v-model:open="adding" />
 </template>

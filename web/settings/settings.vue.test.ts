@@ -114,7 +114,13 @@ const stubs = await vi.hoisted(async () => {
 		ScrollArea: slotted("ScrollArea"),
 		SettingsRow: labelled("SettingsRow"),
 		SettingsSidebar: slotted("SettingsSidebar"),
-		SettingsNavGroup: slotted("SettingsNavGroup"),
+		SettingsNavGroup: vue.defineComponent({
+			name: "SettingsNavGroup",
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h("div", { "data-stub": "SettingsNavGroup" }, [slots.label?.(), slots.default?.()]),
+		}),
 		SettingsContent: slotted("SettingsContent"),
 		SettingsPanel: slotted("SettingsPanel"),
 		named: (name: string) => slotted(name),
@@ -217,6 +223,8 @@ vi.mock("../connectors/ConnectorPage.vue", () => ({ default: stubs.named("Connec
 vi.mock("../connectors/ConnectorsPanel.vue", () => ({ default: stubs.named("ConnectorsPanel") }));
 vi.mock("../schedules/SchedulePage.vue", () => ({ default: stubs.named("SchedulePage") }));
 vi.mock("../schedules/SchedulesPanel.vue", () => ({ default: stubs.named("SchedulesPanel") }));
+vi.mock("./AdminPanelHost.vue", () => ({ __esModule: true, default: stubs.named("AdminPanelHost") }));
+vi.mock("../admin/store", () => ({ counts: { pendingRequests: 2, invited: 3 }, refreshCounts: () => Promise.resolve() }));
 
 import { ApiError } from "../api";
 import AccountPanel from "./AccountPanel.vue";
@@ -485,13 +493,18 @@ describe("TeamsPanel", () => {
 		...overrides,
 	});
 
-	it("lists teams, with Manage for a team the person admins", async () => {
+	it("lists teams, with Manage opening inline team management for a team the person admins", async () => {
 		mocks.teams.mockResolvedValue({ teams: [team({ role: "admin", description: "What we do" }), team({ id: "t2", name: "Ops" })] });
 		const wrapper = mount(TeamsPanel);
 		await flushPromises();
 		expect(wrapper.text()).toContain("What we do");
-		expect(wrapper.findAll("[data-stub=Button]").filter((button) => button.text().includes("Manage"))).toHaveLength(1);
+		const manageButtons = wrapper.findAll("[data-stub=Button]").filter((button) => button.text().includes("Manage"));
+		expect(manageButtons).toHaveLength(1);
 		expect(wrapper.get("[data-member='bo@example.com']").text()).toContain("bo@example.com");
+		const firstManage = manageButtons.at(0);
+		if (firstManage === undefined) throw new Error("Expected Manage button");
+		await firstManage.trigger("click");
+		expect(settings.team).toBe("team 1");
 	});
 
 	it("says when the person is in no team, and when the teams could not load", async () => {
@@ -582,18 +595,30 @@ describe("PanelHeader", () => {
 });
 
 describe("SettingsModal", () => {
-	const ConnectorStubs = { AccountPanel: true, UsagePanel: true, MemoryPanel: stubs.named("MemoryPanel"), TeamsPanel: true };
+	const ConnectorStubs = { AccountPanel: true, McpServerPanel: true, UsagePanel: true, MemoryPanel: stubs.named("MemoryPanel"), TeamsPanel: true };
 
 	beforeEach(() => {
 		vi.useFakeTimers();
-		Object.assign(settings, { open: false, tab: "account", connector: null, schedule: null });
+		Object.assign(settings, {
+			open: false,
+			tab: "account",
+			connector: null,
+			schedule: null,
+			person: null,
+			team: null,
+			skill: null,
+			activityPerson: null,
+		});
 		connectorList.value = undefined;
 		scheduleList.value = undefined;
 		connectorsError.value = "";
 		schedulesError.value = "";
 		leaveGuard.value = null;
 	});
-	afterEach(() => vi.useRealTimers());
+	afterEach(() => {
+		vi.useRealTimers();
+		meRef.value = ME;
+	});
 
 	it("loads connectors and schedules when it opens, and shows what needs attention", async () => {
 		mocks.loadConnectors.mockRejectedValue(new Error("ignored"));
@@ -631,6 +656,7 @@ describe("SettingsModal", () => {
 		await nextTick();
 		await wrapper.get("[data-slot=settings-close]").trigger("click");
 		expect(settings.open).toBe(false);
+		wrapper.unmount();
 	});
 
 	it("loads the schedules again while a run goes on the Schedules tab", async () => {
@@ -644,6 +670,97 @@ describe("SettingsModal", () => {
 		expect(mocks.loadSchedules).not.toHaveBeenCalled();
 		vi.advanceTimersByTime(3000);
 		expect(mocks.loadSchedules).toHaveBeenCalled();
+		wrapper.unmount();
+	});
+
+	it("filters settings via the sidebar search bar and unlocks Organization, System, and MCP server for org admins", async () => {
+		vi.useRealTimers();
+		meRef.value = {
+			user: { id: "u1", name: "Ada", email: "ada@example.com", adminScope: "org" },
+			credits: { remaining: 50, limit: 100, resetsAt: "2026-04-02T00:00:00.000Z", request: null },
+			mcp: { enabled: true, toolsets: ["reports", "people", "teams", "config", "skills"], toolCount: 24 },
+		} as unknown as Me;
+		Object.assign(settings, { open: true, tab: "account" });
+		const wrapper = mount(SettingsModal, { global: { stubs: ConnectorStubs } });
+		await flushPromises();
+
+		// Org admins see Personal (including MCP server), Organization (including Tools), and System nav items.
+		expect(wrapper.text()).toContain("MCP server");
+		expect(wrapper.text()).toContain("Overview");
+		expect(wrapper.text()).toContain("Tools");
+		expect(wrapper.text()).toContain("Branding");
+
+		// Searching by inner-setting keyword ("claude") surfaces MCP server with a hint.
+		const search = wrapper.get<HTMLInputElement>("[data-slot='settings-search']");
+		await search.setValue("claude");
+		expect(wrapper.text()).toContain("MCP server");
+		expect(wrapper.text()).toContain("claude");
+
+		// Searching by inner-setting keyword ("smtp") narrows the sidebar to Email with a hint.
+		await search.setValue("smtp");
+		expect(wrapper.text()).toContain("Email");
+		expect(wrapper.text()).toContain("smtp");
+		expect(wrapper.text()).not.toContain("Overview");
+
+		// Pressing ArrowDown selects the matched tab and resolves the lazy admin host before teardown.
+		await search.trigger("keydown", { key: "ArrowDown" });
+		expect(settings.tab).toBe("email");
+		await vi.waitFor(() => expect(wrapper.find("[data-stub=AdminPanelHost]").exists()).toBe(true));
+
+		// Unmatched search shows empty state with Clear search.
+		await search.setValue("zzznomatch");
+		expect(wrapper.find("[data-slot='settings-search-empty']").exists()).toBe(true);
+		await wrapper.get("[data-slot='settings-search-clear']").trigger("click");
+		expect(wrapper.text()).toContain("Overview");
+
+		// ArrowUp, Enter, Escape, global '/' shortcut, and org group collapse toggles.
+		await search.setValue("brand");
+		await search.trigger("keydown", { key: "ArrowUp" });
+		expect(settings.tab).toBe("branding");
+		await search.trigger("keydown", { key: "Enter" });
+		expect(settings.tab).toBe("branding");
+		await search.trigger("keydown", { key: "Escape" });
+		expect(search.element.value).toBe("");
+		await search.trigger("keydown", { key: "Escape" });
+
+		// Global '/' focuses search when outside an input, and ignores keypresses inside an input.
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "/" }));
+		search.element.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+
+		// Collapsing Organization hides its tabs and shows its pending request badge until expanded again.
+		const orgToggle = wrapper.findAll("button").find((button) => button.text().includes("Organization"));
+		expect(orgToggle).toBeDefined();
+		await orgToggle?.trigger("click");
+		expect(wrapper.text()).not.toContain("Workspaces");
+		await orgToggle?.trigger("click");
+		expect(wrapper.text()).toContain("Workspaces");
+		expect(wrapper.text()).toContain("3 invited");
+
+		// Mobile nav toggle opens/closes the sidebar and mobile close dismisses the dialog.
+		await wrapper.get("[data-slot='settings-mobile-nav-toggle']").trigger("click");
+		await wrapper
+			.findAll("[data-stub='SettingsNavItem']")
+			.find((item) => item.text().includes("Email"))
+			?.trigger("click");
+		await wrapper.get("[data-slot='settings-mobile-nav-toggle']").trigger("click");
+		await wrapper.get("[data-slot='settings-close-mobile']").trigger("click");
+		expect(settings.open).toBe(false);
+		expect(search.element.value).toBe("");
+
+		wrapper.unmount();
+	});
+
+	it("guards unauthorized org/mcp tabs and shows Manage badge for team admins", async () => {
+		meRef.value = {
+			user: { id: "u2", name: "Bo", email: "bo@example.com", adminScope: "team" },
+			credits: { remaining: 50, limit: 100, resetsAt: "2026-04-02T00:00:00.000Z", request: null },
+			mcp: { enabled: false, toolsets: [], toolCount: 0 },
+		} as unknown as Me;
+		Object.assign(settings, { open: true, tab: "overview" });
+		const wrapper = mount(SettingsModal, { global: { stubs: ConnectorStubs } });
+		await flushPromises();
+		expect(settings.tab).toBe("account");
+		expect(wrapper.text()).toContain("Manage");
 		wrapper.unmount();
 	});
 });
@@ -687,9 +804,20 @@ describe("SettingsPlaceholder", () => {
 		wrapper.unmount();
 	});
 
-	it("closes on Escape", async () => {
+	it("closes on Escape and shows org-admin and mcp-server placeholders", async () => {
+		meRef.value = {
+			user: { id: "u1", name: "Ada", email: "ada@example.com", adminScope: "org" },
+			credits: { remaining: 50, limit: 100, resetsAt: "2026-04-02T00:00:00.000Z", request: null },
+			mcp: { enabled: true, toolsets: ["reports"], toolCount: 4 },
+		} as unknown as Me;
+		Object.assign(settings, { open: true, tab: "mcp-server" });
 		const Host = defineComponent({ setup: () => () => h(SettingsPlaceholder) });
 		const wrapper = mount(Host, { attachTo: document.body });
+		expect(page()).toContain("MCP server");
+		expect(page()).toContain("Organization");
+		settings.tab = "overview";
+		await nextTick();
+		expect(page()).toContain("Overview");
 		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 		expect(settings.open).toBe(false);
 		await nextTick();

@@ -58,6 +58,13 @@ const REGISTERED_ACCESS_REQUIREMENTS: readonly PermissionRequirement[] = [...new
 /** Narrow dependency set required to build the live MCP Server adapter (11 modules; zero PgClient/Settings/Models/Services). */
 export type McpServerDeps = McpToolDeps | PonderConfig.PonderConfig | Auth.Auth | Accounts.Accounts | RateLimits.RateLimits | SignInProviders.SignInProviders;
 
+/** Caller-scoped MCP capabilities advertised to the web UI via `/api/me`. */
+export type McpCapabilities = {
+	readonly enabled: boolean;
+	readonly toolsets: McpToolset[];
+	readonly toolCount: number;
+};
+
 export class McpServer extends Context.Service<
 	McpServer,
 	{
@@ -65,6 +72,8 @@ export class McpServer extends Context.Service<
 		readonly handle: (request: Request) => Effect.Effect<Response, SqlError>;
 		/** True when `principal` currently qualifies for at least one registered MCP tool. */
 		readonly canAccess: (principal: Access.Principal) => boolean;
+		/** Enabled toolsets and tool count available to `principal` under current server features. */
+		readonly capabilities: (principal: Access.Principal) => McpCapabilities;
 	}
 >()("ponder/mcp-server/McpServer") {}
 
@@ -219,6 +228,15 @@ function buildSdkServer({ appName, callContext, filter, enabledTools, skills, to
 	return server;
 }
 
+function capabilitiesFor(principal: Access.Principal, ragEnabled: boolean): McpCapabilities {
+	const features: McpFeatures = { ragEnabled, microsoftEnabled: false };
+	const filter: McpToolFilter = { readOnly: false, toolsets: null };
+	const available = ALL_MCP_TOOLS.filter((tool) => Access.can(principal, tool.access) && isToolEnabledForRequest(tool, features, filter));
+	const toolsetSet = new Set(available.map((tool) => tool.toolset));
+	const toolsets = ALL_TOOLSETS.map((toolset) => toolset.id).filter((id) => toolsetSet.has(id));
+	return { enabled: available.length > 0, toolsets, toolCount: available.length };
+}
+
 const make = Effect.gen(function* () {
 	const config = yield* PonderConfig.PonderConfig;
 	const auth = yield* Auth.Auth;
@@ -229,7 +247,9 @@ const make = Effect.gen(function* () {
 	const toolContext = yield* Effect.context<McpToolDeps>();
 	const skillsCatalogFor = makeSkillsCatalogCache(ALL_TOOLSETS);
 
+	const ragEnabled = Option.isSome(config.rag);
 	const canAccess = (principal: Access.Principal): boolean => Access.canAny(principal, REGISTERED_ACCESS_REQUIREMENTS);
+	const capabilities = (principal: Access.Principal): McpCapabilities => capabilitiesFor(principal, ragEnabled);
 
 	const handle = Effect.fn("McpServer.handle")(function* (request: Request): Effect.fn.Return<Response, SqlError> {
 		const transport = verifyTransport(config, request);
@@ -294,7 +314,7 @@ const make = Effect.gen(function* () {
 		);
 	});
 
-	return McpServer.of({ handle, canAccess });
+	return McpServer.of({ handle, canAccess, capabilities });
 });
 
 /** Production adapter wiring all 24 MCP tools and the SEP-2640 `platform-admin` skill. */

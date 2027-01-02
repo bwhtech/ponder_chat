@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Alert, Breadcrumbs, Button, Dropdown, FormControl, PageHeader, PageHeaderMobile, Skeleton, Switch, TabButtons, dialog, toast } from "frappe-ui";
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
+import { computed, defineAsyncComponent, inject, onBeforeUnmount, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
 import { checkSkill, MAX_DESCRIPTION, parseSkillFile, skillTitle, toSkillName, type SkillFields } from "../../../shared/skill-file";
 import { brandName } from "../../brand";
@@ -8,6 +8,7 @@ import { admin, ApiError, unwrap, type SkillDetail } from "../api";
 import NewSkillDialog from "../components/NewSkillDialog.vue";
 import MarkdownEditor from "../../MarkdownEditor.vue";
 import { lastActive } from "../lib/format";
+import { SETTINGS_DIRTY_KEY } from "../lib/settings-guard";
 import { isMobile } from "../lib/viewport";
 import EmptyState from "../../EmptyState.vue";
 
@@ -135,8 +136,12 @@ const more = computed(() => [
 	{ label: "Delete", icon: "lucide-trash-2", theme: "red" as const, onClick: remove },
 ]);
 
-// Unsaved changes: ask before leaving the page, and before closing the tab.
-onBeforeRouteLeave(() => !dirty.value || window.confirm("Leave without saving your changes to this skill?"));
+// Unsaved changes: wire into SettingsDialog's shared leave guard when embedded, or confirm on route leave in standalone /admin.
+const setDirty = inject(SETTINGS_DIRTY_KEY, null);
+watch(dirty, (isDirty) => setDirty?.("skill", isDirty), { immediate: true });
+onBeforeUnmount(() => setDirty?.("skill", false));
+
+onBeforeRouteLeave(() => !dirty.value || setDirty !== null || window.confirm("Leave without saving your changes to this skill?"));
 const warnOnClose = (event: BeforeUnloadEvent) => {
 	if (dirty.value) event.preventDefault();
 };

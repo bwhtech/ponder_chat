@@ -26,13 +26,25 @@ test("a team admin opens /admin from the chat and sees only their teams", async 
 	expect(added.subject).toBe(`You were added to ${name}`);
 	expect(added.text).toContain(`You were added to ${name} as a team admin by`);
 
+	// Unified Settings dialog: team admin opens Settings > Teams inline (no separate Admin menu item),
+	// manages their team inside the dialog, and sees no org-admin sections.
 	await lead.page.goto("/");
 	await lead.page
 		.getByRole("button", { name: /Ponder Chat/ })
 		.first()
 		.click();
-	await lead.page.getByRole("menuitem", { name: "Admin" }).click();
-	await expect(lead.page).toHaveURL(/\/admin\/teams$/);
+	await expect(lead.page.getByRole("menuitem", { name: "Admin" })).toHaveCount(0);
+	await lead.page.getByRole("menuitem", { name: "Settings" }).click();
+	const settings = lead.page.getByRole("dialog", { name: "Settings" });
+	await settings.getByRole("tab", { name: /Teams/ }).click();
+	const teamCard = settings.locator(`[data-team="${name}"]`);
+	await expect(teamCard).toBeVisible();
+	for (const other of ["Overview", "Users", "Skills", "Activity"]) await expect(settings.getByRole("tab", { name: other, exact: true })).toHaveCount(0);
+	await teamCard.getByRole("button", { name: "Manage" }).click();
+	await expect(settings.getByRole("heading", { name, exact: true })).toBeVisible();
+
+	// Direct /admin/teams fallback route still shows only their teams, and org-admin pages answer no.
+	await lead.page.goto("/admin/teams");
 	await expect(lead.page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
 	await expect(lead.page.locator(`[data-team="${name}"]`)).toBeVisible();
 	await expect(lead.page.getByRole("button", { name: "New team" })).toHaveCount(0);

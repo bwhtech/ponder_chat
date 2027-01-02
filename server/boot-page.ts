@@ -9,6 +9,7 @@ import type { DashboardsFeature } from "../shared/dashboards.ts";
 import * as PonderConfig from "./config.ts";
 import { embedOriginOf } from "./config.ts";
 import * as Credits from "./credits/Credits.ts";
+import * as McpServer from "./mcp-server/McpServer.ts";
 import * as Models from "./models/Models.ts";
 import * as Accounts from "./people/Accounts.ts";
 import { route } from "./runtime/route.ts";
@@ -99,10 +100,12 @@ export const meOf = Effect.fn("BootPage.me")(function* ({ id, email, name }: Pic
 	const dashboards: DashboardsFeature = { enabled: Option.isSome(embedHost), embedOrigin: Option.match(embedHost, { onNone: () => null, onSome: embedOriginOf }) };
 	const adminScope = Option.getOrNull(scope);
 	const role: Accounts.Role = adminScope === "org" ? "admin" : "user";
+	const mcp = yield* McpServer.McpServer.useSync((server) => server.capabilities({ id, email, name, role, banned: false, adminScope }));
 	return {
 		user: { id, email, name, role, adminScope },
 		credits,
 		dashboards,
+		mcp,
 		...(!seen.includes("chat") && { welcome: true }),
 		...(adminScope && !seen.includes(adminScope) && { guide: adminScope }),
 	};

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { Button, PageHeader, PageHeaderMobile, Skeleton, Switch, toast } from "frappe-ui";
-import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { brandName } from "../../brand";
 import EmptyState from "../../EmptyState.vue";
 import { admin, unwrap, type AdminTool } from "../api";
 import AccountMenu from "../components/AccountMenu.vue";
 import ToolFields from "../components/ToolFields.vue";
+import { SETTINGS_TAB_KEY } from "../lib/settings-guard";
 import { SWITCH_TOUCH } from "../lib/touch";
 import { isMobile } from "../lib/viewport";
 import { settingsOpen, settingsTab } from "../store";
@@ -299,8 +300,11 @@ function lowerFirst(sentence: string) {
 	return sentence ? sentence[0]!.toLowerCase() + sentence.slice(1) : sentence;
 }
 
+const switchSettingsTab = inject(SETTINGS_TAB_KEY, null);
+
 /** The settings dialog on that tab. Phones have the Settings page instead (router.ts). */
 function openSettings(tab: string) {
+	if (switchSettingsTab) return switchSettingsTab(tab);
 	if (isMobile.value) return void router.push({ path: "/settings", hash: `#${tab}` });
 	settingsTab.value = tab;
 	settingsOpen.value = true;

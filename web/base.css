@@ -7,31 +7,31 @@
    no bright white bar in dark mode). Kept in @layer base so .scrollbar-none (@layer utilities)
    and reka-ui's ScrollArea/Select/Combobox viewports (unlayered scrollbar-width: none) still win. */
 @layer base {
-  :root {
-    color-scheme: light;
-  }
-  [data-theme='dark'] {
-    color-scheme: dark;
-  }
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--outline-gray-3) transparent;
-  }
+	:root {
+		color-scheme: light;
+	}
+	[data-theme="dark"] {
+		color-scheme: dark;
+	}
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: var(--outline-gray-3) transparent;
+	}
 }
 
 /* Native touch feel: remove browser tap flash and 300ms double-tap delay on controls. */
 html {
-  -webkit-tap-highlight-color: transparent;
+	-webkit-tap-highlight-color: transparent;
 }
-:is(button, a, [role='button'], [role='switch'], [role='menuitem']) {
-  touch-action: manipulation;
+:is(button, a, [role="button"], [role="switch"], [role="menuitem"]) {
+	touch-action: manipulation;
 }
 
 /* A page header's hairline, drawn in as content scrolls under it. */
 @keyframes header-edge {
-  to {
-    border-bottom-color: var(--outline-gray-1);
-  }
+	to {
+		border-bottom-color: var(--outline-gray-1);
+	}
 }
 
 /* iOS zooms into a field under 16px on focus and does not zoom back. On touch screens every field
@@ -39,167 +39,279 @@ html {
    The package sets the same size for its message field only; this rule covers every field.
    A schedule's title is a heading typed in place, already 20px: it keeps its size. */
 @media (pointer: coarse) {
-  :root :is(input:not([type='checkbox'], [type='radio'], [type='range'], [data-slot='schedule-title']), textarea, select) {
-    font-size: 16px !important;
-  }
+	:root :is(input:not([type="checkbox"], [type="radio"], [type="range"], [data-slot="schedule-title"]), textarea, select) {
+		font-size: 16px !important;
+	}
 }
 
 /* Touch: phone admin headers and segmented tabs get the package's 44px hit area (.touch-target) everywhere.
    Tabs sit side by side, so their area grows only up and down. */
 @media (pointer: coarse) {
-  :is([data-slot='mobile-shell'] header :is(button, a[href]), [data-slot='tab-button']) {
-    position: relative;
-  }
-  [data-slot='mobile-shell'] header :is(button, a[href])::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: max(100% + 16px, 44px);
-    height: max(100% + 16px, 44px);
-    transform: translate(-50%, -50%);
-  }
-  [data-slot='tab-button']::after {
-    content: '';
-    position: absolute;
-    inset: -8px 0;
-  }
+	:is([data-slot="mobile-shell"] header :is(button, a[href]), [data-slot="tab-button"]) {
+		position: relative;
+	}
+	[data-slot="mobile-shell"] header :is(button, a[href])::after {
+		content: "";
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		width: max(100% + 16px, 44px);
+		height: max(100% + 16px, 44px);
+		transform: translate(-50%, -50%);
+	}
+	[data-slot="tab-button"]::after {
+		content: "";
+		position: absolute;
+		inset: -8px 0;
+	}
 }
 
 /* Placeholders read as quiet text, not as missing text. */
 :root :is(input, textarea)::placeholder {
-  color: var(--ink-gray-5);
-  opacity: 1;
+	color: var(--ink-gray-5);
+	opacity: 1;
 }
-[data-theme='dark'] :is(input, textarea)::placeholder {
-  color: var(--ink-gray-6);
+[data-theme="dark"] :is(input, textarea)::placeholder {
+	color: var(--ink-gray-6);
 }
 
 /* frappe-ui's dialogs leave on ease-in, which starts slowly, and their box fades only to half, then
    is gone at once. They leave quickly on ease-out instead, and fade out in full. With reduced motion
    they only appear. :root lifts this over frappe-ui's rules, which load later in the chat. */
 @keyframes dialog-content-leave {
-  to {
-    opacity: 0;
-    transform: scale(0.98);
-  }
+	to {
+		opacity: 0;
+		transform: scale(0.98);
+	}
 }
-:root .dialog-overlay[data-state='closed'],
-:root .dialog-content[data-state='closed'] {
-  animation-duration: 120ms;
-  animation-timing-function: var(--ease-out-strong);
+:root .dialog-overlay[data-state="closed"],
+:root .dialog-content[data-state="closed"] {
+	animation-duration: 120ms;
+	animation-timing-function: var(--ease-out-strong);
 }
-:root .dialog-content[data-state='closed'] {
-  animation-name: dialog-content-leave;
+:root .dialog-content[data-state="closed"] {
+	animation-name: dialog-content-leave;
 }
 @media (prefers-reduced-motion: reduce) {
-  .dialog-overlay[data-state],
-  .dialog-content[data-state] {
-    animation-duration: 1ms !important;
-  }
+	.dialog-overlay[data-state],
+	.dialog-content[data-state] {
+		animation-duration: 1ms !important;
+	}
 }
 
-/* frappe-ui's SettingsDialog fills a phone's screen (w-screen, 100dvh), but the Dialog around it keeps
-   its padding and margin, so its right side runs off the screen. On a phone it drops them, clear of
-   the notch and the home indicator. */
-@media (max-width: 639px) {
-  .dialog-scroll-container > div:has(> [data-slot='content'] > [data-orientation='vertical']) {
-    padding: 0;
-  }
-  [data-slot='content']:has(> [data-orientation='vertical']) {
-    margin: 0;
-    border-radius: 0;
-    max-width: none;
-  }
-  [data-slot='content'] > [data-orientation='vertical'] {
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  [data-slot='settings-close'] {
-    top: calc(env(safe-area-inset-top) + 0.5rem);
-  }
+/* frappe-ui's SettingsDialog fills the viewport below md (768px), matching Shell.vue and
+   admin's isMobile breakpoint, clear of the notch and home indicator. */
+@media (max-width: 767px) {
+	.dialog-scroll-container > div:has(> [data-slot="content"] > [data-orientation="vertical"]) {
+		padding: 0;
+	}
+	[data-slot="content"]:has(> [data-orientation="vertical"]) {
+		margin: 0;
+		border-radius: 0;
+		max-width: none;
+		width: 100vw;
+	}
+	[data-slot="content"] > [data-orientation="vertical"] {
+		flex-direction: column !important;
+		height: 100dvh !important;
+		min-height: 0 !important;
+		width: 100vw !important;
+		padding-top: env(safe-area-inset-top);
+		padding-bottom: env(safe-area-inset-bottom);
+	}
 }
 
-/* On a desktop, Settings is as tall as it needs, up to 640px, not most of the screen. */
-@media (min-width: 640px) {
-  [data-slot='content'] > [data-orientation='vertical'] {
-    height: min(640px, calc(100dvh - 8rem));
-    min-height: 0;
-  }
+/* On desktop (>= 768px), the unified Settings dialog opens wide enough for admin dashboards,
+   5-card KPI grids, tables, and the skill editor while keeping the floating dialog feel. */
+@media (min-width: 768px) {
+	[data-slot="content"]:has(> [data-orientation="vertical"]) {
+		max-width: min(1200px, calc(100vw - 4rem));
+		width: min(1200px, calc(100vw - 4rem));
+	}
+	[data-slot="content"] > [data-orientation="vertical"] {
+		height: min(760px, calc(100dvh - 5rem));
+		min-height: 0;
+	}
+}
+
+/* Strip @tailwindcss/forms default border/ring/padding on the settings sidebar search input. */
+.settings-search-input,
+.settings-search-input:focus,
+.settings-search-input:focus-visible {
+	border: 0 !important;
+	padding: 0 !important;
+	background: transparent !important;
+	box-shadow: none !important;
+	outline: none !important;
+}
+
+/* Admin pages embedded inside the unified Settings dialog: pin PageHeader at the top of the
+   scroller, omit the nested AccountMenu trigger at every width, and keep header actions clear
+   of the desktop close button. */
+[data-slot="admin-dialog-panel"] header {
+	position: sticky;
+	top: 0;
+	z-index: 10;
+	background-color: var(--surface-base);
+}
+[data-slot="admin-dialog-panel"] header [aria-label^="Account menu"] {
+	display: none;
+}
+@media (min-width: 768px) {
+	[data-slot="admin-dialog-panel"] header {
+		padding-right: 3.75rem;
+	}
+}
+@supports (animation-timeline: scroll()) {
+	[data-slot="admin-dialog-panel"] {
+		timeline-scope: --admin-dialog-page;
+	}
+	[data-slot="admin-dialog-panel"] [data-slot="scroll-area-viewport"] {
+		scroll-timeline: --admin-dialog-page block;
+	}
+	[data-slot="admin-dialog-panel"] header {
+		border-bottom-color: transparent;
+		animation: header-edge linear both;
+		animation-timeline: --admin-dialog-page;
+		animation-range: 0px 24px;
+	}
+}
+
+/* The suggestions model's row opens as reply suggestions arrive (GeneralSettings.vue):
+   a critically damped spring as linear(), 600ms; it closes in 200ms. Reduced motion: a fade. */
+.settings-reveal-enter-active {
+	transition:
+		grid-template-rows 600ms,
+		opacity 600ms,
+		translate 600ms;
+	transition-timing-function: var(--ease-out-strong);
+	transition-timing-function: linear(
+		0,
+		0.053,
+		0.169,
+		0.304,
+		0.434,
+		0.551,
+		0.649,
+		0.73,
+		0.794,
+		0.844,
+		0.883,
+		0.913,
+		0.935,
+		0.952,
+		0.965,
+		0.974,
+		0.981,
+		0.986,
+		0.99,
+		0.993,
+		0.995,
+		0.996,
+		0.997,
+		0.998,
+		0.999,
+		1
+	);
+}
+.settings-reveal-leave-active {
+	transition:
+		grid-template-rows 200ms var(--ease-out-strong),
+		opacity 200ms var(--ease-out-strong);
+}
+:is(.settings-reveal-enter-active, .settings-reveal-leave-active) > div {
+	overflow: hidden;
+}
+.settings-reveal-enter-from,
+.settings-reveal-leave-to {
+	grid-template-rows: 0fr;
+	opacity: 0;
+}
+.settings-reveal-enter-from {
+	translate: 0 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+	.settings-reveal-enter-active,
+	.settings-reveal-leave-active {
+		transition: opacity 200ms var(--ease-out-strong);
+	}
+	.settings-reveal-enter-from {
+		translate: none;
+	}
 }
 
 /* The dashboard's labels (chart axes, legends, card titles), in /admin and in a reply's cards (web/genui/),
    read at gray-6, not the faint gray-5, in both themes. frappe-ui's charts read these variables from the plot's own element. */
-[data-slot='dashboard'] {
-  --ink-gray-4: var(--ink-gray-6);
-  --ink-gray-5: var(--ink-gray-6);
+[data-slot="dashboard"] {
+	--ink-gray-4: var(--ink-gray-6);
+	--ink-gray-5: var(--ink-gray-6);
 }
 
 /* Dark cards sit on a dark page, so their labels need one more step of contrast. */
-[data-theme='dark'] [data-slot='dashboard'] {
-  --ink-gray-4: var(--ink-gray-7);
-  --ink-gray-5: var(--ink-gray-7);
-  /* Dark outline-gray-1 is the card's own colour, so card edges vanish; one step firmer, as frappe-ui's chart gridlines do. */
-  --outline-gray-1: var(--outline-gray-2);
+[data-theme="dark"] [data-slot="dashboard"] {
+	--ink-gray-4: var(--ink-gray-7);
+	--ink-gray-5: var(--ink-gray-7);
+	/* Dark outline-gray-1 is the card's own colour, so card edges vanish; one step firmer, as frappe-ui's chart gridlines do. */
+	--outline-gray-1: var(--outline-gray-2);
 }
 
 /* Table column labels at gray-6, like the dashboard's labels. */
-[data-slot='list-header'],
-[data-slot='list-header'] button {
-  color: var(--ink-gray-6);
-  font-weight: 500;
+[data-slot="list-header"],
+[data-slot="list-header"] button {
+	color: var(--ink-gray-6);
+	font-weight: 500;
 }
 
 /* Unchecked frappe-ui Switch controls need WCAG 1.4.11 boundary contrast in light mode and a legible thumb in dark mode. */
-[role='switch'][data-state='unchecked'] {
-  box-shadow: inset 0 0 0 1px var(--outline-gray-5);
+[role="switch"][data-state="unchecked"] {
+	box-shadow: inset 0 0 0 1px var(--outline-gray-5);
 }
-[data-theme='dark'] [role='switch'][data-state='unchecked'] {
-  box-shadow: inset 0 0 0 1px var(--ink-gray-5);
+[data-theme="dark"] [role="switch"][data-state="unchecked"] {
+	box-shadow: inset 0 0 0 1px var(--ink-gray-5);
 }
-[data-theme='dark'] [role='switch'][data-state='unchecked'] > span {
-  background-color: var(--ink-gray-7);
+[data-theme="dark"] [role="switch"][data-state="unchecked"] > span {
+	background-color: var(--ink-gray-7);
 }
 
 /* Loading skeletons respect reduced motion globally. */
 @media (prefers-reduced-motion: reduce) {
-  .fui-skeleton {
-    animation: none;
-  }
+	.fui-skeleton {
+		animation: none;
+	}
 }
 
 /* A toast's icon has its type's colour. frappe-ui colours only errors (red) and warnings (amber), in the same shade. */
-[data-sonner-toast][data-type='info'] [data-icon] {
-  color: var(--ink-blue-4);
+[data-sonner-toast][data-type="info"] [data-icon] {
+	color: var(--ink-blue-4);
 }
-[data-sonner-toast][data-type='success'] [data-icon] {
-  color: var(--ink-green-4);
+[data-sonner-toast][data-type="success"] [data-icon] {
+	color: var(--ink-green-4);
 }
 
 /* A long toast: the icon and the close button stay on the first line (21px), the text takes the whole
    width, and a button with no room left beside it goes under the text, starting where the text does. */
 [data-sonner-toast] {
-  flex-wrap: wrap;
-  align-items: flex-start;
-  row-gap: 4px;
-  padding-inline-end: 44px;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	row-gap: 4px;
+	padding-inline-end: 44px;
 }
 [data-sonner-toast] [data-icon] {
-  display: grid;
-  place-items: center;
-  height: 21px;
+	display: grid;
+	place-items: center;
+	height: 21px;
 }
 [data-sonner-toast] [data-content] {
-  max-width: calc(100% - 24px);
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
+	max-width: calc(100% - 24px);
+	overflow-wrap: anywhere;
+	text-wrap: pretty;
 }
 [data-sonner-toast] [data-action] {
-  margin-block: -3.5px;
-  margin-inline: 16px 0;
+	margin-block: -3.5px;
+	margin-inline: 16px 0;
 }
 [data-sonner-toast] [data-close-button] {
-  position: absolute;
-  top: 10px;
-  inset-inline-end: 16px;
+	position: absolute;
+	top: 10px;
+	inset-inline-end: 16px;
 }

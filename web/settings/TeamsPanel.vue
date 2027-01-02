@@ -6,11 +6,13 @@ import { client, unwrap, type Answer } from "../api";
 import EmptyState from "../EmptyState.vue";
 import PanelBody from "./PanelBody.vue";
 import PanelHeader from "./PanelHeader.vue";
+import { settings } from "./state";
 import TeamRowsSkeleton from "./TeamRowsSkeleton.vue";
 
 /**
- * Settings, Teams: the person's active teams with their members (GET /api/teams/mine), read
- * only. A team they admin has Manage, to its page in /admin, in a new tab.
+ * Settings, Teams: the person's active teams with their members (GET /api/teams/mine).
+ * A team they admin has Manage, which opens the team's management view inline inside the
+ * unified Settings dialog rather than jumping out to /admin.
  */
 type MyTeam = Answer<typeof client.api.teams.mine.$get>["teams"][number];
 
@@ -29,7 +31,9 @@ async function load() {
 }
 
 const nameOf = (person: { name: string; email: string }) => displayName(person.name, person.email);
-const manageLink = (team: MyTeam) => `/admin/teams/${encodeURIComponent(team.id)}`;
+const manageTeam = (team: MyTeam) => {
+	settings.team = team.id;
+};
 </script>
 
 <template>
@@ -56,13 +60,7 @@ const manageLink = (team: MyTeam) => `/admin/teams/${encodeURIComponent(team.id)
 							</div>
 							<p v-if="team.description" class="whitespace-pre-line break-words text-p-sm text-ink-gray-6">{{ team.description }}</p>
 						</div>
-						<Button
-							v-if="team.role === 'admin'"
-							class="touch-target -mt-0.5 shrink-0"
-							label="Manage"
-							icon-right="lucide-arrow-up-right"
-							:href="manageLink(team)"
-						/>
+						<Button v-if="team.role === 'admin'" class="touch-target -mt-0.5 shrink-0" label="Manage" icon-right="lucide-arrow-right" @click="manageTeam(team)" />
 					</div>
 					<ul class="divide-y divide-outline-gray-1 px-3 pb-1 pt-2" :aria-label="`Members of ${team.name}`">
 						<li v-for="member in team.members" :key="member.id" class="flex items-center gap-3 py-2.5" :data-member="member.email">
