@@ -114,7 +114,13 @@ const stubs = await vi.hoisted(async () => {
 		ScrollArea: slotted("ScrollArea"),
 		SettingsRow: labelled("SettingsRow"),
 		SettingsSidebar: slotted("SettingsSidebar"),
-		SettingsNavGroup: slotted("SettingsNavGroup"),
+		SettingsNavGroup: vue.defineComponent({
+			name: "SettingsNavGroup",
+			setup:
+				(_, { slots }) =>
+				() =>
+					vue.h("div", { "data-stub": "SettingsNavGroup" }, [slots.label?.(), slots.default?.()]),
+		}),
 		SettingsContent: slotted("SettingsContent"),
 		SettingsPanel: slotted("SettingsPanel"),
 		named: (name: string) => slotted(name),
@@ -706,6 +712,34 @@ describe("SettingsModal", () => {
 		expect(wrapper.find("[data-slot='settings-search-empty']").exists()).toBe(true);
 		await wrapper.get("[data-slot='settings-search-clear']").trigger("click");
 		expect(wrapper.text()).toContain("Overview");
+
+		// ArrowUp, Enter, Escape, global '/' shortcut, and org group collapse toggles.
+		await search.setValue("brand");
+		await search.trigger("keydown", { key: "ArrowUp" });
+		expect(settings.tab).toBe("branding");
+		await search.trigger("keydown", { key: "Enter" });
+		expect(settings.tab).toBe("branding");
+		await search.trigger("keydown", { key: "Escape" });
+		expect(search.element.value).toBe("");
+		await search.trigger("keydown", { key: "Escape" });
+
+		// Global '/' focuses search when outside an input, and ignores keypresses inside an input.
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "/" }));
+		search.element.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+
+		// Collapsing Organization hides its tabs until expanded again.
+		const orgToggle = wrapper.findAll("button").find((button) => button.text().includes("Organization"));
+		expect(orgToggle).toBeDefined();
+		await orgToggle?.trigger("click");
+		expect(wrapper.text()).not.toContain("Workspaces");
+		await orgToggle?.trigger("click");
+		expect(wrapper.text()).toContain("Workspaces");
+
+		// Closing Settings clears the sidebar search query.
+		await search.setValue("smtp");
+		settings.open = false;
+		await nextTick();
+		expect(search.element.value).toBe("");
 
 		wrapper.unmount();
 	});
