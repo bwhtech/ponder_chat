@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adminRedirectUrl } from "./admin-redirect";
+import { adminRedirectUrl } from "./admin-redirect.ts";
 
 describe("adminRedirectUrl", () => {
 	it("maps root and unknown admin paths to the overview tab", () => {
@@ -18,6 +18,8 @@ describe("adminRedirectUrl", () => {
 		expect(adminRedirectUrl("/admin/settings")).toBe("/?settings=general");
 		expect(adminRedirectUrl("/admin/activity")).toBe("/?settings=activity");
 		expect(adminRedirectUrl("/admin/activity?person=u1")).toBe("/?settings=activity&person=u1");
+		expect(adminRedirectUrl("/admin/activity?flag&&person=ada+lovelace")).toBe("/?settings=activity&person=ada%20lovelace");
+		expect(adminRedirectUrl("/admin/activity?other=1")).toBe("/?settings=activity");
 	});
 
 	it("maps detail paths to tab plus item query params", () => {

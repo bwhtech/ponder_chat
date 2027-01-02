@@ -12,6 +12,12 @@ const EXACT_TABS = new Map<string, string>([
 	["/email", "email"],
 ]);
 
+const DETAIL_PREFIXES: readonly (readonly [prefix: string, tab: string, param: string])[] = [
+	["/people/", "people", "person"],
+	["/teams/", "org-teams", "team"],
+	["/skills/", "skills", "skill"],
+];
+
 function safeDecode(value: string): string {
 	try {
 		return decodeURIComponent(value);
@@ -20,38 +26,39 @@ function safeDecode(value: string): string {
 	}
 }
 
+function queryParam(rawQuery: string, target: string): string | null {
+	if (rawQuery === "") return null;
+	for (const part of rawQuery.split("&")) {
+		const eq = part.indexOf("=");
+		if (eq === -1) continue;
+		const key = safeDecode(part.slice(0, eq).replace(/\+/g, " "));
+		if (key !== target) continue;
+		return safeDecode(part.slice(eq + 1).replace(/\+/g, " "));
+	}
+	return null;
+}
+
+function settingsHref(tab: string, extra?: readonly [string, string]): string {
+	const base = `/?settings=${encodeURIComponent(tab)}`;
+	if (extra === undefined) return base;
+	return `${base}&${extra[0]}=${encodeURIComponent(extra[1])}`;
+}
+
 /** Maps a legacy standalone `/admin` or `/admin/*` URL to the unified Settings dialog URL (`/?settings=<tab>`). */
 export function adminRedirectUrl(rawUrl: string): string {
 	const [rawPath = "/admin", rawQuery = ""] = rawUrl.split("?");
 	const stripped = rawPath.replace(/^\/admin(?=\/|$)/, "").replace(/\/+$/, "");
 	const subpath = stripped === "" ? "/" : stripped;
-	const incoming = new URLSearchParams(rawQuery);
-	const params = new URLSearchParams();
 
 	const exact = EXACT_TABS.get(subpath);
 	if (exact !== undefined) {
-		params.set("settings", exact);
-		if (exact === "activity") {
-			const person = incoming.get("person");
-			if (person !== null && person !== "") params.set("person", person);
+		const person = exact === "activity" ? queryParam(rawQuery, "person") : null;
+		return person !== null && person !== "" ? settingsHref(exact, ["person", person]) : settingsHref(exact);
+	}
+	for (const [prefix, tab, param] of DETAIL_PREFIXES) {
+		if (subpath.startsWith(prefix)) {
+			return settingsHref(tab, [param, safeDecode(subpath.slice(prefix.length))]);
 		}
-		return `/?${params.toString()}`;
 	}
-	if (subpath.startsWith("/people/")) {
-		params.set("settings", "people");
-		params.set("person", safeDecode(subpath.slice("/people/".length)));
-		return `/?${params.toString()}`;
-	}
-	if (subpath.startsWith("/teams/")) {
-		params.set("settings", "org-teams");
-		params.set("team", safeDecode(subpath.slice("/teams/".length)));
-		return `/?${params.toString()}`;
-	}
-	if (subpath.startsWith("/skills/")) {
-		params.set("settings", "skills");
-		params.set("skill", safeDecode(subpath.slice("/skills/".length)));
-		return `/?${params.toString()}`;
-	}
-	params.set("settings", "overview");
-	return `/?${params.toString()}`;
+	return settingsHref("overview");
 }
